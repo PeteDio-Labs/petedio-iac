@@ -341,6 +341,15 @@
     - claude_iac_tools_enable | bool
     - claude_operator_claude_vault_enable | bool
 
+# --- Sign-in recovery for claude-ops (PET-960 follow-up) ---------------------------------------
+# One sudo grant: claude-ops-recover, so the operator can re-login and restart the servers.
+- name: Let the operator recover claude-ops
+  ansible.builtin.include_tasks: operator-recover.yml
+  when:
+    - claude_operator_ssh_enable | bool
+    - claude_operator_recover_enable | bool
+    - claude_ops_enable | bool
+
 # --- Claude Code settings ------------------------------------------------------------------
 # SEEDED, NOT OWNED (`force: false`). Claude Code writes this file itself — /config toggles
 # and one-time prompts land here — so an Ansible-owned copy would silently revert choices

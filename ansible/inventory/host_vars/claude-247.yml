@@ -129,3 +129,7 @@ claude_operator_claude_vault_enable: true
 # playbooks/access/configure-ssh-ca-deploy-hosts.yml. deploy-lab-watchdog is the Vault SSH role that
 # deploy-lab-watchdog.yml signs per run (vault-config/deploy-hosts.tf).
 ssh_ca_root_extra_principals: [deploy-lab-watchdog]
+
+# Pedro's phone can re-sign-in claude-ops and restart its servers with `sudo claude-ops-recover`.
+# tasks/operator-recover.yml carries the design and the escape-risk reasoning.
+claude_operator_recover_enable: true

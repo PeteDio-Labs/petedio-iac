@@ -867,3 +867,15 @@ under `~/loop`. The App is uninstalled and deleted at GitHub, which is what revo
 A one-shot script deleted `kv/services/claude-loop`, then was removed.
 
 The design history is in `docs/GOTCHAS.md`, `vault/Systems/claude-loop.md` and git history.
+
+## Recover claude-ops sign-in from a phone
+
+When the `claude-ops` Remote Control servers lose their claude.ai login, SSH to 247 as `pedro` and run:
+
+```bash
+sudo claude-ops-recover status    # unit state and auth status, read only
+sudo claude-ops-recover login     # prints a URL, you paste the code back, both units restart
+sudo claude-ops-recover restart   # restart both units
+```
+
+`pedro` has no other sudo. The sudoers file names those three argument lists, and the script runs `claude auth login`, never a Claude session as `claude-ops`. `claude setup-token` is no substitute: Remote Control refuses it. Design and escape-risk reasoning: `tasks/operator-recover.yml`. Enabled by `claude_operator_recover_enable`.
