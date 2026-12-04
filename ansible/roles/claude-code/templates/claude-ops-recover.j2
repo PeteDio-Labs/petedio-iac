@@ -43,6 +43,8 @@ restart_units() {
   local u n=0 failed=0
   for u in $(installed_units); do
     n=$((n + 1))
+    # A login that lapsed can trip the unit's start limit; sign-in must not wait it out.
+    systemctl reset-failed "$u" 2>/dev/null || true
     if systemctl restart "$u"; then echo "restarted $u"; else echo "claude-ops-recover: $u failed to restart." >&2; failed=$((failed + 1)); fi
   done
   [ "$n" -gt 0 ] || { echo "claude-ops-recover: no claude-ops unit is installed." >&2; exit 1; }
@@ -52,11 +54,15 @@ restart_units() {
 
 case "${1:-}" in
   status)
+    n=0; bad=0
     for u in $(installed_units); do
-      SYSTEMD_PAGER= systemctl --no-pager -n 5 status "$u" || true
+      n=$((n + 1))
+      SYSTEMD_PAGER= systemctl --no-pager -n 5 status "$u" || bad=$((bad + 1))
     done
     echo "--- claude auth status ({{ claude_ops_user }}) ---"
-    as_ops "$claude_bin" auth status || true
+    as_ops "$claude_bin" auth status || bad=$((bad + 1))
+    echo "examined $n unit(s) and the claude.ai login; $bad problem(s)."
+    [ "$n" -gt 0 ] && [ "$bad" -eq 0 ] || exit 1
     ;;
   login)
     [ -t 0 ] && [ -t 1 ] || { echo "claude-ops-recover: login needs a terminal." >&2; exit 2; }
