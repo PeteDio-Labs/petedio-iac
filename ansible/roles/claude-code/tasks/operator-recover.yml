@@ -42,4 +42,8 @@
     content: |
       # {{ ansible_managed }}
       Defaults:{{ claude_operator_user }} env_reset, secure_path="/usr/sbin:/usr/bin:/sbin:/bin"
-      {{ claude_operator_user }} ALL=(root) NOPASSWD: /usr/local/sbin/claude-ops-recover status, /usr/local/sbin/claude-ops-recover login, /usr/local/sbin/claude-ops-recover restart
+      Cmnd_Alias CLAUDE_OPS_RECOVER = \
+        /usr/local/sbin/claude-ops-recover status, \
+        /usr/local/sbin/claude-ops-recover login, \
+        /usr/local/sbin/claude-ops-recover restart
+      {{ claude_operator_user }} ALL=(root) NOPASSWD: CLAUDE_OPS_RECOVER
