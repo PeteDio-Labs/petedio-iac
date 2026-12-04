@@ -1,0 +1,86 @@
+#!/bin/bash
+# {{ ansible_managed }}
+# claude-ops-recover: the one thing {{ claude_operator_user }} may run as root on this host
+# (PET-960 follow-up). It lets Pedro sign claude-ops back in and restart its two Remote
+# Control servers from a phone, with no Mac and no Proxmox node shell.
+#
+#   sudo claude-ops-recover status    unit state and `claude auth status`, read only
+#   sudo claude-ops-recover login     claude.ai sign-in as {{ claude_ops_user }}, then restart both units
+#   sudo claude-ops-recover restart   restart both units
+#
+# WHAT IT DOES NOT DO. It opens no shell and no Claude session as {{ claude_ops_user }}. `login`
+# runs `claude auth login`, which only walks the OAuth flow, never the interactive REPL where
+# `!cmd` would run a command. Nothing the caller types becomes a command: the subcommand is
+# matched against a fixed list, and the environment is rebuilt from scratch.
+# The sudoers rule (/etc/sudoers.d/claude-ops-recover) names these three exact argument lists.
+set -euo pipefail
+
+[ "$(id -u)" -eq 0 ] || { echo "claude-ops-recover: run it with sudo." >&2; exit 2; }
+
+ops_user="{{ claude_ops_user }}"
+ops_home="{{ claude_ops_home }}"
+claude_bin="{{ claude_ops_npm_prefix }}/bin/claude"
+units=(claude-remote-ops.service claude-remote-pm.service)
+
+# runuser drops privilege and cannot raise it. env -i keeps PATH, TERM, SYSTEMD_PAGER and any
+# other caller-set variable out of the claude-ops process.
+as_ops() {
+  runuser -u "$ops_user" -- env -i \
+    HOME="$ops_home" \
+    PATH="{{ claude_ops_npm_prefix }}/bin:/usr/local/bin:/usr/bin:/bin" \
+    TERM="${TERM:-xterm}" \
+    "$@"
+}
+
+installed_units() {
+  local u
+  for u in "${units[@]}"; do
+    systemctl cat "$u" >/dev/null 2>&1 && echo "$u"
+  done
+}
+
+restart_units() {
+  local u n=0 failed=0
+  for u in $(installed_units); do
+    n=$((n + 1))
+    # A login that lapsed can trip the unit's start limit; sign-in must not wait it out.
+    systemctl reset-failed "$u" 2>/dev/null || true
+    if systemctl restart "$u"; then echo "restarted $u"; else echo "claude-ops-recover: $u failed to restart." >&2; failed=$((failed + 1)); fi
+  done
+  [ "$n" -gt 0 ] || { echo "claude-ops-recover: no claude-ops unit is installed." >&2; exit 1; }
+  echo "restarted $((n - failed)) of $n units."
+  [ "$failed" -eq 0 ] || exit 1
+}
+
+case "${1:-}" in
+  status)
+    n=0; bad=0
+    for u in $(installed_units); do
+      n=$((n + 1))
+      SYSTEMD_PAGER= systemctl --no-pager -n 5 status "$u" || bad=$((bad + 1))
+    done
+    echo "--- claude auth status ({{ claude_ops_user }}) ---"
+    as_ops "$claude_bin" auth status || bad=$((bad + 1))
+    echo "examined $n unit(s) and the claude.ai login; $bad problem(s)."
+    [ "$n" -gt 0 ] && [ "$bad" -eq 0 ] || exit 1
+    ;;
+  login)
+    [ -t 0 ] && [ -t 1 ] || { echo "claude-ops-recover: login needs a terminal." >&2; exit 2; }
+    [ -x "$claude_bin" ] || { echo "claude-ops-recover: $claude_bin is missing." >&2; exit 2; }
+    as_ops "$claude_bin" auth login --claudeai
+    method="$(as_ops "$claude_bin" auth status 2>/dev/null | jq -r '.authMethod // "none"' 2>/dev/null || echo unreadable)"
+    [ "$method" = "claude.ai" ] || {
+      echo "claude-ops-recover: sign-in did not produce a claude.ai login (got: $method). Units left alone." >&2
+      exit 1
+    }
+    echo "Signed in. Restarting the Remote Control servers."
+    restart_units
+    ;;
+  restart)
+    restart_units
+    ;;
+  *)
+    echo "usage: sudo claude-ops-recover status|login|restart" >&2
+    exit 2
+    ;;
+esac
