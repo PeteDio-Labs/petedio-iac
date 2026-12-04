@@ -40,11 +40,14 @@ installed_units() {
 }
 
 restart_units() {
-  local u n=0
+  local u n=0 failed=0
   for u in $(installed_units); do
-    systemctl restart "$u" && echo "restarted $u" && n=$((n + 1))
+    n=$((n + 1))
+    if systemctl restart "$u"; then echo "restarted $u"; else echo "claude-ops-recover: $u failed to restart." >&2; failed=$((failed + 1)); fi
   done
   [ "$n" -gt 0 ] || { echo "claude-ops-recover: no claude-ops unit is installed." >&2; exit 1; }
+  echo "restarted $((n - failed)) of $n units."
+  [ "$failed" -eq 0 ] || exit 1
 }
 
 case "${1:-}" in

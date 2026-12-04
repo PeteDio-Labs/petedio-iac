@@ -32,6 +32,7 @@
     mode: "0755"
 
 # validate: visudo refuses a bad file before it lands, so a typo cannot lock sudo out.
+# A literal managed-file comment: ansible_managed is defined for the template module only.
 - name: Grant the operator claude-ops-recover and nothing else
   ansible.builtin.copy:
     dest: /etc/sudoers.d/claude-ops-recover
@@ -40,7 +41,7 @@
     mode: "0440"
     validate: /usr/sbin/visudo -cf %s
     content: |
-      # {{ ansible_managed }}
+      # Managed by Ansible (roles/claude-code, operator-recover.yml). Do not edit.
       Defaults:{{ claude_operator_user }} env_reset, secure_path="/usr/sbin:/usr/bin:/sbin:/bin"
       Cmnd_Alias CLAUDE_OPS_RECOVER = \
         /usr/local/sbin/claude-ops-recover status, \

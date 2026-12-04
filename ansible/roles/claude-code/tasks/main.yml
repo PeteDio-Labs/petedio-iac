@@ -350,6 +350,16 @@
     - claude_operator_recover_enable | bool
     - claude_ops_enable | bool
 
+# Withdraw the grant when any of those flags is off, so turning the feature off removes it.
+- name: Withdraw the operator's claude-ops recovery grant
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: absent
+  loop:
+    - /etc/sudoers.d/claude-ops-recover
+    - /usr/local/sbin/claude-ops-recover
+  when: not ((claude_operator_ssh_enable | bool) and (claude_operator_recover_enable | bool) and (claude_ops_enable | bool))
+
 # --- Claude Code settings ------------------------------------------------------------------
 # SEEDED, NOT OWNED (`force: false`). Claude Code writes this file itself — /config toggles
 # and one-time prompts land here — so an Ansible-owned copy would silently revert choices
