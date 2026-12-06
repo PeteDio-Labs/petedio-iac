@@ -26,8 +26,9 @@
 #   ansible-playbook playbooks/services/configure-runner-write.yml -e @/tmp/runner-write-secret.json
 #   rm -P /tmp/runner-write-secret.json
 #
-# A converged box needs no token: registration runs only when `.runner` is absent, or with
-# `-e runner_force_reconfigure=true`.
+# A converged box needs no token: registration runs only when `.runner` is absent. To register
+# again, rebuild the container through Terraform. config.sh refuses a box that is already
+# configured, and a box that changed hands is one to rebuild, not to relabel.
 #
 # PROOF. The play ends by running the gate against a refused job and an allowed one, and fails
 # unless the first is refused. After the play, dispatch lab-write-runner-canary.yml: that run must
@@ -44,7 +45,9 @@
     runner_labels: lab-write
     # The same pin as services/configure-runner.yml. Bump the two together.
     runner_version: "2.328.0"
-    runner_sha256: ""
+    # The x64 tarball's SHA-256, read from the release download on 2026-12-06. Required here: this
+    # box holds approved tokens, so it installs no runner the play cannot verify.
+    runner_sha256: "01066fad3a2893e63e6ca880ae3a1fad5bf9329d60e77ee15f2b97c148c3cd4e"
     runner_gate: /usr/local/sbin/lab-write-job-gate
     runner_gate_allow: /etc/lab-write-runner/workflows.allow
     # One line per workflow file that may run here, as GITHUB_WORKFLOW_REF spells it. Adding a
@@ -60,7 +63,7 @@
 
     - name: Decide whether this run registers the runner
       ansible.builtin.set_fact:
-        runner_registers: "{{ (not runner_config.stat.exists) or (runner_force_reconfigure | default(false) | bool) }}"
+        runner_registers: "{{ not runner_config.stat.exists }}"
 
     - name: Require a registration token when the runner is not registered
       ansible.builtin.assert:
@@ -121,14 +124,20 @@
         group: root
         mode: "0755"
         content: |
-          #!/usr/bin/env bash
+          #!/bin/bash -p
           # The job-started hook of runner-write-250 (PET-993). Managed by Ansible:
           # petedio-iac ansible/playbooks/services/configure-runner-write.yml.
           #
           # The runner calls this before the first step of every job. A non-zero exit fails the
           # job, and no step runs. It reads the variables the runner sets from the job message.
           # An unset variable refuses the job: a gate that cannot tell must not pass.
+          #
+          # `-p` stops bash reading BASH_ENV, and PATH is set here, so nothing a job puts in its
+          # environment chooses the code this script runs.
           set -u
+          PATH=/usr/sbin:/usr/bin:/sbin:/bin
+          export PATH
+          unset BASH_ENV ENV CDPATH IFS
           ALLOW="{{ runner_gate_allow }}"
           seen="repository=${GITHUB_REPOSITORY:-unset} ref=${GITHUB_REF:-unset} event=${GITHUB_EVENT_NAME:-unset} workflow=${GITHUB_WORKFLOW_REF:-unset}"
           refuse() { echo "lab-write gate: REFUSED: $1 ($seen)"; exit 1; }
@@ -137,8 +146,8 @@
           [ "${GITHUB_REF:-}" = "refs/heads/main" ] || refuse "this runner takes jobs from main only"
           [ "${GITHUB_EVENT_NAME:-}" = "workflow_dispatch" ] || refuse "this runner takes workflow_dispatch jobs only"
           [ -n "${GITHUB_WORKFLOW_REF:-}" ] || refuse "the workflow file is not known"
-          grep -qxF -- "${GITHUB_WORKFLOW_REF}" "$ALLOW" || refuse "the workflow file is not in $ALLOW"
-          echo "lab-write gate: ok after reading $(grep -c . "$ALLOW") allowed workflow file(s) ($seen)"
+          /usr/bin/grep -qxF -- "${GITHUB_WORKFLOW_REF}" "$ALLOW" || refuse "the workflow file is not in $ALLOW"
+          echo "lab-write gate: ok after reading $(/usr/bin/grep -c . "$ALLOW") allowed workflow file(s) ($seen)"
 
     # --- the runner -----------------------------------------------------------------------
     - name: Create the actions-runner install directory
@@ -157,7 +166,7 @@
         url: >-
           https://github.com/actions/runner/releases/download/v{{ runner_version }}/actions-runner-linux-x64-{{ runner_version }}.tar.gz
         dest: "/root/actions-runner-{{ runner_version }}.tar.gz"
-        checksum: "{{ ('sha256:' + runner_sha256) if (runner_sha256 | length > 0) else omit }}"
+        checksum: "sha256:{{ runner_sha256 }}"
         mode: "0600"
 
     - name: Extract the actions-runner
@@ -195,6 +204,8 @@
           - ./config.sh
           - --unattended
           - --replace
+          # The pinned, verified version stays until this play changes it.
+          - --disableupdate
           - --url
           - "https://github.com/{{ runner_repo }}"
           - --token
@@ -219,8 +230,8 @@
         that: (runner_marker.content | b64decode) is search('github.com/' + runner_repo)
         fail_msg: >-
           {{ runner_home }}/.runner does not name https://github.com/{{ runner_repo }}. An org-wide
-          registration lets every repository send this box a job. Run again with
-          -e runner_force_reconfigure=true and a fresh repository token.
+          registration lets every repository send this box a job. Rebuild the container and
+          run again with a fresh repository token.
         quiet: true
 
     - name: Install the runner systemd service
@@ -282,6 +293,26 @@
         that: runner_env.stdout is search('ACTIONS_RUNNER_HOOK_JOB_STARTED=' + runner_gate)
         fail_msg: "The runner service does not hold ACTIONS_RUNNER_HOOK_JOB_STARTED, so no job is gated."
         quiet: true
+
+    # The unit's setting is what systemd would pass. The process's own environment is what the
+    # listener holds, so read that too.
+    - name: Read the hook from the running process
+      ansible.builtin.shell:
+        cmd: |
+          set -o pipefail
+          pid="$(systemctl show -p MainPID --value {{ runner_unit }})"
+          [ "$pid" -gt 0 ] && tr '\0' '\n' < "/proc/$pid/environ" | grep -x 'ACTIONS_RUNNER_HOOK_JOB_STARTED={{ runner_gate }}'
+        executable: /bin/bash
+      changed_when: false
+
+    # The runner also reads `.env` in its own directory, which the runner user owns. A hook
+    # line there could name another script, so its presence fails the run.
+    - name: Fail when the runner's own .env names a hook
+      ansible.builtin.command:
+        cmd: "grep -c ACTIONS_RUNNER_HOOK {{ runner_home }}/.env"
+      register: runner_dotenv
+      changed_when: false
+      failed_when: runner_dotenv.rc == 0
 
     - name: Run the gate as the runner user against a job from a branch (must be refused)
       ansible.builtin.command:

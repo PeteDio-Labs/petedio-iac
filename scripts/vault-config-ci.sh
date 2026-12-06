@@ -26,6 +26,10 @@ esac
 lock=()
 [ "$MODE" != "watch" ] || lock=(-lock=false)
 
+# Before Terraform reads the root at all: a data source runs while it plans, and in the apply job
+# that is while the job holds the approved token. The guard's static check refuses one here.
+python3 "$ROOT/scripts/vault-config-guard.py" --static "$PWD"
+
 terraform init -input=false -reconfigure >/tmp/vc-init.log 2>&1 || { tail -15 /tmp/vc-init.log; echo "ABORT: terraform init failed."; exit 3; }
 rm -f tfplan
 terraform plan -input=false -no-color "${lock[@]}" -out=tfplan >/tmp/vc-plan.txt 2>&1 || { tail -30 /tmp/vc-plan.txt; echo "ABORT: terraform plan failed."; exit 3; }

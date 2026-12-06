@@ -28,6 +28,10 @@ refuses a glob, the parent path, `kv/callers/edge` and any write capability. Eac
 only the key the guard's `INTERNAL_READS` table lists for it, and at most one. To let another
 service read a minted key, add a line to that table in a reviewed PR.
 
+Since PET-993 the same holds for every read. The guard grants a policy only the paths its table
+row lists, so a deploy policy for a new service needs a row in `KV_READS` in the PR that adds it.
+[`vault-config-apply.md`](vault-config-apply.md) lists the tables.
+
 ## Gap 2: a seed script mints a bearer the key manager can mint
 
 `keys.yml` already mints an `internals` entry in `secrets/callers.yml` into

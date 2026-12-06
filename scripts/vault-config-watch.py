@@ -15,9 +15,14 @@ the names `fetch` listed, and reports three things:
              manage. Names are compared exactly, never by pattern: a pattern such as deploy-*
              would call an attacker's deploy-x declared.
   missing    a name the plan manages that Vault does not hold.
-  changed    a resource whose plan is not a no-op, and every entry under resource_drift. Either
-             Vault was edited outside Terraform, or a merge waits for its apply. Both mean that
-             Vault and main disagree, and the line names which resources.
+  changed    a resource whose plan is not a no-op. Either Vault was edited outside Terraform, or
+             a merge waits for its apply. Both mean that Vault and main disagree, and the line
+             names which resources. Entries under resource_drift print as notes and are not
+             counted: Terraform repeats them until an apply rewrites the state.
+
+Limits. An edit that someone makes and reverts between two runs leaves no trace here; Vault's
+audit log holds it. The job runs on the shared runners, so code on one could blind a run. A
+blinded run can hide a finding. It cannot make one.
 
 It prints names, addresses and counts, never a policy body or a claim value, because the log is
 public. The last line starts `vault-config-watch:` and says what was examined.
@@ -112,6 +117,9 @@ def check(plan_path, live_path):
     except (OSError, ValueError) as e:
         print(f"vault-config-watch: could not read the input ({type(e).__name__}); nothing was examined.")
         return 2
+    if not isinstance(plan, dict) or not isinstance(live, dict):
+        print("vault-config-watch: the plan or the live listing is not an object; nothing was examined.")
+        return 3
     if "planned_values" not in plan or "resource_changes" not in plan:
         print("vault-config-watch: the plan holds no planned_values or resource_changes; nothing was examined.")
         return 3
@@ -119,7 +127,7 @@ def check(plan_path, live_path):
     findings, unread = 0, []
     for kind in KINDS:
         have = live.get(kind)
-        if not isinstance(have, list):
+        if not isinstance(have, list) or not all(isinstance(x, str) for x in have):
             unread.append(kind)
             print(f"{kind}: UNREAD. Vault refused or failed the listing.")
             continue
@@ -132,12 +140,15 @@ def check(plan_path, live_path):
         for n in gone:
             print(f"  MISSING    {n}  is declared on main and Vault does not hold it")
     changes = [rc for rc in plan.get("resource_changes", []) if rc.get("change", {}).get("actions") not in QUIET]
+    # resource_drift is a note, not a finding. Terraform keeps reporting it until an apply rewrites
+    # the state, even after Vault matches main again, so counting it would leave the watch red
+    # with nothing to fix. A drift that still differs from main is already a CHANGED line.
     drift = plan.get("resource_drift", []) or []
-    findings += len(changes) + len(drift)
+    findings += len(changes)
     for rc in changes:
         print(f"  CHANGED    {rc.get('address')} {rc.get('change', {}).get('actions')}  Vault and main disagree; a merge waits for its apply, or Vault was edited")
     for rc in drift:
-        print(f"  DRIFT      {rc.get('address')}  changed in Vault outside Terraform since the last apply")
+        print(f"  note: drift {rc.get('address')}  changed in Vault outside Terraform since the last apply (not counted)")
     for addr in unknown:
         print(f"  UNKNOWN    {addr}  the plan does not know this resource's name or mount")
     total = len(plan.get("resource_changes", []))

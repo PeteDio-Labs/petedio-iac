@@ -2,6 +2,7 @@
 """Refuse a vault-config plan that a person must apply by hand (PET: gated vault-config apply).
 
   vault-config-guard.py plan.json [--expect-digest HEX] [--digest-out FILE]
+  vault-config-guard.py --static DIR
 
 plan.json is `terraform show -json tfplan`. The guard exits 0 only when every change in the plan
 is one the gated workflow may apply, and it prints what it examined: how many resource changes it
@@ -16,12 +17,18 @@ The gate is deny by default:
   * A policy is parsed, not searched. parse_policy() accepts only stanzas of
     `path "<path>" { capabilities = [...] }` and full-line comments, and refuses the whole policy
     on anything else, so the text the guard reads is the text Vault reads.
-  * A policy path has no wildcard and is one of: the policy's own service secret, a read its table
-    row lists (SERVICE_READS, PINNED_POLICIES, CD_POLICIES, INTERNAL_READS), or the SSH signing
-    role of the policy's own name. kv grants are read and list only. Everything else is refused.
+  * A policy path has no wildcard and is one of: a read its table row lists (KV_READS,
+    PINNED_POLICIES, CD_POLICIES, INTERNAL_READS), or the SSH signing role of the policy's own
+    name. kv grants are read and list only. Everything else is refused. No rule derives a grant
+    from a name alone, so a new read is a new table row, which a reviewer reads.
   * A JWT role is read attribute by attribute. An attribute the guard does not know must be unset.
-    The role binds the allowlisted repository, main only, a workflow file on main, and a token_ttl
-    of 900 seconds or less. A pull_request subject is for a role whose only policy is plane-ci.
+    The role attaches the policy of its own name and no other. It binds the allowlisted
+    repository, main only, one workflow file on main, and a token life of 900 seconds or less.
+    An update may not drop a bound claim or widen its event or environment. A pull_request
+    subject is for the plane-ci role alone.
+  * The configuration holds only vault_* resources and the vault provider: no provisioner, no data
+    source and no module, because any of them runs code while the job holds the apply token.
+    --static DIR checks the same on the .tf files before Terraform runs at all.
   * An SSH role pins source-address to the two runners, a ttl of 1800 seconds or less, and no
     caller override of critical options or extensions. It signs user certificates only.
 A refused change stays a Mac step (scripts/apply-vault-config.sh).
@@ -32,13 +39,12 @@ import re
 import sys
 
 ALLOWED_TYPES = {"vault_policy", "vault_jwt_auth_backend_role", "vault_ssh_secret_backend_role"}
+# Matched against the address with any module prefix removed, so a module cannot hide a name.
 PROTECTED_ADDR = re.compile(
-    r"^(vault_policy|vault_jwt_auth_backend_role)\.(vault_config_\w+|breakglass\w*|claude_ops\w*|keys_\w+|cf_logs_\w+)(\[.*\])?$"
-    r"|^vault_ssh_secret_backend_role\.(lab_runner|pedro)(\[.*\])?$"
+    r"(vault_policy|vault_jwt_auth_backend_role)\.(vault_config_\w+|breakglass\w*|claude_ops\w*|keys_\w+|cf_logs_\w+)(\[.*\])?\Z"
+    r"|vault_ssh_secret_backend_role\.(lab_runner|pedro)(\[.*\])?\Z"
 )
-# A JWT role may attach only these policies, or the policies it already had. The set is an
-# allowlist: a policy added to vault-config later is not attachable until a reviewed PR lists it.
-ROLE_POLICY_ALLOW = re.compile(r"(plane-ci|secrets-register|deploy-[a-z0-9-]+)\Z")
+MODULE_PREFIX = re.compile(r"^(module\.[^.\[]+(\[[^\]]*\])?\.)+")
 # The names the apply token may write (vault-config-apply.tf, sys/policies/acl/...). A name outside
 # this set plans "ok" and then fails 403 mid-apply, after the earlier changes already landed.
 POLICY_NAME_WRITABLE = re.compile(r"(plane-ci|secrets-register|pete-bot-cd|deploy-[a-z0-9-]+)\Z")
@@ -85,35 +91,36 @@ CD_POLICIES = {
 # The one internal key each policy may read. A policy not listed reads none. A new consumer is a
 # line here, which a reviewer reads (PET-993 review).
 INTERNAL_READS = {"pete-bot-cd": {"llm-gateway-shared"}}
-# A policy reads its own service secret by name: deploy-<n>, or <n>, reads kv/.../services/<n>
-# and kv/.../db/<n>. Any other service's secret needs a row here, which a reviewer reads. The
-# value is the path below services/, so a child path is listed in full.
-SERVICE_READS = {
-    "plane-ci": {"plane"},
-    "deploy-plane": {"plane-claude", "plane-tom", "plane-sonia"},
-    "deploy-metrics": {"lab-watchdog"},
-    "deploy-lab-watchdog": {"aws-watchdog"},
-    "deploy-codex-248": {"codex-review-app", "codex-plane", "pete-bot"},
-    "deploy-backup-store": {"backup-health"},
-    "deploy-uptime-kuma": {"pete-bot", "backup-health"},
-    "deploy-tracker": {"tracker-app"},
-    "deploy-aws-plan": {"aws-ci/dashboard-plan", "aws-ci/portfolio-plan", "aws-ci/authentik-plan"},
-    "deploy-aws-apply": {"aws-ci/dashboard-apply", "aws-ci/portfolio-apply", "aws-ci/authentik-apply"},
+# What each policy may read under kv, as the path below kv/data/ (the metadata side follows).
+# This is the whole allowlist: no rule derives a read from a policy's name, because a name is
+# free to choose and a secret is not. A read for a new service is a new row, which a reviewer reads.
+KV_READS = {
+    "plane-ci": {"services/plane"},
+    "secrets-register": {"services/secrets-register"},
+    "deploy-plane": {"db/plane", "services/plane", "services/plane-claude", "services/plane-tom", "services/plane-sonia"},
+    "deploy-metrics": {"services/lab-watchdog"},
+    "deploy-lab-watchdog": {"services/lab-watchdog", "services/aws-watchdog"},
+    "deploy-codex-248": {"services/codex-review-app", "services/codex-plane", "services/pete-bot"},
+    "deploy-backup-store": {"services/backup-health"},
+    "deploy-uptime-kuma": {"services/uptime-kuma", "services/pete-bot", "services/backup-health"},
+    "deploy-tracker": {"services/tracker-app"},
+    "deploy-aws-plan": {"services/aws-ci/dashboard-plan", "services/aws-ci/portfolio-plan", "services/aws-ci/authentik-plan"},
+    "deploy-aws-apply": {"services/aws-ci/dashboard-apply", "services/aws-ci/portfolio-apply", "services/aws-ci/authentik-apply"},
 }
-# Service secrets that open more than their own service. The own-name rule never grants them,
-# so no policy name can claim one. Only a SERVICE_READS row does.
-HIGH_VALUE_SERVICES = {"failover-dns", "keys-cloudflare", "aws-watchdog", "cloudflare-logs", "aws-ci"}
-# A role outside this table binds petedio-iac only. A row pins both the repositories a role may
-# bind and the policies it may attach, so a role for another repository cannot gain a policy.
+# A role attaches the policy of its own name and no other, so a role cannot collect policies.
+# A role outside this table binds petedio-iac only, by repository, ref and one workflow file.
+# A row names the other repositories a role may bind; such a role may bind by subject alone.
 ORG = "PeteDio-Labs"
 ALLOWED_REPOS = {"PeteDio-Labs/petedio-iac"}
 ROLE_PINS = {
-    "deploy-tracker": {"repos": {"PeteDio-Labs/petedio-pm"}, "policies": {"deploy-tracker"}},
-    "deploy-media-plan": {"repos": {"PeteDio-Labs/petedio-media-iac"}, "policies": {"deploy-media-plan"}},
+    "deploy-tracker": {"PeteDio-Labs/petedio-pm"},
+    "deploy-media-plan": {"PeteDio-Labs/petedio-media-iac"},
 }
-# A role whose only policy is one of these may bind any repository in the org and a pull_request
-# subject: plane-ci reads one secret, and its worst case is a wrong work-item state.
-PR_POLICIES = {"plane-ci"}
+# These roles may bind any repository in the org and a pull_request subject: plane-ci reads one
+# secret, and its worst case is a wrong work-item state.
+PR_ROLES = {"plane-ci"}
+# Claims an update may not widen: a role that waits for an approval, or for one event, keeps doing so.
+NARROWING_CLAIMS = ("environment", "event_name")
 ROLE_NAME = re.compile(r"(plane-ci|secrets-register|deploy-[a-z0-9-]+)\Z")
 SUB = re.compile(r"repo:PeteDio-Labs(?:@\d+)?/([a-z0-9][a-z0-9-]*)(?:@\d+)?:(ref:refs/heads/main|pull_request)\Z")
 WORKFLOW_REF = re.compile(r"(PeteDio-Labs/[a-z0-9][a-z0-9-]*)/\.github/workflows/[A-Za-z0-9._-]+\.ya?ml@refs/heads/main\Z")
@@ -192,11 +199,6 @@ def parse_policy(text):
     return out, ""
 
 
-def own_service(name):
-    """The service a policy is named for: deploy-plane and plane both own `plane`."""
-    return name[len("deploy-"):] if name.startswith("deploy-") else name
-
-
 def policy_problems(text, name=None):
     name = str(name or "")
     stanzas, refused = parse_policy(text)
@@ -227,11 +229,9 @@ def policy_problems(text, name=None):
         elif pinned is not None and path in pinned:
             pass
         elif kv:
-            service, below = kv.group(3), kv.group(3) + kv.group(4)
-            own = service == own_service(name) and service not in HIGH_VALUE_SERVICES
-            listed = kv.group(2) == "services" and below in SERVICE_READS.get(name, set())
-            if not own and not listed:
-                p.append(f'policy path "{path}": {name} reads only its own service secret; list any other in SERVICE_READS in the guard')
+            below = f"{kv.group(2)}/{kv.group(3)}{kv.group(4)}"
+            if below not in KV_READS.get(name, set()):
+                p.append(f'policy path "{path}": {name} has no row for {below} in KV_READS in the guard')
         else:
             p.append(f'policy path "{path}": only kv/data|metadata/(services|db)/<name> may be granted')
     if len(internal) > 1:
@@ -242,15 +242,26 @@ def policy_problems(text, name=None):
 # Every attribute of a role is either read by a rule below or must be unset. A provider release
 # that adds an attribute adds it unset, so this fails closed on a field nobody has judged.
 def unset(v):
-    return v is None or v is False or v == 0 or v == "" or v == [] or v == {} or v == "0"
+    return v is None or v is False or (type(v) in (int, float) and v == 0) or v == "" or v == [] or v == {}
+
+
+def seconds(v):
+    """A whole number of seconds from an int or a string of digits, else None. A bool is not a number."""
+    if type(v) is int:
+        return v
+    if isinstance(v, str) and v.isascii() and v.isdigit():
+        return int(v)
+    return None
 
 
 JWT_READ = {"id", "backend", "role_name", "role_type", "user_claim", "token_policies", "bound_claims",
             "bound_claims_type", "bound_audiences", "token_ttl", "token_max_ttl", "token_no_default_policy",
             "token_type"}
+# allowed_user_key_config only narrows which keys a caller may present, so any value is safe.
 SSH_READ = {"id", "backend", "name", "key_type", "allowed_users", "default_user", "allow_user_certificates",
             "allow_user_key_ids", "default_critical_options", "allowed_critical_options", "allowed_extensions",
-            "ttl", "max_ttl", "allowed_user_key_config", "algorithm_signer", "key_id_format", "not_before_duration"}
+            "ttl", "max_ttl", "allowed_user_key_config", "algorithm_signer", "not_before_duration"}
+SSH_SIGNERS = (None, "", "default", "rsa-sha2-256", "rsa-sha2-512")
 
 
 def unread_problems(after, read, unknown):
@@ -283,16 +294,11 @@ def role_problems(after, before=None, unknown=None):
     if pols is None:
         p.append("token_policies is not known at plan time")
     pols = [str(x) for x in (pols or [])]
-    had = set((before or {}).get("token_policies") or [])
-    bad = sorted(x for x in pols if x not in had and not ROLE_POLICY_ALLOW.match(x))
-    bad += sorted(set(pols) & PRIVILEGED_POLICIES - had)
-    if bad:
-        p.append(f"role attaches policies outside the allowlist: {sorted(set(bad))}")
-    pin = ROLE_PINS.get(name)
-    if pin is not None and set(pols) - pin["policies"]:
-        p.append(f"role {name} may attach only {sorted(pin['policies'])}")
-    pr_role = bool(pols) and set(pols) <= PR_POLICIES
-    repos = pin["repos"] if pin is not None else ALLOWED_REPOS
+    if pols != [name]:
+        p.append(f"role {name or '?'} must attach the policy of its own name and no other; it attaches {sorted(pols)}")
+    pr_role = name in PR_ROLES
+    pinned = ROLE_PINS.get(name)
+    repos = pinned if pinned is not None else ALLOWED_REPOS
 
     def repo_ok(repo):
         return repo in repos or pr_role and re.match(ORG + r"/[a-z0-9][a-z0-9-]*\Z", repo) is not None
@@ -300,6 +306,12 @@ def role_problems(after, before=None, unknown=None):
     if after.get("bound_claims_type", "string") != "string":
         p.append("bound_claims_type must be string (no glob matching)")
     claims = after.get("bound_claims") or {}
+    was = (before or {}).get("bound_claims") or {}
+    for k in sorted(set(was) - set(claims)):
+        p.append(f"bound_claims.{k} is removed; an update may not drop a claim the role binds")
+    for k in NARROWING_CLAIMS:
+        if k in was and k in claims and set(values(claims[k])) - set(values(was[k])):
+            p.append(f"bound_claims.{k} gains an entry; an update may not widen it")
     for k, v in claims.items():
         if re.search(r"[*?]", str(v)) or not str(v).isascii() or re.search(r"\s", str(v)):
             p.append(f"bound_claims.{k} contains a wildcard, a space or a non-ASCII character")
@@ -314,10 +326,9 @@ def role_problems(after, before=None, unknown=None):
     if "ref" in claims and str(claims["ref"]) != "refs/heads/main":
         p.append("bound_claims.ref must be refs/heads/main")
     if "workflow_ref" in claims:
-        for x in values(claims["workflow_ref"]):
-            m = WORKFLOW_REF.match(x)
-            if not m or not repo_ok(m.group(1)):
-                p.append(f"bound_claims.workflow_ref entry {x!r} is not a workflow file on main in a repository this role may bind")
+        m = WORKFLOW_REF.match(str(claims["workflow_ref"]))
+        if not m or not repo_ok(m.group(1)):
+            p.append("bound_claims.workflow_ref must be one workflow file on main in a repository this role may bind")
     if "sub" in claims:
         bad = []
         for x in values(claims["sub"]):
@@ -325,23 +336,21 @@ def role_problems(after, before=None, unknown=None):
             if not m or not repo_ok(f"{ORG}/{m.group(1)}"):
                 bad.append(x)
             elif m.group(2) == "pull_request" and not pr_role:
-                bad.append(x + " (a pull_request subject is for a role whose only policy is plane-ci)")
+                bad.append(x + " (a pull_request subject is for the plane-ci role alone)")
         if bad:
             p.append(f"bound_claims.sub has entries this role may not bind: {bad[:3]}")
-    else:
+    if "sub" not in claims or not (pr_role or pinned is not None):
+        # A subject names a branch, so any workflow on it could mint the role. Only a role with a
+        # row may bind by subject alone; every other role names its ref and its one workflow file.
         if "ref" not in claims:
-            p.append("role binds no ref or sub, so a branch other than main could mint it")
+            p.append("role binds no ref, so a branch other than main could mint it")
         if "workflow_ref" not in claims:
             p.append("role binds no workflow_ref, so any workflow on main could mint it")
+    # Both must be set: with no token_max_ttl a holder renews the token up to the mount's maximum.
     for k in ("token_ttl", "token_max_ttl"):
-        v = after.get(k)
-        if k == "token_ttl" and not v:
-            p.append("token_ttl must be set (the Vault default is 32 days)")
-        try:
-            if v and int(v) > MAX_TTL:
-                p.append(f"{k} {v} exceeds {MAX_TTL} seconds")
-        except (TypeError, ValueError):
-            p.append(f"{k} is not a number of seconds")
+        v = seconds(after.get(k))
+        if v is None or not 0 < v <= MAX_TTL:
+            p.append(f"{k} must be set to 1..{MAX_TTL} seconds")
     return p
 
 
@@ -364,12 +373,13 @@ def ssh_role_problems(after, unknown=None):
         p.append("ssh role allowed_critical_options must be petedio-no-overrides (no caller override)")
     if str(after.get("allowed_extensions") or ""):
         p.append("ssh role allowed_extensions must be empty")
+    if after.get("algorithm_signer") not in SSH_SIGNERS:
+        p.append("ssh role algorithm_signer must be default, rsa-sha2-256 or rsa-sha2-512")
+    if after.get("not_before_duration") not in (None, "", 0, "0", 30, "30"):
+        p.append("ssh role not_before_duration must be unset or 30 seconds")
     for k in ("ttl", "max_ttl"):
-        try:
-            ok = 0 < int(str(after.get(k) or "0")) <= 1800
-        except ValueError:
-            ok = False
-        if not ok:
+        v = seconds(after.get(k))
+        if v is None or not 0 < v <= 1800:
             p.append(f"ssh role {k} must be 1..1800 seconds")
     return p
 
@@ -407,7 +417,7 @@ def examine(plan):
             why.append(f"actions {acts} remove or replace a live resource")
         if typ not in ALLOWED_TYPES:
             why.append(f"type {typ} is not in the allowed set")
-        if PROTECTED_ADDR.match(addr):
+        if PROTECTED_ADDR.match(MODULE_PREFIX.sub("", addr)):
             why.append("protected address")
         after = rc["change"].get("after") or {}
         unknown = rc["change"].get("after_unknown") or {}
@@ -431,6 +441,74 @@ def examine(plan):
             why += ssh_role_problems(after, unknown)
         (refused if why else allowed).append((rc, why))
     return allowed, refused, noop
+
+
+def config_problems(plan):
+    """Refuse a configuration that can run code or reach beyond Vault while the job holds a token.
+
+    resource_changes says what the plan writes to Vault. It does not show a provisioner, which runs
+    a command on the runner at apply, or a data source, which runs at plan. The guard therefore
+    reads the configuration the plan was made from, and a plan without one is refused.
+    """
+    conf = plan.get("configuration")
+    if not isinstance(conf, dict) or not isinstance(conf.get("root_module"), dict):
+        return ["the plan holds no configuration, so the guard cannot tell what it runs"], 0
+    p = []
+    extra = sorted(set(conf.get("provider_config") or {}) - {"vault"})
+    if extra:
+        p.append(f"configuration uses providers other than vault: {extra}")
+    root = conf["root_module"]
+    if root.get("module_calls"):
+        p.append(f"configuration calls modules: {sorted(root['module_calls'])}")
+    res = root.get("resources") or []
+    for r in res:
+        addr = r.get("address")
+        if r.get("mode") != "managed":
+            p.append(f"{addr}: a data source runs at plan time; this root declares none")
+        if not str(r.get("type") or "").startswith("vault_"):
+            p.append(f"{addr}: only vault_* resources belong in this root")
+        if r.get("provisioners"):
+            p.append(f"{addr}: a provisioner runs a command while the job holds the apply token")
+    return p, len(res)
+
+
+STATIC_REFUSE = (
+    (re.compile(r'\bprovisioner\s+"'), "a provisioner"),
+    (re.compile(r'\bconnection\s*\{'), "a connection block"),
+    (re.compile(r'\bdata\s+"'), "a data source"),
+    (re.compile(r'\bmodule\s+"'), "a module"),
+    (re.compile(r'\bresource\s+"(?!vault_)'), "a resource that is not vault_*"),
+    (re.compile(r'\bephemeral\s+"'), "an ephemeral resource"),
+)
+
+
+def static_problems(directory):
+    """Read the root's files before Terraform runs. Returns (problems, files read).
+
+    Terraform runs a data source while it plans, so a check on the finished plan comes too late
+    for one. This reads the source text. It is a tripwire, not a parser: it refuses a keyword even
+    inside a comment or a string, which is the safe direction, and config_problems() reads the
+    parsed configuration afterwards.
+    """
+    import os
+    p, read = [], 0
+    for fn in sorted(os.listdir(directory)):
+        path = os.path.join(directory, fn)
+        if fn.endswith((".tf.json", ".tofu", ".tofu.json", ".tfvars", ".tfvars.json")) and os.path.isfile(path):
+            p.append(f"{fn}: the gated root takes .tf files only")
+            continue
+        if not fn.endswith(".tf"):
+            continue
+        if os.path.islink(path):
+            p.append(f"{fn}: a symlink, which the guard does not follow")
+            continue
+        read += 1
+        with open(path, encoding="utf-8", errors="replace") as fh:
+            for n, line in enumerate(fh, 1):
+                for pat, what in STATIC_REFUSE:
+                    if pat.search(line):
+                        p.append(f"{fn}:{n}: {what}; it can run code while the job holds a token")
+    return p, read
 
 
 def digest(allowed):
@@ -482,13 +560,29 @@ def main(argv):
     if not argv:
         print(__doc__)
         return 2
+    if argv[0] == "--static":
+        if len(argv) != 2:
+            print(__doc__)
+            return 2
+        problems, read = static_problems(argv[1])
+        for w in problems:
+            print(f"  REFUSED  {w}")
+        if problems or read == 0:
+            print(f"guard: static check refused after reading {read} .tf files: {len(problems)} problem(s). Nothing was planned.")
+            return 1
+        print(f"guard: static check read {read} .tf files: no provisioner, data source, module or non-vault resource")
+        return 0
     with open(argv[0]) as fh:
         plan = json.load(fh)
     expect = argv[argv.index("--expect-digest") + 1] if "--expect-digest" in argv else None
     out = argv[argv.index("--digest-out") + 1] if "--digest-out" in argv else None
     allowed, refused, noop = examine(plan)
     total = len(plan.get("resource_changes", []))
+    conf_bad, conf_read = config_problems(plan)
     print(f"guard: examined {total} resource changes: {len(allowed)} to apply, {len(refused)} refused, {noop} unchanged")
+    print(f"guard: examined {conf_read} configured resources: {len(conf_bad)} problem(s)")
+    for w in conf_bad:
+        print(f"  REFUSED  configuration: {w}")
     for rc, _ in allowed:
         print(f"  ok  {rc['address']} {rc['change']['actions']}")
         show_diff(rc)
@@ -500,7 +594,7 @@ def main(argv):
     print(f"plan-digest: {d}")
     if out:
         open(out, "w").write(d)
-    if refused:
+    if refused or conf_bad:
         print("guard: refused. These changes need scripts/apply-vault-config.sh on a trusted machine.")
         return 1
     if expect and expect != d:

@@ -9,9 +9,16 @@ def rc(addr, typ, actions, after=None, before=None):
     return {"address": addr, "type": typ, "change": {"actions": actions, "before": before, "after": after, "after_sensitive": {}}}
 
 
-def run(changes, extra=()):
+CONF = {"provider_config": {"vault": {"name": "vault"}},
+        "root_module": {"resources": [{"address": "vault_policy.n", "mode": "managed", "type": "vault_policy"}]}}
+
+
+def run(changes, extra=(), conf=CONF):
     f = tempfile.NamedTemporaryFile("w", suffix=".json", delete=False)
-    json.dump({"resource_changes": changes}, f); f.close()
+    plan = {"resource_changes": changes}
+    if conf is not None:
+        plan["configuration"] = conf
+    json.dump(plan, f); f.close()
     buf = io.StringIO()
     with contextlib.redirect_stdout(buf):
         code = g.main([f.name, *extra])
@@ -23,8 +30,10 @@ IAC = "PeteDio-Labs/petedio-iac"
 WF = {"repository": IAC, "ref": "refs/heads/main", "workflow_ref": IAC + "/.github/workflows/deploy-x.yml@refs/heads/main"}
 ROLE = {"role_name": "plane-ci", "backend": "jwt-github", "role_type": "jwt", "user_claim": "actor",
         "bound_audiences": ["a"], "bound_claims": {"sub": SUB}, "token_policies": ["plane-ci"],
-        "bound_claims_type": "string", "token_ttl": 600}
+        "bound_claims_type": "string", "token_ttl": 600, "token_max_ttl": 600}
 DEPLOY = {**ROLE, "role_name": "deploy-x", "token_policies": ["deploy-x"], "bound_claims": WF}
+# The fixture policy deploy-n has one row, as a real policy has. No rule grants a read without one.
+g.KV_READS["deploy-n"] = {"services/n", "services/n/child", "db/n"}
 SSH = {"backend": "ssh-client-signer", "key_type": "ca", "allow_user_certificates": True, "allow_user_key_ids": False,
        "default_critical_options": {"source-address": "192.168.50.232/32,192.168.50.233/32"},
        "allowed_critical_options": "petedio-no-overrides", "allowed_extensions": "", "ttl": "1800", "max_ttl": "1800"}
@@ -150,36 +159,36 @@ class T(unittest.TestCase):
         self.assertEqual(run([r])[0], 1)
 
     # --- what a policy may read ---------------------------------------------------------------
-    def test_policy_reads_its_own_service_and_listed_others(self):
+    def test_policy_reads_only_what_its_row_lists(self):
         def reads(name, path, caps='"read"'):
             return pol(stanza(KV + path, caps), name=name)
-        for name, path in (("deploy-x", "data/services/x"), ("deploy-x", "metadata/services/x"), ("deploy-x", "data/db/x"),
-                           ("deploy-x", "data/services/x/child"), ("plane-ci", "data/services/plane"),
+        for name, path in (("deploy-n", "data/services/n"), ("deploy-n", "metadata/services/n"), ("deploy-n", "data/db/n"),
+                           ("deploy-n", "data/services/n/child"), ("plane-ci", "data/services/plane"),
                            ("secrets-register", "data/services/secrets-register"),
                            ("deploy-codex-248", "data/services/pete-bot"), ("deploy-plane", "data/services/plane-tom"),
-                           ("deploy-aws-apply", "data/services/aws-ci/authentik-apply"),
-                           ("deploy-lab-watchdog", "data/services/aws-watchdog")):
+                           ("deploy-plane", "data/db/plane"), ("deploy-aws-apply", "data/services/aws-ci/authentik-apply"),
+                           ("deploy-lab-watchdog", "data/services/aws-watchdog"),
+                           ("deploy-lab-watchdog", "metadata/services/aws-watchdog")):
             self.assertEqual(reads(name, path), 0, (name, path))
-        for name, path in (("deploy-x", "data/services/plane"), ("deploy-x", "data/services/pete-bot"),
-                           ("deploy-x", "data/services/x-other"), ("deploy-pete", "data/services/pete-bot"),
-                           ("deploy-x", "data/db/plane"), ("deploy-x", "data/admin/postgres"), ("deploy-x", "data/admin/root-token"),
-                           ("deploy-x", "data/iac/lxc-ssh"), ("deploy-x", "data/iac/proxmox"), ("deploy-x", "metadata/admin/x"),
-                           ("deploy-x", "data/x"), ("deploy-x", "data/services"), ("deploy-x", "data/callers/edge/muse"),
-                           ("deploy-plane", "data/db/plane-tom"),                      # the row lists services, not db
-                           ("deploy-aws-plan", "data/services/aws-ci/authentik-apply"),
+        for name, path in (("deploy-n", "data/services/plane"), ("deploy-n", "data/services/pete-bot"),
+                           ("deploy-n", "data/services/n-other"), ("deploy-n", "data/services/n/other"),
+                           ("deploy-n", "data/db/plane"), ("deploy-n", "data/admin/postgres"), ("deploy-n", "data/admin/root-token"),
+                           ("deploy-n", "data/iac/lxc-ssh"), ("deploy-n", "data/iac/proxmox"), ("deploy-n", "metadata/admin/x"),
+                           ("deploy-n", "data/x"), ("deploy-n", "data/services"), ("deploy-n", "data/callers/edge/muse"),
+                           ("deploy-plane", "data/db/plane-tom"), ("deploy-aws-plan", "data/services/aws-ci/authentik-apply"),
                            ("deploy-aws-plan", "data/services/aws-ci"), ("deploy-codex-248", "data/services/pete-bot/child")):
             self.assertEqual(reads(name, path), 1, (name, path))
-        self.assertEqual(reads("deploy-x", "data/services/x", '"read","update"'), 1)
+        self.assertEqual(reads("deploy-n", "data/services/n", '"read","update"'), 1)
 
-    def test_high_value_services_refused(self):
-        # No policy name claims one of these, on the data or the metadata side, or by a child path.
-        for k in sorted(g.HIGH_VALUE_SERVICES):
-            for name in ("deploy-x", "deploy-" + k, k):
-                for path in ("data/services/" + k, "metadata/services/" + k, "data/services/%s/child" % k, "data/db/" + k):
-                    if g.POLICY_NAME_WRITABLE.match(name):
-                        self.assertEqual(pol(stanza(KV + path), name=name), 1, (name, path))
-        self.assertEqual(pol(stanza(KV + "data/services/aws-watchdog"), name="deploy-lab-watchdog"), 0)   # the one listed pair
-        self.assertEqual(pol(stanza(KV + "metadata/services/aws-watchdog"), name="deploy-lab-watchdog"), 0)
+    def test_a_name_alone_earns_no_read(self):
+        # A policy name is free to choose, so no rule may turn one into a grant. Each of these
+        # names matches a real service, and each has no row.
+        for service in ("pete-bot", "llm-gateway", "lab-agent-pve", "secrets-register", "authentik", "postgres",
+                        "failover-dns", "keys-cloudflare", "aws-watchdog", "cloudflare-logs", "aws-ci", "x"):
+            for name in ("deploy-" + service, "deploy-x"):
+                for path in ("data/services/" + service, "metadata/services/" + service, "data/db/" + service,
+                             "data/services/%s/child" % service):
+                    self.assertEqual(pol(stanza(KV + path), name=name), 1, (name, path))
 
     def test_policy_signs_only_its_own_role(self):
         sign = "ssh-client-signer/sign/"
@@ -260,12 +269,28 @@ class T(unittest.TestCase):
         self.assertEqual(role({**DEPLOY, "id": "auth/jwt-github/role/deploy-x", "token_period": 0, "token_bound_cidrs": [],
                                "claim_mappings": None, "token_type": "default", "token_max_ttl": 900}), 0)
 
-    def test_role_policy_allowlist(self):
-        self.assertEqual(role({**DEPLOY, "token_policies": ["deploy-tracker2"]}), 0)
-        self.assertEqual(role({**DEPLOY, "token_policies": ["media-ci"]}), 1)             # an existing policy, not allowlisted
-        self.assertEqual(role({**DEPLOY, "token_policies": ["media-ci"]}, before={**DEPLOY, "token_policies": ["media-ci"]}), 0)
-        for bad in (["ci-read"], ["deploy-x", "terraform"], ["root"], ["vault-config-apply"], ["pete-bot-cd"], None):
+    def test_role_attaches_the_policy_of_its_own_name_and_no_other(self):
+        for bad in (["deploy-y"], ["deploy-x", "deploy-y"], ["deploy-x", "deploy-x"], ["plane-ci"], ["media-ci"], ["ci-read"],
+                    ["deploy-x", "terraform"], ["root"], ["vault-config-apply"], ["pete-bot-cd"], [], None):
             self.assertEqual(role({**DEPLOY, "token_policies": bad}), 1, bad)
+        # A policy the role already held earns nothing: an update is judged as a create is.
+        held = {**DEPLOY, "token_policies": ["deploy-x", "media-ci"]}
+        self.assertEqual(role(held, before=held), 1)
+
+    def test_role_update_may_not_drop_or_widen_a_binding(self):
+        tapped = {**DEPLOY, "bound_claims": {**WF, "event_name": "workflow_dispatch", "environment": "lab-write"}}
+        def to(**claims):
+            c = {**tapped["bound_claims"], **claims}
+            return role({**tapped, "bound_claims": {k: v for k, v in c.items() if v is not None}}, before=tapped)
+        self.assertEqual(to(), 0)
+        self.assertEqual(to(environment=None), 1)                          # the approval binding, dropped
+        self.assertEqual(to(event_name=None), 1)
+        self.assertEqual(to(event_name="workflow_dispatch,push"), 1)       # widened
+        self.assertEqual(to(environment="lab-write,other"), 1)
+        self.assertEqual(to(ref=None), 1)
+        self.assertEqual(to(workflow_ref=WF["workflow_ref"] + "," + IAC + "/.github/workflows/ci.yml@refs/heads/main"), 1)
+        both = {**tapped, "bound_claims": {**tapped["bound_claims"], "event_name": "schedule,workflow_dispatch"}}
+        self.assertEqual(role(tapped, before=both), 0)                      # narrowing is fine
 
     def test_role_identity_fields(self):
         for kw in ({"role_name": "media-ci"}, {"role_name": "vault-config-apply"}, {"role_name": None},
@@ -293,6 +318,7 @@ class T(unittest.TestCase):
         self.assertEqual(claims(workflow_ref=evil), 1)
         self.assertEqual(claims(repository=IAC + ",evil/repo"), 1)          # Vault accepts any entry of a list
         self.assertEqual(claims(workflow_ref=WF["workflow_ref"] + "," + evil), 1)
+        self.assertEqual(claims(workflow_ref=WF["workflow_ref"] + "," + IAC + "/.github/workflows/ci.yml@refs/heads/main"), 1)
         self.assertEqual(claims(repository="PeteDio-Labs/petedio-pm"), 1)   # another repo in the org
         self.assertEqual(claims(workflow_ref="PeteDio-Labs/petedio-pm/.github/workflows/drain.yml@refs/heads/main"), 1)
         self.assertEqual(claims(workflow_ref=IAC + "/.github/workflows/deploy-x.yml@refs/heads/dev"), 1)
@@ -305,38 +331,35 @@ class T(unittest.TestCase):
         self.assertEqual(role({**DEPLOY, "bound_claims": {"actor": "x"}}), 1)
         self.assertEqual(role({**DEPLOY, "bound_claims": {}}), 1)
 
-    def test_role_sub_names_only_repositories_the_role_may_bind(self):
-        def sub(value, **kw):
-            return role({**DEPLOY, "bound_claims": {"sub": value}, **kw})
-        self.assertEqual(sub(SUB), 0)
-        self.assertEqual(sub("repo:PeteDio-Labs@1/petedio-iac@2:ref:refs/heads/main"), 0)
-        for bad in ("repo:PeteDio-Labs/petedio-pm:ref:refs/heads/main",          # another repo in the org
-                    SUB + ",repo:PeteDio-Labs/petedio-pm:ref:refs/heads/main",
-                    "repo:evil/x:ref:refs/heads/main", "repo:PeteDio-Labs/x:ref:refs/heads/feature",
-                    "repo:PeteDio-Labs/*", "repo:PeteDio-Labs/petedio-iac:environment:lab-write",
-                    "repo:PeteDio-Labs/petedio-iac:pull_request", SUB + "\n", SUB + " "):
-            self.assertEqual(sub(bad), 1, bad)
+    def test_only_a_listed_role_binds_by_subject_alone(self):
+        # A subject names a branch, so any workflow and any event on it mints the role.
+        self.assertEqual(role({**DEPLOY, "bound_claims": {"sub": SUB}}), 1)
+        self.assertEqual(role({**DEPLOY, "bound_claims": {**WF, "sub": SUB}}), 0)      # a subject beside the full binding
+        def plane(value):
+            return role({**ROLE, "bound_claims": {"sub": value}})
+        self.assertEqual(plane(SUB), 0)
+        self.assertEqual(plane("repo:PeteDio-Labs@1/petedio-iac@2:ref:refs/heads/main"), 0)
+        self.assertEqual(plane("repo:PeteDio-Labs/petedio-vault:pull_request"), 0)
+        for bad in ("repo:evil/x:ref:refs/heads/main", "repo:PeteDio-Labs/x:ref:refs/heads/feature", "repo:PeteDio-Labs/*",
+                    "repo:PeteDio-Labs/petedio-iac:environment:lab-write", SUB + "\n", SUB + " ", SUB + ",repo:evil/x:pull_request"):
+            self.assertEqual(plane(bad), 1, bad)
 
-    def test_pull_request_subject_needs_plane_ci_as_the_only_policy(self):
-        pr = "repo:PeteDio-Labs/petedio-vault:pull_request"
-        def r(name, pols, before=None):
-            return role({**ROLE, "role_name": name, "token_policies": pols, "bound_claims": {"sub": pr}}, before)
-        self.assertEqual(r("plane-ci", ["plane-ci"]), 0)
-        self.assertEqual(r("plane-ci", ["plane-ci", "deploy-x"]), 1)        # the name does not earn it; the policies do
-        self.assertEqual(r("plane-ci", ["deploy-x"]), 1)
-        self.assertEqual(r("deploy-x", ["deploy-x"]), 1)
-        self.assertEqual(r("plane-ci", []), 1)
-        had = {**ROLE, "token_policies": ["plane-ci", "media-ci"]}
-        self.assertEqual(r("plane-ci", ["plane-ci", "media-ci"], before=had), 1)
+    def test_pull_request_subject_is_for_the_plane_ci_role_alone(self):
+        pr = "repo:PeteDio-Labs/petedio-iac:pull_request"
+        self.assertEqual(role({**ROLE, "bound_claims": {"sub": pr}}), 0)
+        self.assertEqual(role({**ROLE, "bound_claims": {"sub": pr}, "token_policies": ["plane-ci", "deploy-x"]}), 1)
+        self.assertEqual(role({**DEPLOY, "bound_claims": {**WF, "sub": pr}}), 1)
+        self.assertEqual(role({**DEPLOY, "role_name": "deploy-tracker", "token_policies": ["deploy-tracker"],
+                               "bound_claims": {"sub": "repo:PeteDio-Labs/petedio-pm:pull_request"}}), 1)
 
     def test_pinned_roles_for_other_repositories(self):
         pm = "repo:PeteDio-Labs/petedio-pm:ref:refs/heads/main"
         def r(name, pols, sub):
             return role({**ROLE, "role_name": name, "token_policies": pols, "bound_claims": {"sub": sub}})
         self.assertEqual(r("deploy-tracker", ["deploy-tracker"], pm), 0)
-        self.assertEqual(r("deploy-tracker", ["deploy-tracker", "deploy-x"], pm), 1)   # the pin holds the policies too
-        self.assertEqual(r("deploy-tracker", ["deploy-tracker"], SUB), 1)               # and only its repository
-        self.assertEqual(r("deploy-tracker", ["deploy-tracker"], pm.replace("ref:refs/heads/main", "pull_request")), 1)
+        self.assertEqual(r("deploy-tracker", ["deploy-tracker", "deploy-x"], pm), 1)
+        self.assertEqual(r("deploy-tracker", ["deploy-tracker"], SUB), 1)               # only its repository
+        self.assertEqual(r("deploy-x", ["deploy-x"], pm), 1)                            # no row, so petedio-iac only
         media = "PeteDio-Labs/petedio-media-iac"
         mp = {**DEPLOY, "role_name": "deploy-media-plan", "token_policies": ["deploy-media-plan"],
               "bound_claims": {"repository": media, "ref": "refs/heads/main", "event_name": "workflow_run",
@@ -346,7 +369,10 @@ class T(unittest.TestCase):
         self.assertEqual(role({**mp, "role_name": "deploy-x", "token_policies": ["deploy-x"]}), 1)
 
     def test_role_ttl(self):
-        for kw in ({"token_ttl": 901}, {"token_ttl": 0}, {"token_ttl": None}, {"token_max_ttl": 3600}, {"token_ttl": "x"}):
+        self.assertEqual(role({**DEPLOY, "token_ttl": "600"}), 0)
+        for kw in ({"token_ttl": 901}, {"token_ttl": 0}, {"token_ttl": None}, {"token_max_ttl": 3600}, {"token_ttl": "x"},
+                   {"token_max_ttl": None}, {"token_max_ttl": 0}, {"token_ttl": -1}, {"token_ttl": True}, {"token_max_ttl": True},
+                   {"token_ttl": "1_800"}, {"token_ttl": 1.5}):
             self.assertEqual(role({**DEPLOY, **kw}), 1, kw)
 
     def test_known_list_is_not_unknown(self):
@@ -381,7 +407,9 @@ class T(unittest.TestCase):
                    {"allow_host_certificates": True}, {"default_extensions": {"permit-pty": ""}}, {"allowed_domains": "x"},
                    {"allow_bare_domains": True}, {"allow_subdomains": True}, {"allowed_users_template": True},
                    {"default_user_template": True}, {"allow_empty_principals": True}, {"cidr_list": "0.0.0.0/0"},
-                   {"backend": "ssh-host-signer"}, {"namespace": "n"}, {"a_later_field": 1}):
+                   {"backend": "ssh-host-signer"}, {"namespace": "n"}, {"namespace": "0"}, {"cidr_list": "0"}, {"a_later_field": 1},
+                   {"algorithm_signer": "ssh-rsa"}, {"key_id_format": "x"}, {"not_before_duration": "86400"},
+                   {"ttl": "1_800"}, {"ttl": True}, {"max_ttl": "-1"}):
             self.assertEqual(r(**kw), 1, kw)
 
     # --- the plan as a whole ------------------------------------------------------------------
@@ -417,12 +445,74 @@ class T(unittest.TestCase):
                 seen.append(name)
                 problems = g.policy_problems(text, name)
                 self.assertEqual(bool(problems), name in expected_refusals, (name, problems))
-        self.assertGreaterEqual(len(seen), 8, seen)          # a pattern that matches nothing proves nothing
+        # deploy-hosts.tf builds its policies with join(), one per row of local.host_deploys.
+        hosts = open(os.path.join(root, "deploy-hosts.tf")).read()
+        hosts = re.sub(r"(?m)^\s*#.*\n", "", hosts[hosts.index("host_deploys = {"):hosts.index("host_deploy_ssh_roles")])
+        rows = re.findall(r'"?([a-z0-9-]+)"?\s*=\s*\{\s*kv\s*=\s*\[(.*?)\]\s*sign\s*=\s*"([^"]+)"', hosts, re.S)
+        self.assertGreaterEqual(len(rows), 7, rows)
+        expected_refusals.add("deploy-minio-data")           # it reads a path under iac, which stays a Mac step
+        for key, kv, sign in rows:
+            name = "deploy-" + key
+            text = "".join(stanza(KV + "data/" + x) for x in re.findall(r'"([^"]+)"', kv)) + stanza("ssh-client-signer/sign/" + sign, '"update"')
+            seen.append(name)
+            problems = g.policy_problems(text, name)
+            self.assertEqual(bool(problems), name in expected_refusals, (name, problems))
+        self.assertGreaterEqual(len(seen), 15, seen)         # a pattern that matches nothing proves nothing
         self.assertIn("pete-bot-cd", seen); self.assertIn("deploy-terraform-plan", seen)
+
+    def test_protected_address_inside_a_module(self):
+        for addr in ("module.m.vault_policy.vault_config_apply", "module.a.module.b[0].vault_policy.breakglass_247"):
+            code, out = run([rc(addr, "vault_policy", ["update"], {"name": "deploy-n", "policy": OK})])
+            self.assertEqual(code, 1, addr); self.assertIn("protected address", out)
+
+    def test_configuration_that_can_run_code_is_refused(self):
+        change = [rc("vault_policy.n", "vault_policy", ["create"], {"name": "deploy-n", "policy": OK})]
+        res = CONF["root_module"]["resources"][0]
+        self.assertEqual(run(change)[0], 0)
+        for conf in (
+            None, {}, {"root_module": "x"},                                              # a plan with no configuration
+            {**CONF, "root_module": {"resources": [{**res, "provisioners": [{"type": "local-exec"}]}]}},
+            {**CONF, "root_module": {"resources": [res, {"address": "data.external.x", "mode": "data", "type": "external"}]}},
+            {**CONF, "root_module": {"resources": [res, {"address": "data.vault_x.y", "mode": "data", "type": "vault_x"}]}},
+            {**CONF, "root_module": {"resources": [res, {"address": "null_resource.x", "mode": "managed", "type": "null_resource"}]}},
+            {**CONF, "root_module": {"resources": [res], "module_calls": {"m": {"source": "./m"}}}},
+            {"provider_config": {"vault": {}, "external": {}}, "root_module": {"resources": [res]}},
+        ):
+            code, out = run(change, conf=conf)
+            self.assertEqual(code, 1, conf); self.assertIn("configuration", out)
+        self.assertEqual(run([], conf={**CONF, "root_module": {"resources": [{**res, "provisioners": [{}]}]}})[0], 1)   # even with no change
+
+    def test_static_check_reads_the_files_before_terraform_runs(self):
+        def static(files):
+            with tempfile.TemporaryDirectory() as d:
+                for name, text in files.items():
+                    with open(os.path.join(d, name), "w") as fh:
+                        fh.write(text)
+                buf = io.StringIO()
+                with contextlib.redirect_stdout(buf):
+                    code = g.main(["--static", d])
+            return code, buf.getvalue()
+        good = 'resource "vault_policy" "a" {\n  name = "deploy-a"\n}\n'
+        code, out = static({"a.tf": good, "README.md": 'data "x" "y" {}'})
+        self.assertEqual(code, 0, out); self.assertIn("read 1 .tf files", out)
+        self.assertEqual(static({})[0], 1)                                               # read nothing, proved nothing
+        for name, text in (("b.tf", 'data "external" "x" {\n  program = ["sh"]\n}'), ("b.tf", 'data "vault_kv_secret_v2" "x" {}'),
+                           ("b.tf", 'resource "vault_policy" "b" { provisioner "local-exec" { command = "x" } }'),
+                           ("b.tf", 'resource "null_resource" "x" {}'), ("b.tf", 'resource "terraform_data" "x" {}'),
+                           ("b.tf", 'module "m" {\n  source = "./m"\n}'), ("b.tf", 'ephemeral "vault_x" "y" {}'),
+                           ("b.tf.json", "{}"), ("x.auto.tfvars", "a = 1")):
+            code, out = static({"a.tf": good, name: text})
+            self.assertEqual(code, 1, (name, text)); self.assertIn("REFUSED", out)
+
+    def test_the_real_root_passes_the_static_check(self):
+        root = os.path.join(os.path.dirname(__file__), "..", "environments", "homelab", "vault-config")
+        problems, read = g.static_problems(root)
+        self.assertEqual(problems, []); self.assertGreaterEqual(read, 15)
 
     def test_empty_plan_says_what_it_examined(self):
         code, out = run([])
         self.assertEqual(code, 0); self.assertIn("examined 0 resource changes", out)
+        self.assertIn("examined 1 configured resources", out)
 
 
 if __name__ == "__main__":

@@ -87,15 +87,16 @@ class T(unittest.TestCase):
         code, out = run(plan=plan)
         self.assertEqual(code, 1)
         self.assertIn("CHANGED    vault_policy.a ['update']", out)
+        # Drift with a clean plan is a note: Terraform repeats it until an apply rewrites the state.
         plan = copy.deepcopy(PLAN)
         plan["resource_drift"] = [change("vault_policy.a", ("update",))]
         code, out = run(plan=plan)
-        self.assertEqual(code, 1)
-        self.assertIn("DRIFT      vault_policy.a", out)
+        self.assertEqual(code, 0, out)
+        self.assertIn("note: drift vault_policy.a", out)
 
     def test_unread_listing_is_never_ok(self):
         for kind in ("policies", "jwt_roles", "ssh_roles"):
-            for bad in (None, "x", {}):
+            for bad in (None, "x", {}, [1], [["deploy-a"]]):
                 live = copy.deepcopy(LIVE)
                 live[kind] = bad
                 code, out = run(live=live)
@@ -110,6 +111,8 @@ class T(unittest.TestCase):
         self.assertEqual(run(plan={"planned_values": {}, "resource_changes": []})[0], 3)     # examined nothing
         self.assertEqual(run(plan="not json")[0], 2)
         self.assertEqual(run(live="not json")[0], 2)
+        self.assertEqual(run(live=[])[0], 3)
+        self.assertEqual(run(plan=[])[0], 3)
         plan = copy.deepcopy(PLAN)
         plan["planned_values"]["root_module"]["resources"][0]["values"]["name"] = None       # unknown until apply
         code, out = run(plan=plan)

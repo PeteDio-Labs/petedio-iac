@@ -22,7 +22,10 @@ says. So three controls stand around the token, and each covers what the others 
 | The watch, `scripts/vault-config-watch.py` | After, four times a day | A policy or role in Vault that `main` does not declare. It DMs Pedro. |
 
 The watch is detection: it does not undo a write. To respond to a finding, read the run summary,
-then remove the undeclared policy or role from the Mac with a root token.
+then remove the undeclared policy or role from the Mac with a root token. The watch has two
+limits. An edit that someone makes and reverts between two runs leaves no trace in it; Vault's
+audit log on 223 holds that. And it runs on the shared runners, so code there could blind a run.
+A blinded run can hide a finding and cannot invent one.
 
 ## What the guard reads
 
@@ -34,21 +37,28 @@ text Vault reads.
 
 Each path must then be one of these, with read and list only on `kv`:
 
-- The policy's own service secret: `deploy-<n>` or `<n>` reads `kv/data/services/<n>` and
-  `kv/data/db/<n>`, with their metadata and child paths.
-- Another service's secret that the policy's row in `SERVICE_READS` lists.
+- A read the policy's row in `KV_READS` lists, on the data or the metadata side.
 - A path in the policy's row in `PINNED_POLICIES` or `CD_POLICIES`.
 - The one internal key the policy's row in `INTERNAL_READS` lists.
 - `ssh-client-signer/sign/<its own name>`, with `update` only.
 
-The names in `HIGH_VALUE_SERVICES` open more than one service. The own-name rule never grants
-them, so only a `SERVICE_READS` row does.
+No rule turns a policy's name into a read. A name is free to choose and a secret is not, so a
+policy for a new service needs a row in `KV_READS` in the same PR.
 
 The guard reads a JWT or SSH role attribute by attribute. An attribute it does not know must be
-unset, so a provider release that adds a field cannot add a hole. A JWT role binds `petedio-iac`,
-`main`, and a workflow file on `main`. A role binds another repository only through its row in
-`ROLE_PINS`, which pins its policies too. A role binds a `pull_request` subject or any repository
-in the org only when `plane-ci` is its only policy.
+unset, so a provider release that adds a field cannot add a hole. A JWT role:
+
+- attaches the policy of its own name and no other,
+- binds `petedio-iac`, `main` and one workflow file on `main`, unless its row in `ROLE_PINS`
+  names another repository,
+- sets `token_ttl` and `token_max_ttl` to 900 seconds or less,
+- keeps every claim it binds on an update, and never widens `environment` or `event_name`,
+- binds a `pull_request` subject or any repository in the org only when it is `plane-ci`.
+
+The guard also reads the configuration the plan came from. It refuses a provisioner, a data
+source, a module, and any resource or provider that is not Vault's, because each one runs code
+while the job holds a token. `vault-config-guard.py --static` checks the same on the `.tf` files
+before Terraform runs, since a data source runs during the plan itself.
 
 To allow a new read or a new role shape, add a row to the table in a reviewed PR. The tests in
 `scripts/test-vault-config-guard.py` hold one passing fixture per kind and change one thing at a
@@ -61,8 +71,8 @@ time, and `vault-config-guard-check` runs them on every pull request.
 - Change `vault-config-*` policies and roles, the break-glass policy, userpass, MFA, the audit
   device, mounts, the SSH CA, or the `lab-runner` and `pedro` SSH roles.
 - Grant a policy path under `sys/`, `auth/` or `identity/`, grant `sudo`, or open a whole mount.
-- Attach a policy to a JWT role unless it is `plane-ci`, `secrets-register`, `deploy-*` or already on the role. Use a glob claim or `bound_claims_type`.
-- Grant a policy another service's secret, or an internal key, that its row in the guard's tables does not list. Grant any `kv/callers/edge` key outside a pinned row.
+- Attach a policy to a JWT role other than the policy of the role's own name. Use a glob claim or `bound_claims_type`.
+- Grant a policy a secret, or an internal key, that its row in the guard's tables does not list. Grant any `kv/callers/edge` key outside a pinned row.
 - Create an SSH role that is not `deploy-<name>` signing only for itself, or grant signing on any other role.
 
 `scripts/vault-config-guard.py` enforces the list, and the `vault-config-apply` Vault policy grants writes only to `deploy-*` policies and
