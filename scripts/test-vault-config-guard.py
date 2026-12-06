@@ -174,6 +174,20 @@ class T(unittest.TestCase):
         self.assertEqual(pol("deploy-x", KV + "data/callers/internal/x1", '"read","update"'), 1)
         self.assertEqual(pol("plane-ci", KV + "data/callers/internal/x1"), 1)   # deploy-* only
 
+    def test_pinned_cd_policy(self):
+        def pol(*paths, name="pete-bot-cd", caps='"read"'):
+            body = "\n".join('path "%s" {\n capabilities=[%s]\n}' % (x, caps) for x in paths)
+            return run([rc("vault_policy.n", "vault_policy", ["update"], {"name": name, "policy": body})])[0]
+        self.assertEqual(pol(KV + "data/services/pete-bot", KV + "data/services/llm-gateway"), 0)
+        self.assertEqual(pol(KV + "data/callers/internal/llm-gateway-shared"), 0)             # one minted key
+        self.assertEqual(pol("ssh-client-signer/sign/deploy-pete-bot", caps='"update"'), 0)
+        self.assertEqual(pol(KV + "data/services/plane"), 1)                                  # another service's secret
+        self.assertEqual(pol(KV + "data/services/pete-bot-new"), 1)                           # not in the set
+        self.assertEqual(pol("ssh-client-signer/sign/deploy-plane", caps='"update"'), 1)
+        self.assertEqual(pol(KV + "data/callers/internal/*"), 1)
+        self.assertEqual(pol(KV + "data/services/pete-bot", caps='"read","update"'), 1)
+        self.assertEqual(pol(KV + "data/services/pete-bot", name="media-dash-cd"), 1)         # not writable by the apply token
+
     def test_known_list_is_not_unknown(self):
         # Terraform writes after_unknown as [false] for a list whose elements are all known.
         r = rc("vault_jwt_auth_backend_role.n", "vault_jwt_auth_backend_role", ["create"], {**ROLE, "token_policies": ["deploy-x"]})

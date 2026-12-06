@@ -37,13 +37,18 @@ refuses a glob, the parent path, `kv/callers/edge` and any write capability.
 4. Make the deploy read `kv/callers/internal/<name>` first and fall back to the old field,
    as `scripts/internal-callers.sh` does for tracerr and search (PET-978).
 
-## Limit: hand-named policies still need the Mac
+## Gap 3: hand-named policies such as `pete-bot-cd`
 
-The gated apply writes only `deploy-*`, `plane-ci` and `secrets-register` policies. A consumer
-whose policy has another name, such as `pete-bot-cd` (`policies.tf`), still needs one
-`apply-vault-config.sh` run to add its read of an internal key. To avoid that run, give a new
-consumer a `deploy-<name>` policy through `deploy-hosts.tf`. Migrating `pete-bot-cd` is a single
-Mac step, and a later key needs none.
+The gated apply writes `deploy-*`, `plane-ci` and `secrets-register` policies. The guard also
+accepts an update to `pete-bot-cd`, pinned to its exact path set (`CD_POLICIES` in
+`scripts/vault-config-guard.py`). The policy may drop a path or gain one `kv/callers/internal/<name>`
+read. It may not gain another service's secret or another signing role.
+
+The guard accepts this only after the apply token can write `sys/policies/acl/pete-bot-cd`. That
+change is in `vault-config-apply.tf`, which the guard protects, so it takes one
+`apply-vault-config.sh` run by Pedro. After that run, a `pete-bot-cd` change needs no Mac step. The
+`pete-bot-cd` role stays a Mac step. To pin another hand-named policy, add it to `CD_POLICIES` and
+to `POLICY_NAME_WRITABLE`, then repeat the single Mac run.
 
 ## What stays with Pedro
 

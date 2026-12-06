@@ -38,7 +38,7 @@ PROTECTED_ADDR = re.compile(
 ROLE_POLICY_ALLOW = re.compile(r"^(plane-ci|secrets-register|deploy-[a-z0-9-]+)$")
 # The names the apply token may write (vault-config-apply.tf, sys/policies/acl/...). A name outside
 # this set plans "ok" and then fails 403 mid-apply, after the earlier changes already landed.
-POLICY_NAME_WRITABLE = re.compile(r"^(plane-ci|secrets-register|deploy-[a-z0-9-]+)$")
+POLICY_NAME_WRITABLE = re.compile(r"^(plane-ci|secrets-register|pete-bot-cd|deploy-[a-z0-9-]+)$")
 SSH_ROLE_NAME = re.compile(r"^deploy-[a-z0-9-]+$")
 SSH_SIGN_PATH = re.compile(r"^ssh-client-signer/sign/deploy-[a-z0-9-]+$")
 PRIVILEGED_POLICIES = {
@@ -68,6 +68,20 @@ PINNED_POLICIES = {
     # staging-249 reads the one service token Caddy sends on /api/ (PET-942), beside its App key.
     "deploy-staging-249": {"kv/data/services/staging-app", "kv/data/callers/edge/staging"},
 }
+# A hand-named deploy policy the gated apply may update, pinned to its exact path set. Every path
+# must be in the set or be one internal key (INTERNAL_GRANT), so the policy may drop a path or
+# gain a minted key but never gain another service's secret. The role that mints it stays a
+# Mac step, and so does the apply token's write on the name (vault-config-apply.tf).
+CD_POLICIES = {
+    "pete-bot-cd": {
+        "kv/data/services/pete-bot", "kv/metadata/services/pete-bot",
+        "kv/data/services/pete-bot-reports-backup", "kv/data/services/lab-agent",
+        "kv/data/services/lab-agent-pve", "kv/data/services/lab-agent-plane",
+        "kv/data/services/lab-agent-search", "kv/data/services/lab-agent-media",
+        "kv/data/services/lab-agent-doctor", "kv/data/services/llm-gateway",
+        "kv/data/services/claude-workspace-mirror", "ssh-client-signer/sign/deploy-pete-bot",
+    },
+}
 ALLOWED_REPOS = {"PeteDio-Labs/petedio-iac"}
 SUB_OK = re.compile(r"^repo:PeteDio-Labs(@\d+)?/[a-z0-9-]+(@\d+)?:(ref:refs/heads/main|pull_request)$")
 MAX_TTL = 900
@@ -77,6 +91,7 @@ SSH_SOURCES = "192.168.50.232/32,192.168.50.233/32"
 def policy_problems(text, name=None):
     text = text or ""
     pinned = PINNED_POLICIES.get(name)
+    cd_set = CD_POLICIES.get(name)
     p = []
     if text.lstrip().startswith("{"):
         return ["JSON-format policy: the guard reads HCL only"]
@@ -90,6 +105,9 @@ def policy_problems(text, name=None):
             continue
         path = raw.lstrip("/")
         first = path.split("/", 1)[0]
+        if cd_set is not None and path not in cd_set and not INTERNAL_GRANT.match(path):
+            p.append(f'policy path "{raw}" is not in {name}\'s pinned set or one internal key')
+            continue
         if re.search(r"[*+]", first):
             p.append(f'policy path "{raw}" has a wildcard in its first segment')
         if "+" in path:
@@ -101,7 +119,9 @@ def policy_problems(text, name=None):
         elif path.startswith("kv/"):
             if pinned is not None and path in pinned:
                 pass
-            elif INTERNAL_GRANT.match(path) and str(name or "").startswith("deploy-"):
+            elif INTERNAL_GRANT.match(path) and (str(name or "").startswith("deploy-") or cd_set is not None):
+                pass
+            elif cd_set is not None and path in cd_set:
                 pass
             elif not KV_GRANT.match(path):
                 p.append(f'policy path "{raw}": only kv/data|metadata/(services|db)/<name> may be granted')

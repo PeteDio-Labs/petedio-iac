@@ -13,7 +13,7 @@
 #     digest matches the one the plan job printed.
 #  3. This policy. Writes are an explicit allowlist, so everything else is default deny: the
 #     apply token can create and update only `deploy-*` policies and JWT and SSH roles, plus the
-#     `plane-ci` and `secrets-register` roles and policies. It has no delete, and no write on its
+#     `plane-ci` and `secrets-register` roles and policies, and updates to the `pete-bot-cd` policy. It has no delete, and no write on its
 #     own policy or role, break-glass, userpass, MFA, the audit device or the SSH CA. It keeps read
 #     on all of them, because a full refresh of this root reads every resource it manages.
 #
@@ -80,6 +80,10 @@ resource "vault_policy" "vault_config_apply" {
       capabilities = ["update", "read"]
     }
     path "sys/policies/acl/secrets-register" {
+      capabilities = ["update", "read"]
+    }
+    # pete-bot-cd: update only, and the guard pins its path set (CD_POLICIES). Its role stays a Mac step.
+    path "sys/policies/acl/pete-bot-cd" {
       capabilities = ["update", "read"]
     }
     path "auth/jwt-github/role/deploy-*" {
