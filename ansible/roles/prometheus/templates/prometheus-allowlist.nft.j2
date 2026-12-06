@@ -10,7 +10,7 @@ table inet prometheus_allow {
   chain input {
     type filter hook input priority filter; policy accept;
     tcp dport {{ prometheus_port }} iif "lo" accept
-    tcp dport {{ prometheus_port }} ip saddr { {{ (['127.0.0.1', ansible_default_ipv4.address] + prometheus_query_sources) | join(', ') }} } accept
+    tcp dport {{ prometheus_port }} ip saddr { {{ (['127.0.0.1', ansible_facts['default_ipv4']['address']] + prometheus_query_sources) | join(', ') }} } accept
     tcp dport {{ prometheus_port }} reject with tcp reset
   }
 }

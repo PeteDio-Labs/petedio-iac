@@ -3,8 +3,8 @@
 
 - name: Require the facts the allowlist needs
   ansible.builtin.assert:
-    that: ansible_default_ipv4.address is defined
-    fail_msg: The allowlist needs this host's own address from gathered facts (ansible_default_ipv4). Run with fact gathering on.
+    that: ansible_facts['default_ipv4']['address'] is defined
+    fail_msg: The allowlist needs this host's own address from gathered facts (ansible_facts['default_ipv4']). Run with fact gathering on.
 
 # The allowlist loads before prometheus rebinds, so the API is never open to the whole LAN. It is its
 # own table and unit, as in configure-media-dash.yml, and never touches /etc/nftables.conf.
