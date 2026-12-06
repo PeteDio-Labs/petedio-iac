@@ -138,7 +138,7 @@ echo "  lists backups/: yes (read $(cat "$TMP/list.out") object(s))"
 # Reading an object is the one call the standby makes, so prove it. The AWS host writes
 # backups/status.json on every sync, so the object exists once the host has run.
 as_key s3api get-object --bucket "$BUCKET" --key backups/status.json "$TMP/probe-read" > /dev/null 2> "$TMP/read.err" \
-  || die "the new key cannot read backups/status.json: $(head -c 200 "$TMP/read.err"). Build the AWS host first (aws-apply.yml), then run again with --rotate if Vault was written. Delete key $NEW_ID in IAM."
+  || die "the new key cannot read backups/status.json: $(head -c 200 "$TMP/read.err"). Nothing was stored. Delete key $NEW_ID in IAM, build the AWS host first (aws-apply.yml), then run this again."
 [ -s "$TMP/probe-read" ] || die "backups/status.json read as empty, so the read proves nothing. Delete key $NEW_ID in IAM."
 echo "  reads backups/status.json: yes ($(wc -c < "$TMP/probe-read" | tr -d ' ') bytes)"
 rm -f "$TMP/probe-read"
@@ -163,7 +163,7 @@ rm -f "$TMP/back.json" "$TMP/vault.json"
 
 step "Place the key inside LXC $VMID"
 ssh -o BatchMode=yes "$PVE" "pct exec $VMID -- sh -c 'umask 077; install -d -m 0700 /etc/authentik-standby; cat > /etc/authentik-standby/aws.env.new; mv /etc/authentik-standby/aws.env.new /etc/authentik-standby/aws.env'" < "$TMP/aws.env" \
-  || die "could not write /etc/authentik-standby/aws.env in LXC $VMID. Vault holds the key, so fix the ssh and run again with --rotate."
+  || die "could not write /etc/authentik-standby/aws.env in LXC $VMID. Vault holds the new key $NEW_ID, and 119 does not. Fix the ssh, delete any older key of $USER_NAME in IAM so that one key remains, then run again with --rotate."
 WANT="$(shasum -a 256 "$TMP/aws.env" | cut -d' ' -f1)"
 HAVE="$(ssh -o BatchMode=yes "$PVE" "pct exec $VMID -- sh -c 'sha256sum /etc/authentik-standby/aws.env; stat -c %a /etc/authentik-standby/aws.env'" | tr '\n' ' ')"
 case "$HAVE" in "$WANT "*" 600 ") echo "  /etc/authentik-standby/aws.env written, digest matches, mode 600" ;; *) die "the file in LXC $VMID does not match what was written (digest or mode)." ;; esac

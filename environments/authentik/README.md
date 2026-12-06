@@ -27,7 +27,7 @@ User data installs Docker and a timer, once. Every two minutes the timer runs `f
 
 It never starts an empty Authentik. A fresh install serves its initial-setup flow to anyone, so the stack stays down until the first copy is restored. Each run writes `/opt/authentik/state/status.json` with what it examined.
 
-To change the Authentik version, change `authentik_version` here and in `ansible/roles/authentik/defaults/main.yml` together, then run the apply. The host pulls the image on its next sync. Bring LXC 119's image tag to the same version, or the standby reports `skew` and refuses to serve.
+To change the Authentik version, change `authentik_version` here and in `ansible/roles/authentik/defaults/main.yml` together, then run the apply. The host pulls the image on its next sync. Bring LXC 119's image tag to the same version, or the standby stops restoring and its alert fires.
 
 ## Cost
 

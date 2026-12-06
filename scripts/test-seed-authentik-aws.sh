@@ -23,12 +23,18 @@ cmd="${!#}"
 echo "$cmd" >> "$LAB/log"
 case "$cmd" in
   *"compose stop server worker"*)
-    case "$cmd" in *"flock -w 900 /run/authentik-standby.lock"*"> /var/lib/authentik-standby/not-before && "*) ;; *) echo "fake ssh: a stop without the lock and not-before" >&2; exit 2 ;; esac
+    case "$cmd" in *"flock -w 900 /run/authentik-standby.lock"*"rm -f /var/lib/authentik-standby/armed && "*) ;; *) echo "fake ssh: a stop without the lock and the disarm" >&2; exit 2 ;; esac
+    rm -f "$LAB/armed"
     [ "${STUCK:-0}" = 1 ] || echo stopped > "$LAB/state" ;;
   *"compose start server worker"*)
     case "$cmd" in *"flock -w 900 /run/authentik-standby.lock"*"authentik-standby.sh status"*) ;; *) echo "fake ssh: a start without the lock and the status check" >&2; exit 2 ;; esac
     [ "${HALF_RESTORE:-0}" = 1 ] && { echo "RESTORING is present"; exit 1; }
+    case "$cmd" in *"rm -f /var/lib/authentik-standby/armed"*) rm -f "$LAB/armed" ;; esac
     echo running > "$LAB/state" ;;
+  *"> /var/lib/authentik-standby/armed"*)
+    case "$cmd" in *"flock -w 900 /run/authentik-standby.lock"*) ;; *) echo "fake ssh: arming without the lock" >&2; exit 2 ;; esac
+    [ "${ARM_FAILS:-0}" = 1 ] && exit 1
+    printf '%s\n' "$cmd" | sed -n 's/.*echo "\([0-9TZ]*\) .*/\1/p' > "$LAB/armed" ;;
   *"compose ps --status running --services"*) printf 'postgresql\nredis\n'; [ "$(cat "$LAB/state")" = running ] && printf 'server\nworker\n'; exit 0 ;;
   *"cat /opt/authentik/.env"*) printf 'AUTHENTIK_SECRET_KEY=fake\nPG_PASS=fake\n' ;;
   *"docker ps --format"*) printf 'authentik-server-1\nauthentik-postgresql-1\n' ;;
@@ -98,11 +104,11 @@ uploaded() { grep -q 'migrate/READY' "$LAB/aws.log"; }
 
 echo "case 1: a final copy that matches"
 fresh; rc="$(run bash "$SEED" --profile p --final)"
-[ "$rc" = 0 ] && says "FINAL COPY PROVEN" && [ "$(state)" = stopped ] && stopped_before_dump && ok "exit 0, 119 stopped before the dump and left stopped" || bad "rc=$rc state=$(state); $(tail -n 3 "$LAB/out")"
+[ "$rc" = 0 ] && says "FINAL COPY PROVEN" && [ "$(state)" = stopped ] && stopped_before_dump && [ -s "$LAB/armed" ] && [ "$(cat "$LAB/armed")" = "$(cat "$LAB/stamp")" ] && ok "exit 0, 119 stopped before the dump, left stopped and armed with this copy's stamp" || bad "rc=$rc state=$(state); $(tail -n 3 "$LAB/out")"
 
 echo "case 2: a final copy whose counts differ"
 fresh; rc="$(run DST_COUNTS="users=3 groups=2 apps=4 providers=4 events=50" bash "$SEED" --profile p --final)"
-[ "$rc" = 1 ] && says "the counts differ" && [ "$(state)" = running ] && ok "exit 1, 119 started again" || bad "rc=$rc state=$(state); $(tail -n 3 "$LAB/out")"
+[ "$rc" = 1 ] && says "the counts differ" && [ "$(state)" = running ] && [ ! -e "$LAB/armed" ] && ok "exit 1, 119 started again and not armed" || bad "rc=$rc state=$(state); $(tail -n 3 "$LAB/out")"
 
 echo "case 3: a final copy the host fails to restore"
 fresh; rc="$(run HOST_ERROR=1 bash "$SEED" --profile p --final)"
@@ -128,5 +134,15 @@ echo "case 8: --start-lab over a half-done standby restore"
 fresh; rc="$(run HALF_RESTORE=1 bash -c 'echo stopped > "$LAB/state"; exec bash "$0" --start-lab' "$SEED")"
 [ "$rc" = 1 ] && [ "$(state)" = stopped ] && says "was NOT started" && ok "exit 1, 119 stays stopped" || bad "rc=$rc state=$(state); $(tail -n 3 "$LAB/out")"
 
-echo "test-seed-authentik-aws: $PASS passed, $FAIL failed, across 8 cases."
-[ "$FAIL" -eq 0 ] && [ "$PASS" -eq 8 ] || { echo "FAIL: expected 8 checks to pass."; exit 1; }
+echo "case 9: --start-lab disarms the standby, and --drill keeps it armed"
+fresh; echo S > "$LAB/armed"; rc="$(run bash -c 'echo stopped > "$LAB/state"; exec bash "$0" --start-lab' "$SEED")"
+[ "$rc" = 0 ] && [ ! -e "$LAB/armed" ] && ok "--start-lab removed armed" || bad "rc=$rc; $(tail -n 3 "$LAB/out")"
+fresh; echo S > "$LAB/armed"; rc="$(run bash -c 'echo stopped > "$LAB/state"; exec bash "$0" --start-lab --drill' "$SEED")"
+[ "$rc" = 0 ] && [ "$(state)" = running ] && [ -s "$LAB/armed" ] && ok "--drill started 119 and kept armed" || bad "rc=$rc; $(tail -n 3 "$LAB/out")"
+
+echo "case 10: the final copy matches but arming fails"
+fresh; rc="$(run ARM_FAILS=1 bash "$SEED" --profile p --final)"
+[ "$rc" = 1 ] && says "could not arm" && [ "$(state)" = running ] && ok "exit 1, 119 started again" || bad "rc=$rc state=$(state); $(tail -n 3 "$LAB/out")"
+
+echo "test-seed-authentik-aws: $PASS passed, $FAIL failed, across 10 cases."
+[ "$FAIL" -eq 0 ] && [ "$PASS" -eq 11 ] || { echo "FAIL: expected 11 checks to pass."; exit 1; }

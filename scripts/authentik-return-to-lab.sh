@@ -46,7 +46,8 @@ die(){ printf '\033[1;31mABORT: %s\033[0m\n' "$*" >&2; exit 1; }
 for t in aws jq ssh; do command -v "$t" >/dev/null || die "$t not in PATH."; done
 aws_(){ aws --profile "$PROFILE" --region "$REGION" --no-cli-pager "$@"; }
 lab(){ ssh -o BatchMode=yes "$PVE" "pct exec $VMID -- $1"; }
-lab_running(){ lab "sh -c 'cd /opt/authentik && docker compose ps --status running --services'" | grep -E '^(server|worker)$' | tr '\n' ' ' || true; }
+# Prints which of server and worker run. A failed read returns 1, so it never reads as "none".
+lab_running(){ local o; o="$(lab "sh -c 'cd /opt/authentik && docker compose ps --status running --services'")" || return 1; printf '%s\n' "$o" | grep -E '^(server|worker)$' | tr '\n' ' ' || true; }
 locked(){ lab "flock -w 900 /run/authentik-standby.lock sh -c '$1'"; }
 TMP="$(mktemp -d)"
 IID=""
@@ -57,7 +58,7 @@ ssm_run(){ # $1 label, $2 command
   jq -n --arg c "$2" '{commands: ["set -eu", $c]}' > "$TMP/ssm-params.json"
   cid="$(aws_ ssm send-command --instance-ids "$IID" --document-name AWS-RunShellScript --comment "authentik-return-to-lab: $1" --parameters "file://$TMP/ssm-params.json" --query Command.CommandId --output text)" || return 1
   st=Pending
-  for i in $(seq 1 120); do
+  for i in $(seq 1 240); do   # 20 minutes
     sleep 5
     aws_ ssm get-command-invocation --command-id "$cid" --instance-id "$IID" --output json > "$TMP/ssm.json" 2>/dev/null || continue
     st="$(jq -r .Status "$TMP/ssm.json")"
@@ -67,7 +68,7 @@ ssm_run(){ # $1 label, $2 command
   [ "$st" = Success ] || { echo "  $1 on the AWS host ended as $st: $(jq -r '.StandardErrorContent // ""' "$TMP/ssm.json" | tail -n 3 | cut -c1-300)" >&2; return 1; }
 }
 release_aws(){
-  ssm_run "release the hold" "rm -f /opt/authentik/state/HOLD && systemctl start authentik-sync.service && cat /opt/authentik/state/status.json" || return 1
+  ssm_run "release the hold" "rm -f /opt/authentik/state/HOLD && systemctl start authentik-sync.timer && systemctl start authentik-sync.service && cat /opt/authentik/state/status.json" || return 1
   [ "$(jq -r .phase "$TMP/ssm.out" 2>/dev/null)" = ok ] || { echo "  after the release the AWS host reports: $(head -c 200 "$TMP/ssm.out")" >&2; return 1; }
   echo "  the hold is gone and the AWS host reports phase ok"
 }
@@ -104,18 +105,21 @@ if [ "$RELEASE" -eq 1 ]; then
 fi
 
 step "Is LXC $VMID a standby"
-UP="$(lab_running)"
+UP="$(lab_running)" || die "could not read LXC $VMID's stack."
 [ -z "$UP" ] || die "LXC $VMID already runs: $UP. A serving 119 is not a standby, so there is nothing to return to."
 lab "/usr/local/sbin/authentik-standby.sh status" > "$TMP/standby.out" || die "the standby on LXC $VMID is missing or holds a half-done restore: $(head -c 200 "$TMP/standby.out")"
-grep -q '^state=standby$' "$TMP/standby.out" || die "LXC $VMID reports '$(head -n 1 "$TMP/standby.out")', not state=standby. Fix the standby first (journalctl -u authentik-standby)."
+grep -Eq '^state=(standby|disarmed)$' "$TMP/standby.out" || die "LXC $VMID reports '$(head -n 1 "$TMP/standby.out")', not state=standby or state=disarmed. Fix the standby first (journalctl -u authentik-standby)."
 echo "  LXC $VMID: server and worker stopped, $(head -n 1 "$TMP/standby.out")"
 
 step "Hold the AWS host and stop its server and worker (sign-in pauses here)"
 AWS_HELD=1
-# A sync run that read no HOLD may still be on its way to `docker compose up`. Wait for it to
-# end before the stop; every later run sees the hold.
-ssm_run "hold and stop" "echo \"return to lab, started \$(date -u +%FT%TZ)\" > /opt/authentik/state/HOLD && while systemctl is-active --quiet authentik-sync.service; do sleep 2; done && cd /opt/authentik && docker compose stop server worker >/dev/null && docker compose ps --status running --services" \
+# A sync run that read no HOLD may still be on its way to `docker compose up`. Stop the timer,
+# then wait for that run to end: a oneshot service reads `activating` while it runs. The hold
+# file stays as the second guard, for a boot or a hand-started sync.
+ssm_run "hold and stop" "echo \"held_at=\$(date -u +%s)\" && echo \"return to lab, started \$(date -u +%FT%TZ)\" > /opt/authentik/state/HOLD && systemctl stop authentik-sync.timer && while [ \"\$(systemctl show -p ActiveState --value authentik-sync.service)\" = activating ]; do sleep 2; done && cd /opt/authentik && docker compose stop server worker >/dev/null && docker compose ps --status running --services" \
   || die "could not hold and stop the AWS host."
+HELD_AT="$(sed -n 's/^held_at=//p' "$TMP/ssm.out" | head -n 1)"
+case "$HELD_AT" in ''|*[!0-9]*) die "the AWS host did not report when the hold began." ;; esac
 if grep -Eq '^(server|worker)$' "$TMP/ssm.out"; then die "after the stop, the AWS host still runs: $(grep -E '^(server|worker)$' "$TMP/ssm.out" | tr '\n' ' ')"; fi
 grep -q '^postgresql$' "$TMP/ssm.out" || die "Postgres is not running on the AWS host, so no backup is possible."
 echo "  held; read 0 of server and worker running, Postgres running"
@@ -127,9 +131,19 @@ aws_ s3 cp "s3://$BUCKET/backups/LATEST" "$TMP/LATEST" --only-show-errors || die
 WANT="$(sed -n 1p "$TMP/LATEST")"; AWS_COUNTS="$(sed -n 2p "$TMP/LATEST")"
 printf '%s' "$WANT" | grep -Eq '^20[0-9]{2}-[0-9]{2}-[0-9]{2} [0-9a-f]{64} [0-9a-f]{64} [0-9]+$' || die "backups/LATEST line 1 is malformed."
 printf '%s' "$AWS_COUNTS" | grep -Eq '^users=[0-9]+ groups=[0-9]+ apps=[0-9]+ providers=[0-9]+ events=[0-9]+$' || die "backups/LATEST carries no row counts. Apply environments/authentik from main first."
-echo "  AWS holds: $AWS_COUNTS"
+# The backup script writes nothing on a host with no restored copy, and still exits 0. So prove
+# that LATEST is the backup this run asked for: it began after the hold, by the AWS host's clock.
+TAKEN="$(sed -n 's/^taken=//p' "$TMP/LATEST" | head -n 1)"
+case "$TAKEN" in ''|*[!0-9]*) die "backups/LATEST carries no taken= line. Apply environments/authentik from main first." ;; esac
+[ "$TAKEN" -ge "$HELD_AT" ] || die "backups/LATEST was taken before the hold, so it is not the last backup. The return stops here."
+echo "  AWS holds: $AWS_COUNTS (backup taken $((TAKEN - HELD_AT)) s after the hold)"
 
 step "Restore that backup on LXC $VMID"
+# The return is a restore onto a stopped 119, so arm it for this copy when nothing armed it.
+# This script proved above that 119 is stopped, which is what `armed` stands for.
+COPY="$(sed -n 's/^copy=//p' "$TMP/LATEST" | head -n 1)"
+printf '%s' "$COPY" | grep -Eq '^[0-9]{8}T[0-9]{6}Z$' || die "backups/LATEST names no copy= stamp."
+locked "test -s /var/lib/authentik-standby/armed || echo \"$COPY \$(date -u +%s)\" > /var/lib/authentik-standby/armed" || die "could not arm the standby on LXC $VMID."
 lab "systemctl start authentik-standby.service" || die "the standby restore on LXC $VMID failed. Read: pct exec $VMID -- journalctl -u authentik-standby -n 30"
 GOT_LINE="$(lab "cat /var/lib/authentik-standby/restored" 2>/dev/null | sed -n 1p || true)"
 [ "$GOT_LINE" = "$WANT" ] || die "LXC $VMID restored '$(printf '%s' "$GOT_LINE" | cut -c1-30)...', not the backup LATEST names."
@@ -148,8 +162,9 @@ ssm_run "read the stack" "cd /opt/authentik && docker compose ps --status runnin
 if grep -Eq '^(server|worker)$' "$TMP/ssm.out"; then die "the AWS host runs its server or worker again, so the backup may be behind it. The return stops here."; fi
 echo "  the AWS host is still held; read 0 of server and worker running"
 LAB_STARTED=1
-locked "/usr/local/sbin/authentik-standby.sh status && cd /opt/authentik && docker compose start server worker" >/dev/null || die "could not start the server and worker on LXC $VMID."
-UP="$(lab_running)"
+# The start also disarms the standby: a 119 that serves is never a restore target again.
+locked "/usr/local/sbin/authentik-standby.sh status && cd /opt/authentik && docker compose start server worker && rm -f /var/lib/authentik-standby/armed" >/dev/null || die "could not start the server and worker on LXC $VMID."
+UP="$(lab_running)" || die "could not read LXC $VMID's stack after the start."
 case "$UP" in *server*worker*|*worker*server*) : ;; *) die "expected server and worker running on LXC $VMID, read '${UP:-nothing}'." ;; esac
 PROVEN=1
 echo "  LXC $VMID: server and worker are running (read: $UP)"

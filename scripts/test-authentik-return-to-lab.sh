@@ -29,11 +29,13 @@ case "$1 $2" in
     cmd="$(jq -r '.commands[1]' "$f")"; echo "$cmd" >> "$C/ssm.log"; st=Success; out=""
     case "$cmd" in
       *"> /opt/authentik/state/HOLD"*)
-        case "$cmd" in *"is-active --quiet authentik-sync.service"*"compose stop server worker"*) ;; *) st=Failed ;; esac
-        echo held > "$C/aws-state"; out="$(printf 'postgresql\nredis\n')"; [ "${AWS_STUCK:-0}" = 1 ] && out="$(printf 'postgresql\nserver\n')" ;;
+        case "$cmd" in *"systemctl stop authentik-sync.timer"*"ActiveState --value authentik-sync.service"*"compose stop server worker"*) ;; *) st=Failed ;; esac
+        echo held > "$C/aws-state"; out="$(printf 'held_at=1000\npostgresql\nredis\n')"; [ "${AWS_STUCK:-0}" = 1 ] && out="$(printf 'held_at=1000\npostgresql\nserver\n')" ;;
       "cd /opt/authentik && docker compose ps --status running --services") out="$(printf 'postgresql\nredis\n')"; [ "${AWS_RESTARTED:-0}" = 1 ] && out="$(printf 'postgresql\nserver\nworker\n')" ;;
-      *authentik-backup.service*) if [ "${FAIL_BACKUP:-0}" = 1 ]; then st=Failed; else printf '%s\n%s\n' "$L1" "$AWS_COUNTS" > "$C/LATEST"; out="authentik-backup: wrote backups"; fi ;;
-      *"rm -f /opt/authentik/state/HOLD"*) echo serving > "$C/aws-state"; out='{"phase":"ok"}' ;;
+      *authentik-backup.service*) if [ "${FAIL_BACKUP:-0}" = 1 ]; then st=Failed; elif [ "${BACKUP_NOOP:-0}" = 1 ]; then out="authentik-backup: no restored copy"; else printf '%s\n%s\nversion=2024.12.5\ntaken=1060\ncopy=20261210T010203Z\n' "$L1" "$AWS_COUNTS" > "$C/LATEST"; out="authentik-backup: wrote backups"; fi ;;
+      *"rm -f /opt/authentik/state/HOLD"*)
+        case "$cmd" in *"systemctl start authentik-sync.timer"*) ;; *) st=Failed ;; esac
+        echo serving > "$C/aws-state"; out='{"phase":"ok"}' ;;
       *) st=Failed ;;
     esac
     jq -n --arg s "$st" --arg o "$out" '{Status: $s, StandardOutputContent: $o, StandardErrorContent: ""}' > "$C/ssm.json"
@@ -51,11 +53,13 @@ case "$cmd" in
   *"compose ps --status running --services"*) printf 'postgresql\nldap\n'; [ "$(cat "$C/lab-state")" = running ] && printf 'server\nworker\n'; [ "$(cat "$C/lab-state")" = half ] && printf 'server\n'; exit 0 ;;
   *"compose start server worker"*)
     case "$cmd" in *"flock -w 900 /run/authentik-standby.lock"*"authentik-standby.sh status"*) ;; *) echo "fake ssh: a start without the lock and the status check" >&2; exit 2 ;; esac
+    case "$cmd" in *"rm -f /var/lib/authentik-standby/armed"*) ;; *) echo "fake ssh: a start that does not disarm" >&2; exit 2 ;; esac
     [ "${START_BROKEN:-0}" = 1 ] && { echo half > "$C/lab-state"; exit 0; }
-    echo running > "$C/lab-state" ;;
+    rm -f "$C/lab-armed"; echo running > "$C/lab-state" ;;
+  *"> /var/lib/authentik-standby/armed"*) echo armed > "$C/lab-armed" ;;
   *"compose stop server worker"*) echo stopped > "$C/lab-state" ;;
   *"authentik-standby.sh status"*) [ "${STANDBY_BAD:-0}" = 1 ] && { echo "state=invalid"; exit 0; }; echo "state=standby" ;;
-  *"systemctl start authentik-standby.service"*) if [ "${WRONG_DUMP:-0}" = 1 ]; then echo "2027-02-27 x y 1" > "$C/lab-restored"; else sed -n 1p "$C/LATEST" > "$C/lab-restored"; fi ;;
+  *"systemctl start authentik-standby.service"*) [ -s "$C/lab-armed" ] || { echo "fake ssh: a restore asked of a disarmed standby" >&2; exit 2; }; if [ "${WRONG_DUMP:-0}" = 1 ]; then echo "2027-02-27 x y 1" > "$C/lab-restored"; else sed -n 1p "$C/LATEST" > "$C/lab-restored"; fi ;;
   *"cat /var/lib/authentik-standby/restored"*) cat "$C/lab-restored" ;;
   *"docker ps --format"*) echo authentik-postgresql-1 ;;
   *"docker exec -i"*psql*) cat > /dev/null; echo "$LAB_COUNTS" ;;
@@ -66,7 +70,7 @@ printf '#!/usr/bin/env bash\nexit 0\n' > "$FAKE/sleep"
 chmod +x "$FAKE"/*
 
 GOOD="users=3 groups=2 apps=4 providers=4 events=90"
-fresh() { export C="$ROOT/case$((PASS + FAIL))-$RANDOM"; mkdir -p "$C"; echo serving > "$C/aws-state"; echo stopped > "$C/lab-state"; : > "$C/aws.log"; : > "$C/ssm.log"; : > "$C/lab.log"; }
+fresh() { export C="$ROOT/case$((PASS + FAIL))-$RANDOM"; mkdir -p "$C"; printf '%s\n%s\nversion=2024.12.5\ntaken=900\ncopy=20261210T010203Z\n' "2027-02-28 $(printf '%064d' 3) $(printf '%064d' 4) 4096" "users=3 groups=2 apps=4 providers=4 events=90" > "$C/LATEST"; echo serving > "$C/aws-state"; echo stopped > "$C/lab-state"; : > "$C/aws.log"; : > "$C/ssm.log"; : > "$C/lab.log"; }
 run() { set +e; env PATH="$FAKE:$PATH" AWS_COUNTS="$GOOD" LAB_COUNTS="$GOOD" "$@" > "$C/out" 2>&1; echo $?; set -e; }
 says() { grep -q -- "$1" "$C/out"; }
 aws_state() { cat "$C/aws-state"; }
@@ -74,7 +78,7 @@ lab_state() { cat "$C/lab-state"; }
 
 echo "case 1: a return that matches"
 fresh; rc="$(run bash "$RET" --profile p)"
-[ "$rc" = 0 ] && says "RETURN PROVEN" && [ "$(lab_state)" = running ] && [ "$(aws_state)" = held ] && ok "exit 0, 119 running, AWS still held" || bad "rc=$rc lab=$(lab_state) aws=$(aws_state); $(tail -n 3 "$C/out")"
+[ "$rc" = 0 ] && says "RETURN PROVEN" && [ "$(lab_state)" = running ] && [ "$(aws_state)" = held ] && [ ! -e "$C/lab-armed" ] && ok "exit 0, 119 running and disarmed, AWS still held" || bad "rc=$rc lab=$(lab_state) aws=$(aws_state); $(tail -n 3 "$C/out")"
 [ "$(grep -n 'state/HOLD' "$C/ssm.log" | head -n 1 | cut -d: -f1)" -lt "$(grep -n authentik-backup "$C/ssm.log" | cut -d: -f1)" ] && ok "the hold came before the backup" || bad "order: $(cat "$C/ssm.log" | cut -c1-60)"
 
 echo "case 2: counts that differ"
@@ -109,5 +113,9 @@ echo "case 9: 119 starts only its server"
 fresh; rc="$(run env START_BROKEN=1 bash "$RET" --profile p)"
 [ "$rc" = 1 ] && [ "$(lab_state)" = stopped ] && [ "$(aws_state)" = serving ] && [ "$(grep -n 'compose stop server worker' "$C/lab.log" | tail -n 1 | cut -d: -f1)" -gt 0 ] && ok "exit 1, 119 stopped again before AWS was released" || bad "rc=$rc lab=$(lab_state) aws=$(aws_state); $(tail -n 3 "$C/out")"
 
-echo "test-authentik-return-to-lab: $PASS passed, $FAIL failed, across 9 cases."
-[ "$FAIL" -eq 0 ] && [ "$PASS" -eq 10 ] || { echo "FAIL: expected 10 checks to pass."; exit 1; }
+echo "case 10: the backup exits 0 but writes nothing"
+fresh; rc="$(run env BACKUP_NOOP=1 bash "$RET" --profile p)"
+[ "$rc" = 1 ] && says "taken before the hold" && [ "$(lab_state)" = stopped ] && [ "$(aws_state)" = serving ] && ok "exit 1 on last night's LATEST, 119 not started, AWS released" || bad "rc=$rc lab=$(lab_state) aws=$(aws_state); $(tail -n 3 "$C/out")"
+
+echo "test-authentik-return-to-lab: $PASS passed, $FAIL failed, across 10 cases."
+[ "$FAIL" -eq 0 ] && [ "$PASS" -eq 11 ] || { echo "FAIL: expected 11 checks to pass."; exit 1; }

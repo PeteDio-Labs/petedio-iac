@@ -1,8 +1,8 @@
 ---
 # authentik-standby: LXC 119 as the standby for the Authentik that serves from AWS.
 #
-# 119's server and worker stay stopped. A timer inside the guest restores the AWS host's nightly
-# dump into 119's own Postgres, so the lab holds a copy outside AWS that is at most a day old and
+# 119's server and worker stay stopped. Once a proven cutover arms it, a timer inside the guest
+# restores the AWS host's nightly dump into 119's own Postgres, so the lab holds a copy outside AWS that is at most a day old and
 # every night proves that the backup restores. files/authentik-standby.sh has the rules.
 #
 # The role places no credential. scripts/seed-authentik-standby.sh creates the read-only AWS key

@@ -59,6 +59,7 @@ metric_alerts_rules:
     for_runs: 2
   # The Authentik standby on LXC 119 (roles/authentik-standby). AWS serves sign-in, and 119
   # restores the AWS backup four times a day. These read the textfile metrics that restore writes.
+  # The valid and stale rules apply only while 119 is the armed standby and does not serve.
   # `absent` matters: with no node exporter on 119, the other three would read green over nothing.
   # Deploy these after the standby is installed, or authentik-standby-unread fires at once.
   - name: authentik-standby-unread
@@ -66,14 +67,14 @@ metric_alerts_rules:
     expr: 'absent(authentik_standby_last_ok_run_timestamp_seconds)'
     for_runs: 3
   - name: authentik-standby-not-valid
-    summary: "119 holds no usable copy of Authentik (a failed restore or a version skew), so a rollback to the lab would fail"
-    expr: 'authentik_standby_valid == 0 and authentik_standby_serving == 0'
+    summary: "119 is the armed standby and holds no usable copy of Authentik (a restore is half done), so a rollback to the lab would fail"
+    expr: 'authentik_standby_valid == 0 and authentik_standby_serving == 0 and authentik_standby_armed == 1'
     for_runs: 2
   # Midnight UTC of the backup day. A healthy copy is at most about 32 hours past it. The standby
   # itself fails a run past 40 hours, and this fires at 44, so one missed night reaches Discord once.
   - name: authentik-standby-stale
     summary: "The Authentik copy on 119 is more than a day behind AWS. Check the backup timer on the AWS host"
-    expr: 'time() - authentik_standby_backup_day_timestamp_seconds > 44 * 3600 and authentik_standby_serving == 0'
+    expr: 'time() - authentik_standby_backup_day_timestamp_seconds > 44 * 3600 and authentik_standby_serving == 0 and authentik_standby_armed == 1'
     for_runs: 2
   # The timer runs every six hours. No good run in 13 hours means two runs failed or the timer stopped.
   - name: authentik-standby-not-running

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # test-authentik-standby.sh — drive ansible/roles/authentik-standby/files/authentik-standby.sh
 # against a fake docker. The standby gate is what this proves: it never restores over a database
-# that serves, a bad digest or an old Postgres changes nothing, a restore that dies halfway reads
+# that serves or that nobody armed, a bad digest, a version skew or an old Postgres changes nothing, a restore that dies halfway reads
 # as invalid, and a stale backup exits non-zero. Each case prints what it checked. Any failure exits 1.
 set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
@@ -54,6 +54,8 @@ fresh() { # $1 "serving" or "stopped"
   echo "AWS_ACCESS_KEY_ID=fake" > "$STANDBY_KEYS"
   printf 'postgresql\nredis\nldap\n' > "$C/running"
   [ "$1" = serving ] && printf 'server\nworker\n' >> "$C/running"
+  # Armed by a cutover copy from 2026-01-01, an hour ago.
+  mkdir -p "$STANDBY_STATE_DIR"; echo "20260101T000000Z $(( $(date -u +%s) - 3600 ))" > "$STANDBY_STATE_DIR/armed"
   return 0
 }
 offer() { # $1 day, $2 "bad" to corrupt the dump digest; $OFFER_VERSION overrides the version line
@@ -64,7 +66,8 @@ offer() { # $1 day, $2 "bad" to corrupt the dump digest; $OFFER_VERSION override
   d="$(sha256sum "$C/s3/backups/$1/authentik.dump" | cut -d' ' -f1)"
   [ "${2:-}" = bad ] && d="$(printf '%064d' 0)"
   printf '%s %s %s %s\n' "$1" "$d" "$(sha256sum "$C/s3/backups/$1/media.tar.gz" | cut -d' ' -f1)" 2048 > "$C/s3/backups/LATEST"
-  printf 'users=3 groups=2 apps=4 providers=4 events=57\nversion=%s\ntaken=%s\n' "${OFFER_VERSION:-2024.12.5}" "${OFFER_TAKEN:-$(date -u +%s)}" >> "$C/s3/backups/LATEST"
+  printf 'users=3 groups=2 apps=4 providers=4 events=57\nversion=%s\ntaken=%s\n' "${OFFER_VERSION:-2024.12.5}" "$(date -u +%s)" >> "$C/s3/backups/LATEST"
+  echo "copy=${OFFER_COPY:-20260101T000000Z}" >> "$C/s3/backups/LATEST"
 }
 run() { set +e; env PATH="$FAKE:$PATH" "$@" bash "$SB" > "$C/out" 2>&1; echo $?; set -e; }
 says()     { grep -q -- "$1" "$C/out"; }
@@ -81,12 +84,12 @@ rc="$(run env)"
 echo "case 2: no AWS key"
 fresh stopped; offer "$TODAY"; rm "$STANDBY_KEYS"
 rc="$(run env)"
-[ "$rc" = 1 ] && says "aws.env is missing" && ! dropped && [ "$(metric authentik_standby_valid)" = 0 ] && ok "exit 1, nothing dropped, metric says not valid" || bad "rc=$rc; $(tail -n 2 "$C/out")"
+[ "$rc" = 1 ] && says "aws.env is missing" && ! dropped && [ "$(metric authentik_standby_last_ok_run_timestamp_seconds)" = 0 ] && ok "exit 1, nothing dropped, the run does not count as ok" || bad "rc=$rc; $(tail -n 2 "$C/out")"
 
 echo "case 3: a first restore, then the same backup again"
 fresh stopped; offer "$TODAY"
 rc="$(run env)"
-[ "$rc" = 0 ] && [ "$(restored)" = "$TODAY" ] && [ -s "$STANDBY_STATE_DIR/pre-standby.dump" ] && [ -f "$AUTHENTIK_DIR/media/icon.png" ] && [ ! -e "$AUTHENTIK_DIR/media/old.png" ] && [ ! -e "$STANDBY_STATE_DIR/RESTORING" ] \
+[ "$rc" = 0 ] && [ "$(restored)" = "$TODAY" ] && [ -s "$STANDBY_STATE_DIR/pre-standby-20260101T000000Z.dump" ] && [ -f "$AUTHENTIK_DIR/media/icon.png" ] && [ ! -e "$AUTHENTIK_DIR/media/old.png" ] && [ ! -e "$STANDBY_STATE_DIR/RESTORING" ] \
   && ok "restored, cutover database kept, media replaced, no RESTORING left" || bad "rc=$rc restored=$(restored); $(tail -n 3 "$C/out")"
 [ "$(metric authentik_standby_valid)" = 1 ] && [ "$(metric authentik_standby_backup_day_timestamp_seconds)" = "$(date -u -d "$TODAY" +%s)" ] && [ "$(metric authentik_standby_last_ok_run_timestamp_seconds)" -gt 0 ] && ok "metrics say valid, with the backup day and the run time" || bad "metrics: $(cat "$TEXTFILE_DIR/authentik_standby.prom" | grep -v '^#' | tr '\n' ' ')"
 : > "$C/docker.log"
@@ -127,30 +130,41 @@ rc="$(run env)"
 echo "case 9: a backup written by another Authentik version"
 fresh stopped; OFFER_VERSION=2025.2.1 offer "$TODAY"
 rc="$(run env)"
-[ "$rc" = 1 ] && says "skew:" && [ "$(metric authentik_standby_valid)" = 0 ] && ok "exit 1, metric says not valid" || bad "rc=$rc; $(tail -n 2 "$C/out")"
-rc="$(set +e; env PATH="$FAKE:$PATH" bash "$SB" status > "$C/out" 2>&1; echo $?)"
-[ "$rc" = 1 ] && says "must not open it" && ok "status exits 1 on skew" || bad "status rc=$rc; $(cat "$C/out")"
+[ "$rc" = 1 ] && says "skew:" && ! dropped && ! grep -q "authentik.dump" "$C/docker.log" && [ "$(metric authentik_standby_valid)" = 1 ] && ok "exit 1 before any download or drop, and the copy here still counts" || bad "rc=$rc; $(tail -n 2 "$C/out")"
 
-echo "case 10: the newest backup was taken before the cutover copy"
-fresh stopped; NOW="$(date -u +%s)"; OFFER_TAKEN=$((NOW - 7200)) offer "$TODAY"; mkdir -p "$STANDBY_STATE_DIR"; echo $((NOW - 3600)) > "$STANDBY_STATE_DIR/not-before"
+echo "case 10: AWS has not backed up the cutover copy yet"
+fresh stopped; OFFER_COPY=20251231T120000Z offer "$TODAY"
 rc="$(run env)"
-[ "$rc" = 0 ] && says "waiting:" && ! dropped && [ "$(metric authentik_standby_valid)" = 1 ] && [ "$(metric authentik_standby_backup_day_timestamp_seconds)" = $((NOW - 3600)) ] && ok "exit 0, nothing dropped, the cutover copy counts as valid" || bad "rc=$rc; $(tail -n 2 "$C/out")"
-echo $((NOW - 50 * 3600)) > "$STANDBY_STATE_DIR/not-before"; OFFER_TAKEN=$((NOW - 60 * 3600)) offer "$TODAY"
+[ "$rc" = 0 ] && says "waiting:" && ! dropped && [ "$(metric authentik_standby_valid)" = 1 ] && ok "exit 0, a backup of an earlier copy is not restored, the cutover copy counts as valid" || bad "rc=$rc; $(tail -n 2 "$C/out")"
+echo "20260101T000000Z $(( $(date -u +%s) - 50 * 3600 ))" > "$STANDBY_STATE_DIR/armed"
 rc="$(run env)"
-[ "$rc" = 1 ] && says "stale: AWS has written no backup" && ! dropped && ok "exit 1 when AWS wrote no backup for 40 hours after the cutover" || bad "rc=$rc; $(tail -n 2 "$C/out")"
-OFFER_TAKEN=$NOW offer "$TODAY"
+[ "$rc" = 1 ] && says "stale: AWS has written no backup of the cutover copy" && ! dropped && ok "exit 1 when that lasts 40 hours" || bad "rc=$rc; $(tail -n 2 "$C/out")"
+OFFER_COPY=20260101T000000Z offer "$TODAY"
 rc="$(run env)"
-[ "$rc" = 0 ] && dropped && [ "$(restored)" = "$TODAY" ] && ok "a backup taken after the cutover is restored" || bad "rc=$rc; $(tail -n 2 "$C/out")"
+[ "$rc" = 0 ] && dropped && [ "$(restored)" = "$TODAY" ] && ok "a backup of the cutover copy is restored" || bad "rc=$rc; $(tail -n 2 "$C/out")"
 
 echo "case 11: the server starts while the dump downloads"
 fresh stopped; offer "$TODAY"
 rc="$(run env START_DURING_DOWNLOAD=1)"
-[ "$rc" = 1 ] && says "started during this run" && ! dropped && [ ! -e "$STANDBY_STATE_DIR/RESTORING" ] && ok "exit 1, nothing dropped, no RESTORING" || bad "rc=$rc; $(tail -n 2 "$C/out")"
+[ "$rc" = 0 ] && says "started during this run" && ! dropped && [ ! -e "$STANDBY_STATE_DIR/RESTORING" ] && [ "$(metric authentik_standby_serving)" = 1 ] && ok "exit 0, nothing dropped, no RESTORING, metric says serving" || bad "rc=$rc; $(tail -n 2 "$C/out")"
 
-echo "case 12: a LATEST with no taken line"
-fresh stopped; offer "$TODAY"; sed -i '/^taken=/d' "$C/s3/backups/LATEST"
+echo "case 12: a LATEST with no copy line"
+fresh stopped; offer "$TODAY"; sed -i '/^copy=/d' "$C/s3/backups/LATEST"
 rc="$(run env)"
-[ "$rc" = 1 ] && says "no taken= line" && ! dropped && ok "exit 1, nothing dropped" || bad "rc=$rc; $(tail -n 2 "$C/out")"
+[ "$rc" = 1 ] && says "no copy= stamp" && ! dropped && ok "exit 1, nothing dropped" || bad "rc=$rc; $(tail -n 2 "$C/out")"
 
-echo "test-authentik-standby: $PASS passed, $FAIL failed, across 12 cases."
-[ "$FAIL" -eq 0 ] && [ "$PASS" -eq 20 ] || { echo "FAIL: expected 20 checks to pass."; exit 1; }
+echo "case 13: 119 is stopped but nobody armed it"
+fresh stopped; offer "$TODAY"; rm "$STANDBY_STATE_DIR/armed"
+rc="$(run env)"
+[ "$rc" = 0 ] && says "disarmed:" && ! dropped && ! grep -q "^run " "$C/docker.log" && [ "$(metric authentik_standby_armed)" = 0 ] && [ "$(metric authentik_standby_valid)" = 0 ] && ok "exit 0, no download, nothing dropped, metric says not armed" || bad "rc=$rc; $(tail -n 2 "$C/out")"
+
+echo "case 14: another run holds the lock"
+fresh stopped; offer "$TODAY"
+( exec 8> "$STANDBY_LOCK"; flock 8; sleep 4 ) &
+sleep 0.5
+rc="$(set +e; env PATH="$FAKE:$PATH" bash -c 'sed "s/flock -w 900 9/flock -w 1 9/" "$0" > "$C/sb.sh"; bash "$C/sb.sh"' "$SB" > "$C/out" 2>&1; echo $?)"
+wait
+[ "$rc" = 1 ] && says "could not take" && ! dropped && ok "exit 1 with a reason, nothing dropped" || bad "rc=$rc; $(tail -n 2 "$C/out")"
+
+echo "test-authentik-standby: $PASS passed, $FAIL failed, across 14 cases."
+[ "$FAIL" -eq 0 ] && [ "$PASS" -eq 21 ] || { echo "FAIL: expected 21 checks to pass."; exit 1; }
