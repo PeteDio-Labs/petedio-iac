@@ -25,8 +25,8 @@ variable "public_checks" {
   description = <<-EOT
     Public endpoints the checker probes from outside. Each: name, url, ok (accepted HTTP
     codes), optional min_cert_days (alert when the certificate has fewer days left).
-    Empty until PET-710 supplies the names: Access-fronted names need a service token, so
-    they are out of phase 1.
+    Access-fronted names need a service token, so they stay out of phase 1. Authentik joins
+    after its move to EC2 (PET-932), so the check does not alarm on the lab host it leaves.
   EOT
   type = list(object({
     name          = string
@@ -34,7 +34,11 @@ variable "public_checks" {
     ok            = optional(list(number), [200])
     min_cert_days = optional(number, 0)
   }))
-  default = []
+  default = [
+    # The portfolio on S3 and CloudFront. It does not depend on the lab, so a failure here is the
+    # off-site checker or AWS, and a heartbeat gap alongside it means the lab is dark (PET-966).
+    { name = "portfolio", url = "https://pdlab.dev/", ok = [200], min_cert_days = 14 },
+  ]
 }
 
 variable "budget_alert_emails" {
