@@ -19,7 +19,7 @@ says. So three controls stand around the token, and each covers what the others 
 |---|---|---|
 | The guard, `scripts/vault-config-guard.py` | Before the apply, in both jobs | A change that widens access. It refuses the plan. |
 | The runner, `runner-write-250` | While the apply job holds the token | Other code on the same box. It takes no other job ([`lab-write-runner`](lab-write-runner.md)). |
-| The watch, `scripts/vault-config-watch.py` | After, four times a day | A policy or role in Vault that `main` does not declare. It DMs Pedro. |
+| The watch, `scripts/vault-config-watch.py` | After, four times a day | A policy or role in Vault that `main` does not declare. It DMs Pedro once per result, not once per run. |
 
 The watch is detection: it does not undo a write. To respond to a finding, read the run summary,
 then remove the undeclared policy or role from the Mac with a root token. The watch has two

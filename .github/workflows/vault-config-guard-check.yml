@@ -4,6 +4,7 @@
 #
 #   guard  scripts/vault-config-guard.py   reads a plan before it applies
 #   watch  scripts/vault-config-watch.py   reads Vault afterwards
+#   DM     scripts/vault-config-watch-notify.py   decides whether a red watch run sends its DM
 #
 # Each test run prints how many tests ran, and the floor step fails a run that ran too few: a
 # test file that stops collecting tests must not read as a pass.
@@ -29,9 +30,13 @@ jobs:
       - name: Test the watch
         run: python3 scripts/test-vault-config-watch.py 2>&1 | tee watch.log
         shell: bash -eo pipefail {0}
+      - name: Test the watch's DM gate
+        run: python3 scripts/test-vault-config-watch-notify.py 2>&1 | tee notify.log
+        shell: bash -eo pipefail {0}
       - name: Fail a run that examined too few tests
         run: |
           g="$(sed -n 's/^Ran \([0-9]*\) tests.*/\1/p' guard.log)"
           w="$(sed -n 's/^Ran \([0-9]*\) tests.*/\1/p' watch.log)"
-          echo "vault-config-guard-check: ran ${g:-0} guard tests and ${w:-0} watch tests"
-          [ "${g:-0}" -ge 43 ] && [ "${w:-0}" -ge 10 ] || { echo "::error::Fewer tests ran than the floor (43 guard, 10 watch)."; exit 1; }
+          d="$(sed -n 's/^Ran \([0-9]*\) tests.*/\1/p' notify.log)"
+          echo "vault-config-guard-check: ran ${g:-0} guard tests, ${w:-0} watch tests and ${d:-0} DM gate tests"
+          [ "${g:-0}" -ge 43 ] && [ "${w:-0}" -ge 10 ] && [ "${d:-0}" -ge 6 ] || { echo "::error::Fewer tests ran than the floor (43 guard, 10 watch, 6 DM gate)."; exit 1; }

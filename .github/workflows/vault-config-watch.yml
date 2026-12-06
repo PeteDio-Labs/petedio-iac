@@ -14,9 +14,14 @@
 # (environments/homelab/vault-config/vault-config-apply.tf).
 #
 # RESULT. Green means Vault matched main when the job ran. Red with FINDINGS names what differs.
-# Red with NOT PROVED means the job could not read Vault or the plan, so it proved nothing. Both
-# reds DM Pedro once. A merge to vault-config that waits for its apply shows as a finding until
-# the apply runs, which is correct: Vault and main disagree until then.
+# Red with NOT PROVED means the job could not read Vault or the plan, so it proved nothing. A
+# merge to vault-config that waits for its apply shows as a finding until the apply runs, which
+# is correct: Vault and main disagree until then.
+#
+# DM. A red run DMs Pedro when its result differs from the previous run's, and stays quiet when
+# it repeats (scripts/vault-config-watch-notify.py). So a finding that waits on a person sends
+# one DM, not four a day. A repeated result sends again on the first run of each Monday, and a
+# run that cannot read the previous result sends. The run is red either way.
 #
 # ⚠ A RUN THAT CANNOT MINT SENDS NO DM, because the notify token comes from the same mint. A red
 # run with no DM is a sealed or unreachable Vault. The four runs avoid the nightly backup window.
@@ -45,6 +50,7 @@ jobs:
     permissions:
       contents: read
       id-token: write # the OIDC token vault-action exchanges for vault-config-watch
+      actions: read # the DM step reads the previous run's log for its result fingerprint
     steps:
       - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
         with:
@@ -89,13 +95,24 @@ jobs:
             grep -E '^(policies|jwt_roles|ssh_roles|  (UNMANAGED|MISSING|CHANGED|DUPLICATE|UNKNOWN|note: drift)|vault-config-watch:|fetch:|ABORT)' watch.log 2>/dev/null || echo "no output: the watch did not run"
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
+      - name: Print the result fingerprint
+        if: always()
+        run: python3 scripts/vault-config-watch-notify.py fingerprint watch.log
       - name: DM Pedro
         if: failure()
         env:
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          GITHUB_TOKEN: ${{ github.token }}
+          WATCH_WORKFLOW: vault-config-watch.yml
         run: |
           if [ -z "${NOTIFY_TOKEN:-}" ]; then
             echo "::warning title=vault-config-watch::No notify token, so no DM was sent."
+            exit 0
+          fi
+          rc=0
+          python3 scripts/vault-config-watch-notify.py decide watch.log || rc=$?
+          if [ "$rc" -eq 10 ]; then
+            echo "::notice title=vault-config-watch::The result repeats the previous run, so no DM was sent."
             exit 0
           fi
           LAST="$(grep '^vault-config-watch:' watch.log 2>/dev/null | tail -1 | cut -c1-200)"

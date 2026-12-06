@@ -9,7 +9,7 @@ Source: `.github/workflows/vault-config-watch.yml`
 | **Touches** | Reads only. It plans `environments/homelab/vault-config` without the state lock and lists the policy and role names Vault holds. |
 | **Vault** | Role `vault-config-watch`: the plan job's read paths, plus `kv/services/secrets-register` for the notify token. |
 | **Secrets** | None in Actions. |
-| **Gates** | <br>• No approval: it writes nothing.<br>• Green means Vault matched `main` when the job ran.<br>• Red with `FINDINGS` names an undeclared policy or role, a missing one, or a resource whose plan is not empty.<br>• Red with `NOT PROVED` means a listing or the plan could not be read.<br>• Both reds DM Pedro once through pete-bot `/v1/notify`. A run that cannot mint sends no DM.<br>• `main` only. |
+| **Gates** | <br>• No approval: it writes nothing.<br>• Green means Vault matched `main` when the job ran.<br>• Red with `FINDINGS` names an undeclared policy or role, a missing one, or a resource whose plan is not empty.<br>• Red with `NOT PROVED` means a listing or the plan could not be read.<br>• A red run DMs Pedro through pete-bot `/v1/notify` when its result differs from the previous run's. A repeated result stays quiet until the first run of the next Monday (`scripts/vault-config-watch-notify.py`). A run that cannot mint sends no DM.<br>• `main` only. |
 | **Run it** | `gh workflow run vault-config-watch.yml --ref main`. Read the run summary. |
 
 A merge to `vault-config` that waits for its apply shows as a finding until the apply runs. Why
