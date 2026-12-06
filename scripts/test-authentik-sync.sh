@@ -46,7 +46,8 @@ cat > "$FAKE/docker" <<'SH'
 set -euo pipefail
 echo "$*" >> "$DOCKER_LOG"
 case "$1" in
-  inspect) echo healthy; exit 0 ;;
+  # A missing container: docker inspect -f prints an empty line, then fails.
+  inspect) [ "${NO_CONTAINER:-0}" = 1 ] && { echo; exit 1; }; echo healthy; exit 0 ;;
   compose) ;;
   *) exit 0 ;;
 esac
@@ -105,7 +106,8 @@ rc="$(run)"
 
 echo "case 2: secrets but no copy"
 fresh true; seed_secrets
-rc="$(run)"
+rc="$(NO_CONTAINER=1 run)"
+[ "$(jq -r .server_health "$FAKE_S3/backups/status.json" 2>/dev/null)" = absent ] && ok "a missing server container writes status.json that parses, with server_health absent" || bad "status.json: $(cat "$FAKE_S3/backups/status.json" 2>/dev/null)"
 [ "$rc" = 0 ] && says "waiting: no database copy" && ! started && [ -z "$(stamp)" ] && ok "exit 0, waits, no marker, stack not started" || bad "rc=$rc; $(tail -n 2 "$CASE/out")"
 
 echo "case 3: a good copy, then a failed second restore, then the restore closed"
@@ -152,4 +154,4 @@ rc="$(run)"
 [ "$rc" = 0 ] && started && ok "released: the stack converges again" || bad "rc=$rc; $(tail -n 2 "$CASE/out")"
 
 echo "test-authentik-sync: $PASS passed, $FAIL failed, across 8 cases."
-[ "$FAIL" -eq 0 ] && [ "$PASS" -eq 13 ] || { echo "FAIL: expected 13 checks to pass."; exit 1; }
+[ "$FAIL" -eq 0 ] && [ "$PASS" -eq 14 ] || { echo "FAIL: expected 14 checks to pass."; exit 1; }

@@ -274,7 +274,11 @@ if [ "$COPY" -eq 1 ]; then
     || die "pg_dump on LXC $VMID failed."
   DS="$(wc -c < "$TMP/authentik.dump" | tr -d ' ')"
   [ "$DS" -gt 100000 ] || die "the dump is $DS bytes, too small for an Authentik database."
-  ssh -o BatchMode=yes "$PVE" "pct exec $VMID -- tar -czf - -C /opt/authentik/media ." > "$TMP/media.tar.gz" || die "could not read /opt/authentik/media on LXC $VMID."
+  # 119 keeps media in a named Docker volume, mounted at /media in the server container. A bind
+  # mount at /opt/authentik/media is the other layout, so read the server's own /media mount.
+  MEDIA_SRC="$(lab "sh -c 'cd /opt/authentik && docker inspect \$(docker compose ps -aq server)'" | jq -r '.[0].Mounts[] | select(.Destination == "/media") | .Source')" || die "could not read where LXC $VMID keeps its media."
+  case "$MEDIA_SRC" in /*) ;; *) die "LXC $VMID's server has no /media mount (read '$MEDIA_SRC')." ;; esac
+  ssh -o BatchMode=yes "$PVE" "pct exec $VMID -- tar -czf - -C $MEDIA_SRC ." > "$TMP/media.tar.gz" || die "could not read $MEDIA_SRC on LXC $VMID."
   STAMP="$(date -u +%Y%m%dT%H%M%SZ)"
   aws_ s3 cp "$TMP/authentik.dump" "s3://$BUCKET/migrate/authentik.dump" --only-show-errors
   aws_ s3 cp "$TMP/media.tar.gz" "s3://$BUCKET/migrate/media.tar.gz" --only-show-errors
