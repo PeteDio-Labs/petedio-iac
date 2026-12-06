@@ -215,6 +215,13 @@ if [ "$BUILD" = "1" ]; then
   # The model gateway is its own repo (PET-964), built the same way.
   if [ -n "$LLM_TOKEN" ]; then
     [ -f "$LLM_SRC/package.json" ] || die "kv/services/llm-gateway is seeded, but there is no petedio-llm clone at $LLM_SRC. Set PETEDIO_LLM_SRC."
+    # The same freshness rule as $SRC (PET-859). A clone from before petedio-llm#2 builds and passes /health,
+    # but has no /v1/chat and binds every interface, so check the tree and not only the build.
+    git -C "$LLM_SRC" fetch --quiet origin main || die "cannot fetch origin/main in $LLM_SRC, so I cannot tell whether it is current."
+    git -C "$LLM_SRC" merge-base --is-ancestor origin/main HEAD \
+      || die "$LLM_SRC ($(git -C "$LLM_SRC" rev-parse --short HEAD)) does not contain origin/main ($(git -C "$LLM_SRC" rev-parse --short origin/main)). Run git pull --ff-only there."
+    grep -q '/v1/chat' "$LLM_SRC/src/app.ts" && grep -q 'LLM_BIND' "$LLM_SRC/src/index.ts" \
+      || die "$LLM_SRC lacks /v1/chat or the loopback bind (petedio-llm#2), so it is too old to deploy."
     ( cd "$LLM_SRC" && bun install --frozen-lockfile >/dev/null && bun run build:binary >/dev/null )
     [ -x "$LLM_BIN" ] || die "build produced no $LLM_BIN."
     file "$LLM_BIN" | grep -qi 'x86-64\|x86_64' || die "built llm-gateway binary is not x86-64 — check the --target."

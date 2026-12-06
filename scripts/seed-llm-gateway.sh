@@ -70,14 +70,27 @@ except Exception:
     d = {}
 print(d.get(sys.argv[1], ""))' "$1"; }
 
+# read_path PATH prints the path's JSON, or nothing when Vault says it is absent. Only Vault's
+# "No value found" proves absence. A 403, a timeout or a sealed Vault stops the script before any write,
+# so a failed read can never look like "not seeded" and rotate a stored token.
+read_path(){
+  local path="$1" out err
+  if out="$(vault kv get -format=json "$path" 2>/dev/null)"; then printf '%s' "$out"; return 0; fi
+  err="$(vault kv get "$path" 2>&1 >/dev/null || true)"
+  case "$err" in
+    "No value found at "*) return 0 ;;
+    *) die "Vault failed the read of $path, so nothing was written: $(printf '%s' "$err" | tr -s '\n' ' ' | cut -c1-200)" ;;
+  esac
+}
+other(){ local out; out="$(read_path "$1")" || exit 1; [ -z "$out" ] || SNAPSHOT="$out" field "$2"; }
+
 # The tokens this one must differ from. A path that is absent reads as empty.
-other(){ local out; out="$(vault kv get -format=json "$1" 2>/dev/null)" || return 0; SNAPSHOT="$out" field "$2"; }
-ALERT="$(other kv/services/pete-bot alert_bearer_token)"
-NOTIFY="$(other kv/services/pete-bot notify_bearer_token)"
-LAB="$(other kv/services/lab-agent ask_token)"
+ALERT="$(other kv/services/pete-bot alert_bearer_token)" || exit 1
+NOTIFY="$(other kv/services/pete-bot notify_bearer_token)" || exit 1
+LAB="$(other kv/services/lab-agent ask_token)" || exit 1
 
 step "Read $PATH_KV"
-SNAPSHOT="$(vault kv get -format=json "$PATH_KV" 2>/dev/null || true)"
+SNAPSHOT="$(read_path "$PATH_KV")" || exit 1
 CURRENT=""
 [ -z "$SNAPSHOT" ] || CURRENT="$(field ask_token)"
 

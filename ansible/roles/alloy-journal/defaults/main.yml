@@ -11,6 +11,8 @@ alloy_journal_loki_url: "http://192.168.50.240:3100/loki/api/v1/push"
 alloy_journal_always_units:
   - vault.service
   - pete-bot.service
+  # The model gateway's audit lines (PET-964) are stdout at info priority, so they ship only from here.
+  - llm-gateway.service
   - lab-watchdog.service
   - metric-alerts.service
   - github-runner.service
