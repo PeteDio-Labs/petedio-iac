@@ -46,6 +46,7 @@ import hashlib
 import json
 import os
 import re
+import secrets
 import ssl
 import sys
 import tempfile
@@ -61,6 +62,13 @@ NAME_RE = re.compile(r"^[a-z][a-z0-9-]{1,30}$")
 TOKEN_PREFIX = "agent-"
 VAULT_MOUNT = "kv"
 VAULT_PREFIX = "callers/edge"
+# `internal` keys: a random bearer the manager mints for a LAN service. No Cloudflare token is
+# involved. The value lives in Vault at kv/callers/internal/<name>, field `token`. The recorded
+# expiry is a rotation deadline: nothing rejects the key when it passes, so list and the
+# register's nightly check warn 21 days ahead.
+INTERNAL_PREFIX = "callers/internal"
+INTERNAL_TTL = dt.timedelta(days=90)
+INTERNAL_BYTES = 32
 CF_CRED_PATH = "services/keys-cloudflare"
 CF_API = "https://api.cloudflare.com/client/v4"
 # 90 days (Pedro, 2026-11-09). The register's nightly check warns 21 days ahead.
@@ -138,6 +146,35 @@ def validate(data: dict) -> tuple[list[str], dict[str, dict]]:
     return problems, by_name
 
 
+def validate_internals(data: dict, agent_names: set[str]) -> tuple[list[str], dict[str, dict]]:
+    """Return (problems, internals by name). An internal key has an owner and no Cloudflare token."""
+    problems: list[str] = []
+    people = {(p or {}).get("name") for p in (data.get("people") or []) if isinstance(p, dict)}
+    items = data.get("internals") or []
+    if not isinstance(items, list):
+        return ["internals must be a list"], {}
+    by_name: dict[str, dict] = {}
+    for i in items:
+        if not isinstance(i, dict):
+            problems.append(f"internal {i!r}: must be a mapping")
+            continue
+        n, owner = i.get("name"), i.get("owner")
+        extra = set(i) - {"name", "owner", "note"}
+        if extra:
+            problems.append(f"internal {n}: unknown field(s) {sorted(extra)}")
+        if not isinstance(n, str) or not NAME_RE.fullmatch(n):
+            problems.append(f"internal {n!r}: name must match {NAME_RE.pattern}")
+            continue
+        if n in by_name:
+            problems.append(f"internal {n}: listed twice")
+        if n in agent_names or n in people:
+            problems.append(f"internal {n}: has the same name as an agent or a person")
+        if owner not in people:
+            problems.append(f"internal {n}: owner {owner!r} is not in people")
+        by_name[n] = i
+    return problems, by_name
+
+
 def route_agents() -> tuple[dict[str, list[str]], int]:
     """Return ({file: [agent names]}, files read) for every `agents = [...]` in the env."""
     found: dict[str, list[str]] = {}
@@ -170,6 +207,8 @@ def cmd_check(path: str) -> int:
             nrefs += 1
             if n not in agents:
                 problems.append(f"{f}: route lists agent {n!r}, which is not in callers.yml")
+    iproblems, internals = validate_internals(data, set(agents))
+    problems += iproblems
     writers = mtrace_writers()
     if writers is None:
         problems.append(f"{os.path.relpath(MTRACE_PLAY, REPO_ROOT)}: no mtrace_write_callers list found")
@@ -183,8 +222,9 @@ def cmd_check(path: str) -> int:
     for p in problems:
         print(f"FAIL {p}")
     people = len(data.get("people") or [])
-    print(f"keys check: read {len(agents)} agents and {people} people in {os.path.relpath(path, REPO_ROOT)}, "
-          f"{nrefs} route agent references in {files} files; {len(problems)} problems")
+    print(f"keys check: read {len(agents)} agents, {len(internals)} internal keys and {people} people in "
+          f"{os.path.relpath(path, REPO_ROOT)}, {nrefs} route agent references in {files} files; "
+          f"{len(problems)} problems")
     if files == 0:
         print("keys check: no Terraform files were read, so nothing was examined.", file=sys.stderr)
         return 2
@@ -248,37 +288,37 @@ class Vault:
     def _call(self, method: str, path: str, body: dict | None = None) -> tuple[int, dict]:
         return _request(method, f"{self.addr}/v1/{path}", {"X-Vault-Token": self.token}, body, self.ctx)
 
-    def list_agents(self) -> list[str]:
-        code, j = self._call("LIST", f"{VAULT_MOUNT}/metadata/{VAULT_PREFIX}")
+    def list_agents(self, prefix: str = VAULT_PREFIX) -> list[str]:
+        code, j = self._call("LIST", f"{VAULT_MOUNT}/metadata/{prefix}")
         if code == 404:
             return []  # Vault answers 404 to a LIST of an empty prefix
         if code != 200:
-            raise Fail(f"Vault LIST {VAULT_MOUNT}/metadata/{VAULT_PREFIX} returned {code}")
+            raise Fail(f"Vault LIST {VAULT_MOUNT}/metadata/{prefix} returned {code}")
         return sorted(k for k in j.get("data", {}).get("keys", []) if not k.endswith("/"))
 
-    def metadata(self, name: str) -> dict:
-        code, j = self._call("GET", f"{VAULT_MOUNT}/metadata/{VAULT_PREFIX}/{name}")
+    def metadata(self, name: str, prefix: str = VAULT_PREFIX) -> dict:
+        code, j = self._call("GET", f"{VAULT_MOUNT}/metadata/{prefix}/{name}")
         if code != 200:
             raise Fail(f"Vault metadata read for {name} returned {code}")
         return j.get("data", {})
 
-    def write(self, name: str, data: dict, custom: dict) -> int:
-        code, j = self._call("POST", f"{VAULT_MOUNT}/data/{VAULT_PREFIX}/{name}", {"data": data})
+    def write(self, name: str, data: dict, custom: dict, prefix: str = VAULT_PREFIX) -> int:
+        code, j = self._call("POST", f"{VAULT_MOUNT}/data/{prefix}/{name}", {"data": data})
         if code not in (200, 204):
             raise Fail(f"Vault write for {name} returned {code}")
         version = j.get("data", {}).get("version", 0)
-        code, _ = self._call("POST", f"{VAULT_MOUNT}/metadata/{VAULT_PREFIX}/{name}", {"custom_metadata": custom})
+        code, _ = self._call("POST", f"{VAULT_MOUNT}/metadata/{prefix}/{name}", {"custom_metadata": custom})
         if code not in (200, 204):
             raise Fail(f"Vault metadata write for {name} returned {code}")
         return version
 
-    def set_custom(self, name: str, custom: dict) -> None:
-        code, _ = self._call("POST", f"{VAULT_MOUNT}/metadata/{VAULT_PREFIX}/{name}", {"custom_metadata": custom})
+    def set_custom(self, name: str, custom: dict, prefix: str = VAULT_PREFIX) -> None:
+        code, _ = self._call("POST", f"{VAULT_MOUNT}/metadata/{prefix}/{name}", {"custom_metadata": custom})
         if code not in (200, 204):
             raise Fail(f"Vault metadata write for {name} returned {code}")
 
-    def destroy(self, name: str) -> None:
-        code, _ = self._call("DELETE", f"{VAULT_MOUNT}/metadata/{VAULT_PREFIX}/{name}")
+    def destroy(self, name: str, prefix: str = VAULT_PREFIX) -> None:
+        code, _ = self._call("DELETE", f"{VAULT_MOUNT}/metadata/{prefix}/{name}")
         if code not in (200, 204):
             raise Fail(f"Vault delete for {name} returned {code}")
 
@@ -398,11 +438,57 @@ def finish(rc: int) -> int:
     return rc
 
 
+# ------------------------------------------------------------------------------------- internal keys
+
+def _who() -> str:
+    """Who asked and which run: the audit trail beside Vault's own audit log. Never a value."""
+    return (f"actor {os.environ.get('GITHUB_ACTOR', 'local')} "
+            f"run {os.environ.get('GITHUB_RUN_ID', 'local')}")
+
+
+def _mint_internal(vault: "Vault", name: str, owner: str) -> int:
+    """Create or replace an internal key. The value is random, masked before use and never printed."""
+    value = secrets.token_urlsafe(INTERNAL_BYTES)
+    mask(value)
+    now = dt.datetime.now(dt.timezone.utc)
+    return vault.write(name, {"token": value},
+                       {"owner": owner, "kind": "internal",
+                        "created_at": now.strftime("%Y-%m-%dT%H:%M:%SZ"),
+                        "expires_at": (now + INTERNAL_TTL).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                        "last_actor": os.environ.get("GITHUB_ACTOR", "local"),
+                        "last_run": os.environ.get("GITHUB_RUN_ID", "local")},
+                       INTERNAL_PREFIX)
+
+
+def cmd_rotate_internal(name: str, expect: str) -> int:
+    _, agents = _valid_agents()
+    internals = _valid_internals()
+    vault = Vault()
+    _, digest = compute_plan(agents, vault.list_agents(), name, "rotate", internals,
+                             vault.list_agents(INTERNAL_PREFIX))
+    if digest != expect:
+        raise Fail(f"the plan changed since it was approved (digest {digest}, approved {expect})")
+    version = _mint_internal(vault, name, internals[name]["owner"])
+    print(f"audit: rotate internal {name} owner {internals[name]['owner']} {_who()} Vault version {version}")
+    print(f"keys rotate: internal key {name} replaced, Vault version {version}, expires in "
+          f"{INTERNAL_TTL.days} days. The old value stops working when the service redeploys with the new "
+          f"one: redeploy {name}'s consumer now. Tell {internals[name]['owner']}.")
+    return 0
+
+
 # ------------------------------------------------------------------------------------- plan/sync
 
 def compute_plan(agents: dict[str, dict], in_vault: list[str], target: str | None = None,
-                 verb: str = "rotate") -> tuple[list[str], str]:
-    if target:
+                 verb: str = "rotate", internals: dict[str, dict] | None = None,
+                 internal_in_vault: list[str] | None = None) -> tuple[list[str], str]:
+    internals, internal_in_vault = internals or {}, internal_in_vault or []
+    if target and target in internals:
+        if verb != "rotate":
+            raise Fail(f"{target} is an internal key with no Cloudflare token, so only rotate applies")
+        if target not in internal_in_vault:
+            raise Fail(f"{target} has no key yet. Run sync first.")
+        actions = [f"rotate-internal {target}"]
+    elif target:
         if verb not in ("rotate", "renew", "reissue"):
             raise Fail(f"unknown action {verb}")
         if not NAME_RE.fullmatch(target):
@@ -415,6 +501,8 @@ def compute_plan(agents: dict[str, dict], in_vault: list[str], target: str | Non
     else:
         actions = [f"create {n}" for n in sorted(set(agents) - set(in_vault))]
         actions += [f"revoke {n}" for n in sorted(set(in_vault) - set(agents))]
+        actions += [f"create-internal {n}" for n in sorted(set(internals) - set(internal_in_vault))]
+        actions += [f"revoke-internal {n}" for n in sorted(set(internal_in_vault) - set(internals))]
     digest = hashlib.sha256("\n".join(actions).encode()).hexdigest()[:16]
     return actions, digest
 
@@ -423,7 +511,9 @@ def cmd_plan(target: str | None, verb: str) -> int:
     _, agents = _valid_agents()
     vault = Vault()
     in_vault = vault.list_agents()
-    actions, digest = compute_plan(agents, in_vault, target, verb)
+    internals = _valid_internals()
+    i_vault = vault.list_agents(INTERNAL_PREFIX)
+    actions, digest = compute_plan(agents, in_vault, target, verb, internals, i_vault)
     for a in actions:
         print(f"plan: {a}")
     if any(a.startswith("create ") for a in actions):
@@ -436,8 +526,8 @@ def cmd_plan(target: str | None, verb: str) -> int:
         print(f"plan: reissue changes {target}'s token id and client id. Until a Terraform apply, "
               f"routes that list {target} refuse it, in {len(routes)} files: {', '.join(routes) or 'none'}. "
               f"Each door that maps {target} needs the client id from action=list.")
-    print(f"keys plan: read {len(agents)} agents in callers.yml and {len(in_vault)} Vault entries; "
-          f"{len(actions)} actions; plan-digest {digest}")
+    print(f"keys plan: read {len(agents)} agents and {len(internals)} internal keys in callers.yml and "
+          f"{len(in_vault)} + {len(i_vault)} Vault entries; {len(actions)} actions; plan-digest {digest}")
     out = os.environ.get("GITHUB_OUTPUT")
     if out:
         with open(out, "a", encoding="utf-8") as f:
@@ -474,8 +564,40 @@ def cmd_list() -> int:
         # The client id is not secret: a door maps it to the caller name.
         print(f"{n}: owner {cm.get('owner', '?')}, version {md.get('current_version', '?')}, "
               f"client id {cm.get('client_id', '?')}, expires {exp or '?'}{left}; {state}")
+    internals = _valid_internals()
+    i_vault = vault.list_agents(INTERNAL_PREFIX)
+    i_expired = 0
+    for n in sorted(set(internals) | set(i_vault)):
+        if n not in i_vault:
+            print(f"internal {n}: no key (sync creates it)")
+            continue
+        md = vault.metadata(n, INTERNAL_PREFIX)
+        cm = md.get("custom_metadata") or {}
+        exp = cm.get("expires_at", "")
+        when = parse_time(exp)
+        left = ", expiry unknown"
+        if when is not None:
+            left = f", {(when - now).days} days left"
+            if when <= now:
+                i_expired += 1
+                left = ", EXPIRED"
+            elif when - now <= EXPIRY_WARN:
+                left += " (rotate soon)"
+        state = "in callers.yml" if n in internals else "NOT in callers.yml (sync revokes it)"
+        print(f"internal {n}: owner {cm.get('owner', '?')}, version {md.get('current_version', '?')}, "
+              f"expires {exp or '?'}{left}; {state}")
+    print(f"keys list internal: read {len(internals)} internal keys in callers.yml and {len(i_vault)} Vault entries; "
+          f"{i_expired} expired")
     print(f"keys list: read {len(agents)} agents in callers.yml and {len(in_vault)} Vault entries; {expired} expired")
-    return 1 if expired else 0
+    return 1 if (expired or i_expired) else 0
+
+
+def _valid_internals() -> dict[str, dict]:
+    data, agents = _valid_agents()
+    problems, internals = validate_internals(data, set(agents))
+    if problems:
+        raise Fail("callers.yml is invalid: " + "; ".join(problems))
+    return internals
 
 
 def _valid_agents() -> tuple[dict, dict[str, dict]]:
@@ -490,7 +612,9 @@ def cmd_sync(expect: str) -> int:
     _, agents = _valid_agents()
     vault = Vault()
     in_vault = vault.list_agents()
-    actions, digest = compute_plan(agents, in_vault, None)
+    internals = _valid_internals()
+    i_vault = vault.list_agents(INTERNAL_PREFIX)
+    actions, digest = compute_plan(agents, in_vault, None, "rotate", internals, i_vault)
     if digest != expect:
         raise Fail(f"the plan changed since it was approved (digest {digest}, approved {expect}). Run sync again.")
     cf = Cloudflare(*vault.cf_credentials())
@@ -515,7 +639,15 @@ def cmd_sync(expect: str) -> int:
     created = revoked = 0
     for a in actions:
         verb, name = a.split(" ", 1)
-        if verb == "create":
+        if verb == "create-internal":
+            version = _mint_internal(vault, name, internals[name]["owner"])
+            created += 1
+            print(f"audit: create internal {name} owner {internals[name]['owner']} {_who()} Vault version {version}")
+        elif verb == "revoke-internal":
+            vault.destroy(name, INTERNAL_PREFIX)
+            revoked += 1
+            print(f"audit: revoke internal {name} {_who()}")
+        elif verb == "create":
             if name in tokens:
                 # A token with no Vault entry: an earlier run created it and failed before the
                 # write. Nobody holds its secret, so replacing it loses nothing.
@@ -548,7 +680,7 @@ def cmd_sync(expect: str) -> int:
             print(f"sync: revoked {TOKEN_PREFIX}{name}; Cloudflare token "
                   f"{'deleted' if deleted else 'was already absent'}, Vault entry destroyed")
     print(f"keys sync: read {len(agents)} agents, {len(in_vault)} Vault entries, {len(tokens)} Cloudflare agent tokens; "
-          f"created {created}, revoked {revoked}, kept {len(agents) - created}")
+          f"created {created}, revoked {revoked}, kept {len(agents) + len(internals) - created}")
     return 0
 
 
@@ -556,7 +688,7 @@ def _approved(name: str, verb: str, expect: str) -> tuple[dict, "Vault", dict, "
     _, agents = _valid_agents()
     vault = Vault()
     in_vault = vault.list_agents()
-    _, digest = compute_plan(agents, in_vault, name, verb)
+    _, digest = compute_plan(agents, in_vault, name, verb, _valid_internals(), vault.list_agents(INTERNAL_PREFIX))
     if digest != expect:
         raise Fail(f"the plan changed since it was approved (digest {digest}, approved {expect})")
     cm = vault.metadata(name).get("custom_metadata") or {}
@@ -670,6 +802,10 @@ def main() -> int:
             return cmd_list()
         if a.cmd == "sync":
             return finish(cmd_sync(a.expect))
+        if a.cmd in ("rotate", "renew", "reissue") and a.name in _valid_internals():
+            if a.cmd != "rotate":
+                raise Fail(f"{a.name} is an internal key with no Cloudflare token, so only rotate applies")
+            return cmd_rotate_internal(a.name, a.expect)
         if a.cmd == "reissue":
             return finish(cmd_reissue(a.name, a.expect))
         if a.cmd == "renew":

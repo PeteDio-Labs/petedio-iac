@@ -14,6 +14,7 @@ No network and no credentials. It proves the parts a live run cannot show safely
   - create reads expires_at back, since the create response need not carry it
   - renew keeps the token id and refuses unless Cloudflare reads back a 90-day expiry
   - two tokens with one name refuse the sync, and a token with no expiry fails the run
+  - internal keys: minted at random, never printed, audited, rotated, revoked and listed
 Run: python3 scripts/test-keys.py
 """
 from __future__ import annotations
@@ -49,6 +50,7 @@ class Fake:
         self.rotate_bodies: list[dict] = []
         self.create_bodies: list[dict] = []
         self.refreshes = 0
+        self.ivault: dict[str, dict] = {}  # internal keys, kv/callers/internal/<name>
 
     def __call__(self, method, url, headers, body, ctx):
         if url.startswith("https://vault"):
@@ -56,6 +58,10 @@ class Fake:
         return self.cf_call(method, url, body)
 
     def vault_call(self, method, path, body):
+        if f"/{keys.INTERNAL_PREFIX}" in path:
+            return self.kv_call(self.ivault, method, path, body,
+                                f"{keys.VAULT_MOUNT}/metadata/{keys.INTERNAL_PREFIX}",
+                                f"{keys.VAULT_MOUNT}/data/{keys.INTERNAL_PREFIX}")
         meta, data = f"{keys.VAULT_MOUNT}/metadata/{keys.VAULT_PREFIX}", f"{keys.VAULT_MOUNT}/data/{keys.VAULT_PREFIX}"
         if path == f"{keys.VAULT_MOUNT}/data/{keys.CF_CRED_PATH}":
             return 200, {"data": {"data": {"api_token": "cf-token", "account_id": "a" * 32}}}
@@ -77,6 +83,28 @@ class Fake:
                 return (200, {"data": {"custom_metadata": e["custom"], "current_version": e["version"]}}) if e else (404, {})
             if method == "DELETE":
                 self.vault.pop(name, None)
+                return 204, {}
+        return 500, {}
+
+    def kv_call(self, store, method, path, body, meta, data):
+        if path == meta and method == "LIST":
+            return (200, {"data": {"keys": sorted(store)}}) if store else (404, {})
+        name = path.rsplit("/", 1)[1]
+        if path.startswith(data + "/") and method == "POST":
+            if self.fail_vault_write:
+                return 403, {}
+            e = store.setdefault(name, {"version": 0, "custom": {}})
+            e["data"], e["version"] = body["data"], e["version"] + 1
+            return 200, {"data": {"version": e["version"]}}
+        if path.startswith(meta + "/"):
+            if method == "POST":
+                store[name]["custom"] = body["custom_metadata"]
+                return 204, {}
+            if method == "GET":
+                e = store.get(name)
+                return (200, {"data": {"custom_metadata": e["custom"], "current_version": e["version"]}}) if e else (404, {})
+            if method == "DELETE":
+                store.pop(name, None)
                 return 204, {}
         return 500, {}
 
@@ -119,10 +147,14 @@ class Fake:
         return 500, {"success": False}
 
 
-def callers(*agents: str) -> str:
+def callers(*agents: str, internals: tuple[str, ...] = ()) -> str:
     body = "version: 1\npeople:\n  - name: pedro\n  - name: sonia\nagents:\n"
     for a in agents:
         body += f"  - name: {a}\n    owner: {'sonia' if a == 'batsy' else 'pedro'}\n"
+    if internals:
+        body += "internals:\n"
+        for i in internals:
+            body += f"  - name: {i}\n    owner: pedro\n"
     f = tempfile.NamedTemporaryFile("w", suffix=".yml", delete=False)
     f.write(body)
     f.close()
@@ -287,8 +319,65 @@ def main() -> int:
     keys.UNKNOWN_EXPIRY.clear()
     passed += 1
 
-    print(f"test-keys: {passed} of 17 cases passed")
-    return 0 if passed == 17 else 1
+    # 18. sync mints an internal key: random, in Vault, never printed, with an audit line
+    fake, cf = Fake(), callers("muse", internals=("gw-shared",))
+    os.environ["GITHUB_ACTOR"], os.environ["GITHUB_RUN_ID"] = "pedro-gh", "4242"
+    rc, out = run(fake, cf, ["sync", "--expect", digest(fake, cf)])
+    assert rc == 0, out
+    tok = fake.ivault["gw-shared"]["data"]["token"]
+    assert len(tok) >= 40 and tok not in out, "sync printed the internal key"
+    assert "create-internal" not in out and "audit: create internal gw-shared owner pedro actor pedro-gh run 4242" in out, out
+    c = fake.ivault["gw-shared"]["custom"]
+    assert c["kind"] == "internal" and c["owner"] == "pedro" and c["last_actor"] == "pedro-gh", c
+    days = (keys.parse_time(c["expires_at"]) - keys.parse_time(c["created_at"])).days
+    assert days == 90, days
+    assert sorted(fake.vault) == ["muse"], "an internal key leaked into the edge prefix"
+    passed += 1
+
+    # 19. a second sync does nothing, and the plan shows the internal action first
+    rc, out = run(fake, cf, ["sync", "--expect", digest(fake, cf)])
+    assert rc == 0 and "created 0, revoked 0" in out, out
+    fresh = Fake()
+    rc, out = run(fresh, cf, ["plan"])
+    assert "plan: create-internal gw-shared" in out, out
+    passed += 1
+
+    # 20. rotate replaces the value, audits it, prints nothing secret; renew and reissue are refused
+    rc, out = run(fake, cf, ["rotate", "gw-shared", "--expect", digest(fake, cf, "gw-shared")])
+    assert rc == 0 and fake.ivault["gw-shared"]["version"] == 2, out
+    new = fake.ivault["gw-shared"]["data"]["token"]
+    assert new != tok and new not in out and tok not in out
+    assert "audit: rotate internal gw-shared" in out, out
+    rc, out = run(fake, cf, ["plan", "--renew", "gw-shared"])
+    assert rc == 1 and "only rotate applies" in out, out
+    rc, out = run(fake, cf, ["reissue", "gw-shared", "--expect", "x"])
+    assert rc == 1 and "only rotate applies" in out, out
+    passed += 1
+
+    # 21. removing the entry revokes the key
+    rc, out = run(fake, callers("muse"), ["sync", "--expect", digest(fake, callers("muse"))])
+    assert rc == 0 and fake.ivault == {} and "audit: revoke internal gw-shared" in out, out
+    passed += 1
+
+    # 22. list reports the key, check refuses a name that an agent already uses
+    rc, out = run(fake, cf, ["sync", "--expect", digest(fake, cf)])
+    rc, out = run(fake, cf, ["list"])
+    assert rc == 0 and "internal gw-shared: owner pedro, version 1" in out and "keys list internal: read 1" in out, out
+    clash = callers("muse", internals=("muse",))
+    rc, out = run(fake, clash, ["check"])
+    assert rc == 1 and "same name as an agent" in out, out
+    passed += 1
+
+    # 23. a failed Vault write on an internal key fails the run and stores nothing
+    bad = Fake(fail_vault_write=True)
+    only = callers(internals=("gw-shared",))
+    rc, out = run(bad, only, ["sync", "--expect", digest(bad, only)])
+    assert rc == 1 and bad.ivault == {} and "REFUSED" in out, out
+    os.environ.pop("GITHUB_ACTOR"); os.environ.pop("GITHUB_RUN_ID")
+    passed += 1
+
+    print(f"test-keys: {passed} of 23 cases passed")
+    return 0 if passed == 23 else 1
 
 
 if __name__ == "__main__":
