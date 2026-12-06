@@ -43,6 +43,11 @@ denies `iam:CreateOpenIDConnectProvider` and `iam:ListOpenIDConnectProviders` (P
 no secret reaches state. `scripts/portfolio-deploy-key.sh` creates the key and stores it as secrets on the
 repo's `production` environment, which only `main` may deploy to. Rotate with `--rotate`.
 
+## Options for a site built as folders
+
+- `directory_urls = true` serves `/guide/` as `/guide/index.html` and sends `/guide` a 301 to `/guide/`. The default writes `<name>.html` pages, which is the portfolio's layout. `environments/docs` sets it.
+- `allow_inline_script = true` adds `'unsafe-inline'` to `script-src`. Use it only for a private site that serves reviewed content behind a login. `environments/docs` sets it, because Starlight writes an inline theme script.
+
 ## Usage
 
 ```hcl

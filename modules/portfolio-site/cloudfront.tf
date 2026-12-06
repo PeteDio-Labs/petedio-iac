@@ -20,7 +20,11 @@ resource "aws_cloudfront_function" "index_rewrite" {
   name    = "${var.name}-index-rewrite"
   runtime = "cloudfront-js-2.0"
   publish = true
-  code    = <<-EOT
+  code    = var.directory_urls ? local.index_rewrite_directories : local.index_rewrite_pages
+}
+
+locals {
+  index_rewrite_pages = <<-EOT
     function handler(event) {
       var request = event.request;
       var uri = request.uri;
@@ -28,6 +32,20 @@ resource "aws_cloudfront_function" "index_rewrite" {
         request.uri = uri + 'index.html';
       } else if (!uri.split('/').pop().includes('.')) {
         request.uri = uri + '.html';
+      }
+      return request;
+    }
+  EOT
+
+  # A folder URL without its slash gets a 301 to the slash form, so relative links resolve.
+  index_rewrite_directories = <<-EOT
+    function handler(event) {
+      var request = event.request;
+      var uri = request.uri;
+      if (uri.endsWith('/')) {
+        request.uri = uri + 'index.html';
+      } else if (!uri.split('/').pop().includes('.')) {
+        return { statusCode: 301, statusDescription: 'Moved Permanently', headers: { location: { value: uri + '/' } } };
       }
       return request;
     }

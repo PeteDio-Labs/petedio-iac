@@ -64,3 +64,23 @@ variable "tags" {
   type        = map(string)
   default     = {}
 }
+
+variable "directory_urls" {
+  description = <<-EOT
+    Serve a site built as folders (Astro, Hugo): /guide/ is /guide/index.html and /guide, with no
+    trailing slash, redirects to /guide/. Leave false for a site that writes <name>.html pages,
+    which is the portfolio's layout.
+  EOT
+  type        = bool
+  default     = false
+}
+
+variable "allow_inline_script" {
+  description = <<-EOT
+    Add 'unsafe-inline' to script-src in the content security policy. Leave false unless the framework
+    writes inline scripts it cannot move to files (Starlight's theme switch does). Use it only for a
+    site that serves reviewed, private content behind a login.
+  EOT
+  type        = bool
+  default     = false
+}
