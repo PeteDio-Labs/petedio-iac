@@ -73,6 +73,8 @@
     # Repos a thread may ask Codex to review (request_codex_review) where the desk never decides or
     # merges. pete-bot is here because its PRs need a second opinion, and its own merges stay off the
     # desk. A repo needs the desk App installed on it, because the request reads the PR through it.
+    # Kuma alert triage (PET-964). Off until Pedro sets it to true in a PR, after reading the first hints on staging data.
+    pete_bot_triage_enabled: false
     pete_bot_desk_review_only_repos: pete-bot,llm-gateway
     # The Codex-out fallback (PET-751, Pedro 2026-11-07). When the Codex queue fails or stays
     # silent for two hours, tier 0 merges on CI and tier 1 on CI plus a clean Qwen review from
