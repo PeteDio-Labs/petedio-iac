@@ -18,13 +18,14 @@
 # merge to vault-config that waits for its apply shows as a finding until the apply runs, which
 # is correct: Vault and main disagree until then.
 #
-# DM. A red run DMs Pedro when its result differs from the previous run's, and stays quiet when
-# it repeats (scripts/vault-config-watch-notify.py). So a finding that waits on a person sends
-# one DM, not four a day. A repeated result sends again on the first run of each Monday, and a
-# run that cannot read the previous result sends. The run is red either way.
+# DM. A red run DMs Pedro when its result differs from the one the last delivered DM reported,
+# and stays quiet when it repeats (scripts/vault-config-watch-notify.py). So a finding that
+# waits on a person sends one DM, not four a day. A repeated result sends again once its DM is
+# 7 days old. A run sends whenever the previous run delivered no DM or cannot be read, so a
+# failed DM is retried. The run is red either way.
 #
 # ⚠ A RUN THAT CANNOT MINT SENDS NO DM, because the notify token comes from the same mint. A red
-# run with no DM is a sealed or unreachable Vault. The four runs avoid the nightly backup window.
+# run with no DM is a repeated result (the DM step says so) or a sealed or unreachable Vault. The four runs avoid the nightly backup window.
 name: vault-config-watch
 
 on:
@@ -50,7 +51,7 @@ jobs:
     permissions:
       contents: read
       id-token: write # the OIDC token vault-action exchanges for vault-config-watch
-      actions: read # the DM step reads the previous run's log for its result fingerprint
+      actions: read # the DM step reads the previous run's log for its DM marker
     steps:
       - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
         with:
@@ -95,9 +96,6 @@ jobs:
             grep -E '^(policies|jwt_roles|ssh_roles|  (UNMANAGED|MISSING|CHANGED|DUPLICATE|UNKNOWN|note: drift)|vault-config-watch:|fetch:|ABORT)' watch.log 2>/dev/null || echo "no output: the watch did not run"
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
-      - name: Print the result fingerprint
-        if: always()
-        run: python3 scripts/vault-config-watch-notify.py fingerprint watch.log
       - name: DM Pedro
         if: failure()
         env:
@@ -126,3 +124,5 @@ jobs:
             | curl -fsS -m 15 -X POST http://192.168.50.237:3015/v1/notify \
                 -H @- -H "Content-Type: application/json" \
                 --data @payload.json
+          # Printed only after curl succeeded: the next run reads this line to stay quiet.
+          python3 scripts/vault-config-watch-notify.py sent watch.log

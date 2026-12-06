@@ -39,4 +39,4 @@ jobs:
           w="$(sed -n 's/^Ran \([0-9]*\) tests.*/\1/p' watch.log)"
           d="$(sed -n 's/^Ran \([0-9]*\) tests.*/\1/p' notify.log)"
           echo "vault-config-guard-check: ran ${g:-0} guard tests, ${w:-0} watch tests and ${d:-0} DM gate tests"
-          [ "${g:-0}" -ge 43 ] && [ "${w:-0}" -ge 10 ] && [ "${d:-0}" -ge 6 ] || { echo "::error::Fewer tests ran than the floor (43 guard, 10 watch, 6 DM gate)."; exit 1; }
+          [ "${g:-0}" -ge 43 ] && [ "${w:-0}" -ge 10 ] && [ "${d:-0}" -ge 8 ] || { echo "::error::Fewer tests ran than the floor (43 guard, 10 watch, 8 DM gate)."; exit 1; }
