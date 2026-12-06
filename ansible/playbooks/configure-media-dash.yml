@@ -173,7 +173,9 @@
     # token_<name> field in kv/services/media/dashboard: tracerr stops at startup on one
     # that is not. batsy joined on Pedro's word (2026-11-09, PET-904). lab-agent joined on
     # Pedro's word (2026-11-15, MED-22) with ONE tool: see mtrace_write_scopes.
-    mtrace_write_callers: ["bobbert", "batsy", "lab-agent"]
+    # claude-mac, the Mac Claude session, joined on Pedro's word (2026-12-06, PET-977) with
+    # every write tool: it has no mtrace_write_scopes entry.
+    mtrace_write_callers: ["bobbert", "batsy", "lab-agent", "claude-mac"]
     # A caller named here may use only these write tools; tracerr answers 403 on the rest.
     # A write caller absent here may use all of them. lab-agent cannot blocklist, refresh Plex
     # or update a service, and the Discord Confirm tap gates the search it can run.
