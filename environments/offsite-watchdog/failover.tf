@@ -95,8 +95,9 @@ resource "aws_lambda_function" "failover" {
   timeout          = 60
   memory_size      = 128
 
-  # One at a time: two flips racing could read the same state and write opposite sides.
-  reserved_concurrent_executions = 1
+  # No reserved concurrency: a Free plan account has a limit of 10, and reserving any would drop
+  # the unreserved pool below the minimum of 10 and fail the apply. The dwell and the read-back
+  # cover two flips racing.
 
   environment {
     variables = {
