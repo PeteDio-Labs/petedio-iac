@@ -37,6 +37,14 @@ refuses a glob, the parent path, `kv/callers/edge` and any write capability.
 4. Make the deploy read `kv/callers/internal/<name>` first and fall back to the old field,
    as `scripts/internal-callers.sh` does for tracerr and search (PET-978).
 
+## Limit: hand-named policies still need the Mac
+
+The gated apply writes only `deploy-*`, `plane-ci` and `secrets-register` policies. A consumer
+whose policy has another name, such as `pete-bot-cd` (`policies.tf`), still needs one
+`apply-vault-config.sh` run to add its read of an internal key. To avoid that run, give a new
+consumer a `deploy-<name>` policy through `deploy-hosts.tf`. Migrating `pete-bot-cd` is a single
+Mac step, and a later key needs none.
+
 ## What stays with Pedro
 
 | Kind | Examples | Why |
