@@ -31,3 +31,5 @@ jobs:
         run: bash scripts/test-seed-vault-oidc.sh
       - name: Drive the Authentik token seed against fake ssh, Vault and curl
         run: bash scripts/test-seed-authentik-api-token.sh
+      - name: Drive the internal-callers reader against a fake Vault
+        run: bash scripts/test-internal-callers.sh
