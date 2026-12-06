@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # seed-lab-agent-doctor.sh — give media-doctor and lab-agent's ask_doctor their shared bearer (PET-976).
 #
-# WHAT IT WRITES. kv/services/lab-agent-doctor, field `token`: a new random 48-character hex string.
+# WHAT IT WRITES. kv/services/lab-agent-doctor, field `token`: a random 48-character hex string.
 # lab-agent sends it to media-doctor on 127.0.0.1, and media-doctor refuses any call without it. Nothing
 # is typed or prompted for, and the value never prints. A separate path, because the deploy reads a
 # present path whole: a missing field would fail it, while an absent path leaves media-doctor off.

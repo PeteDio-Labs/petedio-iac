@@ -216,8 +216,8 @@
     llm_gateway_ready: "{{ (llm_gateway_ask_token | default('') | trim | length > 0) and (llm_gateway_binary_src | default('') | length > 0) }}"
 
     # media-doctor (pete-bot src/doctor, PET-976): the read-only "why is this missing" check, as its own
-    # process on loopback. The deploy passes media_doctor_binary_src and, from kv/services/lab-agent,
-    # media_doctor_token. It reads tracerr with lab-agent's own caller token, so tracerr gains no caller.
+    # process on loopback. The deploy passes media_doctor_binary_src and, from kv/services/lab-agent-doctor
+    # (field token), media_doctor_token. It reads tracerr with lab-agent's own caller token, so tracerr gains no caller.
     # All three set installs it and gives lab-agent ask_doctor; none leaves 237 as it was.
     media_doctor_user: media-doctor
     media_doctor_dir: /opt/media-doctor
@@ -301,7 +301,7 @@
           - (llm_gateway_ask_token | default('') | trim | length > 0) == (llm_gateway_binary_src | default('') | length > 0)
           - not (llm_gateway_ready | bool) or llm_gateway_ask_token | length >= 32
           - not (llm_gateway_ready | bool) or llm_gateway_ask_token not in
-              [pete_bot_alert_bearer, pete_bot_notify_bearer, lab_agent_ask_token | default('')]
+              [pete_bot_alert_bearer, pete_bot_notify_bearer, lab_agent_ask_token | default(''), media_doctor_token | default(''), lab_agent_mtrace_token | default('')]
         fail_msg: >-
           llm-gateway got a token without a binary, or a binary without a token, or a token under 32
           characters, or one that repeats another route's. Seed kv/services/llm-gateway with
@@ -314,7 +314,7 @@
           - not (media_doctor_token | default('') | trim | length > 0) or media_doctor_token | length >= 32
           - not (media_doctor_token | default('') | trim | length > 0) or media_doctor_token | trim == media_doctor_token
           - not (media_doctor_token | default('') | trim | length > 0) or media_doctor_token not in
-              [pete_bot_alert_bearer, pete_bot_notify_bearer, lab_agent_ask_token | default(''), lab_agent_mtrace_token | default('')]
+              [pete_bot_alert_bearer, pete_bot_notify_bearer, lab_agent_ask_token | default(''), lab_agent_mtrace_token | default(''), llm_gateway_ask_token | default('')]
           - not (media_doctor_token | default('') | trim | length > 0) or (lab_agent_mtrace_token | default('') | length > 0)
         fail_msg: >-
           media-doctor got a token without a binary, or a binary without a token, or a token under 32
@@ -864,10 +864,11 @@
             state: started
             daemon_reload: true
 
-        - name: Restart media-doctor now when its files changed, so the check below sees the new process
+        - name: Restart media-doctor when its files change, so the check below reads the restarted process
           ansible.builtin.meta: flush_handlers
 
-        # /health reports how many of the six checks are configured, so this proves the process and its tool list.
+        # /health reports how many checks are configured. The doctor refuses to start with fewer than its six, so six or more proves the tool list.
+        # lab-agent restarts before this wait ends, so a failed wait leaves ask_doctor pointing at a doctor that is down; the deploy fails loudly.
         - name: Wait for media-doctor to answer with all six checks
           ansible.builtin.uri:
             url: "{{ media_doctor_url }}/health"
@@ -875,7 +876,7 @@
           register: media_doctor_health
           retries: 10
           delay: 2
-          until: media_doctor_health.status is defined and media_doctor_health.status == 200 and (media_doctor_health.json.checks | default(0)) == 6
+          until: media_doctor_health.status is defined and media_doctor_health.status == 200 and (media_doctor_health.json.checks | default(0)) >= 6
           when: not ansible_check_mode
 
     # ── llm-gateway (PET-964) ────────────────────────────────────────────────────────
