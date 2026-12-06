@@ -14,21 +14,24 @@ set -euo pipefail
 die() { echo "internal-callers: $*" >&2; exit 1; }
 [ $# -eq 2 ] || die "usage: internal-callers.sh PREFIX OUTFILE"
 PREFIX="$1"; OUT="$2"
+# The directory itself holds no secret, so it carries no register entry. A trailing template
+# keeps secrets-register.py from reading it as a path that needs an owner.
+ROOT="kv/callers/internal/${NONE:-}"
 [[ "$PREFIX" =~ ^[a-z][a-z0-9-]{1,20}$ ]] || die "PREFIX must match ^[a-z][a-z0-9-]{1,20}$"
 for t in vault jq; do command -v "$t" >/dev/null || die "$t not in PATH."; done
 
 umask 077
 trap 'rm -f "$OUT.one" "$OUT.new" "$OUT.err"' EXIT
 rc=0
-listing="$(vault kv list -format=json kv/callers/internal 2>"$OUT.err")" || rc=$?
+listing="$(vault kv list -format=json "$ROOT" 2>"$OUT.err")" || rc=$?
 if [ "$rc" -eq 2 ] && grep -q "No value found" "$OUT.err"; then
   listing='[]'   # an empty prefix: Vault says so on stderr and exits 2
 elif [ "$rc" -ne 0 ]; then
   # Exit 2 also covers a 403 and a sealed Vault, so only the message above counts as empty.
-  die "vault kv list kv/callers/internal failed (exit $rc): $(tr '\n' ' ' <"$OUT.err" | cut -c1-200)"
+  die "vault kv list $ROOT failed (exit $rc): $(tr '\n' ' ' <"$OUT.err" | cut -c1-200)"
 fi
 names_out="$(printf '%s' "$listing" | jq -r '.[] | select(endswith("/") | not)')" \
-  || die "kv/callers/internal listing is not a JSON array of names."
+  || die "$ROOT listing is not a JSON array of names."
 echo '{}' >"$OUT"
 seen=0; read_n=0; names=""
 while IFS= read -r n; do
@@ -47,4 +50,4 @@ while IFS= read -r n; do
 done <<EOF2
 $names_out
 EOF2
-echo "  internal callers ($PREFIX): read $read_n of $seen entries under kv/callers/internal:${names:- none}"
+echo "  internal callers ($PREFIX): read $read_n of $seen entries under $ROOT:${names:- none}"

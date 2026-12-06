@@ -33,7 +33,7 @@ grep -q "read 2 of 4 entries" "$T/log1" && ! grep -Eq 'aaa111|bbb222|ccc333' "$T
 FAKE_LIST='["search-claude"]' "$HERE/internal-callers.sh" tracerr "$T/o3.json" >"$T/log3"
 [ "$(jq 'length' "$T/o3.json")" = 0 ] && grep -q "read 0 of 1 entries" "$T/log3"; ok
 # 4. an empty prefix (Vault exits 2) is an empty map
-FAKE_RC=2 FAKE_ERR="No value found at kv/metadata/callers/internal" "$HERE/internal-callers.sh" search "$T/o4.json" >/dev/null
+FAKE_RC=2 FAKE_ERR="No value found at that path" "$HERE/internal-callers.sh" search "$T/o4.json" >/dev/null
 [ "$(jq 'length' "$T/o4.json")" = 0 ]; ok
 # 5. a Vault failure and an empty token both fail the script
 if FAKE_RC=1 "$HERE/internal-callers.sh" search "$T/o5.json" 2>/dev/null; then echo "FAIL: vault error passed"; exit 1; fi; ok
