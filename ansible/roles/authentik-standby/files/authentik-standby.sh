@@ -17,6 +17,11 @@
 #     `invalid`, and scripts/seed-authentik-aws.sh --start-lab refuses to start that database.
 #   - A copy written by another Authentik version reads as `skew`, and --start-lab refuses it:
 #     an older server must not open a newer database. Bring 119's image tag to the AWS version.
+#   - One lock, /run/authentik-standby.lock, covers the whole run. The Mac scripts that stop or
+#     start 119 take the same lock, and the run reads the server's state again just before it
+#     drops the database, so a start and a restore never overlap.
+#   - not-before holds the time of the cutover copy. A backup taken before it is older than the
+#     database 119 already holds, so the run keeps that database and waits for a later backup.
 #   - The first restore keeps the database 119 held at the cutover as pre-standby.dump.
 #   - Every failure exits non-zero and says what it read. The metrics file says when the last
 #     good run was, so an alert fires on a standby that stopped checking.
@@ -37,6 +42,12 @@ install -d -m 0700 "$S" "$S/dl"
 log() { echo "authentik-standby: $*"; }
 dc() { docker compose --project-directory "$D" -f "$D/docker-compose.yml" "$@"; }
 
+LOCK="${STANDBY_LOCK:-/run/authentik-standby.lock}"
+if [ "${1:-run}" != status ] && [ "${STANDBY_LOCKED:-}" != 1 ]; then
+  # Wait up to 15 minutes for a Mac script that holds the lock, then run under it.
+  STANDBY_LOCKED=1 exec flock -w 900 "$LOCK" "$0" "$@"
+fi
+
 if [ "${1:-run}" = status ]; then
   [ -s "$S/state" ] && cat "$S/state" || echo "state=never-ran"
   [ ! -e "$S/RESTORING" ] || { echo "RESTORING is present: a restore did not finish, so this database must not serve."; exit 1; }
@@ -52,6 +63,8 @@ report() { # $1 state, $2 detail, $3 ok run (1) or failed run (0)
   now="$(date -u +%s)"
   day="$(awk '{print $1}' "$S/restored" 2>/dev/null || true)"
   [ -z "$day" ] || day_ts="$(date -u -d "$day" +%s 2>/dev/null || echo 0)"
+  # Before the first restore, the copy here is the cutover database, as old as not-before.
+  [ "$day_ts" != 0 ] || day_ts="$(cat "$S/not-before" 2>/dev/null || echo 0)"
   [ "$1" = standby ] && valid=1
   [ "$1" = serving ] && serving=1
   printf 'state=%s\ndetail=%s\nchecked_at=%s\nrestored=%s\n' "$1" "$2" "$(date -u +%FT%TZ)" "$(cat "$S/restored" 2>/dev/null || true)" > "$S/state"
@@ -77,11 +90,12 @@ report() { # $1 state, $2 detail, $3 ok run (1) or failed run (0)
     log "no $TEXTFILE_DIR, so no metrics were written. Install the node exporter on this guest."
   fi
 }
-fail() { log "$1"; report "$( [ -s "$S/restored" ] && [ ! -e "$S/RESTORING" ] && echo standby || echo invalid )" "$1" 0; exit 1; }
+# Without a restore, the database here still counts when it is the cutover copy (not-before).
+fail() { log "$1"; report "$( { [ -s "$S/restored" ] || [ -s "$S/not-before" ]; } && [ ! -e "$S/RESTORING" ] && echo standby || echo invalid )" "$1" 0; exit 1; }
+serving() { local r; r="$(dc ps --status running --services)" || fail "could not read the compose stack in $D"; grep -Eq '^(server|worker)$' <<<"$r"; }
 
 # ── 1. Never touch a database that serves ──────────────────────────────────────────────────────
-running="$(dc ps --status running --services)" || fail "could not read the compose stack in $D"
-if grep -Eq '^(server|worker)$' <<<"$running"; then
+if serving; then
   log "serving: the server or worker runs here, so this database is live. Nothing was restored."
   report serving "server or worker running" 1
   exit 0
@@ -97,9 +111,27 @@ latest="$(head -n 1 "$S/dl/LATEST")"
 grep -Eq '^20[0-9]{2}-[0-9]{2}-[0-9]{2} [0-9a-f]{64} [0-9a-f]{64} [0-9]+$' <<<"$latest" || fail "backups/LATEST is malformed: '${latest:0:60}'"
 read -r day dsha msha dsize <<<"$latest"
 their_ver="$(sed -n 's/^version=//p' "$S/dl/LATEST" | head -n 1 | tr -d '[:space:]')"
+taken="$(sed -n 's/^taken=//p' "$S/dl/LATEST" | head -n 1 | tr -d '[:space:]')"
+case "$taken" in ''|*[!0-9]*) fail "backups/LATEST carries no taken= line, so its age against the cutover is unknown. Apply environments/authentik from main." ;; esac
 our_ver="$(sed -n 's#^[[:space:]]*image:[[:space:]]*ghcr\.io/goauthentik/server:##p' "$D/docker-compose.yml" | head -n 1 | tr -d '[:space:]')"
 age_h=$(( ( $(date -u +%s) - $(date -u -d "$day" +%s) ) / 3600 ))
 log "LATEST names the $day backup ($dsize bytes, $age_h hours after that day began)"
+
+not_before="$(cat "$S/not-before" 2>/dev/null || echo 0)"
+case "$not_before" in ''|*[!0-9]*) fail "$S/not-before is malformed" ;; esac
+if [ "$taken" -le "$not_before" ] && [ ! -e "$S/RESTORING" ]; then
+  # The database here came from 119 itself at the cutover, or from a later restore. Either is
+  # newer than this backup, so restoring it would move the standby backward.
+  log "waiting: the newest AWS backup ($day) was taken before the cutover copy, so this guest keeps the newer database it holds."
+  rm -f "$S/dl/"*
+  if [ $(( $(date -u +%s) - not_before )) -gt $(( MAX_BACKUP_AGE_HOURS * 3600 )) ]; then
+    log "stale: AWS has written no backup in the $MAX_BACKUP_AGE_HOURS hours since the cutover copy. Check authentik-backup.timer on the AWS host."
+    report standby "no AWS backup since the cutover copy" 0
+    exit 1
+  fi
+  report standby "holds the cutover copy; no AWS backup since" 1
+  exit 0
+fi
 
 if [ "$latest" != "$(cat "$S/restored" 2>/dev/null || true)" ] || [ -e "$S/RESTORING" ]; then
   # ── 3. Download, verify, restore ─────────────────────────────────────────────────────────────
@@ -117,6 +149,8 @@ if [ "$latest" != "$(cat "$S/restored" 2>/dev/null || true)" ] || [ -e "$S/RESTO
     mv "$S/pre-standby.dump.new" "$S/pre-standby.dump"
     log "kept the database from the cutover as $S/pre-standby.dump"
   fi
+  # Read the server's state again. The download took time, and this is the last moment before the drop.
+  ! serving || fail "the server or worker started during this run, so nothing was dropped"
   touch "$S/RESTORING"
   rm -f "$S/restored"
   dc exec -T postgresql sh -c 'dropdb -U "$POSTGRES_USER" --if-exists --force "$POSTGRES_DB" && createdb -U "$POSTGRES_USER" -O "$POSTGRES_USER" "$POSTGRES_DB"' || fail "could not recreate the database"

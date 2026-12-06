@@ -28,7 +28,10 @@ case "$1 $2" in
     f=""; for a in "$@"; do case "$a" in file://*) f="${a#file://}" ;; esac; done
     cmd="$(jq -r '.commands[1]' "$f")"; echo "$cmd" >> "$C/ssm.log"; st=Success; out=""
     case "$cmd" in
-      *"> /opt/authentik/state/HOLD"*) echo held > "$C/aws-state"; out="$(printf 'postgresql\nredis\n')"; [ "${AWS_STUCK:-0}" = 1 ] && out="$(printf 'postgresql\nserver\n')" ;;
+      *"> /opt/authentik/state/HOLD"*)
+        case "$cmd" in *"is-active --quiet authentik-sync.service"*"compose stop server worker"*) ;; *) st=Failed ;; esac
+        echo held > "$C/aws-state"; out="$(printf 'postgresql\nredis\n')"; [ "${AWS_STUCK:-0}" = 1 ] && out="$(printf 'postgresql\nserver\n')" ;;
+      "cd /opt/authentik && docker compose ps --status running --services") out="$(printf 'postgresql\nredis\n')"; [ "${AWS_RESTARTED:-0}" = 1 ] && out="$(printf 'postgresql\nserver\nworker\n')" ;;
       *authentik-backup.service*) if [ "${FAIL_BACKUP:-0}" = 1 ]; then st=Failed; else printf '%s\n%s\n' "$L1" "$AWS_COUNTS" > "$C/LATEST"; out="authentik-backup: wrote backups"; fi ;;
       *"rm -f /opt/authentik/state/HOLD"*) echo serving > "$C/aws-state"; out='{"phase":"ok"}' ;;
       *) st=Failed ;;
@@ -45,8 +48,12 @@ set -euo pipefail
 cmd="${!#}"
 echo "$cmd" >> "$C/lab.log"
 case "$cmd" in
-  *"compose ps --status running --services"*) printf 'postgresql\nldap\n'; [ "$(cat "$C/lab-state")" = running ] && printf 'server\nworker\n'; exit 0 ;;
-  *"compose start server worker"*) echo running > "$C/lab-state" ;;
+  *"compose ps --status running --services"*) printf 'postgresql\nldap\n'; [ "$(cat "$C/lab-state")" = running ] && printf 'server\nworker\n'; [ "$(cat "$C/lab-state")" = half ] && printf 'server\n'; exit 0 ;;
+  *"compose start server worker"*)
+    case "$cmd" in *"flock -w 900 /run/authentik-standby.lock"*"authentik-standby.sh status"*) ;; *) echo "fake ssh: a start without the lock and the status check" >&2; exit 2 ;; esac
+    [ "${START_BROKEN:-0}" = 1 ] && { echo half > "$C/lab-state"; exit 0; }
+    echo running > "$C/lab-state" ;;
+  *"compose stop server worker"*) echo stopped > "$C/lab-state" ;;
   *"authentik-standby.sh status"*) [ "${STANDBY_BAD:-0}" = 1 ] && { echo "state=invalid"; exit 0; }; echo "state=standby" ;;
   *"systemctl start authentik-standby.service"*) if [ "${WRONG_DUMP:-0}" = 1 ]; then echo "2027-02-27 x y 1" > "$C/lab-restored"; else sed -n 1p "$C/LATEST" > "$C/lab-restored"; fi ;;
   *"cat /var/lib/authentik-standby/restored"*) cat "$C/lab-restored" ;;
@@ -94,5 +101,13 @@ echo "case 7: --release-aws"
 fresh; echo held > "$C/aws-state"; rc="$(run bash "$RET" --profile p --release-aws)"
 [ "$rc" = 0 ] && [ "$(aws_state)" = serving ] && [ ! -s "$C/lab.log" ] && ok "exit 0, AWS released, 119 untouched" || bad "rc=$rc aws=$(aws_state); $(tail -n 3 "$C/out")"
 
-echo "test-authentik-return-to-lab: $PASS passed, $FAIL failed, across 7 cases."
-[ "$FAIL" -eq 0 ] && [ "$PASS" -eq 8 ] || { echo "FAIL: expected 8 checks to pass."; exit 1; }
+echo "case 8: the AWS server came back after the dump"
+fresh; rc="$(run env AWS_RESTARTED=1 bash "$RET" --profile p)"
+[ "$rc" = 1 ] && says "runs its server or worker again" && [ "$(lab_state)" = stopped ] && [ "$(aws_state)" = serving ] && ok "exit 1, 119 never started, AWS released" || bad "rc=$rc lab=$(lab_state) aws=$(aws_state); $(tail -n 3 "$C/out")"
+
+echo "case 9: 119 starts only its server"
+fresh; rc="$(run env START_BROKEN=1 bash "$RET" --profile p)"
+[ "$rc" = 1 ] && [ "$(lab_state)" = stopped ] && [ "$(aws_state)" = serving ] && [ "$(grep -n 'compose stop server worker' "$C/lab.log" | tail -n 1 | cut -d: -f1)" -gt 0 ] && ok "exit 1, 119 stopped again before AWS was released" || bad "rc=$rc lab=$(lab_state) aws=$(aws_state); $(tail -n 3 "$C/out")"
+
+echo "test-authentik-return-to-lab: $PASS passed, $FAIL failed, across 9 cases."
+[ "$FAIL" -eq 0 ] && [ "$PASS" -eq 10 ] || { echo "FAIL: expected 10 checks to pass."; exit 1; }

@@ -28,7 +28,10 @@ case "$all" in
     src=""; dst=""; prev=""
     for a in "$@"; do case "$a" in s3://*) src="${a#s3://*/}" ;; /dl/*) dst="${a#/dl/}" ;; esac; done
     [ -f "$C/s3/$src" ] || { echo "fatal error: 404 $src" >&2; exit 1; }
-    cp "$C/s3/$src" "$STANDBY_STATE_DIR/dl/$dst"; exit 0 ;;
+    cp "$C/s3/$src" "$STANDBY_STATE_DIR/dl/$dst"
+    # START_DURING_DOWNLOAD=1: someone starts the server while the dump downloads.
+    case "$src" in *authentik.dump) [ "${START_DURING_DOWNLOAD:-0}" = 1 ] && printf 'server\nworker\n' >> "$C/running" ;; esac
+    exit 0 ;;
   *"up -d --wait postgresql"*) exit 0 ;;
   *server_version_num*) echo "${PGVER:-160004}" ;;
   *pg_dump*) head -c 200000 /dev/zero ;;
@@ -44,7 +47,7 @@ chmod +x "$FAKE"/*
 fresh() { # $1 "serving" or "stopped"
   export C="$ROOT/case$((PASS + FAIL))-$RANDOM"
   export STANDBY_CONF="$C/standby.conf" STANDBY_STATE_DIR="$C/state" STANDBY_KEYS="$C/aws.env"
-  export AUTHENTIK_DIR="$C/opt" TEXTFILE_DIR="$C/textfile" APP_UID="$(id -u)"
+  export AUTHENTIK_DIR="$C/opt" TEXTFILE_DIR="$C/textfile" APP_UID="$(id -u)" STANDBY_LOCK="$C/lock"
   mkdir -p "$C/s3/backups" "$AUTHENTIK_DIR/media" "$TEXTFILE_DIR"
   : > "$C/docker.log"; echo "old" > "$AUTHENTIK_DIR/media/old.png"; printf 'services:\n  server:\n    image: ghcr.io/goauthentik/server:2024.12.5\n' > "$AUTHENTIK_DIR/docker-compose.yml"
   printf 'BUCKET=b\nAWS_REGION=us-east-2\nAWS_CLI_IMAGE=aws-cli:test\nMAX_BACKUP_AGE_HOURS=40\n' > "$STANDBY_CONF"
@@ -61,7 +64,7 @@ offer() { # $1 day, $2 "bad" to corrupt the dump digest; $OFFER_VERSION override
   d="$(sha256sum "$C/s3/backups/$1/authentik.dump" | cut -d' ' -f1)"
   [ "${2:-}" = bad ] && d="$(printf '%064d' 0)"
   printf '%s %s %s %s\n' "$1" "$d" "$(sha256sum "$C/s3/backups/$1/media.tar.gz" | cut -d' ' -f1)" 2048 > "$C/s3/backups/LATEST"
-  printf 'users=3 groups=2 apps=4 providers=4 events=57\nversion=%s\n' "${OFFER_VERSION:-2024.12.5}" >> "$C/s3/backups/LATEST"
+  printf 'users=3 groups=2 apps=4 providers=4 events=57\nversion=%s\ntaken=%s\n' "${OFFER_VERSION:-2024.12.5}" "${OFFER_TAKEN:-$(date -u +%s)}" >> "$C/s3/backups/LATEST"
 }
 run() { set +e; env PATH="$FAKE:$PATH" "$@" bash "$SB" > "$C/out" 2>&1; echo $?; set -e; }
 says()     { grep -q -- "$1" "$C/out"; }
@@ -128,5 +131,26 @@ rc="$(run env)"
 rc="$(set +e; env PATH="$FAKE:$PATH" bash "$SB" status > "$C/out" 2>&1; echo $?)"
 [ "$rc" = 1 ] && says "must not open it" && ok "status exits 1 on skew" || bad "status rc=$rc; $(cat "$C/out")"
 
-echo "test-authentik-standby: $PASS passed, $FAIL failed, across 9 cases."
-[ "$FAIL" -eq 0 ] && [ "$PASS" -eq 15 ] || { echo "FAIL: expected 15 checks to pass."; exit 1; }
+echo "case 10: the newest backup was taken before the cutover copy"
+fresh stopped; NOW="$(date -u +%s)"; OFFER_TAKEN=$((NOW - 7200)) offer "$TODAY"; mkdir -p "$STANDBY_STATE_DIR"; echo $((NOW - 3600)) > "$STANDBY_STATE_DIR/not-before"
+rc="$(run env)"
+[ "$rc" = 0 ] && says "waiting:" && ! dropped && [ "$(metric authentik_standby_valid)" = 1 ] && [ "$(metric authentik_standby_backup_day_timestamp_seconds)" = $((NOW - 3600)) ] && ok "exit 0, nothing dropped, the cutover copy counts as valid" || bad "rc=$rc; $(tail -n 2 "$C/out")"
+echo $((NOW - 50 * 3600)) > "$STANDBY_STATE_DIR/not-before"; OFFER_TAKEN=$((NOW - 60 * 3600)) offer "$TODAY"
+rc="$(run env)"
+[ "$rc" = 1 ] && says "stale: AWS has written no backup" && ! dropped && ok "exit 1 when AWS wrote no backup for 40 hours after the cutover" || bad "rc=$rc; $(tail -n 2 "$C/out")"
+OFFER_TAKEN=$NOW offer "$TODAY"
+rc="$(run env)"
+[ "$rc" = 0 ] && dropped && [ "$(restored)" = "$TODAY" ] && ok "a backup taken after the cutover is restored" || bad "rc=$rc; $(tail -n 2 "$C/out")"
+
+echo "case 11: the server starts while the dump downloads"
+fresh stopped; offer "$TODAY"
+rc="$(run env START_DURING_DOWNLOAD=1)"
+[ "$rc" = 1 ] && says "started during this run" && ! dropped && [ ! -e "$STANDBY_STATE_DIR/RESTORING" ] && ok "exit 1, nothing dropped, no RESTORING" || bad "rc=$rc; $(tail -n 2 "$C/out")"
+
+echo "case 12: a LATEST with no taken line"
+fresh stopped; offer "$TODAY"; sed -i '/^taken=/d' "$C/s3/backups/LATEST"
+rc="$(run env)"
+[ "$rc" = 1 ] && says "no taken= line" && ! dropped && ok "exit 1, nothing dropped" || bad "rc=$rc; $(tail -n 2 "$C/out")"
+
+echo "test-authentik-standby: $PASS passed, $FAIL failed, across 12 cases."
+[ "$FAIL" -eq 0 ] && [ "$PASS" -eq 20 ] || { echo "FAIL: expected 20 checks to pass."; exit 1; }

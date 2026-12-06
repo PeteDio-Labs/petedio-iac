@@ -13,6 +13,8 @@ S="$D/state"
 day="$(date -u +%F)"
 dc() { docker compose --project-directory "$D" -f "$D/docker-compose.yml" "$@"; }
 
+# When the dump began, in epoch seconds. The standby keeps a database newer than this.
+taken="$(date -u +%s)"
 # Row counts, read just before the dump. They are exact when the server and worker are stopped,
 # which is how scripts/authentik-return-to-lab.sh proves the copy it moves. This query must equal
 # COUNT_SQL in authentik-sync.sh.
@@ -29,10 +31,11 @@ msize="$(stat -c %s "$S/backup-media.tar.gz")"
 # backups/LATEST goes last and names this dump by digest, so the standby on LXC 119 never
 # restores half a backup: "<day> <sha256 of the dump> <sha256 of the media> <dump bytes>".
 # Line 2 holds the row counts read above. Line 3 holds the Authentik version that wrote the
-# database, so the standby refuses to serve it from a different version.
+# database, so the standby refuses to serve it from a different version. Line 4 holds when the
+# dump began, so the standby never replaces a newer database with this one.
 ver="$(sed -n 's#^[[:space:]]*image:[[:space:]]*ghcr\.io/goauthentik/server:##p' "$D/docker-compose.yml" | head -n 1 | tr -d '[:space:]')"
 [ -n "$ver" ] || { echo "authentik-backup: could not read the server image tag from $D/docker-compose.yml."; exit 1; }
-printf '%s %s %s %s\n%s\nversion=%s\n' "$day" "$(sha256sum "$S/backup.dump" | cut -d' ' -f1)" "$(sha256sum "$S/backup-media.tar.gz" | cut -d' ' -f1)" "$size" "$counts" "$ver" > "$S/LATEST"
+printf '%s %s %s %s\n%s\nversion=%s\ntaken=%s\n' "$day" "$(sha256sum "$S/backup.dump" | cut -d' ' -f1)" "$(sha256sum "$S/backup-media.tar.gz" | cut -d' ' -f1)" "$size" "$counts" "$ver" "$taken" > "$S/LATEST"
 aws s3 cp "$S/LATEST" "s3://$BUCKET/backups/LATEST" --only-show-errors
 shred -u "$S/backup.dump"
 rm -f "$S/backup-media.tar.gz"

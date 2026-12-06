@@ -22,10 +22,14 @@ set -euo pipefail
 cmd="${!#}"
 echo "$cmd" >> "$LAB/log"
 case "$cmd" in
-  *"compose stop server worker"*) [ "${STUCK:-0}" = 1 ] || echo stopped > "$LAB/state" ;;
-  *"compose start server worker"*) echo running > "$LAB/state" ;;
+  *"compose stop server worker"*)
+    case "$cmd" in *"flock -w 900 /run/authentik-standby.lock"*"> /var/lib/authentik-standby/not-before && "*) ;; *) echo "fake ssh: a stop without the lock and not-before" >&2; exit 2 ;; esac
+    [ "${STUCK:-0}" = 1 ] || echo stopped > "$LAB/state" ;;
+  *"compose start server worker"*)
+    case "$cmd" in *"flock -w 900 /run/authentik-standby.lock"*"authentik-standby.sh status"*) ;; *) echo "fake ssh: a start without the lock and the status check" >&2; exit 2 ;; esac
+    [ "${HALF_RESTORE:-0}" = 1 ] && { echo "RESTORING is present"; exit 1; }
+    echo running > "$LAB/state" ;;
   *"compose ps --status running --services"*) printf 'postgresql\nredis\n'; [ "$(cat "$LAB/state")" = running ] && printf 'server\nworker\n'; exit 0 ;;
-  *"authentik-standby.sh status"*) [ "${HALF_RESTORE:-0}" = 1 ] && { echo "RESTORING is present"; exit 1; }; echo state=standby ;;
   *"cat /opt/authentik/.env"*) printf 'AUTHENTIK_SECRET_KEY=fake\nPG_PASS=fake\n' ;;
   *"docker ps --format"*) printf 'authentik-server-1\nauthentik-postgresql-1\n' ;;
   *"show server_version_num"*) echo 160004 ;;

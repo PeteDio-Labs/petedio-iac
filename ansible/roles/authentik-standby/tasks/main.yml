@@ -74,7 +74,9 @@
     msg: >-
       Staged {{ authentik_standby_staged.stdout_lines | length }} of 4 files on the node (a first check stages none),
       and read {{ authentik_standby_guest.stdout_lines | select('match', '^[0-9a-f]{64} ') | list | length }} of 4 in
-      guest {{ authentik_standby_vmid }}. {{ 'The guest differs: this run installs the standby.' if authentik_standby_differs else 'The guest matches: nothing to install.' }}
+      guest {{ authentik_standby_vmid }}.
+      {{ 'The guest differs: this run installs the standby.' if authentik_standby_differs
+         else 'The guest matches: nothing to install.' }}
 
 - name: Make the config directory in the guest
   ansible.builtin.command:
@@ -86,7 +88,14 @@
 
 - name: Push the files into the guest
   ansible.builtin.command:
-    argv: [pct, push, "{{ authentik_standby_vmid }}", "{{ authentik_standby_stage_dir }}/{{ item.src }}", "{{ item.dest }}", --perms, "{{ item.mode }}"]
+    argv:
+      - pct
+      - push
+      - "{{ authentik_standby_vmid }}"
+      - "{{ authentik_standby_stage_dir }}/{{ item.src }}"
+      - "{{ item.dest }}"
+      - --perms
+      - "{{ item.mode }}"
   loop:
     - { src: authentik-standby.sh, dest: /usr/local/sbin/authentik-standby.sh, mode: "0755" }
     - { src: standby.conf, dest: /etc/authentik-standby/standby.conf, mode: "0644" }
@@ -101,13 +110,22 @@
 
 - name: Enable the timer in the guest
   ansible.builtin.command:
-    argv: [pct, exec, "{{ authentik_standby_vmid }}", --, sh, -c, "systemctl daemon-reload && systemctl enable --now authentik-standby.timer"]
+    argv:
+      - pct
+      - exec
+      - "{{ authentik_standby_vmid }}"
+      - --
+      - sh
+      - -c
+      - systemctl daemon-reload && systemctl enable --now authentik-standby.timer
   changed_when: true
   when:
     - authentik_standby_differs
     - not ansible_check_mode
 
 # `status` only prints the state file. It exits 1 when a restore is half done, which fails the play.
+# The last two lines are for the reader: a service whose restart policy is not unless-stopped
+# starts again when the guest reboots, and with no textfile directory the alerts read nothing.
 - name: Read the standby's state
   ansible.builtin.command:
     argv:
@@ -117,7 +135,12 @@
       - --
       - sh
       - -c
-      - "if [ -x /usr/local/sbin/authentik-standby.sh ]; then /usr/local/sbin/authentik-standby.sh status; else echo state=not-installed; fi; test -s /etc/authentik-standby/aws.env && echo key=present || echo key=absent"
+      - >-
+        if [ -x /usr/local/sbin/authentik-standby.sh ]; then /usr/local/sbin/authentik-standby.sh status;
+        else echo state=not-installed; fi;
+        test -s /etc/authentik-standby/aws.env && echo key=present || echo key=absent;
+        grep -c "restart: unless-stopped" /opt/authentik/docker-compose.yml | sed "s/^/restart-unless-stopped-lines=/";
+        test -d /var/lib/prometheus/node-exporter && echo textfile-dir=present || echo textfile-dir=absent
   register: authentik_standby_state
   changed_when: false
   check_mode: false  # lab-action: read-only

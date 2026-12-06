@@ -18,7 +18,7 @@ The diagram is at <https://claude.ai/artifact/KCPSDfd1ncRj67j5R1tb9X>.
 | LDAP outpost | LXC 119, service `ldap` | Stays in the lab and asks `https://auth.pdlab.dev`. |
 | Alerts | `ansible/roles/metric-alerts`, rules `authentik-standby-*` | Fire when the standby is unread, not valid, stale or not running. |
 
-Every OIDC client names `auth.pdlab.dev`, and both copies share one database and one secret key.
+Every OIDC client names `auth.pdlab.dev`, and both copies hold the same database contents and the same secret key.
 So the Vault sign-in, the Cloudflare Access login and each app need no change in any move here.
 
 ## What each move costs
@@ -52,7 +52,8 @@ computer for two approvals.
 5. **Final copy.** Pedro runs `./scripts/seed-authentik-aws.sh --profile <profile> --final`. It
    stops 119's server and worker, copies, waits for the AWS host to restore that exact copy, and
    compares five row counts. When anything fails it starts 119 again and exits non-zero. When it
-   passes it prints `FINAL COPY PROVEN`.
+   passes it prints `FINAL COPY PROVEN`. It also writes `not-before` on 119, so the standby does
+   not replace the cutover database with an older backup of a rehearsal copy.
 6. **Close the restore.** Merge `accept_restore = false` in `environments/authentik` and apply
    it through `aws-apply.yml`. The host then refuses any later copy.
 7. **Move the name.** Merge `authentik_side = "aws"` in `environments/homelab`. The apply on
@@ -77,7 +78,8 @@ Use it when the AWS copy is down or wrong and cannot give a fresh backup.
    `auth-aws.pdlab.dev`. Through SSM, write `/opt/authentik/state/HOLD` on the host, then run
    `docker compose stop server worker` in `/opt/authentik`.
 
-119 then serves the last backup it restored. `pct exec 119 -- /usr/local/sbin/authentik-standby.sh status`
+Until AWS writes its first backup after the cutover, 119 holds the database from the cutover
+itself, and the standby keeps it (`not-before`). After that, 119 serves the last backup it restored. `pct exec 119 -- /usr/local/sbin/authentik-standby.sh status`
 names that backup's day. A password or an account changed on AWS after that day is not on 119.
 
 ## Rollback drill
@@ -90,9 +92,12 @@ signs you in, and it never moves `auth.pdlab.dev`.
    `--start-lab`.
 3. From the LAN, open `http://192.168.50.119:9000` and sign in with your password and second
    factor. Open the admin interface and check that the user and application counts look right.
-4. Stop the server and worker (`docker compose stop server worker` in `/opt/authentik`), then
-   start the timer and run `systemctl start authentik-standby.service`. The run restores
-   again, because the drill wrote to the database.
+4. Stop the server and worker (`docker compose stop server worker` in `/opt/authentik`). Remove
+   `/var/lib/authentik-standby/restored`, because the drill wrote to the database. Then start the
+   timer and run `systemctl start authentik-standby.service`, which restores the backup again.
+
+Run the drill after the first backup that follows the cutover, when `status` names a backup day.
+Before that, 119 holds the cutover database itself and there is nothing to restore after a drill.
 
 Record the date and the result on the PET item. A drill that was never run is not a tested rollback.
 

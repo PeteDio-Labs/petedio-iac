@@ -21,6 +21,7 @@ if [ -n "${AWS_ACCESS_KEY_ID:-}" ]; then
   echo "KEY $*" >> "$C/aws.log"
   case "$*" in
     *"list-objects-v2"*"--prefix backups/"*) echo 2 ;;
+    *"get-object"*backups/status.json*) [ "${NO_READ:-0}" = 1 ] && { echo "An error occurred (AccessDenied)" >&2; exit 254; }; echo '{"phase":"ok"}' > "${!#}" ;;
     *"get-object"*config/settings.env*) [ "${WIDE:-0}" = 1 ] && exit 0; echo "An error occurred (AccessDenied)" >&2; exit 254 ;;
     *) echo "An error occurred (AccessDenied)" >&2; exit 254 ;;
   esac
@@ -111,5 +112,9 @@ fresh; rc="$(run bash "$SEED" --profile p)"; first="$(cat "$C/keys")"
 rc="$(run bash "$SEED" --profile p --rotate)"
 [ "$rc" = 0 ] && [ "$(keys)" = 1 ] && [ "$(cat "$C/keys")" != "$first" ] && [ "$(cat "$C/vault.version")" = 2 ] && says "deleted 1 of 1" && ok "exit 0, one new key, the old one deleted, Vault at version 2" || bad "rc=$rc keys=$(keys); $(tail -n 3 "$C/out")"
 
-echo "test-seed-authentik-standby: $PASS passed, $FAIL failed, across 6 cases."
-[ "$FAIL" -eq 0 ] && [ "$PASS" -eq 8 ] || { echo "FAIL: expected 8 checks to pass."; exit 1; }
+echo "case 7: a key that cannot read a backup object"
+fresh; rc="$(run env NO_READ=1 bash "$SEED" --profile p)"
+[ "$rc" = 1 ] && says "cannot read backups/status.json" && [ "$(cat "$C/vault.version")" = 0 ] && [ ! -f "$C/guest-aws.env" ] && ok "exit 1, Vault and the guest untouched" || bad "rc=$rc; $(tail -n 2 "$C/out")"
+
+echo "test-seed-authentik-standby: $PASS passed, $FAIL failed, across 7 cases."
+[ "$FAIL" -eq 0 ] && [ "$PASS" -eq 9 ] || { echo "FAIL: expected 9 checks to pass."; exit 1; }

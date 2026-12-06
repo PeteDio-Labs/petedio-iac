@@ -66,18 +66,21 @@ die(){ printf '\033[1;31mABORT: %s\033[0m\n' "$*" >&2; exit 1; }
 # LXC 119's server and worker. `docker compose ps` names what runs, so each check prints what it read.
 lab(){ ssh -o BatchMode=yes "$PVE" "pct exec $VMID -- $1"; }
 lab_running(){ lab "sh -c 'cd /opt/authentik && docker compose ps --status running --services'" | grep -E '^(server|worker)$' | tr '\n' ' ' || true; }
+# Every command that stops or starts 119 runs under the standby's lock inside the guest, so it
+# never overlaps a standby restore (roles/authentik-standby). flock waits up to 15 minutes.
+locked(){ lab "flock -w 900 /run/authentik-standby.lock sh -c '$1'"; }
+# Start 119, unless the standby says its database must not serve (a half-done restore or a
+# version skew). Both checks and the start hold the lock together.
+START_CMD="if [ -x /usr/local/sbin/authentik-standby.sh ]; then /usr/local/sbin/authentik-standby.sh status; fi && cd /opt/authentik && docker compose start server worker"
 lab_start(){
-  lab "sh -c 'cd /opt/authentik && docker compose start server worker'" >/dev/null || return 1
+  locked "$START_CMD" >/dev/null || { echo "  LXC $VMID was NOT started: the standby reports a half-done restore or a version skew, or the start failed. Read: pct exec $VMID -- /usr/local/sbin/authentik-standby.sh status" >&2; return 1; }
   local up; up="$(lab_running)"
   case "$up" in *server*worker*|*worker*server*) echo "  LXC $VMID: server and worker are running (read: $up)";; *) echo "  LXC $VMID: expected server and worker running, read '${up:-nothing}'" >&2; return 1;; esac
 }
 if [ "$START_LAB" -eq 1 ]; then
   command -v ssh >/dev/null || die "ssh not in PATH."
   step "Start Authentik on LXC $VMID"
-  # A standby restore that died halfway leaves a partial database. Never serve from that.
-  lab "sh -c 'if [ -x /usr/local/sbin/authentik-standby.sh ]; then /usr/local/sbin/authentik-standby.sh status; else echo state=standby-not-installed; fi'" \
-    || die "LXC $VMID holds a half-done standby restore, so it was NOT started. Run the restore again first: pct exec $VMID -- systemctl start authentik-standby.service"
-  lab_start || die "could not start the server and worker on LXC $VMID. On pve03: pct exec $VMID -- sh -c 'cd /opt/authentik && docker compose up -d'."
+  lab_start || die "LXC $VMID is not serving. Fix what the line above names, then run this again."
   echo "Done. The lab copy serves on http://192.168.50.119:9000. auth.pdlab.dev reaches it only while authentik_side is lab."
   exit 0
 fi
@@ -173,7 +176,10 @@ if [ "$COPY" -eq 1 ]; then
   if [ "$FINAL" -eq 1 ]; then
     step "Final copy: stop the server and worker on LXC $VMID (sign-in pauses here)"
     LAB_STOPPED=1
-    lab "sh -c 'cd /opt/authentik && docker compose stop server worker'" >/dev/null || die "could not stop the server and worker on LXC $VMID."
+    # not-before goes first, under the same lock as the stop. From here the standby keeps this
+    # database until AWS writes a backup taken after this moment, so a timer run during the
+    # copy, or a backup of an earlier rehearsal copy, cannot replace it.
+    locked "install -d -m 0700 /var/lib/authentik-standby && date -u +%s > /var/lib/authentik-standby/not-before && cd /opt/authentik && docker compose stop server worker" >/dev/null || die "could not stop the server and worker on LXC $VMID."
     UP="$(lab_running)"
     [ -z "$UP" ] || die "after the stop, LXC $VMID still runs: $UP. Nothing was copied."
     echo "  stopped; read 0 of server and worker running"

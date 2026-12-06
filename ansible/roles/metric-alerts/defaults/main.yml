@@ -69,7 +69,8 @@ metric_alerts_rules:
     summary: "119 holds no usable copy of Authentik (a failed restore or a version skew), so a rollback to the lab would fail"
     expr: 'authentik_standby_valid == 0 and authentik_standby_serving == 0'
     for_runs: 2
-  # Midnight UTC of the backup day. A healthy copy is at most about 38 hours past it; 44 is one missed night.
+  # Midnight UTC of the backup day. A healthy copy is at most about 32 hours past it. The standby
+  # itself fails a run past 40 hours, and this fires at 44, so one missed night reaches Discord once.
   - name: authentik-standby-stale
     summary: "The Authentik copy on 119 is more than a day behind AWS. Check the backup timer on the AWS host"
     expr: 'time() - authentik_standby_backup_day_timestamp_seconds > 44 * 3600 and authentik_standby_serving == 0'

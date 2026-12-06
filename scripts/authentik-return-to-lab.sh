@@ -47,6 +47,7 @@ for t in aws jq ssh; do command -v "$t" >/dev/null || die "$t not in PATH."; don
 aws_(){ aws --profile "$PROFILE" --region "$REGION" --no-cli-pager "$@"; }
 lab(){ ssh -o BatchMode=yes "$PVE" "pct exec $VMID -- $1"; }
 lab_running(){ lab "sh -c 'cd /opt/authentik && docker compose ps --status running --services'" | grep -E '^(server|worker)$' | tr '\n' ' ' || true; }
+locked(){ lab "flock -w 900 /run/authentik-standby.lock sh -c '$1'"; }
 TMP="$(mktemp -d)"
 IID=""
 
@@ -70,9 +71,15 @@ release_aws(){
   [ "$(jq -r .phase "$TMP/ssm.out" 2>/dev/null)" = ok ] || { echo "  after the release the AWS host reports: $(head -c 200 "$TMP/ssm.out")" >&2; return 1; }
   echo "  the hold is gone and the AWS host reports phase ok"
 }
-AWS_HELD=0; PROVEN=0
+AWS_HELD=0; PROVEN=0; LAB_STARTED=0
 finish(){
   rc=$?
+  if [ "$LAB_STARTED" -eq 1 ] && [ "$PROVEN" -eq 0 ]; then
+    # Never leave both copies serving: stop 119 before the AWS host is released.
+    printf '\n\033[1;33m== Stopping LXC %s again ==\033[0m\n' "$VMID"
+    locked "cd /opt/authentik && docker compose stop server worker" >/dev/null \
+      || { printf '\033[1;31mLXC %s did NOT stop, so the AWS host stays held. Stop 119 by hand, then run: %s --profile %s --release-aws\033[0m\n' "$VMID" "$0" "$PROFILE" >&2; rm -rf "$TMP"; exit "$rc"; }
+  fi
   if [ "$AWS_HELD" -eq 1 ] && [ "$PROVEN" -eq 0 ]; then
     printf '\n\033[1;33m== The return did not finish. Releasing the AWS host ==\033[0m\n'
     release_aws || printf '\033[1;31mThe AWS host is STILL HELD. Run: %s --profile %s --release-aws\033[0m\n' "$0" "$PROFILE" >&2
@@ -105,7 +112,9 @@ echo "  LXC $VMID: server and worker stopped, $(head -n 1 "$TMP/standby.out")"
 
 step "Hold the AWS host and stop its server and worker (sign-in pauses here)"
 AWS_HELD=1
-ssm_run "hold and stop" "echo \"return to lab, started \$(date -u +%FT%TZ)\" > /opt/authentik/state/HOLD && cd /opt/authentik && docker compose stop server worker >/dev/null && docker compose ps --status running --services" \
+# A sync run that read no HOLD may still be on its way to `docker compose up`. Wait for it to
+# end before the stop; every later run sees the hold.
+ssm_run "hold and stop" "echo \"return to lab, started \$(date -u +%FT%TZ)\" > /opt/authentik/state/HOLD && while systemctl is-active --quiet authentik-sync.service; do sleep 2; done && cd /opt/authentik && docker compose stop server worker >/dev/null && docker compose ps --status running --services" \
   || die "could not hold and stop the AWS host."
 if grep -Eq '^(server|worker)$' "$TMP/ssm.out"; then die "after the stop, the AWS host still runs: $(grep -E '^(server|worker)$' "$TMP/ssm.out" | tr '\n' ' ')"; fi
 grep -q '^postgresql$' "$TMP/ssm.out" || die "Postgres is not running on the AWS host, so no backup is possible."
@@ -122,7 +131,7 @@ echo "  AWS holds: $AWS_COUNTS"
 
 step "Restore that backup on LXC $VMID"
 lab "systemctl start authentik-standby.service" || die "the standby restore on LXC $VMID failed. Read: pct exec $VMID -- journalctl -u authentik-standby -n 30"
-GOT_LINE="$(lab "cat /var/lib/authentik-standby/restored" | sed -n 1p)"
+GOT_LINE="$(lab "cat /var/lib/authentik-standby/restored" 2>/dev/null | sed -n 1p || true)"
 [ "$GOT_LINE" = "$WANT" ] || die "LXC $VMID restored '$(printf '%s' "$GOT_LINE" | cut -c1-30)...', not the backup LATEST names."
 lab "/usr/local/sbin/authentik-standby.sh status" >/dev/null || die "the standby reports a half-done restore."
 PG="$(lab "docker ps --format '{{.Names}}'" | grep -E 'postgres' | head -n 1 || true)"
@@ -134,7 +143,12 @@ echo "  LXC $VMID holds: $LAB_COUNTS"
 [ "$LAB_COUNTS" = "$AWS_COUNTS" ] || die "the counts differ. AWS: $AWS_COUNTS. LXC $VMID: $LAB_COUNTS. The return stops here."
 
 step "Start Authentik on LXC $VMID"
-lab "sh -c 'cd /opt/authentik && docker compose start server worker'" >/dev/null || die "could not start the server and worker on LXC $VMID."
+# Read the AWS host once more. If its server came back, it may have taken writes after the dump.
+ssm_run "read the stack" "cd /opt/authentik && docker compose ps --status running --services" || die "could not read the AWS host's stack."
+if grep -Eq '^(server|worker)$' "$TMP/ssm.out"; then die "the AWS host runs its server or worker again, so the backup may be behind it. The return stops here."; fi
+echo "  the AWS host is still held; read 0 of server and worker running"
+LAB_STARTED=1
+locked "/usr/local/sbin/authentik-standby.sh status && cd /opt/authentik && docker compose start server worker" >/dev/null || die "could not start the server and worker on LXC $VMID."
 UP="$(lab_running)"
 case "$UP" in *server*worker*|*worker*server*) : ;; *) die "expected server and worker running on LXC $VMID, read '${UP:-nothing}'." ;; esac
 PROVEN=1

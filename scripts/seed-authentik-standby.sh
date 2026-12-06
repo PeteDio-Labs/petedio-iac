@@ -13,7 +13,8 @@
 #   aws_secret_access_key) and written to /etc/authentik-standby/aws.env inside LXC 119, mode 0600.
 # The dumps hold Authentik's whole database, so treat this key as you treat kv/services/authentik.
 #
-# ORDER. Run it after environments/authentik is applied (the bucket exists). It does not need the
+# ORDER. Run it after environments/authentik is applied and the host has run once (the bucket
+# and backups/status.json exist). It does not need the
 # standby playbook first. Then apply services/configure-authentik-standby.yml through lab-action.
 #
 # Without --rotate it stops when the Vault path already holds a key. With --rotate it makes a
@@ -36,7 +37,7 @@ while [ $# -gt 0 ]; do
     --profile) PROFILE="${2:?--profile needs a name}"; shift 2 ;;
     --rotate) ROTATE=1; shift ;;
     --pve-host) PVE="${2:?--pve-host needs user@host}"; shift 2 ;;
-    -h|--help) sed -n '2,29p' "$0"; exit 0 ;;
+    -h|--help) sed -n '2,30p' "$0"; exit 0 ;;
     *) printf 'unknown argument: %s\n' "$1" >&2; exit 2 ;;
   esac
 done
@@ -134,6 +135,13 @@ for i in 1 2 3 4 5 6 7 8; do   # a new key takes a few seconds to work
 done
 [ "$LISTED" -eq 1 ] || die "the new key cannot list backups/ after 40 seconds: $(head -c 200 "$TMP/list.err"). The key $NEW_ID exists in IAM and is stored nowhere: delete it there."
 echo "  lists backups/: yes (read $(cat "$TMP/list.out") object(s))"
+# Reading an object is the one call the standby makes, so prove it. The AWS host writes
+# backups/status.json on every sync, so the object exists once the host has run.
+as_key s3api get-object --bucket "$BUCKET" --key backups/status.json "$TMP/probe-read" > /dev/null 2> "$TMP/read.err" \
+  || die "the new key cannot read backups/status.json: $(head -c 200 "$TMP/read.err"). Build the AWS host first (aws-apply.yml), then run again with --rotate if Vault was written. Delete key $NEW_ID in IAM."
+[ -s "$TMP/probe-read" ] || die "backups/status.json read as empty, so the read proves nothing. Delete key $NEW_ID in IAM."
+echo "  reads backups/status.json: yes ($(wc -c < "$TMP/probe-read" | tr -d ' ') bytes)"
+rm -f "$TMP/probe-read"
 refused(){ # $1 label; the rest is a command that must fail with AccessDenied
   local label="$1"; shift
   if as_key "$@" > /dev/null 2> "$TMP/deny.err"; then die "the key can $label. That is wider than read-only on backups/. Delete key $NEW_ID in IAM."; fi
