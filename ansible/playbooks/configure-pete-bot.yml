@@ -226,7 +226,10 @@
     media_doctor_port: 8241
     media_doctor_url: "http://127.0.0.1:{{ media_doctor_port }}"
     media_doctor_tracerr_url: http://192.168.50.237:8237
-    media_doctor_ready: "{{ (media_doctor_token | default('') | trim | length > 0) and (media_doctor_binary_src | default('') | length > 0) and (lab_agent_mtrace_token | default('') | length > 0) }}"
+    media_doctor_ready: >-
+      {{ (media_doctor_token | default('') | trim | length > 0)
+         and (media_doctor_binary_src | default('') | length > 0)
+         and (lab_agent_mtrace_token | default('') | length > 0) }}
 
   pre_tasks:
     # PET-492. pete-bot holds a DOWN that starts inside the backup window and alerts only if
