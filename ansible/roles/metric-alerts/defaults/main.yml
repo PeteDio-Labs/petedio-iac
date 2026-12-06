@@ -27,12 +27,18 @@ metric_alerts_rules:
     summary: "The root filesystem is more than 85 percent full"
     expr: '1 - node_filesystem_avail_bytes{mountpoint="/",fstype!~"tmpfs|overlay"} / node_filesystem_size_bytes{mountpoint="/",fstype!~"tmpfs|overlay"} > 0.85'
     for_runs: 3
+  # 2026-12-06: this rule paged for sonarr, prowlarr and media-dash-237 (values near -1 MB). A 6-hour fit
+  # likely reads the swing from the 02:45 stop-mode backup restart as a trend, and "under 20 GiB free"
+  # matched every container, whose root disks are all smaller than that. The fit now spans a day,
+  # the guard is a share of the disk (under 25 percent free), and the rule needs 12 runs (one hour).
+  # The disk-full rule (85 percent) still catches a disk that is close to full.
   - name: disk-fills-soon
-    summary: "The root filesystem is on course to fill within 24 hours"
+    summary: "The root filesystem is on course to fill within 24 hours and is under 25 percent free"
     expr: >-
-      predict_linear(node_filesystem_avail_bytes{mountpoint="/",fstype!~"tmpfs|overlay"}[6h], 24 * 3600) < 0
-      and node_filesystem_avail_bytes{mountpoint="/",fstype!~"tmpfs|overlay"} < 20 * 1024 * 1024 * 1024
-    for_runs: 6
+      predict_linear(node_filesystem_avail_bytes{mountpoint="/",fstype!~"tmpfs|overlay"}[24h], 24 * 3600) < 0
+      and node_filesystem_avail_bytes{mountpoint="/",fstype!~"tmpfs|overlay"}
+      / node_filesystem_size_bytes{mountpoint="/",fstype!~"tmpfs|overlay"} < 0.25
+    for_runs: 12
   - name: memory-low
     summary: "Available memory is under 8 percent"
     expr: 'node_memory_MemAvailable_bytes / node_memory_MemTotal_bytes < 0.08'
