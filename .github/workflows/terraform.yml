@@ -218,6 +218,7 @@ jobs:
         run: terraform validate
 
       - name: Test the CloudFront functions
+        working-directory: .
         run: bash scripts/test-portfolio-site-functions.sh
 
   # --- Privileged apply ---------------------------------------------------------------
