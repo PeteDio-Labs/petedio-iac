@@ -53,11 +53,11 @@ LockPersonality=true
 # ProtectSystem=strict — nothing else on the filesystem becomes writable.
 StateDirectory=pete-bot
 StateDirectoryMode=0700
-# The alert log (observability). lab-agent reads it for get_alert, so it lives apart from the 0700
-# state directory: LogsDirectory= creates /var/log/pete-bot owned by this user, group-readable, and
-# lab-agent joins this group (SupplementaryGroups in its unit). It is append-only text with redacted probe messages.
-LogsDirectory=pete-bot
-LogsDirectoryMode=0750
+# The alert log (observability). lab-agent reads it for get_alert. It lives in a directory owned by
+# the alert group, which only pete-bot and lab-agent join, so lab-agent gains no access to
+# this account's group files (the configuration directory and its keys).
+SupplementaryGroups={{ alert_log_group }}
+ReadWritePaths={{ alert_log_dir }}
 
 [Install]
 WantedBy=multi-user.target

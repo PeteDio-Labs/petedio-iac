@@ -19,9 +19,9 @@ StartLimitBurst=5
 Type=simple
 User={{ lab_agent_user }}
 Group={{ lab_agent_user }}
-# Reads pete-bot's group-readable alert log (get_alert). No other file of pete-bot's is group-readable:
-# its state directory is 0700.
-SupplementaryGroups={{ pete_bot_user }}
+# Reads pete-bot's alert log (get_alert) through the alert group, which holds only pete-bot and
+# lab-agent. It is not pete-bot's own group, which reads pete-bot's keys.
+SupplementaryGroups={{ alert_log_group }}
 EnvironmentFile={{ lab_agent_env_file }}
 # git reads its config from HOME. The account has no home, so it is the state directory.
 Environment=HOME={{ lab_agent_state_dir }}

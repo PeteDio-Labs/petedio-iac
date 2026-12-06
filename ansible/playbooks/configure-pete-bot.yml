@@ -41,6 +41,10 @@
 
   vars:
     pete_bot_user: pete-bot
+    # A group of its own for the alert log, with pete-bot and lab-agent as its only members. It is not
+    # pete-bot's group: that group reads the configuration directory and its keys (PET observability).
+    alert_log_group: pete-alerts
+    alert_log_dir: /var/log/pete-alerts
     pete_bot_dir: /opt/pete-bot
     pete_bot_bin: /opt/pete-bot/pete-bot
     pete_bot_env_file: /etc/pete-bot.env
@@ -452,6 +456,21 @@
         create_home: false
         shell: /usr/sbin/nologin
         state: present
+
+    - name: Create the alert log group
+      ansible.builtin.group:
+        name: "{{ alert_log_group }}"
+        system: true
+        state: present
+
+    - name: Create the alert log directory
+      ansible.builtin.file:
+        path: "{{ alert_log_dir }}"
+        state: directory
+        owner: "{{ pete_bot_user }}"
+        group: "{{ alert_log_group }}"
+        mode: "2750"
+      # setgid, so a file pete-bot creates here belongs to the alert group and reads 0640 for lab-agent.
 
     - name: Create the application directory
       ansible.builtin.file:
