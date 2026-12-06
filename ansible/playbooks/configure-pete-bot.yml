@@ -217,7 +217,8 @@
 
     # media-doctor (pete-bot src/doctor, PET-976): the read-only "why is this missing" check, as its own
     # process on loopback. The deploy passes media_doctor_binary_src and, from kv/services/lab-agent-doctor
-    # (field token), media_doctor_token. It reads tracerr with lab-agent's own caller token, so tracerr gains no caller.
+    # (fields token and tracerr_token), media_doctor_token and media_doctor_tracerr_token. It reads tracerr as its
+    # own caller, media-doctor, which is not a write caller, so tracerr refuses it every write tool.
     # All three set installs it and gives lab-agent ask_doctor; none leaves 237 as it was.
     media_doctor_user: media-doctor
     media_doctor_dir: /opt/media-doctor
@@ -229,7 +230,7 @@
     media_doctor_ready: >-
       {{ (media_doctor_token | default('') | trim | length > 0)
          and (media_doctor_binary_src | default('') | length > 0)
-         and (lab_agent_mtrace_token | default('') | length > 0) }}
+         and (media_doctor_tracerr_token | default('') | length > 0) }}
 
   pre_tasks:
     # PET-492. pete-bot holds a DOWN that starts inside the backup window and alerts only if
@@ -305,7 +306,8 @@
           - not (llm_gateway_ready | bool) or llm_gateway_ask_token | length >= 32
           - not (llm_gateway_ready | bool) or llm_gateway_ask_token not in
               [pete_bot_alert_bearer, pete_bot_notify_bearer, lab_agent_ask_token | default(''),
-               media_doctor_token | default(''), lab_agent_mtrace_token | default('')]
+               media_doctor_token | default(''), lab_agent_mtrace_token | default(''),
+               media_doctor_tracerr_token | default('')]
         fail_msg: >-
           llm-gateway got a token without a binary, or a binary without a token, or a token under 32
           characters, or one that repeats another route's. Seed kv/services/llm-gateway with
@@ -319,12 +321,15 @@
           - not (media_doctor_token | default('') | trim | length > 0) or media_doctor_token | trim == media_doctor_token
           - not (media_doctor_token | default('') | trim | length > 0) or media_doctor_token not in
               [pete_bot_alert_bearer, pete_bot_notify_bearer, lab_agent_ask_token | default(''),
-               lab_agent_mtrace_token | default(''), llm_gateway_ask_token | default('')]
-          - not (media_doctor_token | default('') | trim | length > 0) or (lab_agent_mtrace_token | default('') | length > 0)
+               lab_agent_mtrace_token | default(''), llm_gateway_ask_token | default(''),
+               media_doctor_tracerr_token | default('')]
+          - not (media_doctor_token | default('') | trim | length > 0) or (media_doctor_tracerr_token | default('') | length > 0)
+          - (media_doctor_tracerr_token | default('')) != (lab_agent_mtrace_token | default('x'))
         fail_msg: >-
           media-doctor got a token without a binary, or a binary without a token, or a token under 32
-          characters or with whitespace, or one that repeats another route's, or no tracerr token to read
-          with (kv/services/lab-agent-media). Run scripts/seed-lab-agent-doctor.sh, then deploy again.
+          characters or with whitespace, or one that repeats another route's, or no tracerr token of its own to read
+          with (kv/services/lab-agent-doctor, field tracerr_token), or a tracerr token that lab-agent also holds.
+          Run scripts/seed-lab-agent-doctor.sh, then deploy again.
 
     # ⚠ ONCE INSTALLED, A DEPLOY WITHOUT ITS TOKEN IS A FAULT. A Vault refusal reads the same as "not
     # seeded", and rendering lab-agent's env then would drop ask_doctor under a green deploy.
@@ -337,7 +342,7 @@
       ansible.builtin.fail:
         msg: >-
           media-doctor is installed on this host, but the deploy passed no token or no tracerr token. Vault
-          refused or could not answer the read of kv/services/lab-agent or kv/services/lab-agent-media.
+          refused or could not answer the read of kv/services/lab-agent-doctor.
           Run scripts/pet-secrets doctor, then deploy again.
       when:
         - media_doctor_unit_file.stat.exists

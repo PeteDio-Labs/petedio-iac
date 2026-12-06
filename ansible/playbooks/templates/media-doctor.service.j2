@@ -1,7 +1,7 @@
 # {{ ansible_managed }}
 # media-doctor (PET-976). The read-only "why is this missing" check: six tracerr reads, no write tool.
 #
-# It holds one bearer for callers and lab-agent's tracerr read token. It listens on loopback only.
+# It holds one bearer for callers and its own read-only tracerr caller token. It listens on loopback only.
 [Unit]
 Description=media-doctor — read-only media diagnosis (PET-976)
 After=network-online.target

@@ -1,22 +1,25 @@
 #!/usr/bin/env bash
 # seed-lab-agent-doctor.sh — give media-doctor and lab-agent's ask_doctor their shared bearer (PET-976).
 #
-# WHAT IT WRITES. kv/services/lab-agent-doctor, field `token`: a random 48-character hex string.
-# lab-agent sends it to media-doctor on 127.0.0.1, and media-doctor refuses any call without it. Nothing
-# is typed or prompted for, and the value never prints. A separate path, because the deploy reads a
+# WHAT IT WRITES. kv/services/lab-agent-doctor, two fields:
+#   token          a random 48-character hex string. lab-agent sends it to media-doctor on 127.0.0.1, and
+#                  media-doctor refuses any call without it.
+#   tracerr_token  a copy of `token_media-doctor` from kv/services/media/dashboard, the tracerr caller
+#                  that `scripts/mtrace-caller-token.sh create media-doctor` mints. That caller is not in
+#                  mtrace_write_callers, so tracerr refuses it every write tool. The doctor never reuses
+#                  lab-agent's caller, which can search and replace a movie file.
+# Nothing is typed or prompted for, and no value prints. A separate path, because the deploy reads a
 # present path whole: a missing field would fail it, while an absent path leaves media-doctor off.
 #
 # THE ORDER, on a first seed:
-#   1. scripts/apply-vault-config.sh, so pete-bot-cd may read kv/services/lab-agent-doctor
-#   2. this script
-#   3. the next merge to pete-bot's main (its deploy.yml builds, installs and starts media-doctor)
-#
-# The doctor also needs kv/services/lab-agent-media (lab-agent's tracerr token). The play refuses to
-# install without it.
+#   1. scripts/mtrace-caller-token.sh create media-doctor, then scripts/deploy-media-dash.sh
+#   2. scripts/apply-vault-config.sh, so pete-bot-cd may read kv/services/lab-agent-doctor
+#   3. this script
+#   4. the next merge to pete-bot's main (its deploy.yml builds, installs and starts media-doctor)
 #
 # Usage:
 #   ./scripts/seed-lab-agent-doctor.sh            # write the token when the path is absent
-#   ./scripts/seed-lab-agent-doctor.sh --rotate   # replace it with a new one
+#   ./scripts/seed-lab-agent-doctor.sh --rotate   # replace the bearer and copy the tracerr token again
 set -euo pipefail
 umask 077
 
@@ -24,7 +27,7 @@ ROTATE=0
 for arg in "$@"; do
   case "$arg" in
     --rotate) ROTATE=1 ;;
-    -h|--help) sed -n '2,20p' "$0"; exit 0 ;;
+    -h|--help) sed -n '2,26p' "$0"; exit 0 ;;
     *) printf 'unknown argument: %s\n' "$arg" >&2; exit 2 ;;
   esac
 done
@@ -92,24 +95,40 @@ read_path(){
   fi
 }
 
+step "Read kv/services/media/dashboard"
+read_path "kv/services/media/dashboard"
+case "$VERSION" in
+  absent|deleted) die "kv/services/media/dashboard is $VERSION. Run scripts/reseed-media-dash-vault.sh first." ;;
+esac
+TRACERR="$(field token_media-doctor)"
+[ -n "$TRACERR" ] || die "kv/services/media/dashboard has no token_media-doctor. Run scripts/mtrace-caller-token.sh create media-doctor, then scripts/deploy-media-dash.sh."
+echo "  token_media-doctor: ${#TRACERR} characters"
+unset SNAPSHOT
+
 step "Read $DST_KV"
 read_path "$DST_KV"
 BEFORE="$(names)"
 CUR="$(field token)"
+CUR_TRACERR="$(field tracerr_token)"
 case "$VERSION" in
   absent) echo "  absent, so this run creates it" ;;
   deleted) die "the current version of $DST_KV is deleted. Undelete or destroy it by hand, then run this again." ;;
   *) echo "  present at version $VERSION, fields: $BEFORE" ;;
 esac
 if [ "$VERSION" != absent ] && [ -n "$CUR" ] && [ "$ROTATE" = 0 ]; then
-  echo "  a token is present (${#CUR} characters). Kept; pass --rotate to replace it."
-  exit 0
+  if [ "$CUR_TRACERR" = "$TRACERR" ]; then
+    echo "  both fields are present and current. Kept; pass --rotate to replace the bearer."
+    exit 0
+  fi
+  NEW="$CUR"
+  echo "  the bearer is kept, and the tracerr token differs, so this run replaces only that field"
+else
+  NEW="$(openssl rand -hex 24)"
+  [ "${#NEW}" -eq 48 ] || die "openssl did not return 48 characters."
 fi
 
 step "Write $DST_KV"
-NEW="$(openssl rand -hex 24)"
-[ "${#NEW}" -eq 48 ] || die "openssl did not return 48 characters."
-payload(){ NEW="$NEW" python3 -c 'import json, os; print(json.dumps({"token": os.environ["NEW"]}))'; }
+payload(){ NEW="$NEW" TRACERR="$TRACERR" python3 -c 'import json, os; print(json.dumps({"token": os.environ["NEW"], "tracerr_token": os.environ["TRACERR"]}))'; }
 if [ "$VERSION" = absent ]; then
   payload | vault kv put -cas=0 "$DST_KV" - >/dev/null \
     || die "vault kv put failed for $DST_KV. If another writer created it, run this again."
@@ -121,12 +140,13 @@ fi
 step "Verify, by reading it back"
 SNAPSHOT="$(vault kv get -format=json "$DST_KV")"
 [ "$(field token)" = "$NEW" ] || die "the read-back of token does not match the write."
+[ "$(field tracerr_token)" = "$TRACERR" ] || die "the read-back of tracerr_token does not match the write."
 AFTER="$(names)"
 for f in $BEFORE; do
   case " $AFTER " in *" $f "*) ;; *) die "the write dropped the field $f." ;; esac
 done
-echo "  token: ${#NEW} characters, matches the write. Fields: $AFTER"
-unset NEW CUR SNAPSHOT
+echo "  token: ${#NEW} characters; tracerr_token: ${#TRACERR} characters; both match the write. Fields: $AFTER"
+unset NEW CUR TRACERR CUR_TRACERR SNAPSHOT
 
 step "Done"
 cat <<'NOTE'

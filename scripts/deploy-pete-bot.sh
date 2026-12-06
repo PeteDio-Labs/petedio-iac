@@ -32,6 +32,7 @@ ANSIBLE_DIR="$REPO_ROOT/ansible"
 SRC="${PETE_BOT_SRC:-$REPO_ROOT/../pete-bot}"
 BIN="$SRC/dist/pete-bot"
 LAB_BIN="$SRC/dist/lab-agent"
+DOCTOR_BIN="$SRC/dist/media-doctor"
 # llm-gateway (repo PeteDio-Labs/llm-gateway), the model gateway (PET-964). Built and installed only when kv/services/llm-gateway is seeded.
 LLM_SRC="${LLM_GATEWAY_SRC:-$REPO_ROOT/../llm-gateway}"
 LLM_BIN="$LLM_SRC/dist/petedio-llm"
@@ -145,6 +146,10 @@ LAB_SEARCH_TOKEN="$(field token 2>/dev/null || true)"
 SNAPSHOT="$(read_optional kv/services/lab-agent-media)"
 LAB_MTRACE_TOKEN="$(field mtrace_token 2>/dev/null || true)"
 LAB_BAZARR_KEY="$(field bazarr_key 2>/dev/null || true)"
+# Optional (PET-976): media-doctor's bearer and its own read-only tracerr caller token. Absent leaves it uninstalled.
+SNAPSHOT="$(read_optional kv/services/lab-agent-doctor)"
+DOCTOR_TOKEN="$(field token 2>/dev/null || true)"
+DOCTOR_TRACERR_TOKEN="$(field tracerr_token 2>/dev/null || true)"
 # Optional (PET-964): the model gateway's bearer. Absent leaves it uninstalled and lab-agent asking Ollama direct.
 SNAPSHOT="$(read_optional kv/services/llm-gateway)"
 LLM_TOKEN="$(field ask_token 2>/dev/null || true)"
@@ -212,6 +217,13 @@ if [ "$BUILD" = "1" ]; then
     file "$LAB_BIN" | grep -qi 'x86-64\|x86_64' || die "built lab-agent binary is not x86-64 — check the --target."
     printf '  %s (%s)\n' "$LAB_BIN" "$(du -h "$LAB_BIN" | cut -f1)"
   fi
+  # media-doctor is a third entrypoint in the same repo (PET-976), built the same way.
+  if [ -n "$DOCTOR_TOKEN" ]; then
+    ( cd "$SRC" && bun run build:doctor-binary >/dev/null )
+    [ -x "$DOCTOR_BIN" ] || die "build produced no $DOCTOR_BIN."
+    file "$DOCTOR_BIN" | grep -qi 'x86-64\|x86_64' || die "built media-doctor binary is not x86-64 — check the --target."
+    printf '  %s (%s)\n' "$DOCTOR_BIN" "$(du -h "$DOCTOR_BIN" | cut -f1)"
+  fi
   # The model gateway is its own repo (PET-964), built the same way.
   if [ -n "$LLM_TOKEN" ]; then
     [ -f "$LLM_SRC/package.json" ] || die "kv/services/llm-gateway is seeded, but there is no llm-gateway clone at $LLM_SRC. Set LLM_GATEWAY_SRC."
@@ -230,6 +242,7 @@ if [ "$BUILD" = "1" ]; then
 else
   [ -x "$BIN" ] || die "--no-build given but no binary at $BIN."
   [ -z "$LLM_TOKEN" ] || [ -x "$LLM_BIN" ] || die "--no-build given but no llm-gateway binary at $LLM_BIN."
+  [ -z "$DOCTOR_TOKEN" ] || [ -x "$DOCTOR_BIN" ] || die "--no-build given but no media-doctor binary at $DOCTOR_BIN."
   [ -z "$LAB_ASK" ] || [ -x "$LAB_BIN" ] || die "--no-build given but no lab-agent binary at $LAB_BIN."
 fi
 
@@ -253,6 +266,7 @@ LAB_PVE_CA="$LAB_PVE_CA" LAB_PLANE_TOKEN="$LAB_PLANE_TOKEN" LAB_SEARCH_TOKEN="$L
 LAB_MTRACE_TOKEN="$LAB_MTRACE_TOKEN" LAB_BAZARR_KEY="$LAB_BAZARR_KEY" \
 PB_CODEX_REVIEW_BEARER="$PB_CODEX_REVIEW_BEARER" \
 LLM_TOKEN="$LLM_TOKEN" LLM_BIN="$LLM_BIN" \
+DOCTOR_TOKEN="$DOCTOR_TOKEN" DOCTOR_TRACERR_TOKEN="$DOCTOR_TRACERR_TOKEN" DOCTOR_BIN="$DOCTOR_BIN" \
 python3 -c '
 import json, os
 json.dump({
@@ -284,6 +298,9 @@ json.dump({
     "lab_agent_bazarr_key":          os.environ.get("LAB_BAZARR_KEY", ""),
     "llm_gateway_ask_token":         os.environ.get("LLM_TOKEN", ""),
     "llm_gateway_binary_src":        os.environ["LLM_BIN"] if os.environ.get("LLM_TOKEN") else "",
+    "media_doctor_token":            os.environ.get("DOCTOR_TOKEN", ""),
+    "media_doctor_tracerr_token":    os.environ.get("DOCTOR_TRACERR_TOKEN", ""),
+    "media_doctor_binary_src":       os.environ["DOCTOR_BIN"] if os.environ.get("DOCTOR_TOKEN") else "",
 }, open(os.environ["OUT"], "w"))
 '
 
