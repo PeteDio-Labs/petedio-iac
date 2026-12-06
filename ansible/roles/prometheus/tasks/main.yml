@@ -1,14 +1,10 @@
 ---
 # See defaults/main.yml for why this exists.
 
-- name: Install prometheus and the exporter for this host
-  ansible.builtin.apt:
-    name:
-      - prometheus
-      - prometheus-node-exporter
-    state: present
-    update_cache: true
-    cache_valid_time: 3600
+- name: Require the facts the allowlist needs
+  ansible.builtin.assert:
+    that: ansible_default_ipv4.address is defined
+    fail_msg: The allowlist needs this host's own address from gathered facts (ansible_default_ipv4). Run with fact gathering on.
 
 # The allowlist loads before prometheus rebinds, so the API is never open to the whole LAN. It is its
 # own table and unit, as in configure-media-dash.yml, and never touches /etc/nftables.conf.
@@ -69,6 +65,7 @@
       - "'iif \"lo\" accept' in prometheus_allow_live.stdout"
       - prometheus_query_sources | select('in', prometheus_allow_live.stdout) | list | length == prometheus_query_sources | length
       - "'reject' in prometheus_allow_live.stdout"
+      - prometheus_allow_live.stdout.index('reject') > prometheus_allow_live.stdout.rindex('accept')
     fail_msg: >-
       table inet prometheus_allow does not carry a loopback accept, every one of
       {{ prometheus_query_sources }} on {{ prometheus_port }}/tcp, and a reject.
@@ -76,6 +73,38 @@
       prometheus_allow accepts lo, this host and {{ prometheus_query_sources | join(', ') }} on
       {{ prometheus_port }}/tcp, and rejects everything else.
 
+# prometheus must not start unless the allowlist is loaded, even after a reboot or a failed unit.
+- name: Create the prometheus unit drop-in directory
+  ansible.builtin.file:
+    path: /etc/systemd/system/prometheus.service.d
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: Require the allowlist before prometheus starts
+  ansible.builtin.copy:
+    content: |
+      [Unit]
+      Requires=prometheus-allowlist.service
+      After=prometheus-allowlist.service
+    dest: /etc/systemd/system/prometheus.service.d/allowlist.conf
+    owner: root
+    group: root
+    mode: "0644"
+  notify: Reload prometheus allowlist
+
+- name: Install prometheus and the exporter for this host
+  ansible.builtin.apt:
+    name:
+      - prometheus
+      - prometheus-node-exporter
+    state: present
+    update_cache: true
+    cache_valid_time: 3600
+
+# Debian's postinst can start prometheus on its default address. The allowlist is already loaded
+# above, so that window is closed to the LAN; the restart below applies the real listen address.
 - name: Set retention and the listen address
   ansible.builtin.copy:
     content: |
