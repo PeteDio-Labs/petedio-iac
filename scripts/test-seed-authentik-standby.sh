@@ -40,7 +40,7 @@ case "$1 $2" in
   "iam list-attached-user-policies") echo "${MANAGED:-0}" ;;
   "iam list-groups-for-user") echo 0 ;;
   "iam list-access-keys") case "$*" in *AccessKeyId*) jq -R . "$C/keys" | jq -s . ;; *) grep -c . "$C/keys" || true ;; esac ;;
-  "iam create-access-key") id="AKIANEW$RANDOM"; echo "$id" >> "$C/keys"; printf '{"AccessKey":{"AccessKeyId":"%s","SecretAccessKey":"s3cr3t/abc+def"}}\n' "$id" ;;
+  "iam create-access-key") id="AKIANEW$RANDOM"; echo "$id" >> "$C/keys"; printf '{"AccessKey":{"AccessKeyId":"%s","SecretAccessKey":"fake"}}\n' "$id" ;;
   "iam delete-access-key") a="$*"; k="${a##*--access-key-id }"; grep -v "^$k$" "$C/keys" > "$C/keys.n" || true; mv "$C/keys.n" "$C/keys" ;;
   *) echo "fake aws: unhandled $*" >&2; exit 2 ;;
 esac
