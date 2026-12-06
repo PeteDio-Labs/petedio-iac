@@ -49,7 +49,9 @@
     # The x64 tarball's SHA-256, from the v2.338.2 release asset digest (PET-993). Required: this
     # box holds approved tokens, so it installs no runner the play cannot verify.
     runner_sha256: "baebf204307bac6193480852732f0aba2ae97b6c5597c244f4d5558390147c40"
-    runner_gate: /usr/local/sbin/lab-write-job-gate
+    # The runner runs a job hook only when its path ends in .sh, .ps1 or .js. Without the suffix
+    # it fails every job at "Set up runner" before the gate runs (PET-993, 2026-12-06).
+    runner_gate: /usr/local/sbin/lab-write-job-gate.sh
     runner_gate_allow: /etc/lab-write-runner/workflows.allow
     # One line per workflow file that may run here, as GITHUB_WORKFLOW_REF spells it. Adding a
     # line widens what a tapped token shares a box with, so it is a reviewed change to this file.
@@ -117,6 +119,11 @@
         group: root
         mode: "0644"
         content: "{{ runner_gate_workflows | join('\n') }}\n"
+
+    - name: Remove the gate from its suffix-less path
+      ansible.builtin.file:
+        path: /usr/local/sbin/lab-write-job-gate
+        state: absent
 
     - name: Install the job gate
       ansible.builtin.copy:
