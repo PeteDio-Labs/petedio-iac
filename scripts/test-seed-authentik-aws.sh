@@ -30,11 +30,17 @@ case "$cmd" in
     case "$cmd" in *"flock -w 900 /run/authentik-standby.lock"*"authentik-standby.sh status"*) ;; *) echo "fake ssh: a start without the lock and the status check" >&2; exit 2 ;; esac
     [ "${HALF_RESTORE:-0}" = 1 ] && { echo "RESTORING is present"; exit 1; }
     case "$cmd" in *"rm -f /var/lib/authentik-standby/armed"*) rm -f "$LAB/armed" ;; esac
+    case "$cmd" in *"rm -f /var/lib/authentik-standby/restored"*) rm -f "$LAB/restored" ;; esac
     echo running > "$LAB/state" ;;
   *"> /var/lib/authentik-standby/armed"*)
     case "$cmd" in *"flock -w 900 /run/authentik-standby.lock"*) ;; *) echo "fake ssh: arming without the lock" >&2; exit 2 ;; esac
     [ "${ARM_FAILS:-0}" = 1 ] && exit 1
+    case "$cmd" in *"rm -f /var/lib/authentik-standby/restored"*) rm -f "$LAB/restored" ;; *) echo "fake ssh: arming without clearing restored" >&2; exit 2 ;; esac
     printf '%s\n' "$cmd" | sed -n 's/.*echo "\([0-9TZ]*\) .*/\1/p' > "$LAB/armed" ;;
+  *"standby=not-installed"*|*"authentik-standby.sh status")
+    [ "${NO_STANDBY:-0}" = 1 ] && { echo standby=not-installed; exit 0; }
+    echo "state=standby"; if [ -s "$LAB/armed" ]; then echo "armed=$(cat "$LAB/armed")"; else echo "armed=no"; fi ;;
+  *"systemctl start --no-block authentik-standby.service"*) ;;
   *"compose ps --status running --services"*) printf 'postgresql\nredis\n'; [ "$(cat "$LAB/state")" = running ] && printf 'server\nworker\n'; exit 0 ;;
   *"cat /opt/authentik/.env"*) printf 'AUTHENTIK_SECRET_KEY=fake\nPG_PASS=fake\n' ;;
   *"docker ps --format"*) printf 'authentik-server-1\nauthentik-postgresql-1\n' ;;
@@ -58,11 +64,13 @@ case "$1 $2" in
   "ssm get-parameter") cat "$LAB/param" ;;
   "s3 cp")
     case "$3 $4" in
-      *config/settings.env*) echo "ACCEPT_RESTORE=true" > "$4" ;;
+      *config/settings.env*) echo "ACCEPT_RESTORE=${ACCEPT:-true}" > "$4" ;;
+      *backups/LATEST*) printf '2026-12-06 %064d %064d 2048\nusers=3 groups=2 apps=4 providers=4 events=57\nversion=2024.12.5\ntaken=1\n%s\n' 0 0 "${LATEST_COPY-copy=20261201T000000Z}" > "$4" ;;
       *" s3://"*migrate/READY) cut -d' ' -f1 "$3" > "$LAB/stamp" ;;
       *" s3://"*) ;;
       *backups/status.json*)
-        if [ "${HOST_ERROR:-0}" = 1 ]; then printf '{"phase":"error","detail":"restore check failed","restored_stamp":""}\n' > "$4"
+        n="$(( $(cat "$LAB/polls" 2>/dev/null || echo 0) + 1 ))"; echo "$n" > "$LAB/polls"
+        if [ "${HOST_ERROR:-0}" = 1 ] || [ "$n" -le "${OLD_ERROR_POLLS:-0}" ]; then printf '{"phase":"error","detail":"restore check failed","restored_stamp":""}\n' > "$4"
         else printf '{"checked_at":"t","phase":"ok","restored_stamp":"%s","restored_counts":"%s"}\n' "$(cat "$LAB/stamp")" "$DST_COUNTS" > "$4"; fi ;;
       *) echo "fake aws: unhandled cp $3 $4" >&2; exit 2 ;;
     esac ;;
@@ -127,22 +135,44 @@ fresh; rc="$(run DST_COUNTS="users=3 groups=2 apps=4 providers=4 events=50" bash
 [ "$rc" = 0 ] && [ "$(state)" = running ] && ! grep -q 'compose stop' "$LAB/log" && says "the counts may differ" && ok "exit 0, no stop sent, the difference is reported" || bad "rc=$rc state=$(state); $(tail -n 3 "$LAB/out")"
 
 echo "case 7: --start-lab"
-fresh; rc="$(run bash -c 'echo stopped > "$LAB/state"; exec bash "$0" --start-lab' "$SEED")"
-[ "$rc" = 0 ] && [ "$(state)" = running ] && [ ! -s "$LAB/aws.log" ] && ok "exit 0, 119 running, no AWS call" || bad "rc=$rc state=$(state); $(tail -n 3 "$LAB/out")"
+fresh; echo S > "$LAB/armed"; rc="$(run bash -c 'echo stopped > "$LAB/state"; exec bash "$0" --start-lab' "$SEED")"
+[ "$rc" = 0 ] && [ "$(state)" = running ] && [ ! -s "$LAB/aws.log" ] && says "armed=S" && ok "exit 0, the status is printed, 119 running, no AWS call" || bad "rc=$rc state=$(state); $(tail -n 3 "$LAB/out")"
 
 echo "case 8: --start-lab over a half-done standby restore"
-fresh; rc="$(run HALF_RESTORE=1 bash -c 'echo stopped > "$LAB/state"; exec bash "$0" --start-lab' "$SEED")"
+fresh; echo S > "$LAB/armed"; rc="$(run HALF_RESTORE=1 bash -c 'echo stopped > "$LAB/state"; exec bash "$0" --start-lab' "$SEED")"
 [ "$rc" = 1 ] && [ "$(state)" = stopped ] && says "was NOT started" && ok "exit 1, 119 stays stopped" || bad "rc=$rc state=$(state); $(tail -n 3 "$LAB/out")"
 
 echo "case 9: --start-lab disarms the standby, and --drill keeps it armed"
 fresh; echo S > "$LAB/armed"; rc="$(run bash -c 'echo stopped > "$LAB/state"; exec bash "$0" --start-lab' "$SEED")"
 [ "$rc" = 0 ] && [ ! -e "$LAB/armed" ] && ok "--start-lab removed armed" || bad "rc=$rc; $(tail -n 3 "$LAB/out")"
-fresh; echo S > "$LAB/armed"; rc="$(run bash -c 'echo stopped > "$LAB/state"; exec bash "$0" --start-lab --drill' "$SEED")"
-[ "$rc" = 0 ] && [ "$(state)" = running ] && [ -s "$LAB/armed" ] && ok "--drill started 119 and kept armed" || bad "rc=$rc; $(tail -n 3 "$LAB/out")"
+fresh; echo S > "$LAB/armed"; echo R > "$LAB/restored"; rc="$(run bash -c 'echo stopped > "$LAB/state"; exec bash "$0" --start-lab --drill' "$SEED")"
+[ "$rc" = 0 ] && [ "$(state)" = running ] && [ -s "$LAB/armed" ] && [ ! -e "$LAB/restored" ] && ok "--drill started 119, kept armed, and cleared restored so the backup is restored again" || bad "rc=$rc; $(tail -n 3 "$LAB/out")"
 
 echo "case 10: the final copy matches but arming fails"
 fresh; rc="$(run ARM_FAILS=1 bash "$SEED" --profile p --final)"
 [ "$rc" = 1 ] && says "could not arm" && [ "$(state)" = running ] && ok "exit 1, 119 started again" || bad "rc=$rc state=$(state); $(tail -n 3 "$LAB/out")"
 
-echo "test-seed-authentik-aws: $PASS passed, $FAIL failed, across 10 cases."
-[ "$FAIL" -eq 0 ] && [ "$PASS" -eq 11 ] || { echo "FAIL: expected 11 checks to pass."; exit 1; }
+echo "case 11: --start-lab on a stopped 119 that nobody armed"
+fresh; rc="$(run bash -c 'echo stopped > "$LAB/state"; exec bash "$0" --start-lab' "$SEED")"
+[ "$rc" = 1 ] && [ "$(state)" = stopped ] && says "not an armed standby" && ! grep -q 'compose start' "$LAB/log" && ok "exit 1, no start sent, the reason names --force and --rearm" || bad "rc=$rc state=$(state); $(tail -n 3 "$LAB/out")"
+fresh; rc="$(run bash -c 'echo stopped > "$LAB/state"; exec bash "$0" --start-lab --force' "$SEED")"
+[ "$rc" = 0 ] && [ "$(state)" = running ] && ok "--force starts it" || bad "rc=$rc state=$(state); $(tail -n 3 "$LAB/out")"
+fresh; rc="$(run NO_STANDBY=1 bash -c 'echo stopped > "$LAB/state"; exec bash "$0" --start-lab' "$SEED")"
+[ "$rc" = 0 ] && [ "$(state)" = running ] && ok "a guest with no standby installed starts as before" || bad "rc=$rc state=$(state); $(tail -n 3 "$LAB/out")"
+
+echo "case 12: --rearm"
+fresh; rc="$(run ACCEPT=false bash -c 'echo stopped > "$LAB/state"; echo R > "$LAB/restored"; exec bash "$0" --profile p --rearm' "$SEED")"
+[ "$rc" = 0 ] && [ "$(cat "$LAB/armed")" = 20261201T000000Z ] && [ ! -e "$LAB/restored" ] && [ "$(state)" = stopped ] && ok "exit 0, armed with the copy stamp LATEST names, restored cleared, 119 left stopped" || bad "rc=$rc; $(tail -n 3 "$LAB/out")"
+fresh; rc="$(run bash -c 'echo stopped > "$LAB/state"; exec bash "$0" --profile p --rearm' "$SEED")"
+[ "$rc" = 1 ] && [ ! -e "$LAB/armed" ] && says "not declared the serving copy" && ok "refused while accept_restore is true" || bad "rc=$rc; $(tail -n 3 "$LAB/out")"
+fresh; rc="$(run ACCEPT=false bash "$SEED" --profile p --rearm)"
+[ "$rc" = 1 ] && [ ! -e "$LAB/armed" ] && says "never a restore target" && ok "refused while 119 serves" || bad "rc=$rc; $(tail -n 3 "$LAB/out")"
+fresh; rc="$(run ACCEPT=false LATEST_COPY= bash -c 'echo stopped > "$LAB/state"; exec bash "$0" --profile p --rearm' "$SEED")"
+[ "$rc" = 1 ] && [ ! -e "$LAB/armed" ] && says "no copy= stamp" && ok "refused when LATEST names no copy" || bad "rc=$rc; $(tail -n 3 "$LAB/out")"
+
+echo "case 13: the host still shows an error from an earlier copy on the first polls"
+fresh; rc="$(run OLD_ERROR_POLLS=3 bash "$SEED" --profile p --final)"
+[ "$rc" = 0 ] && says "FINAL COPY PROVEN" && [ "$(state)" = stopped ] && ok "exit 0: the old error is waited out and the copy is proven" || bad "rc=$rc state=$(state); $(tail -n 3 "$LAB/out")"
+
+echo "test-seed-authentik-aws: $PASS passed, $FAIL failed, across 13 cases."
+[ "$FAIL" -eq 0 ] && [ "$PASS" -eq 19 ] || { echo "FAIL: expected 19 checks to pass."; exit 1; }

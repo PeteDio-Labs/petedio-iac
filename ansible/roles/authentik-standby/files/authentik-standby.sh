@@ -9,6 +9,8 @@
 #
 #   authentik-standby.sh          one run: check, and restore when LATEST names a newer dump
 #   authentik-standby.sh status   print the state file; exit 1 when a restore is half done
+#   authentik-standby.sh restore-local   restore the last dump this guest restored, kept on its
+#                                 own disk. For a half-done restore while AWS cannot be reached.
 #
 # Safe by default:
 #   - It restores only while `armed` exists. scripts/seed-authentik-aws.sh --final writes that
@@ -25,9 +27,12 @@
 #     open a newer database. The run fails and 119 keeps the copy it holds.
 #   - RESTORING marks a restore in flight. A run that dies halfway leaves it, the state reads
 #     `invalid`, and scripts/seed-authentik-aws.sh --start-lab refuses to start that database.
-#   - The first restore after each cutover keeps the database 119 held as pre-standby.dump.
-#   - Every failure exits non-zero and says what it read. The metrics file says when the last
-#     good run was, so an alert fires on a standby that stopped checking.
+#   - The first restore after each arming keeps the database 119 held as pre-standby-*.dump.
+#   - Each good restore keeps its verified dump and media as last.dump and last-media.tar.gz,
+#     so `restore-local` can finish a half-done restore with no route to AWS.
+#   - Every failure exits non-zero and says what it read, and a run that dies anywhere still
+#     writes its state. The metrics file says when the last good run was, so an alert fires on
+#     a standby that stopped checking.
 set -euo pipefail
 umask 077
 
@@ -46,7 +51,9 @@ install -d -m 0700 "$S" "$S/dl"
 log() { echo "authentik-standby: $*"; }
 dc() { docker compose --project-directory "$D" -f "$D/docker-compose.yml" "$@"; }
 
-if [ "${1:-run}" = status ]; then
+MODE="${1:-run}"
+case "$MODE" in run|status|restore-local) : ;; *) echo "authentik-standby: unknown mode '$MODE'. Use no argument, status or restore-local."; exit 2 ;; esac
+if [ "$MODE" = status ]; then
   [ -s "$S/state" ] && cat "$S/state" || echo "state=never-ran"
   [ -s "$S/armed" ] && echo "armed=$(cut -d' ' -f1 "$S/armed")" || echo "armed=no"
   [ ! -e "$S/RESTORING" ] || { echo "RESTORING is present: a restore did not finish, so this database must not serve."; exit 1; }
@@ -57,6 +64,7 @@ fi
 # is stopped but is not a standby), invalid (a restore is half done).
 report() { # $1 state, $2 detail, $3 ok run (1) or failed run (0)
   local now valid=0 serving=0 armed=0 day_ts=0 day
+  REPORTED=1
   now="$(date -u +%s)"
   day="$(awk '{print $1}' "$S/restored" 2>/dev/null || true)"
   [ -z "$day" ] || day_ts="$(date -u -d "$day" +%s 2>/dev/null || echo 0)"
@@ -97,6 +105,18 @@ serving() { local r; r="$(dc ps --status running --services)" || fail "could not
 
 exec 9> "$LOCK"
 flock -w 900 9 || fail "could not take $LOCK in 15 minutes: another run, or a Mac script, holds it"
+# A command that fails outside a `|| fail` ends the run under `set -e`. Report then too, so the
+# state file and the metrics never keep the previous run's "valid" over a restore that died.
+REPORTED=0
+on_exit() {
+  local rc=$?
+  if [ "$rc" -ne 0 ] && [ "$REPORTED" -eq 0 ]; then
+    log "the run ended with exit $rc before it reported its state"
+    report "$( [ -s "$S/armed" ] && [ ! -e "$S/RESTORING" ] && echo standby || echo invalid )" "the run died before it reported (exit $rc)" 0 || true
+  fi
+  exit "$rc"
+}
+trap on_exit EXIT
 
 # ── 1. Never touch a database that serves, or that nobody armed ────────────────────────────────
 if serving; then
@@ -111,13 +131,69 @@ if [ ! -s "$S/armed" ]; then
 fi
 read -r armed_copy armed_at < "$S/armed"
 grep -Eq '^[0-9]{8}T[0-9]{6}Z [0-9]+$' <<<"$armed_copy $armed_at" || fail "$S/armed is malformed"
+# Replace this guest's database and media with one verified dump. $1 dump, $2 media, $3 label.
+restore_from() {
+  local pgver tables users
+  dc up -d --wait postgresql || fail "Postgres on this guest did not start"
+  pgver="$(dc exec -T postgresql sh -c 'psql -U "$POSTGRES_USER" -d postgres -tAc "show server_version_num"' | tr -d '[:space:]')" || fail "could not read this guest's Postgres version"
+  case "$pgver" in ''|*[!0-9]*) fail "could not read this guest's Postgres version" ;; esac
+  [ "$pgver" -ge 160000 ] || fail "this guest runs Postgres $pgver. The AWS host dumps from 16, which an older server cannot restore. Upgrade Postgres here first."
+  # Read the server's state again. The download took time, and this is the last moment before the drop.
+  if serving; then
+    log "serving: the server or worker started during this run. Nothing was dropped."
+    rm -f "$S/dl/"*
+    report serving "server or worker started during the run" 1
+    exit 0
+  fi
+  # Keyed by the arming, so each arming keeps the database this guest held before its first restore.
+  if [ ! -s "$S/pre-standby-$armed_copy-$armed_at.dump" ] && [ ! -e "$S/RESTORING" ]; then
+    dc exec -T postgresql sh -c 'pg_dump -Fc -U "$POSTGRES_USER" "$POSTGRES_DB"' > "$S/pre-standby.dump.new" || fail "could not keep the database this guest held as a dump"
+    [ "$(stat -c %s "$S/pre-standby.dump.new")" -gt 100000 ] || fail "the database this guest held dumped to under 100 kB, so nothing was replaced"
+    find "$S" -maxdepth 1 -name 'pre-standby-*.dump' -delete
+    mv "$S/pre-standby.dump.new" "$S/pre-standby-$armed_copy-$armed_at.dump"
+    log "kept the database this guest held as $S/pre-standby-$armed_copy-$armed_at.dump"
+  fi
+  touch "$S/RESTORING"
+  rm -f "$S/restored"
+  dc exec -T postgresql sh -c 'dropdb -U "$POSTGRES_USER" --if-exists --force "$POSTGRES_DB" && createdb -U "$POSTGRES_USER" -O "$POSTGRES_USER" "$POSTGRES_DB"' || fail "could not recreate the database"
+  dc exec -T postgresql sh -c 'pg_restore -U "$POSTGRES_USER" -d "$POSTGRES_DB" --no-owner --role="$POSTGRES_USER" --exit-on-error' < "$1" || fail "pg_restore of the $3 dump failed"
+  tables="$(dc exec -T postgresql sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -tAc "select count(*) from information_schema.tables where table_schema = '"'"'public'"'"'"' | tr -d '[:space:]')" || fail "could not count the restored tables"
+  users="$(dc exec -T postgresql sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -tAc "select count(*) from authentik_core_user"' | tr -d '[:space:]')" || fail "could not count the restored users"
+  [ "${tables:-0}" -gt 50 ] && [ "${users:-0}" -gt 0 ] || fail "the restore left ${tables:-0} tables and ${users:-0} users, which is not an Authentik database"
+  rm -rf "$S/media.new"
+  install -d -m 0755 "$S/media.new"
+  (umask 022 && tar -xzf "$2" -C "$S/media.new" --no-same-owner) || fail "could not unpack the $3 media"
+  chown -R "$APP_UID:$APP_UID" "$S/media.new" || fail "could not set the owner of the $3 media"
+  rm -rf "$S/media.old"
+  [ ! -d "$D/media" ] || mv "$D/media" "$S/media.old" || fail "could not move the old media aside"
+  mv "$S/media.new" "$D/media" || fail "could not put the $3 media in place"
+  rm -rf "$S/media.old"
+  log "restored the $3 backup: $tables tables, $users users"
+}
+
+# ── 1b. Finish a half-done restore from this guest's own disk ─────────────────────────────────
+if [ "$MODE" = restore-local ]; then
+  [ -s "$S/last.line" ] && [ -s "$S/last.dump" ] && [ -s "$S/last-media.tar.gz" ] || fail "no local copy: $S/last.dump, last-media.tar.gz and last.line are not all present. The hand recovery is in docs/runbooks/authentik-aws.md."
+  last="$(head -n 1 "$S/last.line")"
+  grep -Eq '^20[0-9]{2}-[0-9]{2}-[0-9]{2} [0-9a-f]{64} [0-9a-f]{64} [0-9]+$' <<<"$last" || fail "$S/last.line is malformed"
+  read -r day dsha msha _ <<<"$last"
+  [ "$(sha256sum "$S/last.dump" | cut -d' ' -f1)" = "$dsha" ] || fail "$S/last.dump does not match the digest in last.line"
+  [ "$(sha256sum "$S/last-media.tar.gz" | cut -d' ' -f1)" = "$msha" ] || fail "$S/last-media.tar.gz does not match the digest in last.line"
+  log "restoring the $day backup from this guest's own disk"
+  restore_from "$S/last.dump" "$S/last-media.tar.gz" "$day"
+  echo "$last" > "$S/restored"
+  rm -f "$S/RESTORING"
+  report standby "holds the $day backup, restored from the local copy" 1
+  log "ok: standby holds the $day backup again. It may be behind AWS; the next timer run checks."
+  exit 0
+fi
 [ ! -e "$S/RESTORING" ] || log "an earlier restore did not finish. This run restores again."
 
 # ── 2. What does AWS offer ─────────────────────────────────────────────────────────────────────
 [ -s "$KEYS" ] || fail "$KEYS is missing. Pedro runs scripts/seed-authentik-standby.sh."
 awsc() { docker run --rm --env-file "$KEYS" -e AWS_DEFAULT_REGION="$AWS_REGION" -v "$S/dl:/dl" "$AWS_CLI_IMAGE" "$@"; }
 rm -f "$S/dl/"*
-awsc s3 cp "s3://$BUCKET/backups/LATEST" /dl/LATEST --only-show-errors || fail "could not read s3://$BUCKET/backups/LATEST"
+awsc s3 cp "s3://$BUCKET/backups/LATEST" /dl/LATEST --only-show-errors || fail "could not read s3://$BUCKET/backups/LATEST. To finish a half-done restore without AWS, run: authentik-standby.sh restore-local"
 latest="$(head -n 1 "$S/dl/LATEST")"
 grep -Eq '^20[0-9]{2}-[0-9]{2}-[0-9]{2} [0-9a-f]{64} [0-9a-f]{64} [0-9]+$' <<<"$latest" || fail "backups/LATEST is malformed: '${latest:0:60}'"
 read -r day dsha msha dsize <<<"$latest"
@@ -156,42 +232,14 @@ if [ "$latest" != "$(cat "$S/restored" 2>/dev/null || true)" ] || [ -e "$S/RESTO
   awsc s3 cp "s3://$BUCKET/backups/$day/media.tar.gz" /dl/media.tar.gz --only-show-errors || fail "could not download the $day media"
   [ "$(sha256sum "$S/dl/authentik.dump" | cut -d' ' -f1)" = "$dsha" ] || fail "the $day dump does not match the digest in LATEST"
   [ "$(sha256sum "$S/dl/media.tar.gz" | cut -d' ' -f1)" = "$msha" ] || fail "the $day media does not match the digest in LATEST"
-  dc up -d --wait postgresql || fail "Postgres on this guest did not start"
-  pgver="$(dc exec -T postgresql sh -c 'psql -U "$POSTGRES_USER" -d postgres -tAc "show server_version_num"' | tr -d '[:space:]')"
-  case "$pgver" in ''|*[!0-9]*) fail "could not read this guest's Postgres version" ;; esac
-  [ "$pgver" -ge 160000 ] || fail "this guest runs Postgres $pgver. The AWS host dumps from 16, which an older server cannot restore. Upgrade Postgres here first."
-  # Read the server's state again. The download took time, and this is the last moment before the drop.
-  if serving; then
-    log "serving: the server or worker started during this run. Nothing was dropped."
-    rm -f "$S/dl/"*
-    report serving "server or worker started during the run" 1
-    exit 0
-  fi
-  if [ ! -s "$S/pre-standby-$armed_copy.dump" ] && [ ! -e "$S/RESTORING" ]; then
-    dc exec -T postgresql sh -c 'pg_dump -Fc -U "$POSTGRES_USER" "$POSTGRES_DB"' > "$S/pre-standby.dump.new" || fail "could not keep the cutover database as a dump"
-    [ "$(stat -c %s "$S/pre-standby.dump.new")" -gt 100000 ] || fail "the cutover database dumped to under 100 kB, so nothing was replaced"
-    find "$S" -maxdepth 1 -name 'pre-standby-*.dump' -delete
-    mv "$S/pre-standby.dump.new" "$S/pre-standby-$armed_copy.dump"
-    log "kept the database from the cutover as $S/pre-standby-$armed_copy.dump"
-  fi
-  touch "$S/RESTORING"
-  rm -f "$S/restored"
-  dc exec -T postgresql sh -c 'dropdb -U "$POSTGRES_USER" --if-exists --force "$POSTGRES_DB" && createdb -U "$POSTGRES_USER" -O "$POSTGRES_USER" "$POSTGRES_DB"' || fail "could not recreate the database"
-  dc exec -T postgresql sh -c 'pg_restore -U "$POSTGRES_USER" -d "$POSTGRES_DB" --no-owner --role="$POSTGRES_USER" --exit-on-error' < "$S/dl/authentik.dump" || fail "pg_restore of the $day dump failed"
-  tables="$(dc exec -T postgresql sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -tAc "select count(*) from information_schema.tables where table_schema = '"'"'public'"'"'"' | tr -d '[:space:]')"
-  users="$(dc exec -T postgresql sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -tAc "select count(*) from authentik_core_user"' | tr -d '[:space:]')"
-  [ "${tables:-0}" -gt 50 ] && [ "${users:-0}" -gt 0 ] || fail "the restore left ${tables:-0} tables and ${users:-0} users, which is not an Authentik database"
-  rm -rf "$S/media.new"
-  install -d -m 0755 "$S/media.new"
-  (umask 022 && tar -xzf "$S/dl/media.tar.gz" -C "$S/media.new" --no-same-owner) || fail "could not unpack the $day media"
-  chown -R "$APP_UID:$APP_UID" "$S/media.new"
-  rm -rf "$S/media.old"
-  [ ! -d "$D/media" ] || mv "$D/media" "$S/media.old"
-  mv "$S/media.new" "$D/media"
-  rm -rf "$S/media.old"
+  restore_from "$S/dl/authentik.dump" "$S/dl/media.tar.gz" "$day"
+  # Keep the verified pair on this guest's disk, for `restore-local`. The digests in last.line
+  # guard a pair that is half moved.
+  mv "$S/dl/authentik.dump" "$S/last.dump" || fail "could not keep the $day dump as the local copy"
+  mv "$S/dl/media.tar.gz" "$S/last-media.tar.gz" || fail "could not keep the $day media as the local copy"
+  echo "$latest" > "$S/last.line"
   echo "$latest" > "$S/restored"
   rm -f "$S/RESTORING" "$S/dl/"*
-  log "restored the $day backup: $tables tables, $users users"
 else
   rm -f "$S/dl/"*
   log "the $day backup is already restored here"

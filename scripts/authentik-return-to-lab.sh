@@ -8,14 +8,23 @@
 # docs/runbooks/authentik-aws.md has both paths.
 #
 # WHAT IT DOES, IN ORDER.
-#   1. Checks that 119 is a standby: installed, server and worker stopped, no restore half done.
+#   1. Checks that AWS is the serving copy (accept_restore = false) and that 119 is its armed
+#      standby: server and worker stopped, no restore half done. It never arms 119 itself, so
+#      it cannot turn a lab database that serves, or that nobody proved, into a restore target.
 #   2. Holds the AWS host (state/HOLD) and stops its server and worker. Sign-in pauses here.
 #   3. Runs the AWS host's backup, which writes backups/LATEST with the dump's digest and row counts.
 #   4. Runs the standby restore on 119 and checks that 119 restored that exact dump.
 #   5. Reads the row counts on 119 and compares them with the counts in LATEST.
-#   6. Starts 119's server and worker, and prints the merge that moves auth.pdlab.dev.
-# When any step fails before 6, it releases the hold, so the AWS host serves again within two
-# minutes, and exits non-zero. 119 is started only after the counts match.
+#   6. Starts 119's server and worker, disarms the standby once both run, and prints the merge
+#      that moves auth.pdlab.dev.
+# When any step fails, it stops 119 if it started it, leaves 119 the armed standby, releases the
+# hold, so the AWS host serves again within two minutes, and exits non-zero. 119 is started only
+# after the counts match.
+#
+# --release-aws removes the hold and nothing else. While accept_restore is false it does so only
+# when 119 is stopped and armed, so the AWS copy never serves beside a second live copy or
+# without a standby. While accept_restore is true the AWS copy is a rehearsal copy, and the
+# release is how a second cutover begins (docs/runbooks/authentik-aws.md).
 #
 # It places no credential. It runs commands on the AWS host through SSM Run Command.
 #
@@ -34,7 +43,7 @@ while [ $# -gt 0 ]; do
     --profile) PROFILE="${2:?--profile needs a name}"; shift 2 ;;
     --release-aws) RELEASE=1; shift ;;
     --pve-host) PVE="${2:?--pve-host needs user@host}"; shift 2 ;;
-    -h|--help) sed -n '2,28p' "$0"; exit 0 ;;
+    -h|--help) sed -n '2,36p' "$0"; exit 0 ;;
     *) printf 'unknown argument: %s\n' "$1" >&2; exit 2 ;;
   esac
 done
@@ -49,6 +58,8 @@ lab(){ ssh -o BatchMode=yes "$PVE" "pct exec $VMID -- $1"; }
 # Prints which of server and worker run. A failed read returns 1, so it never reads as "none".
 lab_running(){ local o; o="$(lab "sh -c 'cd /opt/authentik && docker compose ps --status running --services'")" || return 1; printf '%s\n' "$o" | grep -E '^(server|worker)$' | tr '\n' ' ' || true; }
 locked(){ lab "flock -w 900 /run/authentik-standby.lock sh -c '$1'"; }
+# Ask the standby for one run, so its state file and metrics follow this script at once.
+refresh(){ lab "systemctl start --no-block authentik-standby.service" >/dev/null 2>&1 || true; }
 TMP="$(mktemp -d)"
 IID=""
 
@@ -78,8 +89,11 @@ finish(){
   if [ "$LAB_STARTED" -eq 1 ] && [ "$PROVEN" -eq 0 ]; then
     # Never leave both copies serving: stop 119 before the AWS host is released.
     printf '\n\033[1;33m== Stopping LXC %s again ==\033[0m\n' "$VMID"
-    locked "cd /opt/authentik && docker compose stop server worker" >/dev/null \
+    # 119 ran for a moment, so its copy no longer equals the backup. Removing `restored` makes
+    # the next standby run restore again. `armed` is still there: only a proven start removes it.
+    locked "cd /opt/authentik && docker compose stop server worker && rm -f /var/lib/authentik-standby/restored" >/dev/null \
       || { printf '\033[1;31mLXC %s did NOT stop, so the AWS host stays held. Stop 119 by hand, then run: %s --profile %s --release-aws\033[0m\n' "$VMID" "$0" "$PROFILE" >&2; rm -rf "$TMP"; exit "$rc"; }
+    refresh
   fi
   if [ "$AWS_HELD" -eq 1 ] && [ "$PROVEN" -eq 0 ]; then
     printf '\n\033[1;33m== The return did not finish. Releasing the AWS host ==\033[0m\n'
@@ -98,8 +112,24 @@ aws_ ec2 describe-instances --filters Name=tag:project,Values=petedio-authentik 
 IID="$(jq -r '.[0]' "$TMP/inst.json")"
 echo "  account $ACCT, host $IID"
 
+aws_ s3 cp "s3://$BUCKET/config/settings.env" "$TMP/settings.env" --only-show-errors || die "could not read s3://$BUCKET/config/settings.env."
+ACCEPT="$(sed -n 's/^ACCEPT_RESTORE=//p' "$TMP/settings.env" | head -n 1)"
+echo "  accept_restore=$ACCEPT"
+
 if [ "$RELEASE" -eq 1 ]; then
   step "Release the AWS host"
+  if [ "$ACCEPT" = "true" ]; then
+    echo "  accept_restore is true, so the AWS copy is a rehearsal copy and LXC $VMID is not checked"
+  else
+    # Released with accept_restore = false, the AWS copy serves. So 119 must be its standby.
+    UP="$(lab_running)" || die "could not read LXC $VMID's stack."
+    [ -z "$UP" ] || die "LXC $VMID runs: $UP, and accept_restore is '$ACCEPT', so a release would leave two live copies. When the lab is the copy that serves, merge and apply accept_restore = true first. When AWS is, stop 119 and run: ./scripts/seed-authentik-aws.sh --profile $PROFILE --rearm"
+    ST="$(lab "/usr/local/sbin/authentik-standby.sh status")" || die "the standby on LXC $VMID is missing or holds a half-done restore."
+    if printf '%s\n' "$ST" | grep -q '^armed=no$' || ! printf '%s\n' "$ST" | grep -q '^armed='; then
+      die "LXC $VMID is stopped and not armed, so a release would leave the AWS copy with no standby. Run first: ./scripts/seed-authentik-aws.sh --profile $PROFILE --rearm"
+    fi
+    echo "  LXC $VMID: server and worker stopped, $(printf '%s\n' "$ST" | grep '^armed=')"
+  fi
   release_aws || die "could not release the hold. On the host: rm /opt/authentik/state/HOLD, then systemctl start authentik-sync."
   exit 0
 fi
@@ -108,8 +138,12 @@ step "Is LXC $VMID a standby"
 UP="$(lab_running)" || die "could not read LXC $VMID's stack."
 [ -z "$UP" ] || die "LXC $VMID already runs: $UP. A serving 119 is not a standby, so there is nothing to return to."
 lab "/usr/local/sbin/authentik-standby.sh status" > "$TMP/standby.out" || die "the standby on LXC $VMID is missing or holds a half-done restore: $(head -c 200 "$TMP/standby.out")"
-grep -Eq '^state=(standby|disarmed)$' "$TMP/standby.out" || die "LXC $VMID reports '$(head -n 1 "$TMP/standby.out")', not state=standby or state=disarmed. Fix the standby first (journalctl -u authentik-standby)."
-echo "  LXC $VMID: server and worker stopped, $(head -n 1 "$TMP/standby.out")"
+grep -Eq '^state=standby$' "$TMP/standby.out" || die "LXC $VMID reports '$(head -n 1 "$TMP/standby.out")', not state=standby. Fix the standby first (journalctl -u authentik-standby)."
+grep -Eq '^armed=[0-9]{8}T[0-9]{6}Z$' "$TMP/standby.out" || die "LXC $VMID is not an armed standby ($(grep '^armed=' "$TMP/standby.out" || echo 'no armed line')). This script never arms it. When AWS serves, run: ./scripts/seed-authentik-aws.sh --profile $PROFILE --rearm"
+# accept_restore = false is the repo's statement that the AWS copy is the one that serves. Before
+# a cutover it is true, and the AWS database is a rehearsal copy that must never replace the lab's.
+[ "$ACCEPT" = "false" ] || die "accept_restore is '$ACCEPT', so the AWS copy is not the serving copy and there is nothing to return. Nothing was changed."
+echo "  LXC $VMID: server and worker stopped, $(head -n 1 "$TMP/standby.out"), $(grep '^armed=' "$TMP/standby.out")"
 
 step "Hold the AWS host and stop its server and worker (sign-in pauses here)"
 AWS_HELD=1
@@ -139,11 +173,6 @@ case "$TAKEN" in ''|*[!0-9]*) die "backups/LATEST carries no taken= line. Apply 
 echo "  AWS holds: $AWS_COUNTS (backup taken $((TAKEN - HELD_AT)) s after the hold)"
 
 step "Restore that backup on LXC $VMID"
-# The return is a restore onto a stopped 119, so arm it for this copy when nothing armed it.
-# This script proved above that 119 is stopped, which is what `armed` stands for.
-COPY="$(sed -n 's/^copy=//p' "$TMP/LATEST" | head -n 1)"
-printf '%s' "$COPY" | grep -Eq '^[0-9]{8}T[0-9]{6}Z$' || die "backups/LATEST names no copy= stamp."
-locked "test -s /var/lib/authentik-standby/armed || echo \"$COPY \$(date -u +%s)\" > /var/lib/authentik-standby/armed" || die "could not arm the standby on LXC $VMID."
 lab "systemctl start authentik-standby.service" || die "the standby restore on LXC $VMID failed. Read: pct exec $VMID -- journalctl -u authentik-standby -n 30"
 GOT_LINE="$(lab "cat /var/lib/authentik-standby/restored" 2>/dev/null | sed -n 1p || true)"
 [ "$GOT_LINE" = "$WANT" ] || die "LXC $VMID restored '$(printf '%s' "$GOT_LINE" | cut -c1-30)...', not the backup LATEST names."
@@ -162,14 +191,20 @@ ssm_run "read the stack" "cd /opt/authentik && docker compose ps --status runnin
 if grep -Eq '^(server|worker)$' "$TMP/ssm.out"; then die "the AWS host runs its server or worker again, so the backup may be behind it. The return stops here."; fi
 echo "  the AWS host is still held; read 0 of server and worker running"
 LAB_STARTED=1
-# The start also disarms the standby: a 119 that serves is never a restore target again.
-locked "/usr/local/sbin/authentik-standby.sh status && cd /opt/authentik && docker compose start server worker && rm -f /var/lib/authentik-standby/armed" >/dev/null || die "could not start the server and worker on LXC $VMID."
+locked "/usr/local/sbin/authentik-standby.sh status && cd /opt/authentik && docker compose start server worker" >/dev/null || die "could not start the server and worker on LXC $VMID."
 UP="$(lab_running)" || die "could not read LXC $VMID's stack after the start."
 case "$UP" in *server*worker*|*worker*server*) : ;; *) die "expected server and worker running on LXC $VMID, read '${UP:-nothing}'." ;; esac
+# Disarm only once both run: a 119 that serves is never a restore target again. Until this line,
+# every failure stops 119 and leaves it the armed standby of the AWS copy.
+locked "rm -f /var/lib/authentik-standby/armed" || die "could not disarm the standby on LXC $VMID."
 PROVEN=1
+refresh
 echo "  LXC $VMID: server and worker are running (read: $UP)"
 echo
 echo "RETURN PROVEN: LXC $VMID serves the backup $(printf '%s' "$WANT" | cut -d' ' -f1), and both sides hold $AWS_COUNTS."
 echo "The AWS host stays held, so it writes nothing. Sign-in is paused until auth.pdlab.dev moves."
 echo "Next: merge the authentik_side = \"lab\" change. The apply on merge moves auth.pdlab.dev."
-echo "To abandon the return instead: stop 119 (docker compose stop server worker), then $0 --profile $PROFILE --release-aws"
+echo "To abandon the return instead, before the name moves, run these three in order:"
+echo "  1. Stop 119: ssh $PVE \"pct exec $VMID -- sh -c 'cd /opt/authentik && docker compose stop server worker'\""
+echo "  2. ./scripts/seed-authentik-aws.sh --profile $PROFILE --rearm"
+echo "  3. $0 --profile $PROFILE --release-aws"

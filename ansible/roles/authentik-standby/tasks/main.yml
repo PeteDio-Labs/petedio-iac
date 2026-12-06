@@ -97,12 +97,34 @@
       - --perms
       - "{{ item.mode }}"
   loop:
-    - { src: authentik-standby.sh, dest: /usr/local/sbin/authentik-standby.sh, mode: "0755" }
+    - { src: authentik-standby.sh, dest: /usr/local/sbin/authentik-standby.sh.new, mode: "0755" }
     - { src: standby.conf, dest: /etc/authentik-standby/standby.conf, mode: "0644" }
     - { src: authentik-standby.service, dest: /etc/systemd/system/authentik-standby.service, mode: "0644" }
     - { src: authentik-standby.timer, dest: /etc/systemd/system/authentik-standby.timer, mode: "0644" }
   loop_control:
     label: "{{ item.dest }}"
+  changed_when: true
+  when:
+    - authentik_standby_differs
+    - not ansible_check_mode
+
+# bash reads a script as it runs it, so writing the file in place under a restore could feed
+# that restore half of each version. The rename is atomic, and the lock waits for a run to end.
+- name: Put the script in place under the standby's lock
+  ansible.builtin.command:
+    argv:
+      - pct
+      - exec
+      - "{{ authentik_standby_vmid }}"
+      - --
+      - flock
+      - -w
+      - "900"
+      - /run/authentik-standby.lock
+      - mv
+      - -f
+      - /usr/local/sbin/authentik-standby.sh.new
+      - /usr/local/sbin/authentik-standby.sh
   changed_when: true
   when:
     - authentik_standby_differs

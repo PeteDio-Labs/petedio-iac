@@ -89,7 +89,7 @@ rc="$(run env)"
 echo "case 3: a first restore, then the same backup again"
 fresh stopped; offer "$TODAY"
 rc="$(run env)"
-[ "$rc" = 0 ] && [ "$(restored)" = "$TODAY" ] && [ -s "$STANDBY_STATE_DIR/pre-standby-20260101T000000Z.dump" ] && [ -f "$AUTHENTIK_DIR/media/icon.png" ] && [ ! -e "$AUTHENTIK_DIR/media/old.png" ] && [ ! -e "$STANDBY_STATE_DIR/RESTORING" ] \
+[ "$rc" = 0 ] && [ "$(restored)" = "$TODAY" ] && ls "$STANDBY_STATE_DIR"/pre-standby-20260101T000000Z-*.dump >/dev/null 2>&1 && [ -s "$STANDBY_STATE_DIR/last.dump" ] && [ -f "$AUTHENTIK_DIR/media/icon.png" ] && [ ! -e "$AUTHENTIK_DIR/media/old.png" ] && [ ! -e "$STANDBY_STATE_DIR/RESTORING" ] \
   && ok "restored, cutover database kept, media replaced, no RESTORING left" || bad "rc=$rc restored=$(restored); $(tail -n 3 "$C/out")"
 [ "$(metric authentik_standby_valid)" = 1 ] && [ "$(metric authentik_standby_backup_day_timestamp_seconds)" = "$(date -u -d "$TODAY" +%s)" ] && [ "$(metric authentik_standby_last_ok_run_timestamp_seconds)" -gt 0 ] && ok "metrics say valid, with the backup day and the run time" || bad "metrics: $(cat "$TEXTFILE_DIR/authentik_standby.prom" | grep -v '^#' | tr '\n' ' ')"
 : > "$C/docker.log"
@@ -166,5 +166,35 @@ rc="$(set +e; env PATH="$FAKE:$PATH" bash -c 'sed "s/flock -w 900 9/flock -w 1 9
 wait
 [ "$rc" = 1 ] && says "could not take" && ! dropped && ok "exit 1 with a reason, nothing dropped" || bad "rc=$rc; $(tail -n 2 "$C/out")"
 
-echo "test-authentik-standby: $PASS passed, $FAIL failed, across 14 cases."
-[ "$FAIL" -eq 0 ] && [ "$PASS" -eq 21 ] || { echo "FAIL: expected 21 checks to pass."; exit 1; }
+echo "case 15: a restore dies halfway, then AWS cannot be reached"
+fresh stopped; offer "$TODAY"
+rc="$(run env)"
+NEXT="$(date -u -d tomorrow +%F)"; offer "$NEXT"
+rc="$(run env FAIL_RESTORE=1)"
+rm -rf "$C/s3/backups"; : > "$C/docker.log"
+rc="$(run env)"
+[ "$rc" = 1 ] && says "restore-local" && [ -e "$STANDBY_STATE_DIR/RESTORING" ] && ok "exit 1 with RESTORING left, and the run names restore-local" || bad "rc=$rc; $(tail -n 2 "$C/out")"
+: > "$C/docker.log"
+rc="$(set +e; env PATH="$FAKE:$PATH" bash "$SB" restore-local > "$C/out" 2>&1; echo $?)"
+[ "$rc" = 0 ] && dropped && ! grep -q "^run " "$C/docker.log" && [ ! -e "$STANDBY_STATE_DIR/RESTORING" ] && [ "$(restored)" = "$TODAY" ] && [ "$(metric authentik_standby_valid)" = 1 ] \
+  && ok "restore-local restores the kept dump with no call to AWS, and clears RESTORING" || bad "rc=$rc restored=$(restored); log: $(cat "$C/docker.log" | cut -c1-60 | tr "\n" ";"); $(ls "$STANDBY_STATE_DIR" | tr "\n" " ")"
+echo "tampered" > "$STANDBY_STATE_DIR/last.dump"; : > "$C/docker.log"
+rc="$(set +e; env PATH="$FAKE:$PATH" bash "$SB" restore-local > "$C/out" 2>&1; echo $?)"
+[ "$rc" = 1 ] && says "does not match the digest" && ! dropped && ok "restore-local refuses a kept dump whose digest differs" || bad "rc=$rc; $(tail -n 2 "$C/out")"
+
+echo "case 16: restore-local on a guest that serves, or that nobody armed"
+fresh serving
+rc="$(set +e; env PATH="$FAKE:$PATH" bash "$SB" restore-local > "$C/out" 2>&1; echo $?)"
+[ "$rc" = 0 ] && says "serving:" && ! dropped && ok "a serving guest is left alone" || bad "rc=$rc; $(tail -n 2 "$C/out")"
+fresh stopped; rm "$STANDBY_STATE_DIR/armed"
+rc="$(set +e; env PATH="$FAKE:$PATH" bash "$SB" restore-local > "$C/out" 2>&1; echo $?)"
+[ "$rc" = 0 ] && says "disarmed:" && ! dropped && ok "a disarmed guest is left alone" || bad "rc=$rc; $(tail -n 2 "$C/out")"
+
+echo "case 17: a command dies with no report of its own"
+# A day that passes the format check and that `date` rejects ends the run inside an expression.
+fresh stopped; offer "$TODAY"; sed -i "1s/^$TODAY/2026-13-45/" "$C/s3/backups/LATEST"
+rc="$(run env)"
+[ "$rc" != 0 ] && ! dropped && grep -q "died before it reported" "$STANDBY_STATE_DIR/state" && [ "$(metric authentik_standby_last_ok_run_timestamp_seconds)" = 0 ] && ok "exit $rc, and the state file and metrics still record the failed run" || bad "rc=$rc; state: $(cat "$STANDBY_STATE_DIR/state" 2>/dev/null | tr '\n' ' '); $(tail -n 2 "$C/out")"
+
+echo "test-authentik-standby: $PASS passed, $FAIL failed, across 17 cases."
+[ "$FAIL" -eq 0 ] && [ "$PASS" -eq 27 ] || { echo "FAIL: expected 27 checks to pass."; exit 1; }

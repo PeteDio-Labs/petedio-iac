@@ -16,7 +16,7 @@ The diagram is at <https://claude.ai/artifact/KCPSDfd1ncRj67j5R1tb9X>.
 | Standby | `ansible/roles/authentik-standby`, inside LXC 119 | Restores what `LATEST` names four times a day, while 119 is armed and its server and worker are stopped. |
 | Standby key | `scripts/seed-authentik-standby.sh` | A read-only AWS key for `backups/`, in Vault and in 119. |
 | LDAP outpost | LXC 119, service `ldap` | Stays in the lab and asks `https://auth.pdlab.dev`. |
-| Alerts | `ansible/roles/metric-alerts`, rules `authentik-standby-*` | Fire when the standby is unread, not valid, stale or not running. |
+| Alerts | `ansible/roles/metric-alerts`, rules `authentik-standby-*` | Fire when the standby is unread, not valid, stale, idle (stopped and not armed) or not running. |
 
 Every OIDC client names `auth.pdlab.dev`, and both copies hold the same database contents and the same secret key.
 So the Vault sign-in, the Cloudflare Access login and each app need no change in any move here.
@@ -67,14 +67,33 @@ computer for two approvals.
 
 To abandon the cutover between steps 5 and 7, run `./scripts/seed-authentik-aws.sh --start-lab`.
 Every start of 119 from these scripts disarms the standby, so a 119 that has served is never
-restored over, even when it is stopped later.
+restored over, even when it is stopped later. The drill start is the one exception.
+
+## The two markers on 119
+
+119 is in one of three states, and `authentik-standby.sh status` names it.
+
+| State | Means | Who puts it there |
+|---|---|---|
+| `serving` | Its server or worker runs. Nothing restores over it. | Any start. |
+| `standby`, with `armed=<copy>` | Stopped, and restores each AWS backup. | `--final` after a proven copy, or `--rearm`. |
+| `disarmed`, with `armed=no` | Stopped, and nothing restores. Its copy ages. | A start removed `armed`, and someone stopped 119 later. |
+
+`disarmed` is right only for a short stop while the lab serves. The `authentik-standby-idle`
+alert fires on it after about 15 minutes. While AWS serves, fix it with
+`./scripts/seed-authentik-aws.sh --profile <profile> --rearm`. That command runs only while
+`accept_restore` is `false` and 119 is stopped. The standby run that follows keeps the database
+119 held as `pre-standby-*.dump`, then restores the AWS backup over it.
+
+`--start-lab` refuses a `disarmed` 119, because nothing kept that database current. Pass
+`--force` to serve it anyway.
 
 ## Emergency rollback
 
 Use it when the AWS copy is down or wrong and cannot give a fresh backup.
 
-1. Run `./scripts/seed-authentik-aws.sh --start-lab`. It refuses a half-done restore,
-   starts 119's server and worker, and disarms the standby.
+1. Run `./scripts/seed-authentik-aws.sh --start-lab`. It prints what 119 holds, refuses a
+   half-done restore and a `disarmed` 119, starts 119's server and worker, and disarms the standby.
 2. Merge `authentik_side = "lab"` in `environments/homelab`. The apply on merge moves the record.
    The apply needs the lab runner, Vault and GitHub, and none of them signs in through Authentik.
 3. When the AWS host is reachable again, hold it, so a second copy does not take writes through
@@ -84,6 +103,20 @@ Use it when the AWS copy is down or wrong and cannot give a fresh backup.
 Until AWS writes its first backup after the cutover, 119 holds the database from the cutover
 itself, and the standby keeps it. After that, 119 serves the last backup it restored. `pct exec 119 -- /usr/local/sbin/authentik-standby.sh status`
 names that backup's day. A password or an account changed on AWS after that day is not on 119.
+
+### When a restore is half done and AWS is down
+
+`--start-lab` refuses while `RESTORING` is present, because that database is incomplete. The
+standby keeps the last dump it restored on 119's own disk, so no route to AWS is needed:
+
+1. Run `pct exec 119 -- /usr/local/sbin/authentik-standby.sh restore-local`. It checks the kept
+   dump against its digest, restores it and clears `RESTORING`.
+2. Run `--start-lab` again.
+
+When no kept dump exists, `restore-local` says so. Then restore
+`/var/lib/authentik-standby/pre-standby-*.dump` by hand with `pg_restore`, as the standby script
+does, and remove `RESTORING`. That dump is the database 119 held when it was last armed, so it
+is older.
 
 ## Rollback drill
 
@@ -95,9 +128,12 @@ signs you in, and it never moves `auth.pdlab.dev`.
    `./scripts/seed-authentik-aws.sh --start-lab --drill`, which keeps the standby armed.
 3. From the LAN, open `http://192.168.50.119:9000` and sign in with your password and second
    factor. Open the admin interface and check that the user and application counts look right.
-4. Stop the server and worker (`docker compose stop server worker` in `/opt/authentik`). Remove
-   `/var/lib/authentik-standby/restored`, because the drill wrote to the database. Then start the
-   timer and run `systemctl start authentik-standby.service`, which restores the backup again.
+4. Stop the server and worker (`docker compose stop server worker` in `/opt/authentik`). Then
+   start the timer and run `systemctl start authentik-standby.service`. The drill wrote to the
+   database, so `--drill` marked the copy as changed, and this run restores the backup again.
+
+When you start 119 without `--drill` by mistake, the standby is disarmed. Stop 119 and run
+`--rearm`.
 
 Run the drill after the first backup that follows the cutover, when `status` names a backup day.
 Before that, 119 holds the cutover database itself and there is nothing to restore after a drill.
@@ -108,19 +144,30 @@ Record the date and the result on the PET item. A drill that was never run is no
 
 Use it to leave AWS with no data lost, for example before the credits end on 2027-04-20.
 
-1. Pedro runs `./scripts/authentik-return-to-lab.sh --profile <profile>`. It holds the AWS
-   host, takes a last backup, restores it on 119, compares the row counts and starts 119. When
-   anything fails it releases the AWS host and exits non-zero. When it passes it prints
-   `RETURN PROVEN`.
+1. Pedro runs `./scripts/authentik-return-to-lab.sh --profile <profile>`. It runs only while
+   `accept_restore` is `false` and 119 is the armed standby, and it never arms 119 itself. It
+   holds the AWS host, takes a last backup, restores it on 119, compares the row counts and
+   starts 119. When anything fails it stops 119, leaves it the armed standby, releases the AWS
+   host and exits non-zero. When it passes it prints `RETURN PROVEN`.
 2. Merge `authentik_side = "lab"` in `environments/homelab`.
 3. Check each client, as in the cutover.
 4. Keep the AWS host held for a week as the way back. It still writes a nightly backup of its
    stopped database, which nothing restores: the start in step 1 disarmed 119. Then remove
    `environments/authentik` in its own change. A destroy waits for Pedro's approval.
 
+To abandon a proven return before the name moves, run the three commands the script prints:
+stop 119, `--rearm`, then `--release-aws`. `--release-aws` refuses while 119 runs or is
+disarmed, so the AWS copy never serves beside a second live copy or without a standby.
+
 After a return, 119 serves and the standby timer reports `serving`, or `disarmed` while 119 is
-stopped for maintenance. To move to AWS again, set
-`accept_restore = true`, apply it, remove the hold, and run the cutover from step 5.
+stopped for maintenance. The AWS host stays held with its sync timer stopped, so it reads no
+setting. To move to AWS again:
+
+1. Merge `accept_restore = true` in `environments/authentik` and apply it.
+2. Run `./scripts/authentik-return-to-lab.sh --profile <profile> --release-aws`. With
+   `accept_restore` true it releases the hold while 119 serves. The AWS host starts its old copy
+   on `auth-aws.pdlab.dev` only, as in a rehearsal.
+3. Run the cutover from step 5. `--final` replaces that old copy.
 
 ## What to read when something is off
 

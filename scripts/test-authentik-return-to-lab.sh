@@ -23,7 +23,7 @@ L1="2027-03-01 $(printf '%064d' 1) $(printf '%064d' 2) 4096"
 case "$1 $2" in
   "sts get-caller-identity") echo 847547470418 ;;
   "ec2 describe-instances") echo '["i-0abc"]' ;;
-  "s3 cp") cp "$C/LATEST" "$4" ;;
+  "s3 cp") case "$3" in *config/settings.env) echo "ACCEPT_RESTORE=${ACCEPT:-false}" > "$4" ;; *) cp "$C/LATEST" "$4" ;; esac ;;
   "ssm send-command")
     f=""; for a in "$@"; do case "$a" in file://*) f="${a#file://}" ;; esac; done
     cmd="$(jq -r '.commands[1]' "$f")"; echo "$cmd" >> "$C/ssm.log"; st=Success; out=""
@@ -53,12 +53,21 @@ case "$cmd" in
   *"compose ps --status running --services"*) printf 'postgresql\nldap\n'; [ "$(cat "$C/lab-state")" = running ] && printf 'server\nworker\n'; [ "$(cat "$C/lab-state")" = half ] && printf 'server\n'; exit 0 ;;
   *"compose start server worker"*)
     case "$cmd" in *"flock -w 900 /run/authentik-standby.lock"*"authentik-standby.sh status"*) ;; *) echo "fake ssh: a start without the lock and the status check" >&2; exit 2 ;; esac
-    case "$cmd" in *"rm -f /var/lib/authentik-standby/armed"*) ;; *) echo "fake ssh: a start that does not disarm" >&2; exit 2 ;; esac
+    case "$cmd" in *"rm -f /var/lib/authentik-standby/armed"*) echo "fake ssh: a start that disarms before the start is proven" >&2; exit 2 ;; esac
     [ "${START_BROKEN:-0}" = 1 ] && { echo half > "$C/lab-state"; exit 0; }
-    rm -f "$C/lab-armed"; echo running > "$C/lab-state" ;;
-  *"> /var/lib/authentik-standby/armed"*) echo armed > "$C/lab-armed" ;;
-  *"compose stop server worker"*) echo stopped > "$C/lab-state" ;;
-  *"authentik-standby.sh status"*) [ "${STANDBY_BAD:-0}" = 1 ] && { echo "state=invalid"; exit 0; }; echo "state=standby" ;;
+    echo running > "$C/lab-state" ;;
+  *"> /var/lib/authentik-standby/armed"*) echo "fake ssh: the return script must never arm 119" >&2; exit 2 ;;
+  *"rm -f /var/lib/authentik-standby/armed"*)
+    case "$cmd" in *"flock -w 900 /run/authentik-standby.lock"*) ;; *) echo "fake ssh: a disarm without the lock" >&2; exit 2 ;; esac
+    [ "${DISARM_FAILS:-0}" = 1 ] && exit 1
+    rm -f "$C/lab-armed" ;;
+  *"compose stop server worker"*)
+    case "$cmd" in *"rm -f /var/lib/authentik-standby/restored"*) rm -f "$C/lab-restored" ;; esac
+    echo stopped > "$C/lab-state" ;;
+  *"systemctl start --no-block authentik-standby.service"*) ;;
+  *"authentik-standby.sh status"*) [ "${STANDBY_BAD:-0}" = 1 ] && { echo "state=invalid"; exit 0; }
+    if [ "$(cat "$C/lab-state")" = stopped ] && [ ! -s "$C/lab-armed" ]; then echo "state=disarmed"; else echo "state=standby"; fi
+    if [ -s "$C/lab-armed" ]; then echo "armed=$(cat "$C/lab-armed")"; else echo "armed=no"; fi ;;
   *"systemctl start authentik-standby.service"*) [ -s "$C/lab-armed" ] || { echo "fake ssh: a restore asked of a disarmed standby" >&2; exit 2; }; if [ "${WRONG_DUMP:-0}" = 1 ]; then echo "2027-02-27 x y 1" > "$C/lab-restored"; else sed -n 1p "$C/LATEST" > "$C/lab-restored"; fi ;;
   *"cat /var/lib/authentik-standby/restored"*) cat "$C/lab-restored" ;;
   *"docker ps --format"*) echo authentik-postgresql-1 ;;
@@ -70,7 +79,7 @@ printf '#!/usr/bin/env bash\nexit 0\n' > "$FAKE/sleep"
 chmod +x "$FAKE"/*
 
 GOOD="users=3 groups=2 apps=4 providers=4 events=90"
-fresh() { export C="$ROOT/case$((PASS + FAIL))-$RANDOM"; mkdir -p "$C"; printf '%s\n%s\nversion=2024.12.5\ntaken=900\ncopy=20261210T010203Z\n' "2027-02-28 $(printf '%064d' 3) $(printf '%064d' 4) 4096" "users=3 groups=2 apps=4 providers=4 events=90" > "$C/LATEST"; echo serving > "$C/aws-state"; echo stopped > "$C/lab-state"; : > "$C/aws.log"; : > "$C/ssm.log"; : > "$C/lab.log"; }
+fresh() { export C="$ROOT/case$((PASS + FAIL))-$RANDOM"; mkdir -p "$C"; printf '%s\n%s\nversion=2024.12.5\ntaken=900\ncopy=20261210T010203Z\n' "2027-02-28 $(printf '%064d' 3) $(printf '%064d' 4) 4096" "users=3 groups=2 apps=4 providers=4 events=90" > "$C/LATEST"; echo serving > "$C/aws-state"; echo stopped > "$C/lab-state"; echo 20261210T010203Z > "$C/lab-armed"; : > "$C/aws.log"; : > "$C/ssm.log"; : > "$C/lab.log"; }
 run() { set +e; env PATH="$FAKE:$PATH" AWS_COUNTS="$GOOD" LAB_COUNTS="$GOOD" "$@" > "$C/out" 2>&1; echo $?; set -e; }
 says() { grep -q -- "$1" "$C/out"; }
 aws_state() { cat "$C/aws-state"; }
@@ -103,7 +112,7 @@ fresh; rc="$(run env AWS_STUCK=1 bash "$RET" --profile p)"
 
 echo "case 7: --release-aws"
 fresh; echo held > "$C/aws-state"; rc="$(run bash "$RET" --profile p --release-aws)"
-[ "$rc" = 0 ] && [ "$(aws_state)" = serving ] && [ ! -s "$C/lab.log" ] && ok "exit 0, AWS released, 119 untouched" || bad "rc=$rc aws=$(aws_state); $(tail -n 3 "$C/out")"
+[ "$rc" = 0 ] && [ "$(aws_state)" = serving ] && [ "$(lab_state)" = stopped ] && [ -s "$C/lab-armed" ] && ok "exit 0, AWS released beside a stopped, armed 119" || bad "rc=$rc aws=$(aws_state); $(tail -n 3 "$C/out")"
 
 echo "case 8: the AWS server came back after the dump"
 fresh; rc="$(run env AWS_RESTARTED=1 bash "$RET" --profile p)"
@@ -111,11 +120,31 @@ fresh; rc="$(run env AWS_RESTARTED=1 bash "$RET" --profile p)"
 
 echo "case 9: 119 starts only its server"
 fresh; rc="$(run env START_BROKEN=1 bash "$RET" --profile p)"
-[ "$rc" = 1 ] && [ "$(lab_state)" = stopped ] && [ "$(aws_state)" = serving ] && [ "$(grep -n 'compose stop server worker' "$C/lab.log" | tail -n 1 | cut -d: -f1)" -gt 0 ] && ok "exit 1, 119 stopped again before AWS was released" || bad "rc=$rc lab=$(lab_state) aws=$(aws_state); $(tail -n 3 "$C/out")"
+[ "$rc" = 1 ] && [ "$(lab_state)" = stopped ] && [ "$(aws_state)" = serving ] && [ "$(grep -n 'compose stop server worker' "$C/lab.log" | tail -n 1 | cut -d: -f1)" -gt 0 ] && [ -s "$C/lab-armed" ] && [ ! -e "$C/lab-restored" ] && ok "exit 1, 119 stopped again before AWS was released, still armed, restored cleared" || bad "rc=$rc lab=$(lab_state) aws=$(aws_state); $(tail -n 3 "$C/out")"
 
 echo "case 10: the backup exits 0 but writes nothing"
 fresh; rc="$(run env BACKUP_NOOP=1 bash "$RET" --profile p)"
 [ "$rc" = 1 ] && says "taken before the hold" && [ "$(lab_state)" = stopped ] && [ "$(aws_state)" = serving ] && ok "exit 1 on last night's LATEST, 119 not started, AWS released" || bad "rc=$rc lab=$(lab_state) aws=$(aws_state); $(tail -n 3 "$C/out")"
 
-echo "test-authentik-return-to-lab: $PASS passed, $FAIL failed, across 10 cases."
-[ "$FAIL" -eq 0 ] && [ "$PASS" -eq 11 ] || { echo "FAIL: expected 11 checks to pass."; exit 1; }
+echo "case 11: a return asked before the cutover, with 119 stopped for maintenance"
+fresh; rm "$C/lab-armed"; rc="$(run env ACCEPT=true bash "$RET" --profile p)"
+[ "$rc" = 1 ] && says "not state=standby" && [ ! -s "$C/ssm.log" ] && ! grep -q 'authentik-standby.service' "$C/lab.log" && ok "exit 1: a disarmed 119 is refused, no command reached AWS, no restore ran" || bad "rc=$rc; $(tail -n 3 "$C/out")"
+fresh; rc="$(run env ACCEPT=true bash "$RET" --profile p)"
+[ "$rc" = 1 ] && says "not the serving copy" && [ ! -s "$C/ssm.log" ] && ! grep -q 'authentik-standby.service' "$C/lab.log" && ok "exit 1: accept_restore = true is refused even with 119 armed" || bad "rc=$rc; $(tail -n 3 "$C/out")"
+
+echo "case 12: the start is proven but the disarm fails"
+fresh; rc="$(run env DISARM_FAILS=1 bash "$RET" --profile p)"
+[ "$rc" = 1 ] && [ "$(lab_state)" = stopped ] && [ -s "$C/lab-armed" ] && [ "$(aws_state)" = serving ] && ok "exit 1, 119 stopped and still armed, AWS released" || bad "rc=$rc lab=$(lab_state) aws=$(aws_state); $(tail -n 3 "$C/out")"
+
+echo "case 13: --release-aws while accept_restore is false"
+fresh; echo held > "$C/aws-state"; echo running > "$C/lab-state"; rm "$C/lab-armed"; rc="$(run bash "$RET" --profile p --release-aws)"
+[ "$rc" = 1 ] && [ "$(aws_state)" = held ] && says "two live copies" && ok "refused while 119 serves: AWS stays held" || bad "rc=$rc aws=$(aws_state); $(tail -n 3 "$C/out")"
+fresh; echo held > "$C/aws-state"; rm "$C/lab-armed"; rc="$(run bash "$RET" --profile p --release-aws)"
+[ "$rc" = 1 ] && [ "$(aws_state)" = held ] && says "no standby" && says "\-\-rearm" && ok "refused while 119 is stopped and disarmed: AWS stays held, the reason names --rearm" || bad "rc=$rc aws=$(aws_state); $(tail -n 3 "$C/out")"
+
+echo "case 14: --release-aws while accept_restore is true, for a second cutover"
+fresh; echo held > "$C/aws-state"; echo running > "$C/lab-state"; rm "$C/lab-armed"; rc="$(run env ACCEPT=true bash "$RET" --profile p --release-aws)"
+[ "$rc" = 0 ] && [ "$(aws_state)" = serving ] && [ "$(lab_state)" = running ] && ok "exit 0: the rehearsal copy is released while the lab serves" || bad "rc=$rc aws=$(aws_state); $(tail -n 3 "$C/out")"
+
+echo "test-authentik-return-to-lab: $PASS passed, $FAIL failed, across 14 cases."
+[ "$FAIL" -eq 0 ] && [ "$PASS" -eq 17 ] || { echo "FAIL: expected 17 checks to pass."; exit 1; }

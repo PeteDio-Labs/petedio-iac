@@ -19,7 +19,11 @@
 # cutover ends with the lab serving. When it passes, 119 stays stopped and the script prints the
 # two merges that finish the move. --start-lab starts 119's server and worker and does nothing
 # else: it is the lab half of the rollback (docs/runbooks/authentik-aws.md). It also disarms the
-# standby, so a 119 that has served is never restored over. --start-lab --drill keeps it armed.
+# standby, so a 119 that has served is never restored over. --start-lab --drill keeps it armed,
+# and marks the copy as written to, so the next standby run restores the backup again.
+# --start-lab refuses a stopped 119 that is not armed, because nothing kept that database
+# current; --force starts it anyway. --rearm makes a stopped, disarmed 119 the standby of the
+# AWS copy again, and runs only while accept_restore is false, which is when AWS serves.
 #
 # Values travel from ssh, Vault and the Cloudflare API into a 0700 temporary directory, then into
 # SSM or S3. None reaches argv or the screen. Every failure stops the script with a reason.
@@ -35,10 +39,11 @@
 #   ./scripts/seed-authentik-aws.sh --profile <profile> --final           # the cutover copy
 #   ./scripts/seed-authentik-aws.sh --start-lab                           # rollback: start 119 again
 #   ./scripts/seed-authentik-aws.sh --start-lab --drill                   # the rollback drill
+#   ./scripts/seed-authentik-aws.sh --profile <profile> --rearm           # make 119 the standby again
 set -euo pipefail
 umask 077
 
-PROFILE=""; COPY=0; TS=0; FINAL=0; START_LAB=0; DRILL=0; PVE="${PVE_HOST:-root@192.168.50.10}"; VMID=119
+PROFILE=""; COPY=0; TS=0; FINAL=0; START_LAB=0; DRILL=0; FORCE=0; REARM=0; PVE="${PVE_HOST:-root@192.168.50.10}"; VMID=119
 while [ $# -gt 0 ]; do
   case "$1" in
     --profile) PROFILE="${2:?--profile needs a name}"; shift 2 ;;
@@ -47,8 +52,10 @@ while [ $# -gt 0 ]; do
     --final) FINAL=1; COPY=1; shift ;;
     --start-lab) START_LAB=1; shift ;;
     --drill) DRILL=1; shift ;;
+    --force) FORCE=1; shift ;;
+    --rearm) REARM=1; shift ;;
     --pve-host) PVE="${2:?--pve-host needs user@host}"; shift 2 ;;
-    -h|--help) sed -n '2,39p' "$0"; exit 0 ;;
+    -h|--help) sed -n '2,43p' "$0"; exit 0 ;;
     *) printf 'unknown argument: %s\n' "$1" >&2; exit 2 ;;
   esac
 done
@@ -78,14 +85,27 @@ locked(){ lab "flock -w 900 /run/authentik-standby.lock sh -c '$1'"; }
 # a restore target, even when it is stopped later. --drill keeps `armed`, for the rollback drill.
 START_CMD="if [ -x /usr/local/sbin/authentik-standby.sh ]; then /usr/local/sbin/authentik-standby.sh status; fi && cd /opt/authentik && docker compose start server worker"
 DISARM_CMD=" && rm -f /var/lib/authentik-standby/armed"
+# Ask the standby for one run, so its state file and metrics follow a change made here at once
+# and not at the next timer run. Best effort: a guest with no standby installed has no such unit.
+refresh(){ lab "systemctl start --no-block authentik-standby.service" >/dev/null 2>&1 || true; }
 lab_start(){
   locked "$START_CMD$DISARM_CMD" >/dev/null || { echo "  LXC $VMID was NOT started: the standby reports a half-done restore, or the start failed. Read: pct exec $VMID -- /usr/local/sbin/authentik-standby.sh status" >&2; return 1; }
   local up; up="$(lab_running)" || { echo "  could not read LXC $VMID's stack after the start" >&2; return 1; }
+  refresh
   case "$up" in *server*worker*|*worker*server*) echo "  LXC $VMID: server and worker are running (read: $up)";; *) echo "  LXC $VMID: expected server and worker running, read '${up:-nothing}'" >&2; return 1;; esac
 }
 if [ "$START_LAB" -eq 1 ]; then
   command -v ssh >/dev/null || die "ssh not in PATH."
-  [ "$DRILL" -eq 0 ] || DISARM_CMD=""
+  # A drill writes to the copy, so it no longer equals the backup. Removing `restored` makes
+  # the next standby run restore the backup again once the drill stops 119.
+  [ "$DRILL" -eq 0 ] || DISARM_CMD=" && rm -f /var/lib/authentik-standby/restored"
+  step "What LXC $VMID holds"
+  UP="$(lab_running)" || die "could not read LXC $VMID's stack."
+  ST="$(lab "sh -c 'if [ -x /usr/local/sbin/authentik-standby.sh ]; then /usr/local/sbin/authentik-standby.sh status || true; else echo standby=not-installed; fi'")" || die "could not read the standby's status on LXC $VMID."
+  printf '%s\n' "$ST" | sed 's/^/  /'
+  if [ -z "$UP" ] && printf '%s\n' "$ST" | grep -q '^armed=no$' && [ "$FORCE" -eq 0 ]; then
+    die "LXC $VMID is stopped and is not an armed standby, so no restore kept its database current. It may be far behind the serving copy. To serve it anyway, pass --force. To make it the standby of the AWS copy again, run: $0 --profile <profile> --rearm"
+  fi
   step "Start Authentik on LXC $VMID"
   lab_start || die "LXC $VMID is not serving. Fix what the line above names, then run this again."
   echo "Done. The lab copy serves on http://192.168.50.119:9000. auth.pdlab.dev reaches it only while authentik_side is lab."
@@ -132,6 +152,28 @@ aws_ s3 cp "s3://$BUCKET/config/settings.env" "$TMP/settings.env" --only-show-er
 ACCEPT="$(sed -n 's/^ACCEPT_RESTORE=//p' "$TMP/settings.env")"
 echo "  account $ACCT, bucket $BUCKET, accept_restore=$ACCEPT"
 [ "$COPY" -eq 0 ] || [ "$ACCEPT" = "true" ] || die "accept_restore is $ACCEPT: the AWS copy is live, and a copy from the lab would be refused. Nothing was copied."
+
+if [ "$REARM" -eq 1 ]; then
+  step "Re-arm LXC $VMID as the standby of the AWS copy"
+  # accept_restore = false is the repo's statement that the AWS copy is the one that serves.
+  [ "$ACCEPT" = "false" ] || die "accept_restore is '$ACCEPT', so the AWS copy is not declared the serving copy, and 119 must not restore from it. Nothing was armed."
+  UP="$(lab_running)" || die "could not read LXC $VMID's stack."
+  [ -z "$UP" ] || die "LXC $VMID runs: $UP. A 119 that serves is never a restore target. Nothing was armed."
+  ST="$(lab "/usr/local/sbin/authentik-standby.sh status")" || die "the standby on LXC $VMID is missing, or holds a half-done restore. Read: pct exec $VMID -- /usr/local/sbin/authentik-standby.sh status"
+  if ! printf '%s\n' "$ST" | grep -q '^armed=no$'; then
+    echo "  LXC $VMID is already armed ($(printf '%s\n' "$ST" | grep '^armed=')). Nothing was changed."
+    exit 0
+  fi
+  aws_ s3 cp "s3://$BUCKET/backups/LATEST" "$TMP/LATEST" --only-show-errors || die "could not read backups/LATEST."
+  CSTAMP="$(sed -n 's/^copy=//p' "$TMP/LATEST" | head -n 1)"
+  printf '%s' "$CSTAMP" | grep -Eq '^[0-9]{8}T[0-9]{6}Z$' || die "backups/LATEST names no copy= stamp. Nothing was armed."
+  locked "install -d -m 0700 /var/lib/authentik-standby && echo \"$CSTAMP \$(date -u +%s)\" > /var/lib/authentik-standby/armed && rm -f /var/lib/authentik-standby/restored" || die "could not arm the standby on LXC $VMID."
+  refresh
+  echo "  LXC $VMID is armed as the standby of copy $CSTAMP (the $(sed -n 1p "$TMP/LATEST" | cut -d' ' -f1) backup is the newest)."
+  echo "  The standby run that follows replaces 119's database with that backup. It first keeps the"
+  echo "  database 119 holds as /var/lib/authentik-standby/pre-standby-*.dump."
+  exit 0
+fi
 
 step "Vault"
 if [ -z "${VAULT_TOKEN:-}" ] && command -v security >/dev/null; then
@@ -216,9 +258,11 @@ if [ "$COPY" -eq 1 ]; then
       detail="$(jq -r '.detail // empty' "$TMP/status.json")"
       case "$phase" in
         ok) [ "$got" != "$STAMP" ] || { RESTORED=1; break; } ;;
-        error) [ "$got" = "$STAMP" ] || die "the host reports an error: $detail. On the host: aws ssm start-session, then journalctl -u authentik-sync." ;;
+        # An error left from an earlier copy is not about this one. The host syncs every two
+        # minutes, so give it twelve polls (three minutes) to pick this copy up first.
+        error) [ "$got" = "$STAMP" ] || [ "$i" -le 12 ] || die "the host reports an error: $detail. On the host: aws ssm start-session, then journalctl -u authentik-sync." ;;
         waiting|restoring) : ;;
-        held) die "the host is held for a return to the lab (state/HOLD). Remove the hold on the host before you copy to it." ;;
+        held) die "the host is held for a return to the lab (state/HOLD). Release it first: ./scripts/authentik-return-to-lab.sh --profile $PROFILE --release-aws" ;;
         *) die "the host's status.json has an unknown phase '$phase'." ;;
       esac
     fi
@@ -234,8 +278,9 @@ if [ "$COPY" -eq 1 ]; then
     [ "$DST_COUNTS" = "$SRC_COUNTS" ] || die "the counts differ. LXC $VMID: $SRC_COUNTS. AWS: $DST_COUNTS. The cutover stops here."
     # Arm the standby with this copy's stamp. From here 119 restores AWS backups, but only
     # backups of this copy or a later one, never a backup of an earlier rehearsal copy.
-    locked "install -d -m 0700 /var/lib/authentik-standby && echo \"$STAMP \$(date -u +%s)\" > /var/lib/authentik-standby/armed" || die "could not arm the standby on LXC $VMID, so the cutover stops here."
+    locked "install -d -m 0700 /var/lib/authentik-standby && echo \"$STAMP \$(date -u +%s)\" > /var/lib/authentik-standby/armed && rm -f /var/lib/authentik-standby/restored" || die "could not arm the standby on LXC $VMID, so the cutover stops here."
     PROVEN=1
+    refresh
     echo "  LXC $VMID is armed as the standby of copy $STAMP"
     echo
     echo "FINAL COPY PROVEN: copy $STAMP, both sides hold $SRC_COUNTS."

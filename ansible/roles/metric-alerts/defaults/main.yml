@@ -60,7 +60,7 @@ metric_alerts_rules:
   # The Authentik standby on LXC 119 (roles/authentik-standby). AWS serves sign-in, and 119
   # restores the AWS backup four times a day. These read the textfile metrics that restore writes.
   # The valid and stale rules apply only while 119 is the armed standby and does not serve.
-  # `absent` matters: with no node exporter on 119, the other three would read green over nothing.
+  # `absent` matters: with no node exporter on 119, the others would read green over nothing.
   # Deploy these after the standby is installed, or authentik-standby-unread fires at once.
   - name: authentik-standby-unread
     summary: "The Authentik standby on 119 reports no metrics, so nobody knows whether a rollback copy exists"
@@ -76,6 +76,14 @@ metric_alerts_rules:
     summary: "The Authentik copy on 119 is more than a day behind AWS. Check the backup timer on the AWS host"
     expr: 'time() - authentik_standby_backup_day_timestamp_seconds > 44 * 3600 and authentik_standby_serving == 0 and authentik_standby_armed == 1'
     for_runs: 2
+  # 119 either serves or is the armed standby. Stopped and not armed, it does neither: no restore
+  # runs, so its copy ages with no other rule watching. That is also true of a lab Authentik
+  # that is down while the lab serves. The Mac scripts ask for a standby run after each change,
+  # so the few minutes of a cutover copy do not reach three runs.
+  - name: authentik-standby-idle
+    summary: "Authentik on 119 is stopped and is not an armed standby, so it neither serves nor keeps a fresh copy. Start it or re-arm it"
+    expr: 'authentik_standby_serving == 0 and authentik_standby_armed == 0'
+    for_runs: 3
   # The timer runs every six hours. No good run in 13 hours means two runs failed or the timer stopped.
   - name: authentik-standby-not-running
     summary: "The Authentik standby restore on 119 has had no good run in 13 hours"
