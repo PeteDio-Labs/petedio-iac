@@ -254,6 +254,9 @@ Known limits:
 
 - A flip back that lands inside the 10-minute dwell is held, and `lab-dark` sends no second OK. Run
   the rollback invoke, or wait for the next state change.
+- Authentik data written on AWS stays on AWS after a switch, and nothing copies it back. A false
+  `lab-dark` (a dead watchdog also alarms, because missing data counts as breaching) can therefore
+  move logins to AWS while the Lab is healthy. Check the Lab before you let the rollback run.
 - The Cloudflare token can edit every DNS record in the zone. The code limits itself to one record;
   the token does not.
 - `homelab` sets `ignore_changes = [content, comment]` on the `auth.pdlab.dev` record, so
