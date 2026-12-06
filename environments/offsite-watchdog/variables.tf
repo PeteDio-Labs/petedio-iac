@@ -116,3 +116,9 @@ variable "failover_aws_cname" {
     error_message = "failover_aws_cname must look like <id>.cfargotunnel.com."
   }
 }
+
+variable "failover_status_bucket" {
+  description = "The bucket of environments/authentik, petedio-authentik-<account id>. The switch reads backups/status.json there to prove the AWS host is healthy. Not a secret."
+  type        = string
+  default     = ""
+}

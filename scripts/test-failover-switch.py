@@ -1,12 +1,16 @@
 #!/usr/bin/env python3
 """Test environments/offsite-watchdog/lambda/failover.py (PET-936) without AWS or Cloudflare.
 
+The design rules under test: level-triggered ticks, a health proof that does not go through Cloudflare
+Access, manual failback, and a signal when the switch cannot act.
+
 Run:  python3 scripts/test-failover-switch.py
 """
 import importlib.util
 import json
 import os
 import sys
+from datetime import datetime, timezone
 
 ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..")
 spec = importlib.util.spec_from_file_location(
@@ -28,8 +32,10 @@ def check(name, ok, detail=""):
 
 
 class Store:
-    def __init__(self):
+    def __init__(self, beat_age=None, now=1_000_000):
         self.items = {}
+        if beat_age is not None:
+            self.items["heartbeat"] = {"ts": now - beat_age}
 
     def get(self, k):
         return self.items.get(k)
@@ -58,82 +64,138 @@ class CF:
 
 
 def configure():
-    os.environ.update(LAB_CNAME=LAB, AWS_CNAME=AWS, RECORD_NAME="auth.pdlab.dev", PARAM_CF="/cf", ALARM_NAME="petedio-watchdog-lab-dark",
-                      AWS_PROBE_URL="https://auth-aws.example/", MIN_DWELL_S="600", TABLE="t")
+    os.environ.update(LAB_CNAME=LAB, AWS_CNAME=AWS, RECORD_NAME="auth.pdlab.dev", PARAM_CF="/cf", HEARTBEAT_MAX_AGE="900",
+                      STATUS_MAX_AGE_S="600", TABLE="t")
 
 
-def sns(name, state):
-    return {"Records": [{"Sns": {"Message": json.dumps({"AlarmName": name, "NewStateValue": state})}}]}
+NOW = 1_000_000
+TICK = {"source": "aws.events"}
+OK = lambda t: (True, "fine")  # noqa: E731
+BAD = lambda t: (False, "host down")  # noqa: E731
 
 
-def run(event, cf=None, store=None, now=1_000_000, probe=lambda u: 302):
-    cf, store = cf or CF(), store or Store()
+def run(event, cf=None, store=None, health=OK):
+    cf, store = cf or CF(), store or Store(beat_age=0)
+    buf = io.StringIO()
     try:
-        return f.handler(event, None, store=store, now=lambda: now, probe=probe, cf=cf), cf, store
+        with contextlib.redirect_stdout(buf):
+            r = f.handler(event, None, store=store, now=lambda: NOW, cf=cf, health=health)
     except RuntimeError as e:
-        return e, cf, store
+        r = e
+    return r, cf, store, buf.getvalue()
 
+
+def metrics(out):
+    for line in out.splitlines():
+        if line.startswith('{"_aws"'):
+            d = json.loads(line)
+            return {k: v for k, v in d.items() if k != "_aws"}
+    return {}
+
+
+import contextlib, io  # noqa: E402
 
 configure()
-ALARM = "petedio-watchdog-lab-dark"
+DARK = 2000  # seconds, past the 900 s limit
 
-r, cf, st = run(sns(ALARM, "ALARM"))
-check("ALARM moves the record to AWS", r["decision"] == "switched" and cf.content == AWS and st.items[f.STATE_ID]["side"] == "aws")
-check("it patched the one record and read it back", [c[0] for c in cf.calls] == ["GET", "PATCH", "GET"])
+# a live Lab
+r, cf, st, out = run(TICK, store=Store(beat_age=60))
+check("a live Lab changes nothing", r["decision"] == "lab-alive" and cf.content == LAB and [c[0] for c in cf.calls] == ["GET"])
+check("a live Lab emits no stuck signal", metrics(out) == {"FailoverStuck": 0, "FailbackNeeded": 0})
 
-r, cf, st = run(sns(ALARM, "OK"), CF(AWS))
-check("OK moves the record back to the Lab", r["decision"] == "switched" and cf.content == LAB)
+# dark once, then twice
+st = Store(beat_age=DARK)
+r, cf, st, out = run(TICK, store=st)
+check("a dark Lab on the first tick only waits", r["decision"] == "waiting" and cf.content == LAB)
+r, cf, st, out = run(TICK, cf=cf, store=st)
+check("a dark Lab on the second tick moves the record to AWS", r["decision"] == "switched" and cf.content == AWS and st.items[f.STATE_ID]["side"] == "aws")
+check("the switch patched one record and read it back", [c[0] for c in cf.calls][-3:] == ["GET", "PATCH", "GET"])
 
-r, cf, _ = run(sns("petedio-watchdog-check-x", "ALARM"))
-check("another alarm is ignored and touches nothing", r["decision"] == "ignored" and cf.calls == [])
+# a recovered heartbeat resets the count
+st = Store(beat_age=DARK)
+run(TICK, store=st)
+st.items["heartbeat"] = {"ts": NOW - 10}
+run(TICK, store=st)
+check("a heartbeat between two dark ticks resets the count", st.items[f.STATE_ID]["dark_ticks"] == 0)
 
-r, cf, _ = run(sns(ALARM, "INSUFFICIENT_DATA"))
-check("INSUFFICIENT_DATA is ignored", r["decision"] == "ignored" and cf.calls == [])
+# the AWS host is not healthy: stuck, and retried
+st = Store(beat_age=DARK); st.put(f.STATE_ID, side="lab", at=0, reason="", drill=False, dark_ticks=1)
+r, cf, st, out = run(TICK, store=st, health=BAD)
+check("a dark Lab with an unhealthy AWS host is stuck, never switched", r["decision"] == "stuck" and cf.content == LAB)
+check("stuck emits the metric the alarm reads", metrics(out).get("FailoverStuck") == 1)
+r, cf, st, out = run(TICK, cf=cf, store=st, health=OK)
+check("the next tick retries and switches once the host is healthy", r["decision"] == "switched" and cf.content == AWS)
 
-r, cf, _ = run({"junk": 1})
-check("a malformed event is ignored", r["decision"] == "ignored")
+# manual failback
+st = Store(beat_age=60)
+r, cf, st, out = run(TICK, cf=CF(AWS), store=st)
+check("a live Lab with the record on AWS does NOT move it back", r["decision"] == "lab-alive" and cf.content == AWS)
+check("it emits FailbackNeeded", metrics(out).get("FailbackNeeded") == 1)
+r, cf, _, _ = run({"action": "switch", "to": "lab"}, cf=CF(AWS))
+check("a switch to the Lab without confirm_lab is refused", r["decision"] == "refused" and cf.content == AWS and cf.calls == [])
+r, cf, _, _ = run({"action": "switch", "to": "lab", "confirm_lab": "yes"}, cf=CF(AWS))
+check("confirm_lab must be true, not just present", r["decision"] == "refused")
+r, cf, _, _ = run({"action": "switch", "to": "lab", "confirm_lab": True, "drill": True}, cf=CF(AWS))
+check("a confirmed switch to the Lab moves the record", r["decision"] == "switched" and cf.content == LAB and r["drill"] is True)
 
-r, cf, _ = run(sns(ALARM, "ALARM"), CF(AWS))
-check("already on the target is a no-op", r["decision"] == "noop" and [c[0] for c in cf.calls] == ["GET"])
+# direct switch to AWS needs host proof
+r, cf, _, _ = run({"action": "switch", "to": "aws", "drill": True}, health=BAD)
+check("a drill to AWS is refused when the host is not healthy", r["decision"] == "refused" and cf.content == LAB)
+r, cf, _, _ = run({"action": "switch", "to": "aws", "drill": True})
+check("a drill to AWS works when the host is healthy", r["decision"] == "switched" and cf.content == AWS)
+r, cf, _, _ = run({"action": "switch", "to": "aws"}, cf=CF(AWS))
+check("already on the target is a no-op", r["decision"] == "noop")
+r, cf, _, _ = run({"action": "switch", "to": "mars"})
+check("an invalid target is ignored", r["decision"] == "ignored" and cf.calls == [])
 
-r, cf, _ = run(sns(ALARM, "ALARM"), CF("zzzz.cfargotunnel.com"))
+# the proof of AWS health
+class S3Store(Store):
+    def __init__(self, status):
+        super().__init__(); self.status = status
+
+    def status_object(self):
+        if isinstance(self.status, Exception):
+            raise self.status
+        return self.status
+
+
+def iso(age):
+    return datetime.fromtimestamp(NOW - age, tz=timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+good = {"checked_at": iso(60), "phase": "ok", "server_health": "healthy", "restored_stamp": "20261201"}
+check("a fresh healthy status passes", f.aws_host_health(S3Store(good), NOW)[0])
+check("a stale status fails", not f.aws_host_health(S3Store({**good, "checked_at": iso(5000)}), NOW)[0])
+check("an unhealthy server fails", not f.aws_host_health(S3Store({**good, "server_health": "unhealthy"}), NOW)[0])
+check("a waiting host fails", not f.aws_host_health(S3Store({**good, "phase": "waiting"}), NOW)[0])
+check("a host with no restored copy fails", not f.aws_host_health(S3Store({**good, "restored_stamp": ""}), NOW)[0])
+check("an unreadable status fails", not f.aws_host_health(S3Store(OSError("denied")), NOW)[0])
+
+# record safety
+r, cf, _, _ = run({"action": "switch", "to": "aws"}, cf=CF("zzzz.cfargotunnel.com"))
 check("a record on neither side is refused, unchanged", isinstance(r, RuntimeError) and "PATCH" not in [c[0] for c in cf.calls])
-
-r, cf, _ = run(sns(ALARM, "ALARM"), CF(records=0))
-check("no record, or more than one, is an error", isinstance(r, RuntimeError))
-r, cf, _ = run(sns(ALARM, "ALARM"), CF(records=2))
+r, cf, _, _ = run({"action": "switch", "to": "aws"}, cf=CF(records=0))
+check("no record is an error", isinstance(r, RuntimeError))
+r, cf, _, _ = run({"action": "switch", "to": "aws"}, cf=CF(records=2))
 check("two records is an error", isinstance(r, RuntimeError))
-
-r, cf, _ = run(sns(ALARM, "ALARM"), probe=lambda u: 0)
-check("a dead AWS side is never switched to", r["decision"] == "refused" and cf.content == LAB)
-r, cf, _ = run(sns(ALARM, "ALARM"), probe=lambda u: 500)
-check("a 500 from the AWS side is refused", r["decision"] == "refused")
-
-st = Store(); st.put(f.STATE_ID, side="aws", at=999_800)
-r, cf, _ = run(sns(ALARM, "OK"), CF(AWS), st, now=1_000_000)
-check("a flip inside the dwell is held", r["decision"] == "held" and cf.content == AWS)
-r, cf, _ = run({"action": "switch", "to": "lab", "drill": True}, CF(AWS), st, now=1_000_000)
-check("a drill ignores the dwell", r["decision"] == "switched" and r["drill"] is True)
-
-r, cf, _ = run({"action": "switch", "to": "mars"})
-check("an invalid direct target is ignored", r["decision"] == "ignored")
-
-r, cf, _ = run(sns(ALARM, "ALARM"), CF(readback=LAB))
+r, cf, _, _ = run({"action": "switch", "to": "aws"}, cf=CF(readback=LAB))
 check("a read-back that differs raises", isinstance(r, RuntimeError) and "read back" in str(r))
-
 os.environ["AWS_CNAME"] = LAB
-r, _, _ = run(sns(ALARM, "ALARM"))
+r, *_ = run({"action": "switch", "to": "aws"})
 check("identical sides are refused", isinstance(r, RuntimeError))
 os.environ["AWS_CNAME"] = "evil.example.com"
-r, _, _ = run(sns(ALARM, "ALARM"))
+r, *_ = run({"action": "switch", "to": "aws"})
 check("a non-tunnel target is refused", isinstance(r, RuntimeError))
 configure()
 
-import io, contextlib
-buf = io.StringIO()
-with contextlib.redirect_stdout(buf):
-    run(sns(ALARM, "ALARM"))
-check("the log line never holds the token", "tok" not in buf.getvalue().replace("failover_event", "").replace("lab-dark", "") and '"switched"' in buf.getvalue())
+# other events
+r, cf, _, _ = run({"Records": [{"Sns": {"Message": "{}"}}]})
+check("an SNS message is ignored now: the tick decides", r["decision"] == "ignored" and cf.calls == [])
+r, *_ = run(TICK, store=Store())
+check("a tick before any heartbeat exists is ignored", r["decision"] == "ignored")
+
+r, cf, st, out = run({"action": "switch", "to": "aws", "drill": True})
+check("the log never holds the token", "tok" not in out.replace("failover_event", "") and '"switched"' in out)
 
 print(f"ran {ran} checks; {len(failures)} failed")
-sys.exit(1 if failures or ran < 18 else 0)
+sys.exit(1 if failures or ran < 28 else 0)

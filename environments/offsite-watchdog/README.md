@@ -235,39 +235,79 @@ publishing, so an admin owns the topics. If a plan asks for one of these, an adm
 ## Failover switch for `auth.pdlab.dev` (PET-936)
 
 `failover.tf` and `lambda/failover.py` move the `auth.pdlab.dev` CNAME between the Lab tunnel and the
-AWS tunnel. It runs in AWS, because a Lab outage also stops the Lab runner. It is off until you set
+AWS tunnel. It runs in AWS, because a Lab outage also stops the Lab runner. It stays off until you set
 `failover_enabled = true`.
 
-| Event | Result |
-|---|---|
-| `lab-dark` goes to ALARM | The record moves to AWS, if `auth-aws.pdlab.dev` answers. If it does not, the switch refuses and logs why. |
-| `lab-dark` goes to OK | The record moves back to the Lab. |
-| Any other alarm on the topic | Ignored. |
-| Direct invoke `{"action":"switch","to":"aws","drill":true}` | The recorded drill. The same call with `"to":"lab"` is the rollback. A drill skips the dwell. |
+A schedule runs it every `check_interval_minutes`. Each tick reads the Lab heartbeat that the watchdog
+stores, so the switch is level-triggered: a refused attempt is tried again on the next tick.
 
-Rules the code enforces, each covered by `python3 scripts/test-failover-switch.py` (19 checks):
-it edits one CNAME by exact name, refuses a record that points at neither tunnel, holds a flip for
-10 minutes after the last one, reads the record back after writing, and logs one `failover_event` line
-per decision without the token.
+| Situation | Result |
+|---|---|
+| Heartbeat live | Nothing moves. With the record on AWS, it emits `FailbackNeeded`. |
+| Heartbeat older than `heartbeat_max_age_seconds` on one tick | It waits. |
+| Same, on two ticks in a row, and the AWS host reports healthy | The record moves to AWS. |
+| Same, and the AWS host does not report healthy | It emits `FailoverStuck` and tries again next tick. |
+| Direct invoke `{"action":"switch","to":"aws","drill":true}` | The recorded drill. It still needs the AWS host healthy. |
+| Direct invoke `{"action":"switch","to":"lab","confirm_lab":true}` | The failback and the rollback. It refuses without `confirm_lab`. |
+
+**The AWS health proof is the host's own status file,** `backups/status.json` in the Authentik bucket.
+It must be under 10 minutes old, with phase `ok`, `server_health` `healthy` and a restored copy. A probe of
+`auth-aws.pdlab.dev` proves nothing, because Cloudflare Access answers an anonymous request at the edge,
+before the tunnel.
+
+**Failback is manual on purpose.** A Lab heartbeat does not show that Authentik on LXC 119 serves, and
+data written on AWS does not copy back. Check 119, decide what to do with AWS-side data, then invoke the
+switch with `confirm_lab`. The `failback` alarm emails you after three live-Lab ticks with the record on AWS.
+
+Three alarms email the alarms topic: `petedio-watchdog-failover-stuck`, `-failback` and `-errors`.
+
+Each rule is covered by `python3 scripts/test-failover-switch.py` (33 checks): one CNAME by exact name, a
+record that matches neither tunnel is refused, a read-back after the write, and one `failover_event` log
+line per decision without the token.
 
 Known limits:
 
-- A flip back that lands inside the 10-minute dwell is held, and `lab-dark` sends no second OK. Run
-  the rollback invoke, or wait for the next state change.
-- Authentik data written on AWS stays on AWS after a switch, and nothing copies it back. A false
-  `lab-dark` (a dead watchdog also alarms, because missing data counts as breaching) can therefore
-  move logins to AWS while the Lab is healthy. Check the Lab before you let the rollback run.
+- Authentik data written on AWS stays on AWS after a switch. A false dark Lab (a dead heartbeat sender,
+  or an outage between the Lab and the Lambda URL) can move logins to AWS while the Lab is healthy.
 - The Cloudflare token can edit every DNS record in the zone. The code limits itself to one record;
   the token does not.
 - `homelab` sets `ignore_changes = [content, comment]` on the `auth.pdlab.dev` record, so
   `authentik_side` only decides where it starts. Read the record, not the variable, to learn the side.
 
-### Enable and drill (Mac, Pedro's say-so)
+### Failover permissions (an admin adds these before the apply)
+
+The boundary and the apply policy above do not cover this function. An admin identity, not the apply
+user, adds the following. Until then the apply fails on a named action, which is the intended stop.
+
+1. **Boundary** `petedio-watchdog-boundary`: add one statement so the role reads the status file.
+
+```json
+{"Effect": "Allow", "Action": "s3:GetObject",
+ "Resource": "arn:aws:s3:::petedio-authentik-ACCOUNT_ID/backups/status.json"}
+```
+
+2. **Apply policy** `petedio-watchdog-apply`: change the Lambda resource from
+   `function:petedio-watchdog` to `function:petedio-watchdog*`.
+3. **Keep the apply keys from reading the DNS token.** The apply policy gives `ssm:*` on
+   `/petedio-watchdog/*`, so the keys in `kv/services/aws-watchdog` could read
+   `/petedio-watchdog/failover_cloudflare`. Add a separate explicit deny to the apply user:
+
+```json
+{"Effect": "Deny", "Action": ["ssm:GetParameter", "ssm:GetParameters", "ssm:GetParameterHistory"],
+ "Resource": "arn:aws:ssm:*:ACCOUNT_ID:parameter/petedio-watchdog/failover_cloudflare"}
+```
+
+   Terraform then writes the parameter and cannot read it back. The provider reads a parameter's
+   metadata with `DescribeParameters`, which the deny leaves alone. If the apply asks for
+   `GetParameter` on it anyway, the plan names it, and you decide whether to accept that exposure.
+
+### Enable and drill (Mac, after the permissions above)
 
 1. `scripts/seed-failover-dns.sh` has put the token at `kv/services/failover-dns`.
-2. Read the two tunnel names: the Lab's from the `auth.pdlab.dev` record, the AWS one from
-   `terraform output authentik_aws_tunnel_id` in `environments/homelab` plus `.cfargotunnel.com`.
-3. Apply here with `-var failover_enabled=true -var failover_lab_cname=... -var failover_aws_cname=...`.
+2. Read the Lab tunnel name from the `auth.pdlab.dev` record and the AWS one from
+   `terraform output authentik_aws_tunnel_id` in `environments/homelab`, plus `.cfargotunnel.com`.
+3. Apply here with `-var failover_enabled=true`, `failover_lab_cname`, `failover_aws_cname` and
+   `failover_status_bucket=petedio-authentik-<account id>`.
 4. Drill: invoke `petedio-watchdog-failover` with `{"action":"switch","to":"aws","drill":true}`, check
-   `https://auth.pdlab.dev` answers, then invoke with `"to":"lab"` and check again. Post both payloads
-   and the log lines on PET-936.
+   `https://auth.pdlab.dev` answers, then invoke `{"action":"switch","to":"lab","confirm_lab":true,"drill":true}`
+   and check again. Post both payloads and the `failover_event` log lines on PET-936.
