@@ -456,6 +456,10 @@ def _who() -> str:
 
 def _mint_internal(vault: "Vault", name: str, owner: str) -> int:
     """Create or replace an internal key. The value is random, masked before use and never printed."""
+    if os.environ.get("GITHUB_ACTIONS") == "true" and not (
+            os.environ.get("GITHUB_ACTOR") and os.environ.get("GITHUB_RUN_ID")):
+        # The audit trail names who and which run. A mint that cannot say so does not happen.
+        raise Fail("GITHUB_ACTOR and GITHUB_RUN_ID are not set, so the audit line would be anonymous")
     value = secrets.token_urlsafe(INTERNAL_BYTES)
     mask(value)
     now = dt.datetime.now(dt.timezone.utc)

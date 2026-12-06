@@ -386,8 +386,20 @@ def main() -> int:
     assert rc == 1 and "outside" in out, out
     passed += 1
 
-    print(f"test-keys: {passed} of 24 cases passed")
-    return 0 if passed == 24 else 1
+    # 25. in Actions, a mint with no actor or run id is refused and stores nothing
+    fake, cf = Fake(), callers(internals=("gw-shared",))
+    os.environ["GITHUB_ACTIONS"] = "true"
+    rc, out = run(fake, cf, ["sync", "--expect", digest(fake, cf)])
+    assert rc == 1 and "anonymous" in out and fake.ivault == {}, out
+    os.environ.pop("GITHUB_ACTIONS")
+    passed += 1
+    # The workflow must forward both variables into the apply container (Codex, PR 792).
+    wf = open(os.path.join(HERE, "..", ".github", "workflows", "keys.yml"), encoding="utf-8").read()
+    assert "-e GITHUB_ACTOR -e GITHUB_RUN_ID" in wf, "keys.yml does not forward the audit identity"
+    passed += 1
+
+    print(f"test-keys: {passed} of 26 cases passed")
+    return 0 if passed == 26 else 1
 
 
 if __name__ == "__main__":

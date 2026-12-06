@@ -204,9 +204,10 @@ jobs:
             *) echo "ABORT: unknown action"; exit 1 ;;
           esac
           # GITHUB_ACTIONS reaches the container so keys.py registers each new secret with
-          # ::add-mask:: before anything else prints.
+          # ::add-mask:: before anything else prints. GITHUB_ACTOR and GITHUB_RUN_ID reach it for the
+          # audit line and the entry's last_actor; keys.py refuses to mint without them.
           docker run --rm -v "$PWD:/w:ro" -w /w \
-            -e PYTHONDONTWRITEBYTECODE=1 -e GITHUB_ACTIONS -e VAULT_ADDR -e VAULT_TOKEN \
+            -e PYTHONDONTWRITEBYTECODE=1 -e GITHUB_ACTIONS -e GITHUB_ACTOR -e GITHUB_RUN_ID -e VAULT_ADDR -e VAULT_TOKEN \
             -e VAULT_CACERT=/w/environments/homelab/vault-ca.crt \
             "$PY_IMAGE" sh -c 'pip install -q --no-cache-dir --require-hashes -r scripts/keys-requirements.txt && exec python3 scripts/keys.py "$@"' \
             sh "${ARGS[@]}"
