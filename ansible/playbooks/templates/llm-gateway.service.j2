@@ -2,7 +2,7 @@
 # llm-gateway (petedio-llm, PET-964). Queues and audits every model call from lab-agent and pete-bot.
 #
 # It holds one bearer and no other secret. It listens on loopback, and the audit it writes
-# (`llm_call` JSON lines on stdout, no prompt or response text) reaches Loki through the journal.
+# (`llm_call` JSON lines, no prompt or response text) goes to Loki by direct push, and to the journal.
 [Unit]
 Description=llm-gateway — model queue and call audit (PET-964)
 After=network-online.target

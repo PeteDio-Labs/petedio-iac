@@ -211,6 +211,8 @@
     llm_gateway_url: "http://127.0.0.1:{{ llm_gateway_port }}"
     llm_gateway_ollama_url: http://192.168.50.246:11434
     llm_gateway_ollama_model: qwen3:8b
+    # The audit pushes straight to Loki, so shipping does not depend on Alloy's journal filter on 237.
+    llm_gateway_loki_url: http://192.168.50.240:3100/loki/api/v1/push
     llm_gateway_ready: "{{ (llm_gateway_ask_token | default('') | trim | length > 0) and (llm_gateway_binary_src | default('') | length > 0) }}"
 
   pre_tasks:
