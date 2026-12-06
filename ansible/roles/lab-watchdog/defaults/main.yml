@@ -33,6 +33,12 @@ lab_watchdog_targets:
     url: "https://192.168.50.223:8200/v1/sys/health"
     ok: "200"
     insecure: true
+  # PET-955 self-watch. metric-alerts runs on metrics-240 and cannot report its own death, so this
+  # probe runs from another host. Prometheus listens on 127.0.0.1 only, so the probe reads Grafana's
+  # health route: it proves the host and the network path answer, not that the evaluator timer runs.
+  - name: metrics-240
+    url: "http://192.168.50.240:3000/api/health"
+    ok: "200"
 
 # Absent by default. The deploy script passes them from kv/services/lab-watchdog, fields
 # discord_bot_token and discord_dm_channel_id. A run without both leaves the file on the host
