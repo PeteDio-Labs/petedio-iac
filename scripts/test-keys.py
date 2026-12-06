@@ -413,6 +413,30 @@ def main() -> int:
     real = keys.load_callers(keys.CALLERS)
     with open(keys.CALLERS, encoding="utf-8") as fh:
         assert inames.internal_names(fh.read()) == [i["name"] for i in real.get("internals") or []]
+    # Any shape the reader cannot prove it reads in full must be refused, never read short.
+    base = "version: 1\npeople:\n  - name: pedro\nagents: []\n"
+    shapes = ["internals:\n  - name: tracerr-a\n    owner: pedro\n",
+              "internals:\n- name: tracerr-a\n  owner: pedro\n",
+              "internals: [ {name: tracerr-a, owner: pedro} ]\n",
+              "internals:\n  - {name: tracerr-a, owner: pedro}\n",
+              "internals:\n  - owner: pedro\n    name: tracerr-a\n",
+              'internals:\n  - "name": tracerr-a\n    owner: pedro\n',
+              "internals :\n  - name: tracerr-a\n    owner: pedro\n",
+              'internals:  # c\n  - name: tracerr-a\n    owner: pedro\n    note: "has - name: x {y}"\n',
+              "internals:\r\n  - name: tracerr-a\r\n    owner: pedro\r\n",
+              "internals: []\n", "",
+              "internals:\n  - name: tracerr-a\n    owner: pedro\nother:\n  - name: zzz\n"]
+    refused = 0
+    for shape in shapes:
+        import yaml as _y
+        want = [i["name"] for i in (_y.safe_load(base + shape).get("internals") or [])]
+        try:
+            got = inames.internal_names(base + shape)
+        except ValueError:
+            refused += 1
+            continue
+        assert got == want, f"reader dropped names: {got} vs {want} for {shape!r}"
+    assert 0 < refused < len(shapes), refused
     passed += 1
 
     print(f"test-keys: {passed} of 27 cases passed")

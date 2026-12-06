@@ -23,18 +23,44 @@ NAME_RE = re.compile(r"^[a-z][a-z0-9-]{1,30}$")
 PREFIX_RE = re.compile(r"^[a-z][a-z0-9-]{1,20}$")
 
 
+def _strip_quoted(line: str) -> str:
+    return re.sub(r"\"[^\"]*\"|'[^']*'", '""', line)
+
+
 def internal_names(text: str) -> list[str]:
-    """Names under the top-level `internals:` key. Comments and other sections are skipped."""
+    """Names under the top-level `internals:` key, in the canonical shape only.
+
+    A shape this reader cannot prove it reads in full raises ValueError, so a deploy fails
+    instead of reading fewer names than keys.py parses: a flow list, a mapping with `name` after
+    another key, a quoted `name` key, or any `name:` in the section that no item line accounts
+    for. The canonical item is `  - name: <name>`, and the sequence may also be unindented.
+    """
     names: list[str] = []
     inside = False
-    for line in text.splitlines():
-        if re.match(r"^\S", line) and not line.startswith("#"):
-            inside = line.rstrip().startswith("internals:")
+    for raw in text.splitlines():
+        line = raw.rstrip()
+        if not line or line.lstrip().startswith("#"):
             continue
-        if inside:
-            m = re.match(r"^\s+-\s+name:\s*['\"]?([^'\"\s#]+)['\"]?\s*(#.*)?$", line)
-            if m:
-                names.append(m.group(1))
+        if re.match(r"^[A-Za-z\"']", line):  # a top-level key
+            head = re.match(r"^[\"']?internals[\"']?\s*:(.*)$", line)
+            inside = bool(head)
+            if head:
+                rest = head.group(1).strip()
+                if rest and rest != "[]" and not rest.startswith("#"):
+                    raise ValueError("internals is not a block list (flow or inline value)")
+            continue
+        if not inside:
+            continue
+        probe = _strip_quoted(line)
+        if "{" in probe or "[" in probe:
+            raise ValueError(f"flow style inside internals: {raw.strip()!r}")
+        if re.search(r"""["']name["']\s*:""", line):
+            raise ValueError(f"quoted name key inside internals: {raw.strip()!r}")
+        m = re.match(r"^\s*-\s+name:\s*['\"]?([^'\"\s#]+)['\"]?\s*(#.*)?$", line)
+        if m:
+            names.append(m.group(1))
+        elif re.search(r"\bname\s*:", probe):
+            raise ValueError(f"a name key this reader does not take: {raw.strip()!r}")
     return names
 
 
@@ -43,7 +69,11 @@ def main(argv: list[str]) -> int:
         print("usage: internal-names.py PREFIX (^[a-z][a-z0-9-]{1,20}$)", file=sys.stderr)
         return 2
     with open(CALLERS, encoding="utf-8") as f:
-        names = internal_names(f.read())
+        try:
+            names = internal_names(f.read())
+        except ValueError as e:
+            print(f"internal-names: refusing to guess: {e}", file=sys.stderr)
+            return 1
     bad = [n for n in names if not NAME_RE.fullmatch(n)]
     if bad:
         print(f"internal-names: names outside {NAME_RE.pattern}: {bad}", file=sys.stderr)
