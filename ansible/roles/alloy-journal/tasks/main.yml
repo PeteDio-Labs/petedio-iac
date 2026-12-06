@@ -1,9 +1,10 @@
 ---
 # See defaults/main.yml for why this exists.
 
+# deb822_repository needs python3-debian on the target, and authentik-119 shipped without it (PET-982).
 - name: Install the apt prerequisites
   ansible.builtin.apt:
-    name: [ca-certificates, curl, gnupg]
+    name: [ca-certificates, curl, gnupg, python3-debian]
     state: present
     update_cache: true
     cache_valid_time: 3600
