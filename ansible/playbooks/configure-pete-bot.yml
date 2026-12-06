@@ -200,12 +200,12 @@
     lab_agent_ready: "{{ (lab_agent_set_count | int) == (lab_agent_values | length) }}"
 
     # ── llm-gateway (PET-964) ──
-    # petedio-llm: the queue and audit in front of Ollama. It listens on loopback, and lab-agent and
+    # llm-gateway (PeteDio-Labs/llm-gateway): the queue and audit in front of Ollama. It listens on loopback, and lab-agent and
     # pete-bot send their model calls to it. The deploy passes llm_gateway_binary_src and, from
     # kv/services/llm-gateway, llm_gateway_ask_token. Both set installs it; both empty leaves 237 as it was.
     llm_gateway_user: llm-gateway
     llm_gateway_dir: /opt/llm-gateway
-    llm_gateway_bin: /opt/llm-gateway/petedio-llm
+    llm_gateway_bin: /opt/llm-gateway/llm-gateway (PeteDio-Labs/llm-gateway)
     llm_gateway_env_file: /etc/llm-gateway/llm-gateway.env
     llm_gateway_port: 3100
     llm_gateway_url: "http://127.0.0.1:{{ llm_gateway_port }}"

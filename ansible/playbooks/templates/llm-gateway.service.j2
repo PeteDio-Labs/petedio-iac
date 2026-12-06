@@ -1,5 +1,5 @@
 # {{ ansible_managed }}
-# llm-gateway (petedio-llm, PET-964). Queues and audits every model call from lab-agent and pete-bot.
+# llm-gateway (llm-gateway (PeteDio-Labs/llm-gateway), PET-964). Queues and audits every model call from lab-agent and pete-bot.
 #
 # It holds one bearer and no other secret. It listens on loopback, and the audit it writes
 # (`llm_call` JSON lines, no prompt or response text) goes to Loki by direct push, and to the journal.

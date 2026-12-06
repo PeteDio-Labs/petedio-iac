@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# seed-llm-gateway.sh — mint the bearer for the llm-gateway (petedio-llm) and store it in
+# seed-llm-gateway.sh — mint the bearer for the llm-gateway (llm-gateway (PeteDio-Labs/llm-gateway)) and store it in
 # kv/services/llm-gateway as ask_token (PET-964).
 #
 # WHY. lab-agent sends its model calls to the gateway on loopback with this bearer, and the
