@@ -23,6 +23,10 @@
 #   - It never restores while 119's server or worker runs, and it reads that state again just
 #     before it drops the database. One lock, /run/authentik-standby.lock, covers the whole
 #     run, and the Mac scripts that stop or start 119 take the same lock.
+#   - `served-at` records that a start made this guest a live copy. A backup taken before that
+#     time is older than what this guest wrote, so it is never restored, armed or not.
+#   - A guest that runs while it is armed is a drill, or a mistake. The run reports it, and an
+#     alert fires when it lasts.
 #   - A backup written by another Authentik version is not restored: an older server must not
 #     open a newer database. The run fails and 119 keeps the copy it holds.
 #   - RESTORING marks a restore in flight. A run that dies halfway leaves it, the state reads
@@ -56,6 +60,7 @@ case "$MODE" in run|status|restore-local) : ;; *) echo "authentik-standby: unkno
 if [ "$MODE" = status ]; then
   [ -s "$S/state" ] && cat "$S/state" || echo "state=never-ran"
   [ -s "$S/armed" ] && echo "armed=$(cut -d' ' -f1 "$S/armed")" || echo "armed=no"
+  [ ! -s "$S/served-at" ] || echo "served_at=$(head -n 1 "$S/served-at" | tr -cd '0-9')"
   [ ! -e "$S/RESTORING" ] || { echo "RESTORING is present: a restore did not finish, so this database must not serve."; exit 1; }
   exit 0
 fi
@@ -149,7 +154,9 @@ restore_from() {
   if [ ! -s "$S/pre-standby-$armed_copy-$armed_at.dump" ] && [ ! -e "$S/RESTORING" ]; then
     dc exec -T postgresql sh -c 'pg_dump -Fc -U "$POSTGRES_USER" "$POSTGRES_DB"' > "$S/pre-standby.dump.new" || fail "could not keep the database this guest held as a dump"
     [ "$(stat -c %s "$S/pre-standby.dump.new")" -gt 100000 ] || fail "the database this guest held dumped to under 100 kB, so nothing was replaced"
-    find "$S" -maxdepth 1 -name 'pre-standby-*.dump' -delete
+    # Keep the newest earlier one as well, so a second arming never deletes the only copy of
+    # what the first arming replaced.
+    { ls -1t "$S"/pre-standby-*.dump 2>/dev/null || true; } | tail -n +2 | while IFS= read -r old; do rm -f "$old"; done
     mv "$S/pre-standby.dump.new" "$S/pre-standby-$armed_copy-$armed_at.dump"
     log "kept the database this guest held as $S/pre-standby-$armed_copy-$armed_at.dump"
   fi
@@ -198,7 +205,15 @@ latest="$(head -n 1 "$S/dl/LATEST")"
 grep -Eq '^20[0-9]{2}-[0-9]{2}-[0-9]{2} [0-9a-f]{64} [0-9a-f]{64} [0-9]+$' <<<"$latest" || fail "backups/LATEST is malformed: '${latest:0:60}'"
 read -r day dsha msha dsize <<<"$latest"
 field() { sed -n "s/^$1=//p" "$S/dl/LATEST" | head -n 1 | tr -d '[:space:]'; }
-their_copy="$(field copy)"; their_ver="$(field version)"
+their_copy="$(field copy)"; their_ver="$(field version)"; their_taken="$(field taken)"
+if [ -s "$S/served-at" ]; then
+  served_at="$(head -n 1 "$S/served-at" | tr -cd '0-9')"
+  case "$their_taken" in ''|*[!0-9]*) their_taken=0 ;; esac
+  if [ -z "$served_at" ] || [ "$their_taken" -lt "$served_at" ]; then
+    rm -f "$S/dl/"*
+    fail "refused: this guest served as a live copy at ${served_at:-an unreadable time}, after the backup AWS offers was taken ($their_taken). That backup is older than this database. Nothing was restored. Read \"The markers on 119\" in docs/runbooks/authentik-aws.md."
+  fi
+fi
 grep -Eq '^[0-9]{8}T[0-9]{6}Z$' <<<"$their_copy" || fail "backups/LATEST names no copy= stamp, so its place against the cutover is unknown. Apply environments/authentik from main."
 our_ver="$(sed -n 's#^[[:space:]]*image:[[:space:]]*ghcr\.io/goauthentik/server:##p' "$D/docker-compose.yml" | head -n 1 | tr -d '[:space:]')"
 age_h=$(( ( $(date -u +%s) - $(date -u -d "$day" +%s) ) / 3600 ))

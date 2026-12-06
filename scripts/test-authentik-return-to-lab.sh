@@ -60,7 +60,8 @@ case "$cmd" in
   *"rm -f /var/lib/authentik-standby/armed"*)
     case "$cmd" in *"flock -w 900 /run/authentik-standby.lock"*) ;; *) echo "fake ssh: a disarm without the lock" >&2; exit 2 ;; esac
     [ "${DISARM_FAILS:-0}" = 1 ] && exit 1
-    rm -f "$C/lab-armed" ;;
+    case "$cmd" in *"> /var/lib/authentik-standby/served-at"*) ;; *) echo "fake ssh: a disarm that records no served-at" >&2; exit 2 ;; esac
+    rm -f "$C/lab-armed"; echo 1 > "$C/lab-served" ;;
   *"compose stop server worker"*)
     case "$cmd" in *"rm -f /var/lib/authentik-standby/restored"*) rm -f "$C/lab-restored" ;; esac
     echo stopped > "$C/lab-state" ;;
@@ -87,7 +88,7 @@ lab_state() { cat "$C/lab-state"; }
 
 echo "case 1: a return that matches"
 fresh; rc="$(run bash "$RET" --profile p)"
-[ "$rc" = 0 ] && says "RETURN PROVEN" && [ "$(lab_state)" = running ] && [ "$(aws_state)" = held ] && [ ! -e "$C/lab-armed" ] && ok "exit 0, 119 running and disarmed, AWS still held" || bad "rc=$rc lab=$(lab_state) aws=$(aws_state); $(tail -n 3 "$C/out")"
+[ "$rc" = 0 ] && says "RETURN PROVEN" && [ "$(lab_state)" = running ] && [ "$(aws_state)" = held ] && [ ! -e "$C/lab-armed" ] && [ -s "$C/lab-served" ] && ok "exit 0, 119 running, disarmed and marked as having served, AWS still held" || bad "rc=$rc lab=$(lab_state) aws=$(aws_state); $(tail -n 3 "$C/out")"
 [ "$(grep -n 'state/HOLD' "$C/ssm.log" | head -n 1 | cut -d: -f1)" -lt "$(grep -n authentik-backup "$C/ssm.log" | cut -d: -f1)" ] && ok "the hold came before the backup" || bad "order: $(cat "$C/ssm.log" | cut -c1-60)"
 
 echo "case 2: counts that differ"
@@ -140,7 +141,7 @@ echo "case 13: --release-aws while accept_restore is false"
 fresh; echo held > "$C/aws-state"; echo running > "$C/lab-state"; rm "$C/lab-armed"; rc="$(run bash "$RET" --profile p --release-aws)"
 [ "$rc" = 1 ] && [ "$(aws_state)" = held ] && says "two live copies" && ok "refused while 119 serves: AWS stays held" || bad "rc=$rc aws=$(aws_state); $(tail -n 3 "$C/out")"
 fresh; echo held > "$C/aws-state"; rm "$C/lab-armed"; rc="$(run bash "$RET" --profile p --release-aws)"
-[ "$rc" = 1 ] && [ "$(aws_state)" = held ] && says "no standby" && says "\-\-rearm" && ok "refused while 119 is stopped and disarmed: AWS stays held, the reason names --rearm" || bad "rc=$rc aws=$(aws_state); $(tail -n 3 "$C/out")"
+[ "$rc" = 1 ] && [ "$(aws_state)" = held ] && says "no standby" && says "abandon a proven return" && ok "refused while 119 is stopped and disarmed: AWS stays held, the reason names the runbook section" || bad "rc=$rc aws=$(aws_state); $(tail -n 3 "$C/out")"
 
 echo "case 14: --release-aws while accept_restore is true, for a second cutover"
 fresh; echo held > "$C/aws-state"; echo running > "$C/lab-state"; rm "$C/lab-armed"; rc="$(run env ACCEPT=true bash "$RET" --profile p --release-aws)"

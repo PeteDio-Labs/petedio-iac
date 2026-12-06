@@ -162,6 +162,7 @@
         else echo state=not-installed; fi;
         test -s /etc/authentik-standby/aws.env && echo key=present || echo key=absent;
         grep -c "restart: unless-stopped" /opt/authentik/docker-compose.yml | sed "s/^/restart-unless-stopped-lines=/";
+        grep -c "restart: always" /opt/authentik/docker-compose.yml | sed "s/^/restart-always-lines=/";
         test -d /var/lib/prometheus/node-exporter && echo textfile-dir=present || echo textfile-dir=absent
   register: authentik_standby_state
   changed_when: false
@@ -170,3 +171,14 @@
 - name: Report the standby's state
   ansible.builtin.debug:
     msg: "{{ authentik_standby_state.stdout_lines }}"
+
+# `restart: always` starts a stopped server again when the guest or Docker restarts. A standby
+# that starts by itself serves an old copy, or a half-restored one, with nobody asking.
+- name: Refuse a compose file that restarts a stopped container
+  ansible.builtin.assert:
+    that:
+      - "'restart-always-lines=0' in authentik_standby_state.stdout_lines"
+    fail_msg: >-
+      /opt/authentik/docker-compose.yml in guest {{ authentik_standby_vmid }} has a `restart: always` line,
+      or the count was not read. Set every service to `restart: unless-stopped` (roles/authentik) first.
+    success_msg: "Read /opt/authentik/docker-compose.yml: 0 lines say `restart: always`."

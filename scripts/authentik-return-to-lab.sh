@@ -123,10 +123,10 @@ if [ "$RELEASE" -eq 1 ]; then
   else
     # Released with accept_restore = false, the AWS copy serves. So 119 must be its standby.
     UP="$(lab_running)" || die "could not read LXC $VMID's stack."
-    [ -z "$UP" ] || die "LXC $VMID runs: $UP, and accept_restore is '$ACCEPT', so a release would leave two live copies. When the lab is the copy that serves, merge and apply accept_restore = true first. When AWS is, stop 119 and run: ./scripts/seed-authentik-aws.sh --profile $PROFILE --rearm"
+    [ -z "$UP" ] || die "LXC $VMID runs: $UP, and accept_restore is '$ACCEPT', so a release would leave two live copies. When the lab is the copy that serves, merge and apply accept_restore = true first. To abandon a return before the name moved, follow \"abandon a proven return\" in docs/runbooks/authentik-aws.md."
     ST="$(lab "/usr/local/sbin/authentik-standby.sh status")" || die "the standby on LXC $VMID is missing or holds a half-done restore."
     if printf '%s\n' "$ST" | grep -q '^armed=no$' || ! printf '%s\n' "$ST" | grep -q '^armed='; then
-      die "LXC $VMID is stopped and not armed, so a release would leave the AWS copy with no standby. Run first: ./scripts/seed-authentik-aws.sh --profile $PROFILE --rearm"
+      die "LXC $VMID is stopped and not armed, so a release would leave the AWS copy with no standby. When the lab is the copy that serves, start 119 and apply accept_restore = true first. To abandon a return before the name moved, follow \"abandon a proven return\" in docs/runbooks/authentik-aws.md."
     fi
     echo "  LXC $VMID: server and worker stopped, $(printf '%s\n' "$ST" | grep '^armed=')"
   fi
@@ -139,7 +139,7 @@ UP="$(lab_running)" || die "could not read LXC $VMID's stack."
 [ -z "$UP" ] || die "LXC $VMID already runs: $UP. A serving 119 is not a standby, so there is nothing to return to."
 lab "/usr/local/sbin/authentik-standby.sh status" > "$TMP/standby.out" || die "the standby on LXC $VMID is missing or holds a half-done restore: $(head -c 200 "$TMP/standby.out")"
 grep -Eq '^state=standby$' "$TMP/standby.out" || die "LXC $VMID reports '$(head -n 1 "$TMP/standby.out")', not state=standby. Fix the standby first (journalctl -u authentik-standby)."
-grep -Eq '^armed=[0-9]{8}T[0-9]{6}Z$' "$TMP/standby.out" || die "LXC $VMID is not an armed standby ($(grep '^armed=' "$TMP/standby.out" || echo 'no armed line')). This script never arms it. When AWS serves, run: ./scripts/seed-authentik-aws.sh --profile $PROFILE --rearm"
+grep -Eq '^armed=[0-9]{8}T[0-9]{6}Z$' "$TMP/standby.out" || die "LXC $VMID is not an armed standby ($(grep '^armed=' "$TMP/standby.out" || echo 'no armed line')). This script never arms it. Read \"The markers on 119\" in docs/runbooks/authentik-aws.md."
 # accept_restore = false is the repo's statement that the AWS copy is the one that serves. Before
 # a cutover it is true, and the AWS database is a rehearsal copy that must never replace the lab's.
 [ "$ACCEPT" = "false" ] || die "accept_restore is '$ACCEPT', so the AWS copy is not the serving copy and there is nothing to return. Nothing was changed."
@@ -196,7 +196,7 @@ UP="$(lab_running)" || die "could not read LXC $VMID's stack after the start."
 case "$UP" in *server*worker*|*worker*server*) : ;; *) die "expected server and worker running on LXC $VMID, read '${UP:-nothing}'." ;; esac
 # Disarm only once both run: a 119 that serves is never a restore target again. Until this line,
 # every failure stops 119 and leaves it the armed standby of the AWS copy.
-locked "rm -f /var/lib/authentik-standby/armed" || die "could not disarm the standby on LXC $VMID."
+locked "rm -f /var/lib/authentik-standby/armed && date -u +%s > /var/lib/authentik-standby/served-at" || die "could not disarm the standby on LXC $VMID."
 PROVEN=1
 refresh
 echo "  LXC $VMID: server and worker are running (read: $UP)"
@@ -206,5 +206,5 @@ echo "The AWS host stays held, so it writes nothing. Sign-in is paused until aut
 echo "Next: merge the authentik_side = \"lab\" change. The apply on merge moves auth.pdlab.dev."
 echo "To abandon the return instead, before the name moves, run these three in order:"
 echo "  1. Stop 119: ssh $PVE \"pct exec $VMID -- sh -c 'cd /opt/authentik && docker compose stop server worker'\""
-echo "  2. ./scripts/seed-authentik-aws.sh --profile $PROFILE --rearm"
+echo "  2. ./scripts/seed-authentik-aws.sh --profile $PROFILE --rearm --discard-lab-writes"
 echo "  3. $0 --profile $PROFILE --release-aws"

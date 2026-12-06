@@ -22,8 +22,11 @@
 # standby, so a 119 that has served is never restored over. --start-lab --drill keeps it armed,
 # and marks the copy as written to, so the next standby run restores the backup again.
 # --start-lab refuses a stopped 119 that is not armed, because nothing kept that database
-# current; --force starts it anyway. --rearm makes a stopped, disarmed 119 the standby of the
-# AWS copy again, and runs only while accept_restore is false, which is when AWS serves.
+# current; --force starts it anyway. Every start that disarms also writes `served-at`, the
+# record that 119 ran as a live copy. --rearm makes a stopped, disarmed 119 the standby of the
+# AWS copy again. It runs only while accept_restore is false, and it refuses a 119 that carries
+# `served-at` unless you pass --discard-lab-writes, because the restore that follows replaces
+# everything 119 wrote while it served.
 #
 # Values travel from ssh, Vault and the Cloudflare API into a 0700 temporary directory, then into
 # SSM or S3. None reaches argv or the screen. Every failure stops the script with a reason.
@@ -39,11 +42,11 @@
 #   ./scripts/seed-authentik-aws.sh --profile <profile> --final           # the cutover copy
 #   ./scripts/seed-authentik-aws.sh --start-lab                           # rollback: start 119 again
 #   ./scripts/seed-authentik-aws.sh --start-lab --drill                   # the rollback drill
-#   ./scripts/seed-authentik-aws.sh --profile <profile> --rearm           # make 119 the standby again
+#   ./scripts/seed-authentik-aws.sh --profile <profile> --rearm [--discard-lab-writes]
 set -euo pipefail
 umask 077
 
-PROFILE=""; COPY=0; TS=0; FINAL=0; START_LAB=0; DRILL=0; FORCE=0; REARM=0; PVE="${PVE_HOST:-root@192.168.50.10}"; VMID=119
+PROFILE=""; COPY=0; TS=0; FINAL=0; START_LAB=0; DRILL=0; FORCE=0; REARM=0; DISCARD=0; PVE="${PVE_HOST:-root@192.168.50.10}"; VMID=119
 while [ $# -gt 0 ]; do
   case "$1" in
     --profile) PROFILE="${2:?--profile needs a name}"; shift 2 ;;
@@ -54,12 +57,21 @@ while [ $# -gt 0 ]; do
     --drill) DRILL=1; shift ;;
     --force) FORCE=1; shift ;;
     --rearm) REARM=1; shift ;;
+    --discard-lab-writes) DISCARD=1; shift ;;
     --pve-host) PVE="${2:?--pve-host needs user@host}"; shift 2 ;;
     -h|--help) sed -n '2,42p' "$0"; exit 0 ;;
     *) printf 'unknown argument: %s\n' "$1" >&2; exit 2 ;;
   esac
 done
 [ "$START_LAB" -eq 1 ] || [ -n "$PROFILE" ] || { echo "ABORT: pass --profile <aws profile>." >&2; exit 2; }
+# One mode per run. A flag that belongs to another mode stops the run, so a mistyped command
+# never falls through to the secrets path.
+bad_combo(){ echo "ABORT: $1" >&2; exit 2; }
+[ "$START_LAB" -eq 0 ] || [ $((COPY + TS + REARM + DISCARD)) -eq 0 ] || bad_combo "--start-lab goes only with --drill or --force."
+[ "$START_LAB" -eq 1 ] || [ $((DRILL + FORCE)) -eq 0 ] || bad_combo "--drill and --force go only with --start-lab."
+[ $((DRILL + FORCE)) -lt 2 ] || bad_combo "--drill and --force do not go together."
+[ "$REARM" -eq 0 ] || [ $((COPY + TS)) -eq 0 ] || bad_combo "--rearm goes only with --profile and --discard-lab-writes."
+[ "$REARM" -eq 1 ] || [ "$DISCARD" -eq 0 ] || bad_combo "--discard-lab-writes goes only with --rearm."
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
@@ -84,7 +96,7 @@ locked(){ lab "flock -w 900 /run/authentik-standby.lock sh -c '$1'"; }
 # disarm hold the lock together. Removing `armed` matters: a 119 that has served is no longer
 # a restore target, even when it is stopped later. --drill keeps `armed`, for the rollback drill.
 START_CMD="if [ -x /usr/local/sbin/authentik-standby.sh ]; then /usr/local/sbin/authentik-standby.sh status; fi && cd /opt/authentik && docker compose start server worker"
-DISARM_CMD=" && rm -f /var/lib/authentik-standby/armed"
+DISARM_CMD=" && rm -f /var/lib/authentik-standby/armed && if [ -d /var/lib/authentik-standby ]; then date -u +%s > /var/lib/authentik-standby/served-at; fi"
 # Ask the standby for one run, so its state file and metrics follow a change made here at once
 # and not at the next timer run. Best effort: a guest with no standby installed has no such unit.
 refresh(){ lab "systemctl start --no-block authentik-standby.service" >/dev/null 2>&1 || true; }
@@ -164,10 +176,17 @@ if [ "$REARM" -eq 1 ]; then
     echo "  LXC $VMID is already armed ($(printf '%s\n' "$ST" | grep '^armed=')). Nothing was changed."
     exit 0
   fi
+  # `served-at` means a start made 119 a live copy after it was last armed. accept_restore stays
+  # false after a return or a rollback to the lab, so it cannot tell those from a drill started
+  # without --drill. Only the operator knows whether auth.pdlab.dev pointed at the lab since.
+  SERVED="$(printf '%s\n' "$ST" | sed -n 's/^served_at=//p' | head -n 1)"
+  if [ -n "$SERVED" ] && [ "$DISCARD" -eq 0 ]; then
+    die "LXC $VMID served as a live copy (served_at=$SERVED) after it was last armed. Re-arming replaces its database with the AWS backup, so every sign-in change made on the lab since then is lost. When auth.pdlab.dev pointed at the lab at any time since, do NOT re-arm: the lab holds the newer data. When it never did (a drill started without --drill, or a return abandoned before the name moved), run this again with --discard-lab-writes. Nothing was armed."
+  fi
   aws_ s3 cp "s3://$BUCKET/backups/LATEST" "$TMP/LATEST" --only-show-errors || die "could not read backups/LATEST."
   CSTAMP="$(sed -n 's/^copy=//p' "$TMP/LATEST" | head -n 1)"
   printf '%s' "$CSTAMP" | grep -Eq '^[0-9]{8}T[0-9]{6}Z$' || die "backups/LATEST names no copy= stamp. Nothing was armed."
-  locked "install -d -m 0700 /var/lib/authentik-standby && echo \"$CSTAMP \$(date -u +%s)\" > /var/lib/authentik-standby/armed && rm -f /var/lib/authentik-standby/restored" || die "could not arm the standby on LXC $VMID."
+  locked "install -d -m 0700 /var/lib/authentik-standby && echo \"$CSTAMP \$(date -u +%s)\" > /var/lib/authentik-standby/armed && rm -f /var/lib/authentik-standby/restored /var/lib/authentik-standby/served-at" || die "could not arm the standby on LXC $VMID."
   refresh
   echo "  LXC $VMID is armed as the standby of copy $CSTAMP (the $(sed -n 1p "$TMP/LATEST" | cut -d' ' -f1) backup is the newest)."
   echo "  The standby run that follows replaces 119's database with that backup. It first keeps the"
@@ -216,6 +235,15 @@ if [ "$TS" -eq 1 ]; then
 fi
 
 if [ "$COPY" -eq 1 ]; then
+  step "Is LXC $VMID the copy that serves"
+  # The copy replaces the AWS database. So 119 must be the live copy: serving, and not the armed
+  # standby of a cutover that already happened. accept_restore alone does not prove that when
+  # the name moved before the accept_restore = false change was applied.
+  UP="$(lab_running)" || die "could not read LXC $VMID's stack."
+  case "$UP" in *server*) : ;; *) die "LXC $VMID's server is not running (read: '${UP:-nothing}'), so it is not the copy that serves and its database must not replace the AWS one. Nothing was copied." ;; esac
+  ST="$(lab "sh -c 'if [ -x /usr/local/sbin/authentik-standby.sh ]; then /usr/local/sbin/authentik-standby.sh status || true; else echo standby=not-installed; fi'")" || die "could not read the standby's status on LXC $VMID."
+  if printf '%s\n' "$ST" | grep -Eq '^armed=[0-9]'; then die "LXC $VMID is the armed standby of a cutover ($(printf '%s\n' "$ST" | grep '^armed=')), so the AWS copy is the newer one. Nothing was copied."; fi
+  echo "  LXC $VMID serves (read: $UP) and is not armed"
   step "Data copy from LXC $VMID (it keeps serving)"
   PG="$(ssh -o BatchMode=yes "$PVE" "pct exec $VMID -- docker ps --format '{{.Names}}'" | grep -E 'postgres' | head -n 1 || true)"
   [ -n "$PG" ] || die "no running Postgres container on LXC $VMID."
@@ -278,7 +306,7 @@ if [ "$COPY" -eq 1 ]; then
     [ "$DST_COUNTS" = "$SRC_COUNTS" ] || die "the counts differ. LXC $VMID: $SRC_COUNTS. AWS: $DST_COUNTS. The cutover stops here."
     # Arm the standby with this copy's stamp. From here 119 restores AWS backups, but only
     # backups of this copy or a later one, never a backup of an earlier rehearsal copy.
-    locked "install -d -m 0700 /var/lib/authentik-standby && echo \"$STAMP \$(date -u +%s)\" > /var/lib/authentik-standby/armed && rm -f /var/lib/authentik-standby/restored" || die "could not arm the standby on LXC $VMID, so the cutover stops here."
+    locked "install -d -m 0700 /var/lib/authentik-standby && echo \"$STAMP \$(date -u +%s)\" > /var/lib/authentik-standby/armed && rm -f /var/lib/authentik-standby/restored /var/lib/authentik-standby/served-at" || die "could not arm the standby on LXC $VMID, so the cutover stops here."
     PROVEN=1
     refresh
     echo "  LXC $VMID is armed as the standby of copy $STAMP"

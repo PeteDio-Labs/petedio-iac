@@ -81,9 +81,15 @@ metric_alerts_rules:
   # that is down while the lab serves. The Mac scripts ask for a standby run after each change,
   # so the few minutes of a cutover copy do not reach three runs.
   - name: authentik-standby-idle
-    summary: "Authentik on 119 is stopped and is not an armed standby, so it neither serves nor keeps a fresh copy. Start it or re-arm it"
+    summary: "Authentik on 119 is stopped and is not an armed standby, so it neither serves nor keeps a fresh copy. Read the runbook, authentik-aws.md"
     expr: 'authentik_standby_serving == 0 and authentik_standby_armed == 0'
     for_runs: 3
+  # Running while armed is the rollback drill, which takes minutes. Left that way, 119 restores
+  # nothing and its copy ages while every other rule stays quiet. 24 runs is two hours.
+  - name: authentik-standby-armed-but-running
+    summary: "Authentik on 119 runs while it is the armed standby. After a drill, stop it so the restores resume"
+    expr: 'authentik_standby_serving == 1 and authentik_standby_armed == 1'
+    for_runs: 24
   # The timer runs every six hours. No good run in 13 hours means two runs failed or the timer stopped.
   - name: authentik-standby-not-running
     summary: "The Authentik standby restore on 119 has had no good run in 13 hours"

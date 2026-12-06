@@ -196,5 +196,19 @@ fresh stopped; offer "$TODAY"; sed -i "1s/^$TODAY/2026-13-45/" "$C/s3/backups/LA
 rc="$(run env)"
 [ "$rc" != 0 ] && ! dropped && grep -q "died before it reported" "$STANDBY_STATE_DIR/state" && [ "$(metric authentik_standby_last_ok_run_timestamp_seconds)" = 0 ] && ok "exit $rc, and the state file and metrics still record the failed run" || bad "rc=$rc; state: $(cat "$STANDBY_STATE_DIR/state" 2>/dev/null | tr '\n' ' '); $(tail -n 2 "$C/out")"
 
-echo "test-authentik-standby: $PASS passed, $FAIL failed, across 17 cases."
-[ "$FAIL" -eq 0 ] && [ "$PASS" -eq 27 ] || { echo "FAIL: expected 27 checks to pass."; exit 1; }
+echo "case 18: armed again, but this guest served after the backup AWS offers was taken"
+fresh stopped; offer "$TODAY"; echo "$(( $(date -u +%s) + 600 ))" > "$STANDBY_STATE_DIR/served-at"
+rc="$(run env)"
+[ "$rc" = 1 ] && says "refused: this guest served" && ! dropped && ok "exit 1, nothing dropped" || bad "rc=$rc; $(tail -n 2 "$C/out")"
+echo "$(( $(date -u +%s) - 600 ))" > "$STANDBY_STATE_DIR/served-at"
+rc="$(run env)"
+[ "$rc" = 0 ] && dropped && [ "$(restored)" = "$TODAY" ] && ok "a backup taken after the guest last served is restored" || bad "rc=$rc; $(tail -n 2 "$C/out")"
+
+echo "case 19: a second arming keeps the dump the first arming made"
+fresh stopped; offer "$TODAY"; rc="$(run env)"
+echo "20260101T000000Z $(( $(date -u +%s) - 60 ))" > "$STANDBY_STATE_DIR/armed"; rm -f "$STANDBY_STATE_DIR/restored"
+rc="$(run env)"
+[ "$rc" = 0 ] && [ "$(ls "$STANDBY_STATE_DIR"/pre-standby-*.dump | wc -l)" = 2 ] && ok "two pre-standby dumps are present after two armings" || bad "rc=$rc; $(ls "$STANDBY_STATE_DIR")"
+
+echo "test-authentik-standby: $PASS passed, $FAIL failed, across 19 cases."
+[ "$FAIL" -eq 0 ] && [ "$PASS" -eq 30 ] || { echo "FAIL: expected 30 checks to pass."; exit 1; }
