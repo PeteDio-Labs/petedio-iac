@@ -52,6 +52,7 @@ case "$1" in
 esac
 all="$*"
 case "$all" in
+  *probe=counts*) cat > /dev/null; [ "${FAIL_COUNTS:-0}" = 1 ] && { echo "ERROR: relation missing"; exit 0; }; echo "users=3 groups=2 apps=4 providers=4 events=57"; exit 0 ;;
   *pg_restore*) cat > /dev/null; [ "${FAIL_RESTORE:-0}" = 1 ] && exit 1; exit 0 ;;
   *information_schema*) echo 120 ;;
   *authentik_core_user*) echo 3 ;;
@@ -112,6 +113,7 @@ fresh true; seed_secrets; offer_copy S1
 rc="$(run)"
 [ "$rc" = 0 ] && [ "$(stamp)" = S1 ] && started && [ -f "$AUTHENTIK_DIR/media/icon.png" ] && ok "copy S1 restored, media extracted, stack started" || bad "rc=$rc stamp=$(stamp); $(tail -n 3 "$CASE/out")"
 [ "$(jq -r .phase "$FAKE_S3/backups/status.json")" = ok ] && [ "$(jq -r .restored_stamp "$FAKE_S3/backups/status.json")" = S1 ] && ok "status.json published with phase ok and stamp S1" || bad "status.json: $(cat "$FAKE_S3/backups/status.json" 2>/dev/null)"
+[ "$(jq -r .restored_counts "$FAKE_S3/backups/status.json")" = "users=3 groups=2 apps=4 providers=4 events=57" ] && ok "status.json carries the restored copy's row counts" || bad "restored_counts: $(jq -r .restored_counts "$FAKE_S3/backups/status.json")"
 offer_copy S2; : > "$DOCKER_LOG"
 rc="$(FAIL_RESTORE=1 run)"
 [ "$rc" != 0 ] && [ -z "$(stamp)" ] && ! started && ok "failed restore exits $rc and leaves no marker" || bad "rc=$rc stamp=$(stamp)"
@@ -135,5 +137,19 @@ rc="$(run)"; settings false; offer_copy S2; : > "$DOCKER_LOG"
 rc="$(run)"
 [ "$rc" = 0 ] && says "refused" && [ "$(stamp)" = S1 ] && started && ! grep -q dropdb "$DOCKER_LOG" && ok "keeps S1, drops nothing, stack runs" || bad "rc=$rc stamp=$(stamp); $(tail -n 3 "$CASE/out")"
 
-echo "test-authentik-sync: $PASS passed, $FAIL failed, across 6 cases."
-[ "$FAIL" -eq 0 ] && [ "$PASS" -eq 9 ] || { echo "FAIL: expected 9 checks to pass."; exit 1; }
+echo "case 7: a restore whose row counts cannot be read"
+fresh true; seed_secrets; offer_copy S1
+rc="$(FAIL_COUNTS=1 run)"
+[ "$rc" = 1 ] && says "could not read the restored copy's row counts" && ! started && [ -z "$(stamp)" ] && ok "exit 1, no marker, stack not started" || bad "rc=$rc; $(tail -n 3 "$CASE/out")"
+
+echo "case 8: a hold keeps the stack as it is, and releasing it converges again"
+fresh true; seed_secrets; offer_copy S1
+rc="$(run)"; echo "return to lab" > "$AUTHENTIK_DIR/state/HOLD"; : > "$DOCKER_LOG"
+rc="$(run)"
+[ "$rc" = 0 ] && says "held:" && ! started && [ "$(jq -r .phase "$FAKE_S3/backups/status.json")" = held ] && ok "held: exit 0, stack not converged, status says held" || bad "rc=$rc; $(tail -n 2 "$CASE/out")"
+rm "$AUTHENTIK_DIR/state/HOLD"
+rc="$(run)"
+[ "$rc" = 0 ] && started && ok "released: the stack converges again" || bad "rc=$rc; $(tail -n 2 "$CASE/out")"
+
+echo "test-authentik-sync: $PASS passed, $FAIL failed, across 8 cases."
+[ "$FAIL" -eq 0 ] && [ "$PASS" -eq 13 ] || { echo "FAIL: expected 13 checks to pass."; exit 1; }

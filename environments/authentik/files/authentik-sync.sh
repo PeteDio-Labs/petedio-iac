@@ -14,9 +14,11 @@
 #     who reaches it, so the stack stays down until the first database copy is restored.
 #   - It restores a newer copy only while settings.env says ACCEPT_RESTORE=true. Terraform sets
 #     that false in the change that moves auth.pdlab.dev here.
+#   - It leaves the stack alone while state/HOLD exists (a planned return to the lab).
 #   - Waiting is exit 0 with a "waiting:" line; any failed read or command is exit 1, so
 #     `systemctl status authentik-sync` and the journal show it.
-# Every run writes state/status.json with what it examined, for the failover watchdog.
+# Every run writes state/status.json with what it examined. It carries the row counts of the
+# restored copy, which scripts/seed-authentik-aws.sh compares with LXC 119's own counts.
 set -euo pipefail
 umask 077
 
@@ -38,8 +40,8 @@ log() { echo "authentik-sync: $*"; }
 status() { # $1 phase, $2 detail
   local health
   health="$(docker inspect -f '{{.State.Health.Status}}' authentik-server-1 2>/dev/null || echo absent)"
-  printf '{"checked_at":"%s","phase":"%s","detail":"%s","server_health":"%s","restored_stamp":"%s","accept_restore":"%s"}\n' \
-    "$(date -u +%FT%TZ)" "$1" "$2" "$health" "$(cat "$S/restored-stamp" 2>/dev/null || true)" "${ACCEPT_RESTORE:-unknown}" \
+  printf '{"checked_at":"%s","phase":"%s","detail":"%s","server_health":"%s","restored_stamp":"%s","restored_counts":"%s","accept_restore":"%s"}\n' \
+    "$(date -u +%FT%TZ)" "$1" "$2" "$health" "$(cat "$S/restored-stamp" 2>/dev/null || true)" "$(cat "$S/restored-counts" 2>/dev/null || true)" "${ACCEPT_RESTORE:-unknown}" \
     > "$S/status.json"
   # Publish it, so scripts/seed-authentik-aws.sh can wait for this exact copy. The host role may
   # write only backups/. A failed upload must not hide the phase, so it only warns.
@@ -118,6 +120,8 @@ if [ ! -f "$S/tailscale-joined" ]; then
   unset tsk
 fi
 
+COUNT_SQL="select 'users=' || (select count(*) from authentik_core_user) || ' groups=' || (select count(*) from authentik_core_group) || ' apps=' || (select count(*) from authentik_core_application) || ' providers=' || (select count(*) from authentik_core_provider) || ' events=' || (select count(*) from authentik_events_event);"
+
 cd "$D"
 dc() { docker compose --project-directory "$D" -f "$D/docker-compose.yml" "$@"; }
 
@@ -145,7 +149,7 @@ if [ -n "$stamp" ] && [ "$stamp" != "$have" ]; then
     dc stop server worker cloudflared 2>/dev/null || true
     # From here the database is being replaced. Drop the marker first, so a restore that fails or
     # stops halfway leaves no marker, and no later run starts the stack on a partial database.
-    rm -f "$S/restored-stamp"
+    rm -f "$S/restored-stamp" "$S/restored-counts"
     have=""
     dc up -d --wait postgresql
     # The role and database come from .env, inside the container, so no value reaches argv here.
@@ -155,6 +159,12 @@ if [ -n "$stamp" ] && [ "$stamp" != "$have" ]; then
     users="$(dc exec -T postgresql sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -tAc "select count(*) from authentik_core_user"')"
     [ "${tables:-0}" -gt 50 ] && [ "${users:-0}" -gt 0 ] \
       || { log "the restore left $tables tables and $users users, which is not an Authentik database. Stack stays down."; status error "restore check failed"; exit 1; }
+    # Row counts of this copy, read before the stack starts and writes its own rows. The seed
+    # script reads the same counts on LXC 119 and refuses a final copy that differs. This query
+    # must equal COUNT_SQL in scripts/seed-authentik-aws.sh.
+    counts="$(dc exec -T postgresql sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -tA -v probe=counts' <<<"$COUNT_SQL" | tr -d '\r\n' || true)"
+    grep -Eq '^users=[0-9]+ groups=[0-9]+ apps=[0-9]+ providers=[0-9]+ events=[0-9]+$' <<<"$counts" \
+      || { log "could not read the restored copy's row counts (got '${counts:0:80}'). Stack stays down."; status error "count read failed"; exit 1; }
     # Keep one earlier media folder as a rollback, never more, so restores cannot fill the disk.
     find "$S" -maxdepth 1 -type d -name 'media.before-*' -exec rm -rf {} +
     [ ! -d "$D/media" ] || mv "$D/media" "$S/media.before-$stamp"
@@ -163,9 +173,10 @@ if [ -n "$stamp" ] && [ "$stamp" != "$have" ]; then
     chown -R "$APP_UID:$APP_UID" "$D/media"
     shred -u "$S/restore.dump"
     rm -f "$S/media.tar.gz"
+    echo "$counts" > "$S/restored-counts"
     echo "$stamp" > "$S/restored-stamp"
     have="$stamp"
-    log "restored copy $stamp: $tables tables, $users users"
+    log "restored copy $stamp: $tables tables, $counts"
   fi
 fi
 
@@ -175,7 +186,17 @@ if [ -z "$have" ]; then
   exit 0
 fi
 
-# ── 4. Converge the stack ──────────────────────────────────────────────────────────────────────
+# ── 4. A planned return to the lab holds the stack down ───────────────────────────────────────
+# scripts/authentik-return-to-lab.sh writes state/HOLD before it stops the server and worker, so
+# this timer does not start them again while the last backup travels to LXC 119. Removing the
+# file releases the hold on the next run. Postgres keeps running, so the backup still works.
+if [ -e "$S/HOLD" ]; then
+  log "held: state/HOLD is present ($(head -c 80 "$S/HOLD" | tr -d '\n"\\')), so the server and worker stay as they are."
+  status held "state/HOLD present"
+  exit 0
+fi
+
+# ── 5. Converge the stack ──────────────────────────────────────────────────────────────────────
 dc up -d --remove-orphans --wait --wait-timeout 300 \
   || { log "docker compose up did not reach healthy within 300 s"; status error "stack not healthy"; exit 1; }
 status ok "stack healthy, copy $have"

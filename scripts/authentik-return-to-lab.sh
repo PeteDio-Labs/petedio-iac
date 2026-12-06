@@ -1,0 +1,146 @@
+#!/usr/bin/env bash
+# authentik-return-to-lab.sh — the planned move of Authentik from AWS back to LXC 119, with no
+# data lost. It is the cutover in reverse. Run it from the Mac, which reaches the AWS account and
+# pve03, before the AWS credits end or whenever the lab should serve again.
+#
+# This is not the emergency rollback. When AWS is down there is nothing to copy: start 119 on
+# last night's restore with `scripts/seed-authentik-aws.sh --start-lab` and move the name.
+# docs/runbooks/authentik-aws.md has both paths.
+#
+# WHAT IT DOES, IN ORDER.
+#   1. Checks that 119 is a standby: installed, server and worker stopped, no restore half done.
+#   2. Holds the AWS host (state/HOLD) and stops its server and worker. Sign-in pauses here.
+#   3. Runs the AWS host's backup, which writes backups/LATEST with the dump's digest and row counts.
+#   4. Runs the standby restore on 119 and checks that 119 restored that exact dump.
+#   5. Reads the row counts on 119 and compares them with the counts in LATEST.
+#   6. Starts 119's server and worker, and prints the merge that moves auth.pdlab.dev.
+# When any step fails before 6, it releases the hold, so the AWS host serves again within two
+# minutes, and exits non-zero. 119 is started only after the counts match.
+#
+# It places no credential. It runs commands on the AWS host through SSM Run Command.
+#
+#   AWS:   a profile for account 847547470418 that can use SSM Run Command and read the bucket.
+#   pve03: ssh as root (default root@192.168.50.10), which runs `pct exec 119`.
+#
+# Usage:
+#   ./scripts/authentik-return-to-lab.sh --profile <profile>
+#   ./scripts/authentik-return-to-lab.sh --profile <profile> --release-aws   # undo the hold only
+set -euo pipefail
+umask 077
+
+PROFILE=""; RELEASE=0; PVE="${PVE_HOST:-root@192.168.50.10}"; VMID=119
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --profile) PROFILE="${2:?--profile needs a name}"; shift 2 ;;
+    --release-aws) RELEASE=1; shift ;;
+    --pve-host) PVE="${2:?--pve-host needs user@host}"; shift 2 ;;
+    -h|--help) sed -n '2,28p' "$0"; exit 0 ;;
+    *) printf 'unknown argument: %s\n' "$1" >&2; exit 2 ;;
+  esac
+done
+[ -n "$PROFILE" ] || { echo "ABORT: pass --profile <aws profile>." >&2; exit 2; }
+ACCT="847547470418"; REGION="us-east-2"; BUCKET="petedio-authentik-$ACCT"
+
+step(){ printf '\n\033[1;36m== %s ==\033[0m\n' "$*"; }
+die(){ printf '\033[1;31mABORT: %s\033[0m\n' "$*" >&2; exit 1; }
+for t in aws jq ssh; do command -v "$t" >/dev/null || die "$t not in PATH."; done
+aws_(){ aws --profile "$PROFILE" --region "$REGION" --no-cli-pager "$@"; }
+lab(){ ssh -o BatchMode=yes "$PVE" "pct exec $VMID -- $1"; }
+lab_running(){ lab "sh -c 'cd /opt/authentik && docker compose ps --status running --services'" | grep -E '^(server|worker)$' | tr '\n' ' ' || true; }
+TMP="$(mktemp -d)"
+IID=""
+
+# Run one shell command on the AWS host and wait for it. Output lands in $TMP/ssm.out.
+ssm_run(){ # $1 label, $2 command
+  local cid st i
+  jq -n --arg c "$2" '{commands: ["set -eu", $c]}' > "$TMP/ssm-params.json"
+  cid="$(aws_ ssm send-command --instance-ids "$IID" --document-name AWS-RunShellScript --comment "authentik-return-to-lab: $1" --parameters "file://$TMP/ssm-params.json" --query Command.CommandId --output text)" || return 1
+  st=Pending
+  for i in $(seq 1 120); do
+    sleep 5
+    aws_ ssm get-command-invocation --command-id "$cid" --instance-id "$IID" --output json > "$TMP/ssm.json" 2>/dev/null || continue
+    st="$(jq -r .Status "$TMP/ssm.json")"
+    case "$st" in Pending|InProgress|Delayed) : ;; *) break ;; esac
+  done
+  jq -r '.StandardOutputContent // ""' "$TMP/ssm.json" > "$TMP/ssm.out"
+  [ "$st" = Success ] || { echo "  $1 on the AWS host ended as $st: $(jq -r '.StandardErrorContent // ""' "$TMP/ssm.json" | tail -n 3 | cut -c1-300)" >&2; return 1; }
+}
+release_aws(){
+  ssm_run "release the hold" "rm -f /opt/authentik/state/HOLD && systemctl start authentik-sync.service && cat /opt/authentik/state/status.json" || return 1
+  [ "$(jq -r .phase "$TMP/ssm.out" 2>/dev/null)" = ok ] || { echo "  after the release the AWS host reports: $(head -c 200 "$TMP/ssm.out")" >&2; return 1; }
+  echo "  the hold is gone and the AWS host reports phase ok"
+}
+AWS_HELD=0; PROVEN=0
+finish(){
+  rc=$?
+  if [ "$AWS_HELD" -eq 1 ] && [ "$PROVEN" -eq 0 ]; then
+    printf '\n\033[1;33m== The return did not finish. Releasing the AWS host ==\033[0m\n'
+    release_aws || printf '\033[1;31mThe AWS host is STILL HELD. Run: %s --profile %s --release-aws\033[0m\n' "$0" "$PROFILE" >&2
+  fi
+  rm -rf "$TMP"
+  exit "$rc"
+}
+trap finish EXIT
+
+step "AWS"
+GOT="$(aws_ sts get-caller-identity --query Account --output text 2>/dev/null || true)"
+[ "$GOT" = "$ACCT" ] || die "profile '$PROFILE' is account '${GOT:-unreadable}', not $ACCT."
+aws_ ec2 describe-instances --filters Name=tag:project,Values=petedio-authentik Name=instance-state-name,Values=running --query 'Reservations[].Instances[].InstanceId' --output json > "$TMP/inst.json" || die "could not list the instances."
+[ "$(jq 'length' "$TMP/inst.json")" = 1 ] || die "found $(jq 'length' "$TMP/inst.json") running instances tagged project=petedio-authentik, not 1."
+IID="$(jq -r '.[0]' "$TMP/inst.json")"
+echo "  account $ACCT, host $IID"
+
+if [ "$RELEASE" -eq 1 ]; then
+  step "Release the AWS host"
+  release_aws || die "could not release the hold. On the host: rm /opt/authentik/state/HOLD, then systemctl start authentik-sync."
+  exit 0
+fi
+
+step "Is LXC $VMID a standby"
+UP="$(lab_running)"
+[ -z "$UP" ] || die "LXC $VMID already runs: $UP. A serving 119 is not a standby, so there is nothing to return to."
+lab "/usr/local/sbin/authentik-standby.sh status" > "$TMP/standby.out" || die "the standby on LXC $VMID is missing or holds a half-done restore: $(head -c 200 "$TMP/standby.out")"
+grep -q '^state=standby$' "$TMP/standby.out" || die "LXC $VMID reports '$(head -n 1 "$TMP/standby.out")', not state=standby. Fix the standby first (journalctl -u authentik-standby)."
+echo "  LXC $VMID: server and worker stopped, $(head -n 1 "$TMP/standby.out")"
+
+step "Hold the AWS host and stop its server and worker (sign-in pauses here)"
+AWS_HELD=1
+ssm_run "hold and stop" "echo \"return to lab, started \$(date -u +%FT%TZ)\" > /opt/authentik/state/HOLD && cd /opt/authentik && docker compose stop server worker >/dev/null && docker compose ps --status running --services" \
+  || die "could not hold and stop the AWS host."
+if grep -Eq '^(server|worker)$' "$TMP/ssm.out"; then die "after the stop, the AWS host still runs: $(grep -E '^(server|worker)$' "$TMP/ssm.out" | tr '\n' ' ')"; fi
+grep -q '^postgresql$' "$TMP/ssm.out" || die "Postgres is not running on the AWS host, so no backup is possible."
+echo "  held; read 0 of server and worker running, Postgres running"
+
+step "Last backup on the AWS host"
+ssm_run "backup" "systemctl start authentik-backup.service && journalctl -u authentik-backup.service -n 1 --no-pager -o cat" || die "the backup on the AWS host failed."
+echo "  $(tail -n 1 "$TMP/ssm.out" | cut -c1-200)"
+aws_ s3 cp "s3://$BUCKET/backups/LATEST" "$TMP/LATEST" --only-show-errors || die "could not read backups/LATEST."
+WANT="$(sed -n 1p "$TMP/LATEST")"; AWS_COUNTS="$(sed -n 2p "$TMP/LATEST")"
+printf '%s' "$WANT" | grep -Eq '^20[0-9]{2}-[0-9]{2}-[0-9]{2} [0-9a-f]{64} [0-9a-f]{64} [0-9]+$' || die "backups/LATEST line 1 is malformed."
+printf '%s' "$AWS_COUNTS" | grep -Eq '^users=[0-9]+ groups=[0-9]+ apps=[0-9]+ providers=[0-9]+ events=[0-9]+$' || die "backups/LATEST carries no row counts. Apply environments/authentik from main first."
+echo "  AWS holds: $AWS_COUNTS"
+
+step "Restore that backup on LXC $VMID"
+lab "systemctl start authentik-standby.service" || die "the standby restore on LXC $VMID failed. Read: pct exec $VMID -- journalctl -u authentik-standby -n 30"
+GOT_LINE="$(lab "cat /var/lib/authentik-standby/restored" | sed -n 1p)"
+[ "$GOT_LINE" = "$WANT" ] || die "LXC $VMID restored '$(printf '%s' "$GOT_LINE" | cut -c1-30)...', not the backup LATEST names."
+lab "/usr/local/sbin/authentik-standby.sh status" >/dev/null || die "the standby reports a half-done restore."
+PG="$(lab "docker ps --format '{{.Names}}'" | grep -E 'postgres' | head -n 1 || true)"
+[ -n "$PG" ] || die "no running Postgres container on LXC $VMID."
+# Must equal COUNT_SQL in environments/authentik/files/authentik-sync.sh.
+COUNT_SQL="select 'users=' || (select count(*) from authentik_core_user) || ' groups=' || (select count(*) from authentik_core_group) || ' apps=' || (select count(*) from authentik_core_application) || ' providers=' || (select count(*) from authentik_core_provider) || ' events=' || (select count(*) from authentik_events_event);"
+LAB_COUNTS="$(printf '%s\n' "$COUNT_SQL" | ssh -o BatchMode=yes "$PVE" "pct exec $VMID -- docker exec -i $PG sh -c 'psql -U \"\$POSTGRES_USER\" -d \"\$POSTGRES_DB\" -tA'" | tr -d '\r\n')" || die "could not read the row counts on LXC $VMID."
+echo "  LXC $VMID holds: $LAB_COUNTS"
+[ "$LAB_COUNTS" = "$AWS_COUNTS" ] || die "the counts differ. AWS: $AWS_COUNTS. LXC $VMID: $LAB_COUNTS. The return stops here."
+
+step "Start Authentik on LXC $VMID"
+lab "sh -c 'cd /opt/authentik && docker compose start server worker'" >/dev/null || die "could not start the server and worker on LXC $VMID."
+UP="$(lab_running)"
+case "$UP" in *server*worker*|*worker*server*) : ;; *) die "expected server and worker running on LXC $VMID, read '${UP:-nothing}'." ;; esac
+PROVEN=1
+echo "  LXC $VMID: server and worker are running (read: $UP)"
+echo
+echo "RETURN PROVEN: LXC $VMID serves the backup $(printf '%s' "$WANT" | cut -d' ' -f1), and both sides hold $AWS_COUNTS."
+echo "The AWS host stays held, so it writes nothing. Sign-in is paused until auth.pdlab.dev moves."
+echo "Next: merge the authentik_side = \"lab\" change. The apply on merge moves auth.pdlab.dev."
+echo "To abandon the return instead: stop 119 (docker compose stop server worker), then $0 --profile $PROFILE --release-aws"

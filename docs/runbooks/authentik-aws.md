@@ -1,0 +1,123 @@
+# Authentik on AWS, with LXC 119 as the standby
+
+AWS serves `auth.pdlab.dev`, and LXC 119 holds a restored copy that is at most a day old. This
+runbook covers the four moves between the two: the cutover to AWS, the emergency rollback, the
+rollback drill, and the planned return to the lab. Pedro chose this shape on 2026-12-06 over an
+automatic switch, because two live copies would fork the data.
+
+The diagram is at <https://claude.ai/artifact/KCPSDfd1ncRj67j5R1tb9X>.
+
+## The parts
+
+| Part | Where | What it does |
+|---|---|---|
+| AWS host | `environments/authentik` | Runs Authentik. Dumps to `backups/` at 07:30 UTC and writes `backups/LATEST`. |
+| Switch | `var.authentik_side` in `environments/homelab/cloudflare-authentik-aws.tf` | Points `auth.pdlab.dev` at the `lab` or the `aws` tunnel. A merge moves it. |
+| Standby | `ansible/roles/authentik-standby`, inside LXC 119 | Restores what `LATEST` names four times a day, with 119's server and worker stopped. |
+| Standby key | `scripts/seed-authentik-standby.sh` | A read-only AWS key for `backups/`, in Vault and in 119. |
+| LDAP outpost | LXC 119, service `ldap` | Stays in the lab and asks `https://auth.pdlab.dev`. |
+| Alerts | `ansible/roles/metric-alerts`, rules `authentik-standby-*` | Fire when the standby is unread, not valid, stale or not running. |
+
+Every OIDC client names `auth.pdlab.dev`, and both copies share one database and one secret key.
+So the Vault sign-in, the Cloudflare Access login and each app need no change in any move here.
+
+## What each move costs
+
+| Move | Sign-in pause | Data lost | Needs AWS up |
+|---|---|---|---|
+| Cutover to AWS | About 20 minutes | None | Yes |
+| Emergency rollback | Until the merge applies, about 5 minutes | Changes since the last nightly backup | No |
+| Rollback drill | None | None | Yes |
+| Planned return to the lab | About 20 minutes | None | Yes |
+
+People who are already signed in to an app keep working during a pause. A pause stops only a
+sign-in that has to reach Authentik.
+
+## Cutover to AWS
+
+Do the first four steps on any day. Steps 5 to 9 are the cutover, and they need Pedro at a
+computer for two approvals.
+
+1. **Build the host.** Dispatch `aws-apply.yml` with `root=authentik` and `apply=true`, and
+   approve the `lab-write` job. The plan lists what it creates.
+2. **Rehearse the copy.** Pedro runs `./scripts/seed-authentik-aws.sh --profile <profile> --copy-data`.
+   119 keeps serving. Open `https://auth-aws.pdlab.dev` and sign in to check the copy.
+3. **Install the standby.** Pedro runs `./scripts/seed-authentik-standby.sh --profile <profile>`.
+   Then dispatch `lab-action.yml` with `playbook_apply` and
+   `services/configure-authentik-standby.yml`. While 119 serves, each run reports `serving` and
+   restores nothing.
+4. **Check the versions.** `authentik_version` in `environments/authentik/variables.tf` and in
+   `ansible/roles/authentik/defaults/main.yml` must be equal, and 119's Postgres must be 16 or
+   later. The standby refuses a copy from another version or into an older Postgres.
+5. **Final copy.** Pedro runs `./scripts/seed-authentik-aws.sh --profile <profile> --final`. It
+   stops 119's server and worker, copies, waits for the AWS host to restore that exact copy, and
+   compares five row counts. When anything fails it starts 119 again and exits non-zero. When it
+   passes it prints `FINAL COPY PROVEN`.
+6. **Close the restore.** Merge `accept_restore = false` in `environments/authentik` and apply
+   it through `aws-apply.yml`. The host then refuses any later copy.
+7. **Move the name.** Merge `authentik_side = "aws"` in `environments/homelab`. The apply on
+   merge moves the record.
+8. **Check each client.** Sign in to Vault (`vault login -method=oidc`), to one Access app such
+   as Plane, and to the dashboard. Run one LDAP bind against 119. When one fails, roll back.
+9. **Deploy the checks.** Deploy `metric-alerts` from `main`, so the `authentik-standby-*`
+   rules take effect. Uptime Kuma's `authentik` monitor and `lab-verify.sh` read
+   `https://auth.pdlab.dev/-/health/live/`, so they follow the serving side with no change.
+
+To abandon the cutover between steps 5 and 7, run `./scripts/seed-authentik-aws.sh --start-lab`.
+
+## Emergency rollback
+
+Use it when the AWS copy is down or wrong and cannot give a fresh backup.
+
+1. Run `./scripts/seed-authentik-aws.sh --start-lab`. It refuses a half-done restore and a
+   version skew, then starts 119's server and worker.
+2. Merge `authentik_side = "lab"` in `environments/homelab`. The apply on merge moves the record.
+   The apply needs the lab runner, Vault and GitHub, and none of them signs in through Authentik.
+3. When the AWS host is reachable again, hold it, so a second copy does not take writes through
+   `auth-aws.pdlab.dev`. Through SSM, write `/opt/authentik/state/HOLD` on the host, then run
+   `docker compose stop server worker` in `/opt/authentik`.
+
+119 then serves the last backup it restored. `pct exec 119 -- /usr/local/sbin/authentik-standby.sh status`
+names that backup's day. A password or an account changed on AWS after that day is not on 119.
+
+## Rollback drill
+
+Run it once after the cutover and after any change to the standby. It proves the copy on 119
+signs you in, and it never moves `auth.pdlab.dev`.
+
+1. Read `authentik-standby.sh status` in 119. It must say `state=standby`.
+2. Stop the timer: `systemctl stop authentik-standby.timer`. Start 119's server and worker with
+   `--start-lab`.
+3. From the LAN, open `http://192.168.50.119:9000` and sign in with your password and second
+   factor. Open the admin interface and check that the user and application counts look right.
+4. Stop the server and worker (`docker compose stop server worker` in `/opt/authentik`), then
+   start the timer and run `systemctl start authentik-standby.service`. The run restores
+   again, because the drill wrote to the database.
+
+Record the date and the result on the PET item. A drill that was never run is not a tested rollback.
+
+## Planned return to the lab
+
+Use it to leave AWS with no data lost, for example before the credits end on 2027-04-20.
+
+1. Pedro runs `./scripts/authentik-return-to-lab.sh --profile <profile>`. It holds the AWS
+   host, takes a last backup, restores it on 119, compares the row counts and starts 119. When
+   anything fails it releases the AWS host and exits non-zero. When it passes it prints
+   `RETURN PROVEN`.
+2. Merge `authentik_side = "lab"` in `environments/homelab`.
+3. Check each client, as in the cutover.
+4. Keep the AWS host held for a week as the way back. Then remove `environments/authentik` in
+   its own change. A destroy waits for Pedro's approval.
+
+After a return, 119 serves and the standby timer reports `serving`. To move to AWS again, set
+`accept_restore = true`, apply it, remove the hold, and run the cutover from step 5.
+
+## What to read when something is off
+
+| Question | Read |
+|---|---|
+| What does the AWS host think | `s3://petedio-authentik-<account>/backups/status.json`, or `journalctl -u authentik-sync` through SSM |
+| Did last night's backup run | `backups/LATEST`, line 1 names the day |
+| What does the standby hold | `pct exec 119 -- /usr/local/sbin/authentik-standby.sh status` |
+| Why did a restore fail | `pct exec 119 -- journalctl -u authentik-standby -n 50` |
+| Which side serves | `terraform output authentik_side`, or the comment on the `auth.pdlab.dev` DNS record |

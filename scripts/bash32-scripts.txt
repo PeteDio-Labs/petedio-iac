@@ -7,3 +7,5 @@ scripts/seed-authentik-api-token.sh
 scripts/test-seed-vault-oidc.sh
 scripts/test-seed-authentik-api-token.sh
 scripts/seed-authentik-aws.sh
+scripts/seed-authentik-standby.sh
+scripts/authentik-return-to-lab.sh

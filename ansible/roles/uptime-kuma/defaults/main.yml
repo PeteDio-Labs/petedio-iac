@@ -232,10 +232,16 @@ uptime_kuma_monitors:
   # -- added 2026-09-04: live services that were running unwatched -------------
   # The rebuild left six services with no monitor at all, which is how a stale
   # dashboard becomes a dashboard nobody trusts.
+  # Authentik's own liveness answer, through the public name, so the monitor follows whichever
+  # side serves (AWS since the cutover, LXC 119 after a rollback). It watched
+  # http://192.168.50.119:9000/ until 119 became the standby, whose server is stopped on purpose.
+  # public-auth below accepts a redirect; this one needs the server itself to say it is live.
   - name: authentik
     type: http
-    url: "http://192.168.50.119:9000/"
-    accepted_statuscodes: ["200-299", "300-399"]   # 302 to the flow is healthy
+    url: "https://auth.pdlab.dev/-/health/live/"
+    interval: 120
+    retry_interval: 60
+    description: "Authentik's /-/health/live/ through auth.pdlab.dev, on whichever side serves. The standby on 119 has its own alerts (authentik-standby-*)."
   - name: plane
     type: http
     url: "http://192.168.50.235:8080/"

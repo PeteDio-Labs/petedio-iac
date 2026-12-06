@@ -1,0 +1,20 @@
+---
+# services/configure-authentik-standby.yml — make LXC 119 the standby for Authentik on AWS.
+#
+#   scripts/lab-action.sh playbook_check services/configure-authentik-standby.yml   # reads the guest; changes nothing
+#   scripts/lab-action.sh playbook_apply services/configure-authentik-standby.yml   # installs the script and the timer
+#
+# The play installs a script and a timer inside the guest and reports the standby's state. It
+# never stops or starts Authentik, and it places no credential: scripts/seed-authentik-standby.sh
+# writes the read-only AWS key, and Pedro runs it. The restore refuses to run while 119's server
+# or worker runs, so this play is safe to apply before the cutover.
+# docs/runbooks/authentik-aws.md has the order.
+#
+# 119 sits on pve03, so the play targets that node and reaches the guest with `pct`.
+
+- name: Configure the Authentik standby
+  hosts: pve03
+  become: false
+  gather_facts: false
+  roles:
+    - authentik-standby

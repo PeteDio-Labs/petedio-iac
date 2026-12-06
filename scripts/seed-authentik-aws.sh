@@ -12,6 +12,14 @@
 # the copy (a session, an event, a setting) stays on the lab, so run --copy-data again just before
 # the switch. The host refuses a copy once environments/authentik sets accept_restore = false.
 #
+# --final is the cutover copy. It stops the server and worker on LXC 119 first, so nothing writes
+# while the copy travels, and sign-in pauses until auth.pdlab.dev moves. It reads row counts on
+# 119, waits for the host to restore this exact copy, and compares the host's counts with them.
+# When the copy fails, or any count differs, it starts 119 again and exits non-zero, so a failed
+# cutover ends with the lab serving. When it passes, 119 stays stopped and the script prints the
+# two merges that finish the move. --start-lab starts 119's server and worker and does nothing
+# else: it is the lab half of the rollback (docs/runbooks/authentik-aws.md).
+#
 # Values travel from ssh, Vault and the Cloudflare API into a 0700 temporary directory, then into
 # SSM or S3. None reaches argv or the screen. Every failure stops the script with a reason.
 #
@@ -23,21 +31,25 @@
 #   ./scripts/seed-authentik-aws.sh --profile <profile>                   # secrets only
 #   ./scripts/seed-authentik-aws.sh --profile <profile> --copy-data       # secrets, then the data
 #   ./scripts/seed-authentik-aws.sh --profile <profile> --tailscale       # also join the tailnet
+#   ./scripts/seed-authentik-aws.sh --profile <profile> --final           # the cutover copy
+#   ./scripts/seed-authentik-aws.sh --start-lab                           # rollback: start 119 again
 set -euo pipefail
 umask 077
 
-PROFILE=""; COPY=0; TS=0; PVE="${PVE_HOST:-root@192.168.50.10}"; VMID=119
+PROFILE=""; COPY=0; TS=0; FINAL=0; START_LAB=0; PVE="${PVE_HOST:-root@192.168.50.10}"; VMID=119
 while [ $# -gt 0 ]; do
   case "$1" in
     --profile) PROFILE="${2:?--profile needs a name}"; shift 2 ;;
     --copy-data) COPY=1; shift ;;
     --tailscale) TS=1; shift ;;
+    --final) FINAL=1; COPY=1; shift ;;
+    --start-lab) START_LAB=1; shift ;;
     --pve-host) PVE="${2:?--pve-host needs user@host}"; shift 2 ;;
-    -h|--help) sed -n '2,27p' "$0"; exit 0 ;;
+    -h|--help) sed -n '2,37p' "$0"; exit 0 ;;
     *) printf 'unknown argument: %s\n' "$1" >&2; exit 2 ;;
   esac
 done
-[ -n "$PROFILE" ] || { echo "ABORT: pass --profile <aws profile>." >&2; exit 2; }
+[ "$START_LAB" -eq 1 ] || [ -n "$PROFILE" ] || { echo "ABORT: pass --profile <aws profile>." >&2; exit 2; }
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
@@ -50,10 +62,45 @@ export VAULT_CACERT="${VAULT_CACERT:-$REPO_ROOT/environments/homelab/vault-ca.cr
 
 step(){ printf '\n\033[1;36m== %s ==\033[0m\n' "$*"; }
 die(){ printf '\033[1;31mABORT: %s\033[0m\n' "$*" >&2; exit 1; }
+
+# LXC 119's server and worker. `docker compose ps` names what runs, so each check prints what it read.
+lab(){ ssh -o BatchMode=yes "$PVE" "pct exec $VMID -- $1"; }
+lab_running(){ lab "sh -c 'cd /opt/authentik && docker compose ps --status running --services'" | grep -E '^(server|worker)$' | tr '\n' ' ' || true; }
+lab_start(){
+  lab "sh -c 'cd /opt/authentik && docker compose start server worker'" >/dev/null || return 1
+  local up; up="$(lab_running)"
+  case "$up" in *server*worker*|*worker*server*) echo "  LXC $VMID: server and worker are running (read: $up)";; *) echo "  LXC $VMID: expected server and worker running, read '${up:-nothing}'" >&2; return 1;; esac
+}
+if [ "$START_LAB" -eq 1 ]; then
+  command -v ssh >/dev/null || die "ssh not in PATH."
+  step "Start Authentik on LXC $VMID"
+  # A standby restore that died halfway leaves a partial database. Never serve from that.
+  lab "sh -c 'if [ -x /usr/local/sbin/authentik-standby.sh ]; then /usr/local/sbin/authentik-standby.sh status; else echo state=standby-not-installed; fi'" \
+    || die "LXC $VMID holds a half-done standby restore, so it was NOT started. Run the restore again first: pct exec $VMID -- systemctl start authentik-standby.service"
+  lab_start || die "could not start the server and worker on LXC $VMID. On pve03: pct exec $VMID -- sh -c 'cd /opt/authentik && docker compose up -d'."
+  echo "Done. The lab copy serves on http://192.168.50.119:9000. auth.pdlab.dev reaches it only while authentik_side is lab."
+  exit 0
+fi
+
 for t in aws vault jq curl ssh shasum; do command -v "$t" >/dev/null || die "$t not in PATH."; done
 aws_(){ aws --profile "$PROFILE" --region "$REGION" --no-cli-pager "$@"; }
 sha(){ shasum -a 256 "$1" | cut -d' ' -f1; }
-TMP="$(mktemp -d)"; trap 'rm -rf "$TMP"' EXIT
+TMP="$(mktemp -d)"
+# A final copy stops 119. Any exit before the copy is proven starts it again, so a failed
+# cutover ends with the lab serving, not with sign-in down.
+LAB_STOPPED=0; PROVEN=0
+finish(){
+  rc=$?
+  rm -rf "$TMP"
+  if [ "$LAB_STOPPED" -eq 1 ] && [ "$PROVEN" -eq 0 ]; then
+    printf '\n\033[1;33m== The final copy did not finish. Starting LXC %s again ==\033[0m\n' "$VMID"
+    lab_start || printf '\033[1;31mLXC %s did NOT start. Run: %s --start-lab\033[0m\n' "$VMID" "$0" >&2
+  fi
+  exit "$rc"
+}
+trap finish EXIT
+# Must equal COUNT_SQL in environments/authentik/files/authentik-sync.sh.
+COUNT_SQL="select 'users=' || (select count(*) from authentik_core_user) || ' groups=' || (select count(*) from authentik_core_group) || ' apps=' || (select count(*) from authentik_core_application) || ' providers=' || (select count(*) from authentik_core_provider) || ' events=' || (select count(*) from authentik_events_event);"
 
 put_param(){ # $1 name under $PFX, $2 file holding the value
   jq -n --arg n "$PFX/$1" --rawfile v "$2" '{Name: $n, Value: ($v | rtrimstr("\n")), Type: "SecureString", Overwrite: true, Tier: "Standard"}' > "$TMP/param.json"
@@ -123,6 +170,17 @@ if [ "$COPY" -eq 1 ]; then
   VER="$(ssh -o BatchMode=yes "$PVE" "pct exec $VMID -- docker exec $PG sh -c 'psql -U \"\$POSTGRES_USER\" -d \"\$POSTGRES_DB\" -tAc \"show server_version_num\"'" | tr -d '[:space:]')"
   case "$VER" in ''|*[!0-9]*) die "could not read the Postgres version from $PG." ;; esac
   [ "$VER" -lt 170000 ] || die "LXC $VMID runs Postgres $VER. The AWS host runs 16, which cannot restore a newer dump. Raise the image in environments/authentik first."
+  if [ "$FINAL" -eq 1 ]; then
+    step "Final copy: stop the server and worker on LXC $VMID (sign-in pauses here)"
+    LAB_STOPPED=1
+    lab "sh -c 'cd /opt/authentik && docker compose stop server worker'" >/dev/null || die "could not stop the server and worker on LXC $VMID."
+    UP="$(lab_running)"
+    [ -z "$UP" ] || die "after the stop, LXC $VMID still runs: $UP. Nothing was copied."
+    echo "  stopped; read 0 of server and worker running"
+  fi
+  SRC_COUNTS="$(printf '%s\n' "$COUNT_SQL" | ssh -o BatchMode=yes "$PVE" "pct exec $VMID -- docker exec -i $PG sh -c 'psql -U \"\$POSTGRES_USER\" -d \"\$POSTGRES_DB\" -tA'" | tr -d '\r\n')" || die "could not read the row counts on LXC $VMID."
+  printf '%s' "$SRC_COUNTS" | grep -Eq '^users=[0-9]+ groups=[0-9]+ apps=[0-9]+ providers=[0-9]+ events=[0-9]+$' || die "the row counts on LXC $VMID read as '$(printf '%s' "$SRC_COUNTS" | cut -c1-80)'."
+  echo "  LXC $VMID holds: $SRC_COUNTS"
   ssh -o BatchMode=yes "$PVE" "pct exec $VMID -- docker exec $PG sh -c 'pg_dump -Fc -U \"\$POSTGRES_USER\" \"\$POSTGRES_DB\"'" > "$TMP/authentik.dump" \
     || die "pg_dump on LXC $VMID failed."
   DS="$(wc -c < "$TMP/authentik.dump" | tr -d ' ')"
@@ -139,21 +197,43 @@ if [ "$COPY" -eq 1 ]; then
   # Wait for the host to report this exact copy. A 2xx from the login page would also come from
   # an earlier copy, so the page is not proof. The host writes backups/status.json on every sync.
   step "Waiting for the host to restore copy $STAMP (up to 10 minutes)"
+  RESTORED=0; phase=""; got=""
   for i in $(seq 1 40); do
     if aws_ s3 cp "s3://$BUCKET/backups/status.json" "$TMP/status.json" --only-show-errors 2>/dev/null; then
       phase="$(jq -r '.phase // empty' "$TMP/status.json")"
       got="$(jq -r '.restored_stamp // empty' "$TMP/status.json")"
       detail="$(jq -r '.detail // empty' "$TMP/status.json")"
       case "$phase" in
-        ok) [ "$got" != "$STAMP" ] || { echo "  the host serves copy $STAMP and reports healthy ($(jq -r .checked_at "$TMP/status.json"))"; exit 0; } ;;
+        ok) [ "$got" != "$STAMP" ] || { RESTORED=1; break; } ;;
         error) [ "$got" = "$STAMP" ] || die "the host reports an error: $detail. On the host: aws ssm start-session, then journalctl -u authentik-sync." ;;
         waiting|restoring) : ;;
+        held) die "the host is held for a return to the lab (state/HOLD). Remove the hold on the host before you copy to it." ;;
         *) die "the host's status.json has an unknown phase '$phase'." ;;
       esac
     fi
     sleep 15
   done
-  die "after 10 minutes the host reports phase '${phase:-none}' with copy '${got:-none}', not $STAMP. On the host: aws ssm start-session, then journalctl -u authentik-sync."
+  [ "$RESTORED" -eq 1 ] || die "after 10 minutes the host reports phase '${phase:-none}' with copy '${got:-none}', not $STAMP. On the host: aws ssm start-session, then journalctl -u authentik-sync."
+  echo "  the host serves copy $STAMP and reports healthy ($(jq -r .checked_at "$TMP/status.json"))"
+  DST_COUNTS="$(jq -r '.restored_counts // empty' "$TMP/status.json")"
+  echo "  the host restored: ${DST_COUNTS:-no counts reported}"
+  if [ "$FINAL" -eq 1 ]; then
+    # 119 was stopped before the counts and the dump, so the two sides must agree exactly.
+    [ -n "$DST_COUNTS" ] || die "the host reported no row counts, so the copy is unproven. Apply environments/authentik from main first (aws-apply.yml), then run --final again."
+    [ "$DST_COUNTS" = "$SRC_COUNTS" ] || die "the counts differ. LXC $VMID: $SRC_COUNTS. AWS: $DST_COUNTS. The cutover stops here."
+    PROVEN=1
+    echo
+    echo "FINAL COPY PROVEN: copy $STAMP, both sides hold $SRC_COUNTS."
+    echo "LXC $VMID's server and worker stay stopped. Sign-in is paused until auth.pdlab.dev moves."
+    echo "Next, in this order:"
+    echo "  1. Merge the accept_restore = false change and apply it (aws-apply.yml, root authentik, apply)."
+    echo "  2. Merge the authentik_side = \"aws\" change. The apply on merge moves auth.pdlab.dev."
+    echo "To abandon the cutover instead: $0 --start-lab"
+    exit 0
+  fi
+  # Without --final the lab keeps writing, so a difference in events is expected, not a fault.
+  [ "$DST_COUNTS" = "$SRC_COUNTS" ] || echo "  note: the lab kept serving during this copy, so the counts may differ. --final stops it and requires a match."
+  exit 0
 fi
 echo
 echo "Done. The host picks the secrets up within two minutes. Run again with --copy-data to start it."

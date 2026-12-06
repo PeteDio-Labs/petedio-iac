@@ -1,0 +1,21 @@
+---
+# authentik-standby: LXC 119 as the standby for the Authentik that serves from AWS.
+#
+# 119's server and worker stay stopped. A timer inside the guest restores the AWS host's nightly
+# dump into 119's own Postgres, so the lab holds a copy outside AWS that is at most a day old and
+# every night proves that the backup restores. files/authentik-standby.sh has the rules.
+#
+# The role places no credential. scripts/seed-authentik-standby.sh creates the read-only AWS key
+# and writes /etc/authentik-standby/aws.env inside the guest, and Pedro runs it (PET-511).
+authentik_standby_vmid: 119
+authentik_standby_bucket: petedio-authentik-847547470418
+authentik_standby_region: us-east-2
+# The AWS CLI runs from this image, so the guest needs no AWS package. 119 is amd64.
+authentik_standby_aws_cli_image: public.ecr.aws/aws-cli/aws-cli:2.31.0
+# The AWS host dumps at 07:30 UTC and names the dump by its UTC day. A healthy LATEST is at most
+# about 32 hours past the start of its day, so 40 means one missed night.
+authentik_standby_max_backup_age_hours: 40
+# Four runs a day. The first follows the AWS host's 07:30 UTC dump.
+authentik_standby_on_calendar: "*-*-* 02,08,14,20:15:00 UTC"
+# Where the node stages the files before `pct push`.
+authentik_standby_stage_dir: /usr/local/share/authentik-standby
