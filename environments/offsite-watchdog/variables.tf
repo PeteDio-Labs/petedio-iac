@@ -78,7 +78,7 @@ variable "credit_expires" {
 }
 
 variable "billing_alarm_usd" {
-  description = "The CloudWatch billing alarm fires when estimated gross charges this month pass this amount. Lower than the monthly budget so it warns first."
+  description = "The credit-burn budget emails when gross charges this month pass this amount. Lower than the monthly budget so it warns first."
   type        = number
   default     = 15
 }

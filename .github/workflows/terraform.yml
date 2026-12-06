@@ -221,6 +221,17 @@ jobs:
         working-directory: .
         run: bash scripts/test-portfolio-site-functions.sh
 
+      # environments/offsite-watchdog is the AWS root of the off-site watchdog, its alarms and its
+      # budgets (PET-966). Applied by hand from 247. The same explicit, credential-free validate,
+      # because `terraform validate` is not recursive and nothing else in CI read the root.
+      - name: Init offsite-watchdog root (no backend)
+        working-directory: environments/offsite-watchdog
+        run: terraform init -input=false -backend=false
+
+      - name: Validate offsite-watchdog root
+        working-directory: environments/offsite-watchdog
+        run: terraform validate
+
   # --- Privileged apply ---------------------------------------------------------------
   # Self-hosted, INSIDE the homelab. Runs ONLY on push to main (post-merge, trusted code) and
   # is gated behind the hosted `validate` job. The only job that mints Vault creds + touches

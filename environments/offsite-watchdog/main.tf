@@ -34,18 +34,6 @@ provider "aws" {
   }
 }
 
-# Billing metrics live only in us-east-1 (alarms.tf).
-provider "aws" {
-  alias      = "us_east_1"
-  region     = "us-east-1"
-  access_key = ephemeral.vault_kv_secret_v2.watchdog.data["aws_access_key_id"]
-  secret_key = ephemeral.vault_kv_secret_v2.watchdog.data["aws_secret_access_key"]
-
-  default_tags {
-    tags = local.tags
-  }
-}
-
 resource "aws_ssm_parameter" "discord_bot_token" {
   name             = local.param_token
   type             = "SecureString"
