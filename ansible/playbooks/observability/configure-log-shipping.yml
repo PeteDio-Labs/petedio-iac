@@ -9,8 +9,10 @@
 # Add a group to `hosts:` to widen it, and widen it one group at a time: each host gains an apt
 # repository and a service.
 #
-#   ansible-playbook -i inventory/hosts.yml -i inventory/media-dash.yml -i inventory/pve03.yml playbooks/observability/configure-log-shipping.yml
-#   ansible-playbook -i inventory/hosts.yml -i inventory/media-dash.yml -i inventory/pve03.yml playbooks/observability/configure-log-shipping.yml --limit vault-223
+#   ansible-playbook -i inventory/hosts.yml -i inventory/media-dash.yml -i inventory/pve03.yml \
+#     playbooks/observability/configure-log-shipping.yml
+#   ansible-playbook -i inventory/hosts.yml -i inventory/media-dash.yml -i inventory/pve03.yml \
+#     playbooks/observability/configure-log-shipping.yml --limit vault-223
 #
 # Each host proves its own path: the play writes a canary warning and asks Loki for it.
 # Manual-validation-first (PET-266): nothing in .github/workflows runs this play.
