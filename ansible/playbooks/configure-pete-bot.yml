@@ -199,6 +199,20 @@
     lab_agent_set_count: "{{ lab_agent_values | map('trim') | reject('equalto', '') | list | length }}"
     lab_agent_ready: "{{ (lab_agent_set_count | int) == (lab_agent_values | length) }}"
 
+    # ── llm-gateway (PET-964) ──
+    # petedio-llm: the queue and audit in front of Ollama. It listens on loopback, and lab-agent and
+    # pete-bot send their model calls to it. The deploy passes llm_gateway_binary_src and, from
+    # kv/services/llm-gateway, llm_gateway_ask_token. Both set installs it; both empty leaves 237 as it was.
+    llm_gateway_user: llm-gateway
+    llm_gateway_dir: /opt/llm-gateway
+    llm_gateway_bin: /opt/llm-gateway/petedio-llm
+    llm_gateway_env_file: /etc/llm-gateway/llm-gateway.env
+    llm_gateway_port: 3100
+    llm_gateway_url: "http://127.0.0.1:{{ llm_gateway_port }}"
+    llm_gateway_ollama_url: http://192.168.50.246:11434
+    llm_gateway_ollama_model: qwen3:8b
+    llm_gateway_ready: "{{ (llm_gateway_ask_token | default('') | trim | length > 0) and (llm_gateway_binary_src | default('') | length > 0) }}"
+
   pre_tasks:
     # PET-492. pete-bot holds a DOWN that starts inside the backup window and alerts only if
     # its UP misses a deadline. The window comes from the stop-mode jobs, so a change to the
@@ -264,6 +278,36 @@
         fail_msg: >-
           lab_agent_provider is '{{ lab_agent_provider }}'. lab-agent starts with 'ollama' only: the
           Anthropic gateway is retired (PET-744) and lab-agent refuses LAB_PROVIDER=gateway.
+
+    # ⚠ A TOKEN WITHOUT A BINARY, OR THE REVERSE, IS A SEED OR BUILD THAT STOPPED HALFWAY.
+    - name: Assert llm-gateway's token is long, distinct and paired with its binary
+      ansible.builtin.assert:
+        that:
+          - (llm_gateway_ask_token | default('') | trim | length > 0) == (llm_gateway_binary_src | default('') | length > 0)
+          - not (llm_gateway_ready | bool) or llm_gateway_ask_token | length >= 32
+          - not (llm_gateway_ready | bool) or llm_gateway_ask_token not in
+              [pete_bot_alert_bearer, pete_bot_notify_bearer, lab_agent_ask_token | default('')]
+        fail_msg: >-
+          llm-gateway got a token without a binary, or a binary without a token, or a token under 32
+          characters, or one that repeats another route's. Seed kv/services/llm-gateway with
+          scripts/seed-llm-gateway.sh, then deploy again.
+
+    # ⚠ ONCE INSTALLED, A DEPLOY WITHOUT ITS TOKEN IS A FAULT. A Vault refusal on the path reads the same
+    # as "not seeded". Rendering lab-agent's env then would drop its gateway line and send every call
+    # around the audit, under a green deploy.
+    - name: Look for an installed llm-gateway unit
+      ansible.builtin.stat:
+        path: /etc/systemd/system/llm-gateway.service
+      register: llm_gateway_unit_file
+
+    - name: Fail when llm-gateway is installed but its token did not arrive
+      ansible.builtin.fail:
+        msg: >-
+          llm-gateway is installed on this host, but the deploy passed no token. Vault refused or could
+          not answer the read of kv/services/llm-gateway. Run scripts/pet-secrets doctor, then deploy again.
+      when:
+        - llm_gateway_unit_file.stat.exists
+        - not (llm_gateway_ready | bool)
 
     - name: Assert the lab MCP's audience tag is empty or well formed
       ansible.builtin.assert:
@@ -715,6 +759,79 @@
             state: started
             daemon_reload: true
 
+    # ── llm-gateway (PET-964) ────────────────────────────────────────────────────────
+    # lab-agent restarts first when its env gains the gateway lines, and asks Ollama direct until this unit listens.
+    - name: Install llm-gateway
+      when: llm_gateway_ready | bool
+      block:
+        - name: Create llm-gateway's service account
+          ansible.builtin.user:
+            name: "{{ llm_gateway_user }}"
+            system: true
+            create_home: false
+            shell: /usr/sbin/nologin
+            state: present
+
+        - name: Create llm-gateway's application and configuration directories
+          ansible.builtin.file:
+            path: "{{ item }}"
+            state: directory
+            owner: root
+            group: "{{ llm_gateway_user }}"
+            mode: "0750"
+          loop:
+            - "{{ llm_gateway_dir }}"
+            - "{{ llm_gateway_env_file | dirname }}"
+
+        - name: Install the llm-gateway binary
+          ansible.builtin.copy:
+            src: "{{ llm_gateway_binary_src }}"
+            dest: "{{ llm_gateway_bin }}"
+            owner: root
+            group: "{{ llm_gateway_user }}"
+            mode: "0750"
+          notify: Restart llm-gateway
+
+        - name: Install llm-gateway's environment file
+          ansible.builtin.template:
+            src: llm-gateway.env.j2
+            dest: "{{ llm_gateway_env_file }}"
+            owner: root
+            group: "{{ llm_gateway_user }}"
+            mode: "0640"
+          no_log: true
+          notify: Restart llm-gateway
+
+        - name: Install llm-gateway's systemd unit
+          ansible.builtin.template:
+            src: llm-gateway.service.j2
+            dest: /etc/systemd/system/llm-gateway.service
+            owner: root
+            group: root
+            mode: "0644"
+          notify: Restart llm-gateway
+
+        - name: Enable and start llm-gateway
+          ansible.builtin.systemd_service:
+            name: llm-gateway
+            enabled: true
+            state: started
+            daemon_reload: true
+
+        - name: Restart llm-gateway now when its files changed, so the check below sees the new process
+          ansible.builtin.meta: flush_handlers
+
+        # ⚠ /health answers 503 when Ollama does not answer, so this proves the dependency and not only the process.
+        - name: Wait for llm-gateway to answer with Ollama reachable
+          ansible.builtin.uri:
+            url: "{{ llm_gateway_url }}/health"
+            return_content: true
+          register: llm_gateway_health
+          retries: 10
+          delay: 2
+          until: llm_gateway_health.status is defined and llm_gateway_health.status == 200
+          when: not ansible_check_mode
+
     # The daily CVE check (PET-770) reads the file observability/collect-cve-inventory.yml writes. Switching it on
     # before that file exists would send a failure DM and retry three times a day, so the path
     # stays empty, and the report off, until the first collector run has written the file.
@@ -999,6 +1116,12 @@
     - name: Restart pete-bot
       ansible.builtin.systemd_service:
         name: pete-bot
+        state: restarted
+        daemon_reload: true
+
+    - name: Restart llm-gateway
+      ansible.builtin.systemd_service:
+        name: llm-gateway
         state: restarted
         daemon_reload: true
 

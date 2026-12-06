@@ -32,6 +32,9 @@ ANSIBLE_DIR="$REPO_ROOT/ansible"
 SRC="${PETE_BOT_SRC:-$REPO_ROOT/../pete-bot}"
 BIN="$SRC/dist/pete-bot"
 LAB_BIN="$SRC/dist/lab-agent"
+# petedio-llm, the model gateway (PET-964). Built and installed only when kv/services/llm-gateway is seeded.
+LLM_SRC="${PETEDIO_LLM_SRC:-$REPO_ROOT/../petedio-llm}"
+LLM_BIN="$LLM_SRC/dist/petedio-llm"
 VAULT_TOKEN_KEYCHAIN_ITEM="${VAULT_TOKEN_KEYCHAIN_ITEM:-vault-root-token}"
 
 export VAULT_ADDR="${VAULT_ADDR:-https://192.168.50.223:8200}"
@@ -142,6 +145,9 @@ LAB_SEARCH_TOKEN="$(field token 2>/dev/null || true)"
 SNAPSHOT="$(read_optional kv/services/lab-agent-media)"
 LAB_MTRACE_TOKEN="$(field mtrace_token 2>/dev/null || true)"
 LAB_BAZARR_KEY="$(field bazarr_key 2>/dev/null || true)"
+# Optional (PET-964): the model gateway's bearer. Absent leaves it uninstalled and lab-agent asking Ollama direct.
+SNAPSHOT="$(read_optional kv/services/llm-gateway)"
+LLM_TOKEN="$(field ask_token 2>/dev/null || true)"
 unset SNAPSHOT
 echo "  resolved the 5 required values"
 if [ -n "$PB_DESK_APP_ID" ] && [ -n "$PB_DESK_INSTALLATION_ID" ] && [ -n "$PB_DESK_APP_PEM" ]; then
@@ -179,6 +185,11 @@ if [ -n "$PB_UPDATES_TOKEN" ]; then
 else
   echo "  /update: no github_updates_token, so /update will say it is not configured"
 fi
+if [ -n "$LLM_TOKEN" ]; then
+  echo "  llm-gateway: token present, so the play installs it and points lab-agent at it"
+else
+  echo "  llm-gateway: kv/services/llm-gateway is not seeded, so it stays off (run scripts/seed-llm-gateway.sh)"
+fi
 if [ -n "$LAB_ASK" ] && [ -n "$LAB_PVE_SECRET" ]; then
   echo "  lab-agent: both paths seeded, so the play installs it"
 else
@@ -201,8 +212,17 @@ if [ "$BUILD" = "1" ]; then
     file "$LAB_BIN" | grep -qi 'x86-64\|x86_64' || die "built lab-agent binary is not x86-64 — check the --target."
     printf '  %s (%s)\n' "$LAB_BIN" "$(du -h "$LAB_BIN" | cut -f1)"
   fi
+  # The model gateway is its own repo (PET-964), built the same way.
+  if [ -n "$LLM_TOKEN" ]; then
+    [ -f "$LLM_SRC/package.json" ] || die "kv/services/llm-gateway is seeded, but there is no petedio-llm clone at $LLM_SRC. Set PETEDIO_LLM_SRC."
+    ( cd "$LLM_SRC" && bun install --frozen-lockfile >/dev/null && bun run build:binary >/dev/null )
+    [ -x "$LLM_BIN" ] || die "build produced no $LLM_BIN."
+    file "$LLM_BIN" | grep -qi 'x86-64\|x86_64' || die "built llm-gateway binary is not x86-64 — check the --target."
+    printf '  %s (%s)\n' "$LLM_BIN" "$(du -h "$LLM_BIN" | cut -f1)"
+  fi
 else
   [ -x "$BIN" ] || die "--no-build given but no binary at $BIN."
+  [ -z "$LLM_TOKEN" ] || [ -x "$LLM_BIN" ] || die "--no-build given but no llm-gateway binary at $LLM_BIN."
   [ -z "$LAB_ASK" ] || [ -x "$LAB_BIN" ] || die "--no-build given but no lab-agent binary at $LAB_BIN."
 fi
 
@@ -225,6 +245,7 @@ LAB_PVE_ID="$LAB_PVE_ID" LAB_PVE_SECRET="$LAB_PVE_SECRET" LAB_PVE_ENDPOINT="$LAB
 LAB_PVE_CA="$LAB_PVE_CA" LAB_PLANE_TOKEN="$LAB_PLANE_TOKEN" LAB_SEARCH_TOKEN="$LAB_SEARCH_TOKEN" \
 LAB_MTRACE_TOKEN="$LAB_MTRACE_TOKEN" LAB_BAZARR_KEY="$LAB_BAZARR_KEY" \
 PB_CODEX_REVIEW_BEARER="$PB_CODEX_REVIEW_BEARER" \
+LLM_TOKEN="$LLM_TOKEN" LLM_BIN="$LLM_BIN" \
 python3 -c '
 import json, os
 json.dump({
@@ -254,6 +275,8 @@ json.dump({
     "lab_agent_search_token":        os.environ.get("LAB_SEARCH_TOKEN", ""),
     "lab_agent_mtrace_token":        os.environ.get("LAB_MTRACE_TOKEN", ""),
     "lab_agent_bazarr_key":          os.environ.get("LAB_BAZARR_KEY", ""),
+    "llm_gateway_ask_token":         os.environ.get("LLM_TOKEN", ""),
+    "llm_gateway_binary_src":        os.environ["LLM_BIN"] if os.environ.get("LLM_TOKEN") else "",
 }, open(os.environ["OUT"], "w"))
 '
 

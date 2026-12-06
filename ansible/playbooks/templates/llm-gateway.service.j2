@@ -1,0 +1,41 @@
+# {{ ansible_managed }}
+# llm-gateway (petedio-llm, PET-964). Queues and audits every model call from lab-agent and pete-bot.
+#
+# It holds one bearer and no other secret. It listens on loopback, and the audit it writes
+# (`llm_call` JSON lines on stdout, no prompt or response text) reaches Loki through the journal.
+[Unit]
+Description=llm-gateway — model queue and call audit (PET-964)
+After=network-online.target
+Wants=network-online.target
+
+# In [Unit], not [Service], for the reason pete-bot.service gives: under [Service] systemd
+# ignores them and a crash loop never reaches the failed state.
+StartLimitIntervalSec=300
+StartLimitBurst=5
+
+[Service]
+Type=simple
+User={{ llm_gateway_user }}
+Group={{ llm_gateway_user }}
+EnvironmentFile={{ llm_gateway_env_file }}
+ExecStart={{ llm_gateway_bin }}
+Restart=on-failure
+RestartSec=5s
+
+# 237 has little memory and pete-bot shares it. The gateway is killed before pete-bot is.
+MemoryMax=128M
+OOMScoreAdjust=500
+
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictSUIDSGID=true
+LockPersonality=true
+RestrictAddressFamilies=AF_INET AF_INET6
+
+[Install]
+WantedBy=multi-user.target
