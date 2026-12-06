@@ -7,13 +7,18 @@ LEVEL-TRIGGERED. A scheduled tick reads the Lab heartbeat that handler.py stores
 what is true now, so a refused or failed attempt is retried on the next tick. An edge-triggered
 alarm message would be lost.
 
-- The Lab is dark when the heartbeat is older than HEARTBEAT_MAX_AGE on two ticks in a row.
-- A dark Lab moves the record to AWS, but only when the AWS host proves itself healthy. The proof
-  is the host's own status file in S3 (phase ok, server healthy, fresh). A probe of the public
-  name proves nothing: Cloudflare Access answers an anonymous request at the edge.
+- The Lab is dark when TWO signals agree on two ticks in a row: the heartbeat is older than
+  HEARTBEAT_MAX_AGE, and Authentik's own health URL does not answer through Cloudflare. The
+  heartbeat alone says only that 247 cannot reach AWS, not that Authentik on 119 is down.
+- A dark Lab moves the record to AWS, but only when the AWS host proves itself healthy and its
+  restored copy is younger than MAX_COPY_AGE_S. The proof is the host's own status file in S3.
+  A probe of an Access-gated name proves nothing: Access answers at the edge. A copy that is too
+  old is refused, because it would serve accounts and passwords as they were at copy time.
 - FAILBACK IS MANUAL. A Lab heartbeat does not show that Authentik on LXC 119 serves, and data
   written on AWS does not copy back. The record returns to the Lab only on a direct invoke with
-  {"action": "switch", "to": "lab", "confirm_lab": true}, which says a person checked.
+  {"action": "switch", "to": "lab", "confirm_lab": true}, which says a person checked. That call
+  also sets a hold (FAILBACK_HOLD_S): while the heartbeat stays dark, the tick does not move the
+  record back to AWS. A live heartbeat or the end of the hold clears it.
 - A dark Lab that could not be switched emits FailoverStuck, and a record on AWS with a live Lab
   emits FailbackNeeded. failover.tf alarms on both, so the email topic hears it.
 
@@ -66,7 +71,7 @@ class AwsStore:
         return json.loads(body)
 
 
-def cf_call(method, path, token, body=None, timeout=20):
+def cf_call(method, path, token, body=None, timeout=15):
     data = None if body is None else json.dumps(body).encode()
     req = urllib.request.Request(
         CF_API + path, data=data, method=method,
@@ -102,7 +107,30 @@ def aws_host_health(store, now):
         return False, f"status is {int(age)} s old"
     if st.get("phase") != "ok" or st.get("server_health") != "healthy" or not st.get("restored_stamp"):
         return False, f"phase {st.get('phase')}, server {st.get('server_health')}"
-    return True, "status fresh, server healthy"
+    try:
+        copy_at = datetime.strptime(st["restored_stamp"], "%Y%m%dT%H%M%SZ").replace(tzinfo=timezone.utc).timestamp()
+    except ValueError:
+        return False, "restored_stamp is not a copy time"
+    copy_age = now - copy_at
+    if copy_age > int(_env("MAX_COPY_AGE_S", "172800")):
+        return False, f"the restored copy is {int(copy_age // 3600)} h old"
+    return True, "status fresh, server healthy, copy recent"
+
+
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, *args, **kwargs):  # noqa: D401 - stop at the first answer
+        return None
+
+
+def auth_alive(url, timeout=10):
+    """True when Authentik's health URL answers 2xx through Cloudflare. A tunnel or origin fault
+    shows as a 5xx from Cloudflare, or no answer."""
+    opener = urllib.request.build_opener(_NoRedirect)
+    try:
+        with opener.open(urllib.request.Request(url, headers={"User-Agent": "petedio-failover/1"}), timeout=timeout) as r:
+            return 200 <= r.status < 300
+    except Exception:  # noqa: BLE001 - any failure to answer is "not alive"
+        return False
 
 
 def _sides():
@@ -141,14 +169,16 @@ def _switch(rec, store, target, reason, now, drill=False):
     was = rec.side
     rec.move(target)
     prev = store.get(STATE_ID) or {}
-    store.put(STATE_ID, side=target, at=int(now), reason=reason, drill=drill, dark_ticks=int(prev.get("dark_ticks", 0)))
+    store.put(STATE_ID, side=target, at=int(now), reason=reason, drill=drill, dark_ticks=int(prev.get("dark_ticks", 0)),
+              hold_until=int(prev.get("hold_until", 0)))
     log(decision="switched", side=target, was=was, reason=reason, drill=drill, verified=True)
     return {"decision": "switched", "side": target, "was": was, "drill": drill}
 
 
-def handler(event, _ctx=None, store=None, now=time.time, cf=cf_call, health=None):
+def handler(event, _ctx=None, store=None, now=time.time, cf=cf_call, health=None, alive=None):
     store = store or AwsStore()
     health = health or (lambda t: aws_host_health(store, t))
+    alive = alive or (lambda: auth_alive(_env("AUTH_PROBE_URL")))
     t = now()
 
     if event.get("action") == "switch":
@@ -168,7 +198,12 @@ def handler(event, _ctx=None, store=None, now=time.time, cf=cf_call, health=None
             if not ok:
                 log(decision="refused", to="aws", reason=f"aws host: {detail}")
                 return {"decision": "refused", "reason": f"aws host: {detail}"}
-        return _switch(rec, store, to, "direct invoke", t, bool(event.get("drill")))
+        out = _switch(rec, store, to, "direct invoke", t, bool(event.get("drill")))
+        if to == "lab":
+            cur = store.get(STATE_ID) or {}
+            store.put(STATE_ID, **{**{k: v for k, v in cur.items() if k != "id"}, "hold_until": int(t) + int(_env("FAILBACK_HOLD_S", "21600"))})
+            log(decision="hold-set", hold_s=int(_env("FAILBACK_HOLD_S", "21600")))
+        return out
 
     if event.get("source") != "aws.events" and event.get("action") != "tick":
         log(decision="ignored", reason="not a tick or a switch")
@@ -180,30 +215,46 @@ def handler(event, _ctx=None, store=None, now=time.time, cf=cf_call, health=None
         log(decision="ignored", reason="no heartbeat item yet")
         return {"decision": "ignored", "reason": "no heartbeat item yet"}
     age = t - int(beat["ts"])
-    dark = age > int(_env("HEARTBEAT_MAX_AGE", "900"))
+    beat_dark = age > int(_env("HEARTBEAT_MAX_AGE", "900"))
     state = store.get(STATE_ID) or {}
-    ticks = int(state.get("dark_ticks", 0)) + 1 if dark else 0
-    store.put(STATE_ID, side=state.get("side", "lab"), at=int(state.get("at", 0)), reason=state.get("reason", ""),
-              drill=bool(state.get("drill", False)), dark_ticks=ticks)
 
+    def save(ticks, hold):
+        store.put(STATE_ID, side=state.get("side", "lab"), at=int(state.get("at", 0)), reason=state.get("reason", ""),
+                  drill=bool(state.get("drill", False)), dark_ticks=ticks, hold_until=hold)
+
+    hold = int(state.get("hold_until", 0))
     rec = Record(store, cf)
-    if not dark:
+    if not beat_dark:
+        save(0, 0)  # a live heartbeat clears the hold and the count
         emf({"FailoverStuck": 0, "FailbackNeeded": 1 if rec.side == "aws" else 0})
         log(decision="lab-alive", side=rec.side, heartbeat_age_s=int(age), failback="manual" if rec.side == "aws" else "none")
         return {"decision": "lab-alive", "side": rec.side}
     if rec.side == "aws":
+        save(0, hold)
         emf({"FailoverStuck": 0, "FailbackNeeded": 0})
-        log(decision="noop", side="aws", reason="lab dark, already on aws", dark_ticks=ticks)
+        log(decision="noop", side="aws", reason="lab dark, already on aws")
         return {"decision": "noop", "side": "aws"}
+    if hold > int(t):
+        save(0, hold)
+        emf({"FailoverStuck": 0, "FailbackNeeded": 0})
+        log(decision="held", reason="a manual failback holds the record on the Lab", hold_left_s=hold - int(t))
+        return {"decision": "held"}
+    if alive():
+        save(0, 0)
+        emf({"FailoverStuck": 0, "FailbackNeeded": 0})
+        log(decision="authentik-alive", reason="heartbeat dark but Authentik answers", heartbeat_age_s=int(age))
+        return {"decision": "authentik-alive"}
+    ticks = int(state.get("dark_ticks", 0)) + 1
+    save(ticks, 0)
     if ticks < 2:
         emf({"FailoverStuck": 0, "FailbackNeeded": 0})
-        log(decision="waiting", reason="dark once", dark_ticks=ticks)
+        log(decision="waiting", reason="both signals dark once", dark_ticks=ticks)
         return {"decision": "waiting", "dark_ticks": ticks}
     ok, detail = health(t)
     if not ok:
         emf({"FailoverStuck": 1, "FailbackNeeded": 0})
         log(decision="stuck", reason=f"lab dark, aws host not ok: {detail}", dark_ticks=ticks)
         return {"decision": "stuck", "reason": detail}
-    out = _switch(rec, store, "aws", "lab dark on two ticks", t)
+    out = _switch(rec, store, "aws", "lab dark on two ticks, both signals", t)
     emf({"FailoverStuck": 0, "FailbackNeeded": 0})
     return out

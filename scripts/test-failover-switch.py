@@ -74,12 +74,12 @@ OK = lambda t: (True, "fine")  # noqa: E731
 BAD = lambda t: (False, "host down")  # noqa: E731
 
 
-def run(event, cf=None, store=None, health=OK):
+def run(event, cf=None, store=None, health=OK, alive=lambda: False, now=NOW):
     cf, store = cf or CF(), store or Store(beat_age=0)
     buf = io.StringIO()
     try:
         with contextlib.redirect_stdout(buf):
-            r = f.handler(event, None, store=store, now=lambda: NOW, cf=cf, health=health)
+            r = f.handler(event, None, store=store, now=lambda: now, cf=cf, health=health, alive=alive)
     except RuntimeError as e:
         r = e
     return r, cf, store, buf.getvalue()
@@ -159,17 +159,43 @@ class S3Store(Store):
         return self.status
 
 
+def stamp_at(age):
+    return datetime.fromtimestamp(NOW - age, tz=timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+
+
 def iso(age):
     return datetime.fromtimestamp(NOW - age, tz=timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
-good = {"checked_at": iso(60), "phase": "ok", "server_health": "healthy", "restored_stamp": "20261201"}
+good = {"checked_at": iso(60), "phase": "ok", "server_health": "healthy", "restored_stamp": "20261205T120000Z"}
 check("a fresh healthy status passes", f.aws_host_health(S3Store(good), NOW)[0])
 check("a stale status fails", not f.aws_host_health(S3Store({**good, "checked_at": iso(5000)}), NOW)[0])
 check("an unhealthy server fails", not f.aws_host_health(S3Store({**good, "server_health": "unhealthy"}), NOW)[0])
+check("a copy older than two days is refused", not f.aws_host_health(S3Store({**good, "restored_stamp": stamp_at(3 * 86400)}), NOW)[0])
+check("a copy under two days old passes", f.aws_host_health(S3Store({**good, "restored_stamp": stamp_at(86400)}), NOW)[0])
+check("a restored_stamp that is not a time fails", not f.aws_host_health(S3Store({**good, "restored_stamp": "abc"}), NOW)[0])
 check("a waiting host fails", not f.aws_host_health(S3Store({**good, "phase": "waiting"}), NOW)[0])
 check("a host with no restored copy fails", not f.aws_host_health(S3Store({**good, "restored_stamp": ""}), NOW)[0])
 check("an unreadable status fails", not f.aws_host_health(S3Store(OSError("denied")), NOW)[0])
+
+# F1: a dark heartbeat alone is not enough
+st = Store(beat_age=DARK); st.put(f.STATE_ID, side="lab", at=0, reason="", drill=False, dark_ticks=1)
+r, cf, st, out = run(TICK, store=st, alive=lambda: True)
+check("a dark heartbeat with Authentik answering never switches", r["decision"] == "authentik-alive" and cf.content == LAB)
+check("and it resets the dark count", st.items[f.STATE_ID]["dark_ticks"] == 0)
+
+# F3: a manual failback holds
+r, cf, st, out = run({"action": "switch", "to": "lab", "confirm_lab": True}, cf=CF(AWS), store=Store(beat_age=DARK))
+check("a manual failback sets a hold", r["decision"] == "switched" and st.items[f.STATE_ID]["hold_until"] > NOW)
+st.items[f.STATE_ID]["dark_ticks"] = 5
+r, cf, st, out = run(TICK, cf=cf, store=st)
+check("a dark heartbeat does not undo the manual failback", r["decision"] == "held" and cf.content == LAB)
+r, cf, st, out = run(TICK, cf=cf, store=st, now=NOW + 7 * 3600)
+check("the hold ends after its time", r["decision"] == "waiting" or r["decision"] == "switched")
+st2 = Store(beat_age=DARK); st2.put(f.STATE_ID, side="lab", at=0, reason="", drill=False, dark_ticks=0, hold_until=NOW + 9999)
+st2.items["heartbeat"] = {"ts": NOW - 5}
+run(TICK, store=st2)
+check("a live heartbeat clears the hold", st2.items[f.STATE_ID]["hold_until"] == 0)
 
 # record safety
 r, cf, _, _ = run({"action": "switch", "to": "aws"}, cf=CF("zzzz.cfargotunnel.com"))
@@ -198,4 +224,4 @@ r, cf, st, out = run({"action": "switch", "to": "aws", "drill": True})
 check("the log never holds the token", "tok" not in out.replace("failover_event", "") and '"switched"' in out)
 
 print(f"ran {ran} checks; {len(failures)} failed")
-sys.exit(1 if failures or ran < 28 else 0)
+sys.exit(1 if failures or ran < 36 else 0)

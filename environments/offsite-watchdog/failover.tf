@@ -3,7 +3,8 @@
 #
 # TRIGGER. A schedule runs it every var.check_interval_minutes. Each tick reads the Lab heartbeat
 # that the watchdog stores, so a refused attempt is retried (level-triggered). A dark Lab moves the
-# record to AWS once the AWS host's own status file in S3 shows it healthy. FAILBACK IS MANUAL: a
+# record to AWS once Authentik's health URL also fails and the AWS host's own status file in S3
+# shows it healthy with a recent copy. FAILBACK IS MANUAL: a
 # direct invoke with {"action":"switch","to":"lab","confirm_lab":true}. See lambda/failover.py.
 #
 # SECRET. The Cloudflare token (Zone > DNS > Edit on pdlab.dev) and zone id come from
@@ -95,7 +96,7 @@ resource "aws_lambda_function" "failover" {
   handler          = "failover.handler"
   filename         = data.archive_file.failover.output_path
   source_code_hash = data.archive_file.failover.output_base64sha256
-  timeout          = 60
+  timeout          = 90
   memory_size      = 128
 
   # No reserved concurrency: a Free plan account has a limit of 10, and reserving any would drop
@@ -118,6 +119,9 @@ resource "aws_lambda_function" "failover" {
       STATUS_KEY        = local.failover_status_key
       STATUS_MAX_AGE_S  = "600"
       HEARTBEAT_MAX_AGE = tostring(var.heartbeat_max_age_seconds)
+      AUTH_PROBE_URL    = "https://auth.pdlab.dev/-/health/live/"
+      MAX_COPY_AGE_S    = tostring(var.failover_max_copy_age_hours * 3600)
+      FAILBACK_HOLD_S   = "21600"
     }
   }
 
@@ -198,7 +202,7 @@ resource "aws_cloudwatch_metric_alarm" "failover_errors" {
   count = local.failover_on ? 1 : 0
 
   alarm_name          = "${local.failover_name}-errors"
-  alarm_description   = "The failover switch raised on two ticks in a row, or stopped running (PET-936)."
+  alarm_description   = "The failover switch raised on two ticks in a row (PET-936). A function that stopped running raises nothing; the heartbeat alarms cover a dark Lab."
   namespace           = "AWS/Lambda"
   metric_name         = "Errors"
   dimensions          = { FunctionName = local.failover_name }

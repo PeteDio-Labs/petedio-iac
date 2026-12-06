@@ -244,9 +244,11 @@ stores, so the switch is level-triggered: a refused attempt is tried again on th
 | Situation | Result |
 |---|---|
 | Heartbeat live | Nothing moves. With the record on AWS, it emits `FailbackNeeded`. |
-| Heartbeat older than `heartbeat_max_age_seconds` on one tick | It waits. |
-| Same, on two ticks in a row, and the AWS host reports healthy | The record moves to AWS. |
-| Same, and the AWS host does not report healthy | It emits `FailoverStuck` and tries again next tick. |
+| Heartbeat dark, but `https://auth.pdlab.dev/-/health/live/` answers | Nothing moves. The heartbeat says 247 cannot reach AWS, not that Authentik is down. |
+| Heartbeat dark and Authentik not answering, on one tick | It waits. |
+| Same, on two ticks in a row, and the AWS host is healthy with a copy under `failover_max_copy_age_hours` | The record moves to AWS. |
+| Same, and the AWS host is unhealthy, stale or holds an old copy | It emits `FailoverStuck` and tries again next tick. |
+| A manual failback, then a dark heartbeat | The record stays on the Lab for 6 hours, or until the heartbeat returns. |
 | Direct invoke `{"action":"switch","to":"aws","drill":true}` | The recorded drill. It still needs the AWS host healthy. |
 | Direct invoke `{"action":"switch","to":"lab","confirm_lab":true}` | The failback and the rollback. It refuses without `confirm_lab`. |
 
@@ -255,13 +257,17 @@ It must be under 10 minutes old, with phase `ok`, `server_health` `healthy` and 
 `auth-aws.pdlab.dev` proves nothing, because Cloudflare Access answers an anonymous request at the edge,
 before the tunnel.
 
+**The AWS copy has an age limit.** `environments/authentik` restores one copy and refuses later ones once
+`accept_restore` is false, so the copy ages. Past `failover_max_copy_age_hours` (48) the switch refuses and
+emails `stuck`. Until a scheduled copy exists, expect that: the switch is safe and it cannot act.
+
 **Failback is manual on purpose.** A Lab heartbeat does not show that Authentik on LXC 119 serves, and
 data written on AWS does not copy back. Check 119, decide what to do with AWS-side data, then invoke the
 switch with `confirm_lab`. The `failback` alarm emails you after three live-Lab ticks with the record on AWS.
 
 Three alarms email the alarms topic: `petedio-watchdog-failover-stuck`, `-failback` and `-errors`.
 
-Each rule is covered by `python3 scripts/test-failover-switch.py` (33 checks): one CNAME by exact name, a
+Each rule is covered by `python3 scripts/test-failover-switch.py` (42 checks): one CNAME by exact name, a
 record that matches neither tunnel is refused, a read-back after the write, and one `failover_event` log
 line per decision without the token.
 

@@ -122,3 +122,9 @@ variable "failover_status_bucket" {
   type        = string
   default     = ""
 }
+
+variable "failover_max_copy_age_hours" {
+  description = "The switch refuses an AWS Authentik whose restored copy is older than this. A switch serves accounts and passwords as they were at copy time."
+  type        = number
+  default     = 48
+}
