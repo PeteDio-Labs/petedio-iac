@@ -330,7 +330,7 @@
                lab_agent_mtrace_token | default(''), llm_gateway_ask_token | default(''),
                media_doctor_tracerr_token | default('')]
           - not (media_doctor_token | default('') | trim | length > 0) or (media_doctor_tracerr_token | default('') | length > 0)
-          - (media_doctor_tracerr_token | default('')) != (lab_agent_mtrace_token | default('x'))
+          - not (media_doctor_tracerr_token | default('') | length > 0) or media_doctor_tracerr_token != (lab_agent_mtrace_token | default(''))
         fail_msg: >-
           media-doctor got a token without a binary, or a binary without a token, or a token under 32
           characters or with whitespace, or one that repeats another route's, or no tracerr token of its own to read

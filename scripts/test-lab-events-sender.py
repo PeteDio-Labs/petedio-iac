@@ -43,8 +43,8 @@ class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
         from urllib.parse import urlparse, parse_qs
         q = parse_qs(urlparse(self.path).query)
-        start, limit = int(q["start"][0]), int(q["limit"][0])
-        vals = [[str(t), l] for t, l in Fake.rows if t >= start][:limit]
+        start, end, limit = int(q["start"][0]), int(q["end"][0]), int(q["limit"][0])
+        vals = [[str(t), l] for t, l in sorted(Fake.rows) if start <= t < end][:limit]
         body = json.dumps({"status": "success", "data": {"result": [{"stream": {}, "values": vals}] if vals else []}}).encode()
         self.send_response(200)
         self.end_headers()
@@ -138,6 +138,32 @@ Fake.posts = []
 rc, out, err = run("--check")
 check("--check posts nothing", rc == 0 and not Fake.posts and "check:" in out, out + err)
 check("--check keeps the cursor", open(cur).read() == str(5_000), open(cur).read())
+
+# 8a. A field longer than the endpoint keeps is cut, so one long line cannot hold the cursor.
+Fake.rows += [(9_100, json.dumps({"event_id": "big", "kind": "alert.firing", "key": "k" * 40000}))]
+Fake.posts = []
+rc, out, err = run()
+sent = [e for b, _ in Fake.posts for e in b]
+check("long field: ships, cut to 200 characters", rc == 0 and len(sent) == 2 and all(len(v) <= 200 for e in sent for v in e.values()), out + err)
+check("long field: cursor moved past it", open(cur).read() == str(9_100), open(cur).read())
+
+# 8b. A line newer than the settle window waits, and the cursor does not pass it.
+import time
+fresh = int(time.time() * 1e9)
+Fake.rows += [(fresh, line(950))]
+Fake.posts = []
+rc, out, err = run()
+check("settle window: a fresh line is not read yet", rc == 0 and not Fake.posts and "0 events read" in out, out + err)
+check("settle window: cursor kept", open(cur).read() == str(9_100), open(cur).read())
+Fake.rows = [r for r in Fake.rows if r[0] != fresh]
+
+# 8c. A full page that ends inside a run of one timestamp ships the whole run, each line once.
+Fake.rows += [(20_000 + i, line(2000 + i)) for i in range(499)] + [(30_000, line(3000 + j)) for j in range(3)]
+Fake.posts = []
+rc, out, err = run()
+ids = [e["id"] for b, _ in Fake.posts for e in b]
+check("same-timestamp run across a page: all 502 shipped once", rc == 0 and len(ids) == 502 and len(set(ids)) == 502, out + err + " %d ids" % len(ids))
+check("same-timestamp run: cursor at the run", open(cur).read() == str(30_000), open(cur).read())
 
 # 9. A heartbeat file with no secret refuses to run.
 open(hb, "w").write('url = "%s/"\n' % base)
