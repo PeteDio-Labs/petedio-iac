@@ -85,27 +85,44 @@ class Fingerprint(unittest.TestCase):
             "nothing printed": "",
             "init abort": "ABORT: terraform init failed.\n",
             "plan abort": "ABORT: terraform plan failed.\n",
+            "plan abort, other cause": "Error: Unsupported argument\nABORT: terraform plan failed.\n",
+            "static refusal": "guard: static check refused the directory\n",
+            "fetch unread policies": "fetch: read 2 of 3 listings: policies=unread, jwt_roles=34, ssh_roles=14\n",
+            "fetch unread jwt": "fetch: read 2 of 3 listings: policies=41, jwt_roles=unread, ssh_roles=14\n",
             "crash": "Traceback (most recent call last):\n",
         }
         prints = {k: n.fingerprint(v) for k, v in outs.items()}
-        same = prints.pop("crash") == prints["nothing printed"]
-        self.assertTrue(same, "a crash with no result line reads as 'nothing printed'")
         self.assertEqual(len(set(prints.values())), len(prints), prints)
+
+    def test_an_early_stop_ignores_counts_only(self):
+        a = "fetch: read 2 of 3 listings: policies=unread, jwt_roles=34, ssh_roles=14\n"
+        self.assertEqual(n.fingerprint(a), n.fingerprint(a.replace("34", "35")))
+
+    def test_a_name_with_a_line_separator_is_one_line(self):
+        line = "policies: 2 in Vault, 1 managed, 1 unmanaged, 0 missing\n  UNMANAGED  x%sTAIL  is in Vault and main does not declare it\nvault-config-watch: FINDINGS. x\n"
+        for sep in ("\r", "\x0c", "\x85", "\u2028"):
+            self.assertNotEqual(n.fingerprint(line % (sep + "A")), n.fingerprint(line % (sep + "B")), repr(sep))
 
 
 class Marker(unittest.TestCase):
     def test_reads_the_last_printed_marker_and_not_the_echoed_command(self):
-        log = ("2026-12-06T14:23:29Z python3 scripts/vault-config-watch-notify.py sent watch.log\n"
-               f"2026-12-06T14:23:29Z echo \"{n.SENT}$FP $DAY\"\n"
-               f"2026-12-06T14:23:30Z {n.QUIET_MARK}{B} 2026-12-01\n"
-               f"2026-12-06T14:23:31Z {n.SENT}{A} 2026-12-06\n")
+        T = "2026-12-06T14:23:29.1957140Z "
+        log = (f"{T}python3 scripts/vault-config-watch-notify.py sent watch.log\n"
+               f"{T}echo \"{n.SENT}$FP $DAY\"\n"
+               f"{T}{n.QUIET_MARK}{B} 2026-12-01\n"
+               f"{T}{n.SENT}{A} 2026-12-06\r\n")
         self.assertEqual(n.previous_marker(log), (A, D(2026, 12, 6)))
-        for bad in ("", f"{n.SENT}not-a-hash 2026-12-06", f"{n.SENT}{A}", f"{n.SENT}{A} 2026-13-40", f"watch-fingerprint: {A}"):
-            self.assertIsNone(n.previous_marker(bad), bad)
+        for bad in ("", f"{T}{n.SENT}not-a-hash 2026-12-06", f"{T}{n.SENT}{A}", f"{T}{n.SENT}{A} 2026-13-40",
+                    f"{n.SENT}{A} 2026-12-06",                                    # no timestamp: not a log line
+                    f"{T}  UNMANAGED  {n.SENT}{A} 2026-12-06",                    # a name inside a finding line
+                    f"{T}  UNMANAGED  x\u2028{T}{n.SENT}{A} 2026-12-06",          # a separator inside a name
+                    f"{T}  UNMANAGED  x\r{T}{n.SENT}{A} 2026-12-06",
+                    f"{T}\x1b[36;1m{n.SENT}{A} 2026-12-06\x1b[0m"):              # the echoed, coloured command
+            self.assertIsNone(n.previous_marker(bad), repr(bad))
 
     def test_a_fingerprint_alone_is_not_a_marker(self):
         # A run whose DM failed prints its fingerprint and no marker, so the next run sends.
-        self.assertIsNone(n.previous_marker(f"2026 {A}\n2026 watch-notify: send. x\n"))
+        self.assertIsNone(n.previous_marker(f"2026-12-06T14:23:29Z {A}\n2026-12-06T14:23:29Z watch-notify: send. x\n"))
 
 
 class Decide(unittest.TestCase):
@@ -122,6 +139,13 @@ class Decide(unittest.TestCase):
 class FetchPrevious(unittest.TestCase):
     ENV = {"GITHUB_REPOSITORY": "o/r", "GITHUB_TOKEN": "t", "WATCH_WORKFLOW": "w.yml", "GITHUB_RUN_ID": "9"}
 
+    @staticmethod
+    def mk(i, **over):
+        r = {"id": i, "event": "schedule", "head_branch": "main", "path": ".github/workflows/w.yml",
+             "head_repository": {"full_name": "o/r"}, "repository": {"full_name": "o/r"}}
+        r.update(over)
+        return r
+
     def fake(self, runs, log):
         seen = []
 
@@ -135,7 +159,7 @@ class FetchPrevious(unittest.TestCase):
         return get, seen
 
     def test_reads_the_newest_other_run(self):
-        get, seen = self.fake([{"id": 9}, {"id": 8}, {"id": 7}], f"x {n.SENT}{A} 2026-12-06\n")
+        get, seen = self.fake([self.mk(9), self.mk(8, event="workflow_dispatch"), self.mk(7)], f"2026-12-06T14:23:29Z {n.SENT}{A} 2026-12-06\n")
         mark, read = n.fetch_previous(self.ENV, get)
         self.assertEqual(mark, (A, D(2026, 12, 6)))
         self.assertIn("/runs/8/jobs", seen[1])
@@ -143,7 +167,7 @@ class FetchPrevious(unittest.TestCase):
         self.assertIn("read run 8", read)
 
     def test_no_run_no_marker_and_a_failed_read_all_send(self):
-        for get in (self.fake([{"id": 9}], "")[0], self.fake([{"id": 8}], "no marker here\n")[0]):
+        for get in (self.fake([self.mk(9)], "")[0], self.fake([self.mk(8)], "no marker here\n")[0]):
             mark, read = n.fetch_previous(self.ENV, get)
             self.assertIsNone(mark)
             self.assertEqual(n.decide(A, mark, D(2026, 12, 8))[0], n.SEND)
@@ -152,6 +176,74 @@ class FetchPrevious(unittest.TestCase):
             raise OSError("down")
         self.assertEqual(n.fetch_previous(self.ENV, boom), (None, "could not read the previous run (OSError)"))
         self.assertIn("could not read", n.fetch_previous({})[1])
+
+
+    def test_a_run_this_repository_did_not_start_is_never_read(self):
+        good = f"2026-12-06T14:23:29Z {n.SENT}{A} 2026-12-06\n"
+        for over in ({"head_repository": {"full_name": "fork/r"}}, {"head_repository": None},
+                     {"event": "pull_request"}, {"event": "pull_request_target"}, {"event": "push"},
+                     {"head_branch": "other"}, {"path": ".github/workflows/x.yml"},
+                     {"repository": {"full_name": "fork/r"}}):
+            get, seen = self.fake([self.mk(9), self.mk(8, **over), self.mk(7)], good)
+            mark, read = n.fetch_previous(self.ENV, get)
+            self.assertIsNone(mark, over)
+            self.assertEqual(len(seen), 1, "no job or log of that run was read")
+            self.assertIn("not this repository's own run", read)
+
+
+class Get(unittest.TestCase):
+    """_get against two local servers: the token goes to the first host only."""
+
+    def serve(self, handler):
+        import http.server
+        import threading
+        srv = http.server.HTTPServer(("127.0.0.1", 0), handler)
+        threading.Thread(target=srv.serve_forever, daemon=True).start()
+        self.addCleanup(srv.server_close)
+        self.addCleanup(srv.shutdown)
+        return srv
+
+    def test_ok_and_redirect(self):
+        import http.server
+        seen = {}
+
+        class Target(http.server.BaseHTTPRequestHandler):
+            def do_GET(self):
+                seen["target"] = self.headers.get("Authorization")
+                self.send_response(200)
+                self.end_headers()
+                self.wfile.write(b"the log")
+
+            def log_message(self, *a):
+                pass
+        target = self.serve(Target)
+
+        class Api(http.server.BaseHTTPRequestHandler):
+            def do_GET(self):
+                seen["api"] = self.headers.get("Authorization")
+                if self.path == "/json":
+                    self.send_response(200)
+                    self.end_headers()
+                    self.wfile.write(b'{"a": 1}')
+                    return
+                self.send_response(302)
+                self.send_header("Location", ("https" if self.path == "/tls" else "http") + f"://127.0.0.1:{target.server_port}/x")
+                self.end_headers()
+
+            def log_message(self, *a):
+                pass
+        api = self.serve(Api)
+        old, n.API = n.API, f"http://127.0.0.1:{api.server_port}"
+        self.addCleanup(setattr, n, "API", old)
+        self.assertEqual(n._get("/json", "SECRET"), {"a": 1})
+        self.assertEqual(seen["api"], "Bearer SECRET")
+        with self.assertRaises(Exception):          # a redirect to a non-https URL is refused
+            n._get("/plain", "SECRET", True)
+        self.assertNotIn("target", seen)
+        old_ok, n.REDIRECT_OK = n.REDIRECT_OK, ("http://127.0.0.1:",)
+        self.addCleanup(setattr, n, "REDIRECT_OK", old_ok)
+        self.assertEqual(n._get("/plain", "SECRET", True), "the log")
+        self.assertIsNone(seen["target"])
 
 
 if __name__ == "__main__":

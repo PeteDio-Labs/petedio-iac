@@ -36,19 +36,25 @@ import urllib.request
 
 API = "https://api.github.com"
 SENT, QUIET_MARK = "watch-dm-sent: ", "watch-dm-quiet: "
-MARKER = re.compile(r"watch-dm-(?:sent|quiet): ([0-9a-f]{64}) (\d{4}-\d{2}-\d{2})\s*$")
+# A job log line is `<timestamp> <text>`. The marker must be the whole text of its line, so a
+# name from Vault that the watch prints inside a finding line can never read as a marker.
+MARKER = re.compile(r"^(?:\ufeff)?\d{4}-\d{2}-\d{2}T[0-9:.]+Z watch-dm-(?:sent|quiet): ([0-9a-f]{64}) (\d{4}-\d{2}-\d{2})$")
+EVENTS = ("schedule", "workflow_dispatch")
 KIND = re.compile(r"^(\w+): (?:\d+ in Vault|UNREAD\b)")
 FINDING = re.compile(r"^  (UNMANAGED|MISSING|CHANGED|DUPLICATE|UNKNOWN) +\S.*$")
 UNREAD = re.compile(r"^\w+: UNREAD\b")
 RESULT = re.compile(r"^vault-config-watch: (ok|FINDINGS|NOT PROVED|[a-z][^.(]*)")
+REDIRECT_OK = ("https://",)
 REPEAT_DAYS = 7
 QUIET, SEND = 10, 0
 
 
 def fingerprint(text):
     """Hash the result. A list, not a set: two equal lines are two findings."""
-    keep, kind = [], "-"
-    for line in text.splitlines():
+    keep, kind, result = [], "-", False
+    # split("\n"), never splitlines(): that also splits on \r, \x0c, \x85 and U+2028, which
+    # would let two different names read as one line.
+    for line in text.split("\n"):
         m = KIND.match(line)
         if m:
             kind = m.group(1)
@@ -58,15 +64,16 @@ def fingerprint(text):
             keep.append(f"{under}|{line.rstrip()}")
         elif UNREAD.match(line):
             keep.append(line.rstrip())
-        elif line.startswith("ABORT"):
-            keep.append(line.rstrip())
-        elif line.startswith("fetch:"):
-            keep.append(re.sub(r"(listings).*$", r"\1", line.rstrip()))
         m = RESULT.match(line)
         if m:
+            result = True
             keep.append("result " + m.group(1).strip())
-    if not keep:
-        keep.append("result none: the watch printed nothing")
+    if not result:
+        # No result line: the watch stopped early (a refused static check, a failed init, plan
+        # or fetch, a crash). Nothing else tells those apart, so every line counts, with digits
+        # masked so a count or a timestamp does not make one failure look like two.
+        keep += ["early|" + re.sub(r"\d+", "N", ln.rstrip()) for ln in text.split("\n") if ln.strip()]
+        keep.append("result none")
     return hashlib.sha256("\n".join(sorted(keep)).encode()).hexdigest()
 
 
@@ -74,8 +81,8 @@ def previous_marker(log_text):
     """The last marker in a job log as (fingerprint, date), or None. Log lines carry a timestamp
     prefix. An echoed command never matches: it holds no 64 hex characters before a date."""
     found = None
-    for line in log_text.splitlines():
-        m = MARKER.search(line)
+    for line in log_text.split("\n"):
+        m = MARKER.match(line.rstrip("\r"))
         if m:
             try:
                 found = (m.group(1), datetime.date.fromisoformat(m.group(2)))
@@ -113,12 +120,20 @@ def _get(path, token, raw=False):
             body = resp.read(8 * 1024 * 1024)
     except urllib.error.HTTPError as e:
         where = e.headers.get("Location") if e.code in (301, 302, 303, 307, 308) else None
-        if not where or not where.startswith("https://"):
+        if not where or not where.startswith(REDIRECT_OK):
             raise
         plain = urllib.request.Request(where, headers={"User-Agent": "vault-config-watch"})
         with urllib.request.build_opener(_NoRedirect).open(plain, timeout=30) as resp:
             body = resp.read(8 * 1024 * 1024)
     return body.decode("utf-8", "replace") if raw else json.loads(body)
+
+
+def trusted(run, repo, wf):
+    return ((run.get("head_repository") or {}).get("full_name") == repo
+            and (run.get("repository") or {}).get("full_name") == repo
+            and run.get("event") in EVENTS
+            and run.get("head_branch") == "main"
+            and run.get("path") == f".github/workflows/{wf}")
 
 
 def fetch_previous(env, get=_get):
@@ -127,10 +142,15 @@ def fetch_previous(env, get=_get):
         repo, token = env["GITHUB_REPOSITORY"], env["GITHUB_TOKEN"]
         wf, this = env["WATCH_WORKFLOW"], str(env["GITHUB_RUN_ID"])
         runs = get(f"/repos/{repo}/actions/workflows/{wf}/runs?branch=main&status=completed&per_page=10", token)
-        older = [r for r in runs.get("workflow_runs", []) if str(r.get("id")) != this]
-        if not older:
+        listed = [r for r in runs.get("workflow_runs", []) if str(r.get("id")) != this]
+        if not listed:
             return None, "read 0 previous runs"
-        run = older[0]
+        # The newest other run must be this repository's own scheduled or dispatched run of this
+        # workflow file on main. A pull request from a fork whose branch is named main is listed
+        # under branch=main too, and its copy of the workflow could print any marker.
+        run = listed[0]
+        if not trusted(run, repo, wf):
+            return None, f"run {run.get('id')} is not this repository's own run of {wf} on main"
         jobs = get(f"/repos/{repo}/actions/runs/{run['id']}/jobs?per_page=10", token).get("jobs", [])
         for job in jobs:
             mark = previous_marker(get(f"/repos/{repo}/actions/jobs/{job['id']}/logs", token, True))
