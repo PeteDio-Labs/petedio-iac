@@ -24,8 +24,10 @@ umask 077
 trap 'rm -f "$OUT.one" "$OUT.new" "$OUT.err"' EXIT
 rc=0
 listing="$(vault kv list -format=json "$ROOT" 2>"$OUT.err")" || rc=$?
-if [ "$rc" -eq 2 ] && grep -q "No value found" "$OUT.err"; then
-  listing='[]'   # an empty prefix: Vault says so on stderr and exits 2
+if [ "$rc" -eq 2 ] && { [ "$(printf '%s' "$listing" | tr -d '[:space:]')" = '{}' ] || grep -q "No value found" "$OUT.err"; }; then
+  # An empty prefix: JSON mode prints {} on stdout, table mode says "No value found" on stderr,
+  # and both exit 2. A 403 or a sealed Vault also exits 2 but prints neither.
+  listing='[]'
 elif [ "$rc" -ne 0 ]; then
   # Exit 2 also covers a 403 and a sealed Vault, so only the message above counts as empty.
   die "vault kv list $ROOT failed (exit $rc): $(tr '\n' ' ' <"$OUT.err" | cut -c1-200)"
