@@ -110,7 +110,12 @@ class T(unittest.TestCase):
         plan["resource_drift"] = [change("vault_policy.a", ("update",))]
         code, out = run(plan=plan)
         self.assertEqual(code, 0, out)
-        self.assertIn("note: drift vault_policy.a", out)
+        self.assertIn("note: drift vault_policy.a [no attribute differs]", out)
+        plan["resource_drift"][0]["change"].update(before={"policy": "BODY-ONE", "name": "a", "id": "a"},
+                                                   after={"policy": "BODY-TWO", "name": "a", "token_ttl": 5})
+        code, out = run(plan=plan)
+        self.assertIn("note: drift vault_policy.a [id,policy,token_ttl]  changed in Vault", out)
+        self.assertNotIn("BODY", out)                                                       # names, never values
 
     def test_unread_listing_is_never_ok(self):
         for kind in ("policies", "jwt_roles", "ssh_roles"):

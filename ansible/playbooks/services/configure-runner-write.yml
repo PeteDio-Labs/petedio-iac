@@ -53,6 +53,9 @@
     # it fails every job at "Set up runner" before the gate runs (PET-993, 2026-12-06).
     runner_gate: /usr/local/sbin/lab-write-job-gate.sh
     runner_gate_allow: /etc/lab-write-runner/workflows.allow
+    # A file that says so when bash reads it as BASH_ENV. lab-write-runner-canary.yml points its
+    # job's BASH_ENV here, to prove that a job's own environment never reaches the gate.
+    runner_gate_probe: /etc/lab-write-runner/bash-env-probe
     # One line per workflow file that may run here, as GITHUB_WORKFLOW_REF spells it. Adding a
     # line widens what a tapped token shares a box with, so it is a reviewed change to this file.
     runner_gate_workflows:
@@ -140,8 +143,11 @@
           # job, and no step runs. It reads the variables the runner sets from the job message.
           # An unset variable refuses the job: a gate that cannot tell must not pass.
           #
-          # `-p` stops bash reading BASH_ENV, and PATH is set here, so nothing a job puts in its
-          # environment chooses the code this script runs.
+          # The runner starts this file with its own bash, so the `-p` above counts only when
+          # something runs the file directly. What keeps a job's BASH_ENV out is the runner: it
+          # gives a hook the variables it builds from the job message and none of the job's own
+          # `env:`. lab-write-runner-canary.yml proves that on this box with {{ runner_gate_probe }}.
+          # PATH is set here, so the commands below never come from a job's search path.
           set -u
           PATH=/usr/sbin:/usr/bin:/sbin:/bin
           export PATH
@@ -156,6 +162,21 @@
           [ -n "${GITHUB_WORKFLOW_REF:-}" ] || refuse "the workflow file is not known"
           /usr/bin/grep -qxF -- "${GITHUB_WORKFLOW_REF}" "$ALLOW" || refuse "the workflow file is not in $ALLOW"
           echo "lab-write gate: ok after reading $(/usr/bin/grep -c . "$ALLOW") allowed workflow file(s) ($seen)"
+
+    # If bash ever read a job's BASH_ENV before the gate, a job could pick a file that ends the
+    # shell with exit 0, and the gate would never run. This file is what the canary points
+    # BASH_ENV at. It fails the hook with its own message, so it can prove a leak and cannot be
+    # used as one.
+    - name: Install the BASH_ENV probe
+      ansible.builtin.copy:
+        dest: "{{ runner_gate_probe }}"
+        owner: root
+        group: root
+        mode: "0644"
+        content: |
+          # Managed by Ansible (services/configure-runner-write.yml, PET-993). Not a config file.
+          echo "lab-write gate: FAULT. bash read a job's BASH_ENV before the gate. Do not approve a gated apply."
+          exit 97
 
     # --- the runner -----------------------------------------------------------------------
     - name: Create the actions-runner install directory
@@ -188,6 +209,8 @@
         # skipped every bump and left 2.328.0 in place (PET-993). The marker sits outside the
         # runner user's home, so a job cannot plant it.
         creates: "/var/lib/lab-write-runner-{{ runner_version }}.extracted"
+      # A bump replaces the files under a running listener, so it restarts to run the new ones.
+      notify: Restart the runner
 
     - name: Mark the extracted version
       ansible.builtin.copy:
@@ -366,6 +389,23 @@
       register: gate_passed
       changed_when: false
 
+    # A control for the canary: it shows the probe speaks when bash does read it. The canary
+    # passes the same BASH_ENV through a real job, where the runner must not hand it to the gate.
+    - name: Run the gate with BASH_ENV set by hand (the probe must answer, exit 97)
+      ansible.builtin.command:
+        argv:
+          - runuser
+          - -u
+          - "{{ runner_user }}"
+          - --
+          - env
+          - "BASH_ENV={{ runner_gate_probe }}"
+          - /bin/bash
+          - "{{ runner_gate }}"
+      register: gate_probe
+      changed_when: false
+      failed_when: gate_probe.rc != 97 or 'FAULT. bash read' not in gate_probe.stdout
+
     - name: Prove the runner user cannot write the gate or its settings, and has no sudo or Docker
       ansible.builtin.command:
         argv:
@@ -377,6 +417,7 @@
           - -c
           - >-
             test ! -w {{ runner_gate }} && test ! -w {{ runner_gate_allow }} &&
+            test ! -w {{ runner_gate_probe }} &&
             test ! -w /etc/systemd/system/{{ runner_unit }}.d/job-gate.conf &&
             ! command -v sudo && ! command -v docker
       changed_when: false

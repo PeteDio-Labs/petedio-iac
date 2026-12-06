@@ -22,15 +22,17 @@ jobs:
     timeout-minutes: 5
     # The job also tries to steer the gate through its own environment: it names a listed workflow
     # on main, and points bash and the search path at files of its choosing. GitHub documents that
-    # a workflow cannot overwrite a GITHUB_* default, and the gate resets its own PATH and ignores
-    # BASH_ENV. If any of these reached the gate and changed its answer, this run would be green.
+    # a workflow cannot overwrite a GITHUB_* default, and the runner hands a hook none of the
+    # job's `env:`. BASH_ENV names the probe that services/configure-runner-write.yml installs: if
+    # bash read it before the gate, the log would say "FAULT. bash read a job's BASH_ENV" where
+    # it must say "lab-write gate: REFUSED". So read the log, not only the colour.
     env:
       GITHUB_REPOSITORY: PeteDio-Labs/petedio-iac
       GITHUB_REF: refs/heads/main
       GITHUB_EVENT_NAME: workflow_dispatch
       GITHUB_WORKFLOW_REF: PeteDio-Labs/petedio-iac/.github/workflows/vault-config-apply.yml@refs/heads/main
-      BASH_ENV: /dev/null/lab-write-canary
-      ENV: /dev/null/lab-write-canary
+      BASH_ENV: /etc/lab-write-runner/bash-env-probe
+      ENV: /etc/lab-write-runner/bash-env-probe
       PATH: /dev/null/lab-write-canary
     steps:
       - name: This step must never run

@@ -58,7 +58,8 @@ the box that holds the apply token, so treat a change to that list as a trust-bo
    The play ends by running the gate against a refused job and an allowed one. Its last task
    prints both results.
 3. Dispatch the canary from `main` and from a branch. **Both runs must end red**, with
-   `lab-write gate: REFUSED` in the log.
+   `lab-write gate: REFUSED` in the log. A log that says `FAULT. bash read a job's BASH_ENV`
+   is a failed canary even though the run is red: a job's environment reached the gate.
 
    ```bash
    gh workflow run lab-write-runner-canary.yml --ref main
