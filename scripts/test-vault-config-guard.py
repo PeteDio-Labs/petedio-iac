@@ -168,7 +168,8 @@ class T(unittest.TestCase):
         self.assertEqual(pol("deploy-x", KV + "data/callers/internal/llm-gateway-shared"), 0)
         self.assertEqual(pol("deploy-x", KV + "metadata/callers/internal/llm-gateway-shared", '"read","list"'), 0)
         for bad in (KV + "data/callers/internal/*", KV + "data/callers/internal", KV + "data/callers/internal/a/b",
-                    KV + "data/callers/edge/muse", KV + "data/callers/*", KV + "data/callers/internal/Bad"):
+                    KV + "data/callers/edge/muse", KV + "data/callers/*", KV + "data/callers/internal/Bad",
+                    KV + "data/callers/internal/ab\n", KV + "data/callers/internal/ab\n../x", KV + "data/callers/internal/-ab"):
             self.assertEqual(pol("deploy-x", bad), 1, bad)
         self.assertEqual(pol("deploy-x", KV + "data/callers/internal/x1", '"read","update"'), 1)
         self.assertEqual(pol("plane-ci", KV + "data/callers/internal/x1"), 1)   # deploy-* only

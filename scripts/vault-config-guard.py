@@ -55,7 +55,7 @@ SAFE_CAPS = {"read", "list"}
 # A deploy-* policy may read one internal key the key manager minted, by exact name.
 # keys.yml writes kv/callers/internal/<name>; the service's deploy role reads it. The edge
 # tokens (kv/callers/edge) stay a Mac step, and so does any glob on this prefix.
-INTERNAL_GRANT = re.compile(r"^kv/(data|metadata)/callers/internal/[a-z][a-z0-9-]{1,30}$")
+INTERNAL_GRANT = re.compile(r"^kv/(data|metadata)/callers/internal/[a-z][a-z0-9-]{1,30}\Z")
 # A policy the gated apply may create with paths outside KV_GRANT. The guard pins each one to an
 # exact path set: the policy may drop a path but never add one, and grants read only. A change to
 # this table is a change to this file, which a reviewer reads.
