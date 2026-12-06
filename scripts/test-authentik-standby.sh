@@ -24,6 +24,9 @@ echo "$*" >> "$C/docker.log"
 all="$*"
 case "$all" in
   *"ps --status running --services"*) cat "$C/running"; exit 0 ;;
+  *"ps -aq server"*) [ "${NO_SERVER_CONTAINER:-0}" = 1 ] || echo abc123; exit 0 ;;
+  inspect\ *) case "$all" in *'eq .Destination "/media"'*) ;; *) echo "fake docker: an inspect that does not ask for the /media mount" >&2; exit 2 ;; esac
+    [ "${NO_MEDIA_MOUNT:-0}" = 1 ] || echo "$MEDIA_VOL"; exit 0 ;;
   run\ *"s3 cp"*)
     src=""; dst=""; prev=""
     for a in "$@"; do case "$a" in s3://*) src="${a#s3://*/}" ;; /dl/*) dst="${a#/dl/}" ;; esac; done
@@ -48,8 +51,10 @@ fresh() { # $1 "serving" or "stopped"
   export C="$ROOT/case$((PASS + FAIL))-$RANDOM"
   export STANDBY_CONF="$C/standby.conf" STANDBY_STATE_DIR="$C/state" STANDBY_KEYS="$C/aws.env"
   export AUTHENTIK_DIR="$C/opt" TEXTFILE_DIR="$C/textfile" APP_UID="$(id -u)" STANDBY_LOCK="$C/lock"
-  mkdir -p "$C/s3/backups" "$AUTHENTIK_DIR/media" "$TEXTFILE_DIR"
-  : > "$C/docker.log"; echo "old" > "$AUTHENTIK_DIR/media/old.png"; printf 'services:\n  server:\n    image: ghcr.io/goauthentik/server:2024.12.5\n' > "$AUTHENTIK_DIR/docker-compose.yml"
+  # The media lives in a volume directory outside the compose directory, as on LXC 119.
+  export MEDIA_VOL="$C/volumes/authentik_authentik_media/_data"
+  mkdir -p "$C/s3/backups" "$AUTHENTIK_DIR" "$MEDIA_VOL" "$TEXTFILE_DIR"
+  : > "$C/docker.log"; echo "old" > "$MEDIA_VOL/old.png"; printf 'services:\n  server:\n    image: ghcr.io/goauthentik/server:2024.12.5\n' > "$AUTHENTIK_DIR/docker-compose.yml"
   printf 'BUCKET=b\nAWS_REGION=us-east-2\nAWS_CLI_IMAGE=aws-cli:test\nMAX_BACKUP_AGE_HOURS=40\n' > "$STANDBY_CONF"
   echo "AWS_ACCESS_KEY_ID=fake" > "$STANDBY_KEYS"
   printf 'postgresql\nredis\nldap\n' > "$C/running"
@@ -89,8 +94,8 @@ rc="$(run env)"
 echo "case 3: a first restore, then the same backup again"
 fresh stopped; offer "$TODAY"
 rc="$(run env)"
-[ "$rc" = 0 ] && [ "$(restored)" = "$TODAY" ] && ls "$STANDBY_STATE_DIR"/pre-standby-20260101T000000Z-*.dump >/dev/null 2>&1 && [ -s "$STANDBY_STATE_DIR/last.dump" ] && [ -f "$AUTHENTIK_DIR/media/icon.png" ] && [ ! -e "$AUTHENTIK_DIR/media/old.png" ] && [ ! -e "$STANDBY_STATE_DIR/RESTORING" ] \
-  && ok "restored, cutover database kept, media replaced, no RESTORING left" || bad "rc=$rc restored=$(restored); $(tail -n 3 "$C/out")"
+[ "$rc" = 0 ] && [ "$(restored)" = "$TODAY" ] && ls "$STANDBY_STATE_DIR"/pre-standby-20260101T000000Z-*.dump >/dev/null 2>&1 && [ -s "$STANDBY_STATE_DIR/last.dump" ] && [ -f "$MEDIA_VOL/icon.png" ] && [ ! -e "$MEDIA_VOL/old.png" ] && [ ! -e "$STANDBY_STATE_DIR/RESTORING" ] && [ -d "$MEDIA_VOL" ] && [ ! -e "$AUTHENTIK_DIR/media" ] \
+  && ok "restored, cutover database kept, media replaced inside the volume directory, no RESTORING left" || bad "rc=$rc restored=$(restored); $(tail -n 3 "$C/out")"
 [ "$(metric authentik_standby_valid)" = 1 ] && [ "$(metric authentik_standby_backup_day_timestamp_seconds)" = "$(date -u -d "$TODAY" +%s)" ] && [ "$(metric authentik_standby_last_ok_run_timestamp_seconds)" -gt 0 ] && ok "metrics say valid, with the backup day and the run time" || bad "metrics: $(cat "$TEXTFILE_DIR/authentik_standby.prom" | grep -v '^#' | tr '\n' ' ')"
 : > "$C/docker.log"
 rc="$(run env)"
@@ -101,7 +106,7 @@ rc="$(set +e; env PATH="$FAKE:$PATH" bash "$SB" status > "$C/out" 2>&1; echo $?)
 echo "case 4: a dump whose digest does not match"
 fresh stopped; offer "$TODAY" bad
 rc="$(run env)"
-[ "$rc" = 1 ] && says "does not match the digest" && ! dropped && [ -f "$AUTHENTIK_DIR/media/old.png" ] && ok "exit 1, nothing dropped, media untouched" || bad "rc=$rc; $(tail -n 2 "$C/out")"
+[ "$rc" = 1 ] && says "does not match the digest" && ! dropped && [ -f "$MEDIA_VOL/old.png" ] && ok "exit 1, nothing dropped, media untouched" || bad "rc=$rc; $(tail -n 2 "$C/out")"
 
 echo "case 5: a Postgres older than 16"
 fresh stopped; offer "$TODAY"
@@ -201,6 +206,14 @@ fresh stopped; offer "$TODAY"; rc="$(run env)"; : > "$C/docker.log"
 rc="$(set +e; env PATH="$FAKE:$PATH" bash "$SB" restore-local > "$C/out" 2>&1; echo $?)"
 [ "$rc" = 1 ] && says "no RESTORING marker" && ! dropped && ok "exit 1, nothing dropped" || bad "rc=$rc; $(tail -n 2 "$C/out")"
 
+echo "case 21: the server's media cannot be found"
+fresh stopped; offer "$TODAY"
+rc="$(run env NO_MEDIA_MOUNT=1)"
+[ "$rc" = 1 ] && says "no /media mount" && ! dropped && [ -f "$MEDIA_VOL/old.png" ] && [ ! -e "$STANDBY_STATE_DIR/RESTORING" ] && ok "no /media mount: exit 1 before the drop, media untouched" || bad "rc=$rc; $(tail -n 2 "$C/out")"
+fresh stopped; offer "$TODAY"
+rc="$(run env NO_SERVER_CONTAINER=1)"
+[ "$rc" = 1 ] && says "no server container" && ! dropped && ok "no server container: exit 1 before the drop" || bad "rc=$rc; $(tail -n 2 "$C/out")"
+
 echo "case 18: armed again, but this guest served after the backup AWS offers was taken"
 fresh stopped; offer "$TODAY"; echo "$(( $(date -u +%s) + 600 ))" > "$STANDBY_STATE_DIR/served-at"
 rc="$(run env)"
@@ -215,5 +228,5 @@ echo "20260101T000000Z $(( $(date -u +%s) - 60 ))" > "$STANDBY_STATE_DIR/armed";
 rc="$(run env)"
 [ "$rc" = 0 ] && [ "$(ls "$STANDBY_STATE_DIR"/pre-standby-*.dump | wc -l)" = 2 ] && ok "two pre-standby dumps are present after two armings" || bad "rc=$rc; $(ls "$STANDBY_STATE_DIR")"
 
-echo "test-authentik-standby: $PASS passed, $FAIL failed, across 20 cases."
-[ "$FAIL" -eq 0 ] && [ "$PASS" -eq 31 ] || { echo "FAIL: expected 31 checks to pass."; exit 1; }
+echo "test-authentik-standby: $PASS passed, $FAIL failed, across 21 cases."
+[ "$FAIL" -eq 0 ] && [ "$PASS" -eq 33 ] || { echo "FAIL: expected 33 checks to pass."; exit 1; }

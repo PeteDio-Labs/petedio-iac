@@ -48,11 +48,14 @@ case "$cmd" in
   *"systemctl start --no-block authentik-standby.service"*) ;;
   *"compose ps --status running --services"*) printf 'postgresql\nredis\n'; [ "$(cat "$LAB/state")" = running ] && printf 'server\nworker\n'; exit 0 ;;
   *"cat /opt/authentik/.env"*) printf 'AUTHENTIK_SECRET_KEY=fake\nPG_PASS=fake\n' ;;
+  *'docker inspect $(docker compose ps -aq server)'*)
+    if [ "${NO_MEDIA_MOUNT:-0}" = 1 ]; then echo '[{"Mounts":[{"Destination":"/templates","Source":"/opt/authentik/custom-templates"}]}]'
+    else echo '[{"Mounts":[{"Destination":"/templates","Source":"/opt/authentik/custom-templates"},{"Destination":"/media","Source":"/var/lib/docker/volumes/authentik_authentik_media/_data"}]}]'; fi ;;
   *"docker ps --format"*) printf 'authentik-server-1\nauthentik-postgresql-1\n' ;;
   *"show server_version_num"*) echo 160004 ;;
   *"docker exec -i"*"psql"*) cat > /dev/null; echo "$SRC_COUNTS" ;;
   *pg_dump*) head -c 200000 /dev/zero ;;
-  *"tar -czf -"*) echo media ;;
+  *"tar -czf -"*) case "$cmd" in *"-C /var/lib/docker/volumes/authentik_authentik_media/_data ."*) echo media ;; *) echo "fake ssh: the media tar does not read the server's /media mount" >&2; exit 2 ;; esac ;;
   *) echo "fake ssh: unhandled $cmd" >&2; exit 2 ;;
 esac
 SH
@@ -195,11 +198,15 @@ fresh; rc="$(run bash -c 'echo stopped > "$LAB/state"; echo 20261201T000000Z > "
 fresh; echo 20261201T000000Z > "$LAB/armed"; rc="$(run bash "$SEED" --profile p --copy-data)"
 [ "$rc" = 1 ] && ! uploaded && says "armed standby of a cutover" && ok "--copy-data refuses a 119 that runs while armed" || bad "rc=$rc; $(tail -n 3 "$LAB/out")"
 
+echo "case 17: the server on 119 has no /media mount"
+fresh; rc="$(run NO_MEDIA_MOUNT=1 bash "$SEED" --profile p --final)"
+[ "$rc" = 1 ] && says "no /media mount" && ! uploaded && [ "$(state)" = running ] && ok "exit 1, nothing uploaded, 119 started again" || bad "rc=$rc state=$(state); $(tail -n 3 "$LAB/out")"
+
 echo "case 16: flags that belong to another mode"
 fresh; rc="$(run bash "$SEED" --profile p --drill)"
 [ "$rc" = 2 ] && [ ! -s "$LAB/aws.log" ] && [ ! -s "$LAB/log" ] && ok "--drill without --start-lab exits 2 before any call" || bad "rc=$rc; $(tail -n 3 "$LAB/out")"
 fresh; rc="$(run bash "$SEED" --profile p --rearm --final)"
 [ "$rc" = 2 ] && [ ! -s "$LAB/aws.log" ] && [ ! -s "$LAB/log" ] && ok "--rearm with --final exits 2 before any call" || bad "rc=$rc; $(tail -n 3 "$LAB/out")"
 
-echo "test-seed-authentik-aws: $PASS passed, $FAIL failed, across 16 cases."
-[ "$FAIL" -eq 0 ] && [ "$PASS" -eq 26 ] || { echo "FAIL: expected 26 checks to pass."; exit 1; }
+echo "test-seed-authentik-aws: $PASS passed, $FAIL failed, across 17 cases."
+[ "$FAIL" -eq 0 ] && [ "$PASS" -eq 27 ] || { echo "FAIL: expected 27 checks to pass."; exit 1; }
