@@ -10,6 +10,14 @@ on `main`:
    must be empty.
 3. If the guard refuses a change, run `scripts/apply-vault-config.sh` on the Mac instead.
 
+## What the guard reads
+
+The guard accepts a policy only when it is stanzas of `path "<path>" { capabilities = [...] }`
+and full-line comments. It refuses any other attribute, a block comment, a heredoc, a trailing
+comment or trailing text, so the text it examines is the text Vault reads. A `deploy-*` policy may
+sign only the SSH role of its own name and may not read the high-value service secrets listed in
+`HIGH_VALUE_SERVICES`. A role binds a `pull_request` subject only when it is `plane-ci`.
+
 ## What the gated path never does
 
 - Delete or replace a resource.

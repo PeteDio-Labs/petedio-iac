@@ -82,10 +82,41 @@ CD_POLICIES = {
         "kv/data/services/claude-workspace-mirror", "ssh-client-signer/sign/deploy-pete-bot",
     },
 }
+# The one internal key each policy may read. A policy not listed reads none. A new consumer is a
+# line here, which a reviewer reads (PET-993 review).
+INTERNAL_READS = {"pete-bot-cd": {"llm-gateway-shared"}}
+# Service secrets that open more than their own service. No deploy policy reads them, except the
+# exact policy and path pairs in HIGH_VALUE_OK.
+HIGH_VALUE_SERVICES = {"failover-dns", "keys-cloudflare", "aws-watchdog", "cloudflare-logs"}
+HIGH_VALUE_OK = {"deploy-lab-watchdog": {"kv/data/services/aws-watchdog"}}
+# Only these gated roles may bind a pull_request subject: plane-ci takes no secret that reaches infrastructure.
+PR_ROLES = {"plane-ci"}
 ALLOWED_REPOS = {"PeteDio-Labs/petedio-iac"}
 SUB_OK = re.compile(r"^repo:PeteDio-Labs(@\d+)?/[a-z0-9-]+(@\d+)?:(ref:refs/heads/main|pull_request)$")
 MAX_TTL = 900
 SSH_SOURCES = "192.168.50.232/32,192.168.50.233/32"
+
+
+# The whole policy must be stanzas of exactly `path "..." { capabilities = [...] }` and full-line
+# comments. Any other attribute, nested map, block comment, heredoc or trailing text is refused, so
+# the text the guard reads is the text Vault reads. A regex that stops at the first brace did not.
+STANZA = re.compile(r'\s*path\s+"([^"\\{}\n]*)"\s*\{\s*capabilities\s*=\s*\[((?:\s*"[a-z]+"\s*,?)*)\s*\]\s*\}')
+
+
+def parse_strict(text):
+    """Return ([(path, caps_text)], "") for a policy in the strict grammar, else ([], reason)."""
+    unquoted = re.sub(r'"[^"\n]*"', '""', text)
+    body = "\n".join(l for l in text.splitlines() if not l.lstrip().startswith(("#", "//")))
+    if "/*" in unquoted or "*/" in unquoted or "<<" in unquoted or "'" in re.sub(r'"[^"\n]*"', '""', body):
+        return [], "policy uses a block comment, heredoc or single quote the guard does not read"
+    out, pos = [], 0
+    while body[pos:].strip():
+        m = STANZA.match(body, pos)
+        if not m:
+            return [], "policy is not only path stanzas with a capabilities list (nested maps, other attributes and trailing text are refused)"
+        out.append((m.group(1), m.group(2)))
+        pos = m.end()
+    return out, ""
 
 
 def policy_problems(text, name=None):
@@ -95,18 +126,32 @@ def policy_problems(text, name=None):
     p = []
     if text.lstrip().startswith("{"):
         return ["JSON-format policy: the guard reads HCL only"]
-    body_text = "\n".join(l for l in text.splitlines() if not l.lstrip().startswith(("#", "//")))
-    blocks = PATH_BLOCK.findall(body_text)
-    if len(blocks) != len(re.findall(r'\bpath\s*"', body_text)) or re.search(r"\bpath\s*'", body_text):
-        p.append("policy has a path stanza the guard cannot parse")
+    blocks, bad_grammar = parse_strict(text)
+    if bad_grammar:
+        return [bad_grammar]
+    internal_names = set()
     for raw, body in blocks:
         if "\\" in raw or "${" in raw or "%{" in raw or not raw.isascii():
             p.append(f'policy path "{raw}" uses an escape or interpolation the guard cannot decode')
             continue
         path = raw.lstrip("/")
         first = path.split("/", 1)[0]
-        if cd_set is not None and path not in cd_set and not INTERNAL_GRANT.match(path):
-            p.append(f'policy path "{raw}" is not in {name}\'s pinned set or one internal key')
+        if INTERNAL_GRANT.match(path):
+            key = path.rsplit("/", 1)[1]
+            internal_names.add(key)
+            if key not in INTERNAL_READS.get(str(name), set()):
+                p.append(f'policy path "{raw}": {name} may not read internal key {key}; list it in INTERNAL_READS in the guard')
+                continue
+        elif cd_set is not None and path not in cd_set:
+            p.append(f'policy path "{raw}" is not in {name}\'s pinned set')
+            continue
+        if path.startswith("kv/data/services/") and path.rsplit("/", 1)[1] in HIGH_VALUE_SERVICES \
+                and path not in HIGH_VALUE_OK.get(str(name), set()):
+            p.append(f'policy path "{raw}" is a high-value secret a deploy policy may not read')
+            continue
+        if path.startswith("ssh-client-signer/sign/") and cd_set is None \
+                and path != f"ssh-client-signer/sign/{name}":
+            p.append(f'policy path "{raw}": a policy may sign only the role of its own name')
             continue
         if re.search(r"[*+]", first):
             p.append(f'policy path "{raw}" has a wildcard in its first segment')
@@ -119,7 +164,7 @@ def policy_problems(text, name=None):
         elif path.startswith("kv/"):
             if pinned is not None and path in pinned:
                 pass
-            elif INTERNAL_GRANT.match(path) and (str(name or "").startswith("deploy-") or cd_set is not None):
+            elif INTERNAL_GRANT.match(path):
                 pass
             elif cd_set is not None and path in cd_set:
                 pass
@@ -132,11 +177,14 @@ def policy_problems(text, name=None):
             p.append(f'policy path "{raw}" is on a mount the gated apply may not grant')
         if re.search(r'"sudo"', body):
             p.append(f'policy path "{raw}" grants sudo')
+    if len(internal_names) > 1:
+        p.append(f"policy reads {len(internal_names)} internal keys; the gated apply allows at most one")
     return p
 
 
 def role_problems(after, before=None):
     p = []
+    rname = str(after.get("role_name") or "")
     pols = after.get("token_policies")
     if pols is None:
         p.append("token_policies is not known at plan time")
@@ -162,6 +210,8 @@ def role_problems(after, before=None):
         p.append("bound_claims.ref must be refs/heads/main")
     if "sub" in claims:
         bad = [x for x in str(claims["sub"]).split(",") if not SUB_OK.match(x)]
+        if any(x.endswith(":pull_request") for x in str(claims["sub"]).split(",")) and rname not in PR_ROLES:
+            bad.append("pull_request subject on a role that unmerged branch code could mint")
         if bad:
             p.append(f"bound_claims.sub has entries outside repo:PeteDio-Labs/<name>:(ref:refs/heads/main|pull_request): {bad[:3]}")
     elif "ref" not in claims:
