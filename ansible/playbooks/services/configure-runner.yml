@@ -57,7 +57,7 @@
     # Pinned (NOT 'latest') — supply-chain hygiene, mirrors PET-111. CONFIRM/bump to the
     # current actions/runner release before a rebuild run; leave runner_sha256 empty to
     # skip the checksum, or set it to the release's published x64 SHA-256 to verify.
-    runner_version: "2.328.0"
+    runner_version: "2.338.2"
     runner_sha256: ""
 
   tasks:
