@@ -39,7 +39,9 @@ Do the first four steps on any day. Steps 5 to 9 are the cutover, and they need 
 computer for two approvals.
 
 1. **Build the host.** Dispatch `aws-apply.yml` with `root=authentik` and `apply=true`, and
-   approve the `lab-write` job. The plan lists what it creates.
+   approve the `lab-write` job. The plan lists what it creates. On a root whose state holds no
+   resource, also set `first_apply=true`, or the run refuses the empty state. Leave it off on
+   every later apply.
 2. **Rehearse the copy.** Pedro runs `./scripts/seed-authentik-aws.sh --profile <profile> --copy-data`.
    119 keeps serving. Open `https://auth-aws.pdlab.dev` and sign in to check the copy.
 3. **Install the standby.** Pedro runs `./scripts/seed-authentik-standby.sh --profile <profile>`.
@@ -181,7 +183,9 @@ The standby restores only a backup written by its own version. So change both si
 1. Raise `authentik_version` in `environments/authentik` and in `roles/authentik`, in one change.
 2. After the AWS host runs the new version, set the image tag in `/opt/authentik/docker-compose.yml`
    inside 119 to the same version and run `docker compose pull server worker` there. Leave the
-   server and worker stopped. `authentik-upgrade.sh` refuses a stopped stack, so this is a hand
+   server and worker stopped. Every start from the Mac scripts is `docker compose up -d`, which
+   recreates the two containers from the new image, so a rollback opens the database with the
+   version that wrote it. `authentik-upgrade.sh` refuses a stopped stack, so this is a hand
    step until the upgrade script has a standby mode.
 
 Between the two steps each standby run fails with `skew`, and `authentik-standby-not-running`

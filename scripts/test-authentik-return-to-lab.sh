@@ -51,7 +51,7 @@ cmd="${!#}"
 echo "$cmd" >> "$C/lab.log"
 case "$cmd" in
   *"compose ps --status running --services"*) printf 'postgresql\nldap\n'; [ "$(cat "$C/lab-state")" = running ] && printf 'server\nworker\n'; [ "$(cat "$C/lab-state")" = half ] && printf 'server\n'; exit 0 ;;
-  *"compose start server worker"*)
+  *"compose up -d --no-deps server worker"*)
     case "$cmd" in *"flock -w 900 /run/authentik-standby.lock"*"authentik-standby.sh status"*) ;; *) echo "fake ssh: a start without the lock and the status check" >&2; exit 2 ;; esac
     case "$cmd" in *"rm -f /var/lib/authentik-standby/armed"*) echo "fake ssh: a start that disarms before the start is proven" >&2; exit 2 ;; esac
     [ "${START_BROKEN:-0}" = 1 ] && { echo half > "$C/lab-state"; exit 0; }

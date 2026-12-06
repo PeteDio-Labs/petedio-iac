@@ -26,7 +26,7 @@ case "$cmd" in
     case "$cmd" in *"flock -w 900 /run/authentik-standby.lock"*"rm -f /var/lib/authentik-standby/armed && "*) ;; *) echo "fake ssh: a stop without the lock and the disarm" >&2; exit 2 ;; esac
     rm -f "$LAB/armed"
     [ "${STUCK:-0}" = 1 ] || echo stopped > "$LAB/state" ;;
-  *"compose start server worker"*)
+  *"compose up -d --no-deps server worker"*)
     case "$cmd" in *"flock -w 900 /run/authentik-standby.lock"*"authentik-standby.sh status"*) ;; *) echo "fake ssh: a start without the lock and the status check" >&2; exit 2 ;; esac
     [ "${HALF_RESTORE:-0}" = 1 ] && { echo "RESTORING is present"; exit 1; }
     case "$cmd" in *"rm -f /var/lib/authentik-standby/armed"*) rm -f "$LAB/armed"; case "$cmd" in *"> /var/lib/authentik-standby/served-at"*) echo 1700000000 > "$LAB/served" ;; *) echo "fake ssh: a disarm that records no served-at" >&2; exit 2 ;; esac ;; esac
@@ -157,7 +157,7 @@ fresh; rc="$(run ARM_FAILS=1 bash "$SEED" --profile p --final)"
 
 echo "case 11: --start-lab on a stopped 119 that nobody armed"
 fresh; rc="$(run bash -c 'echo stopped > "$LAB/state"; exec bash "$0" --start-lab' "$SEED")"
-[ "$rc" = 1 ] && [ "$(state)" = stopped ] && says "not an armed standby" && ! grep -q 'compose start' "$LAB/log" && ok "exit 1, no start sent, the reason names --force" || bad "rc=$rc state=$(state); $(tail -n 3 "$LAB/out")"
+[ "$rc" = 1 ] && [ "$(state)" = stopped ] && says "not an armed standby" && ! grep -q 'compose up -d' "$LAB/log" && ok "exit 1, no start sent, the reason names --force" || bad "rc=$rc state=$(state); $(tail -n 3 "$LAB/out")"
 fresh; rc="$(run bash -c 'echo stopped > "$LAB/state"; exec bash "$0" --start-lab --force' "$SEED")"
 [ "$rc" = 0 ] && [ "$(state)" = running ] && ok "--force starts it" || bad "rc=$rc state=$(state); $(tail -n 3 "$LAB/out")"
 fresh; rc="$(run NO_STANDBY=1 bash -c 'echo stopped > "$LAB/state"; exec bash "$0" --start-lab' "$SEED")"

@@ -197,7 +197,7 @@ ssm_run "read the stack" "cd /opt/authentik && docker compose ps --status runnin
 if grep -Eq '^(server|worker)$' "$TMP/ssm.out"; then die "the AWS host runs its server or worker again, so the backup may be behind it. The return stops here."; fi
 echo "  the AWS host is still held; read 0 of server and worker running"
 LAB_STARTED=1
-locked "/usr/local/sbin/authentik-standby.sh status && cd /opt/authentik && docker compose start server worker" >/dev/null || die "could not start the server and worker on LXC $VMID."
+locked "/usr/local/sbin/authentik-standby.sh status && cd /opt/authentik && docker compose up -d --no-deps server worker" >/dev/null || die "could not start the server and worker on LXC $VMID."
 UP="$(lab_running)" || die "could not read LXC $VMID's stack after the start."
 case "$UP" in *server*worker*|*worker*server*) : ;; *) die "expected server and worker running on LXC $VMID, read '${UP:-nothing}'." ;; esac
 # Disarm only once both run: a 119 that serves is never a restore target again. Until this line,

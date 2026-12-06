@@ -95,7 +95,9 @@ locked(){ lab "flock -w 900 /run/authentik-standby.lock sh -c '$1'"; }
 # Start 119, unless the standby says a restore is half done. The check, the start and the
 # disarm hold the lock together. Removing `armed` matters: a 119 that has served is no longer
 # a restore target, even when it is stopped later. --drill keeps `armed`, for the rollback drill.
-START_CMD="if [ -x /usr/local/sbin/authentik-standby.sh ]; then /usr/local/sbin/authentik-standby.sh status; fi && cd /opt/authentik && docker compose start server worker"
+# The start is `up -d`, not `start`: it recreates a stopped container whose image tag changed in
+# the compose file, so the server that opens the database is the version the standby checked.
+START_CMD="if [ -x /usr/local/sbin/authentik-standby.sh ]; then /usr/local/sbin/authentik-standby.sh status; fi && cd /opt/authentik && docker compose up -d --no-deps server worker"
 DISARM_CMD=" && rm -f /var/lib/authentik-standby/armed && if [ -d /var/lib/authentik-standby ]; then date -u +%s > /var/lib/authentik-standby/served-at; fi"
 # Ask the standby for one run, so its state file and metrics follow a change made here at once
 # and not at the next timer run. Best effort: a guest with no standby installed has no such unit.
@@ -191,7 +193,8 @@ if [ "$REARM" -eq 1 ]; then
   printf '%s' "$CSTAMP" | grep -Eq '^[0-9]{8}T[0-9]{6}Z$' || die "backups/status.json names no restored_stamp, so the copy the AWS host serves is unknown. Nothing was armed."
   [ "$(jq -r '.accept_restore // empty' "$TMP/status.json")" = "false" ] || die "the AWS host itself reports accept_restore '$(jq -r '.accept_restore // empty' "$TMP/status.json")', so it has not taken the accept_restore = false change. Nothing was armed."
   # The stopped check runs again inside the lock, so a start between the read above and this line is seen.
-  locked "cd /opt/authentik && ! docker compose ps --status running --services | grep -Eq \"^(server|worker)\\$\" && install -d -m 0700 /var/lib/authentik-standby && echo \"$CSTAMP \$(date -u +%s)\" > /var/lib/authentik-standby/armed && rm -f /var/lib/authentik-standby/restored /var/lib/authentik-standby/served-at /var/lib/authentik-standby/last.dump /var/lib/authentik-standby/last-media.tar.gz /var/lib/authentik-standby/last.line" || die "could not arm the standby on LXC $VMID: its server or worker runs, or the write failed. Nothing was armed."
+  # The read is its own command: a failed `docker compose ps` stops the line and arms nothing.
+  locked "cd /opt/authentik && r=\$(docker compose ps --status running --services) && ! echo \"\$r\" | grep -Eq \"^(server|worker)\\$\" && install -d -m 0700 /var/lib/authentik-standby && echo \"$CSTAMP \$(date -u +%s)\" > /var/lib/authentik-standby/armed && rm -f /var/lib/authentik-standby/restored /var/lib/authentik-standby/served-at /var/lib/authentik-standby/last.dump /var/lib/authentik-standby/last-media.tar.gz /var/lib/authentik-standby/last.line" || die "could not arm the standby on LXC $VMID: its server or worker runs, or the write failed. Nothing was armed."
   refresh
   echo "  LXC $VMID is armed as the standby of copy $CSTAMP, the copy the AWS host serves."
   echo "  The standby run that follows replaces 119's database with that backup. It first keeps the"
