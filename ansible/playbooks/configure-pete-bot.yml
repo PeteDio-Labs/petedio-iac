@@ -304,7 +304,8 @@
           - (llm_gateway_ask_token | default('') | trim | length > 0) == (llm_gateway_binary_src | default('') | length > 0)
           - not (llm_gateway_ready | bool) or llm_gateway_ask_token | length >= 32
           - not (llm_gateway_ready | bool) or llm_gateway_ask_token not in
-              [pete_bot_alert_bearer, pete_bot_notify_bearer, lab_agent_ask_token | default(''), media_doctor_token | default(''), lab_agent_mtrace_token | default('')]
+              [pete_bot_alert_bearer, pete_bot_notify_bearer, lab_agent_ask_token | default(''),
+               media_doctor_token | default(''), lab_agent_mtrace_token | default('')]
         fail_msg: >-
           llm-gateway got a token without a binary, or a binary without a token, or a token under 32
           characters, or one that repeats another route's. Seed kv/services/llm-gateway with
@@ -317,7 +318,8 @@
           - not (media_doctor_token | default('') | trim | length > 0) or media_doctor_token | length >= 32
           - not (media_doctor_token | default('') | trim | length > 0) or media_doctor_token | trim == media_doctor_token
           - not (media_doctor_token | default('') | trim | length > 0) or media_doctor_token not in
-              [pete_bot_alert_bearer, pete_bot_notify_bearer, lab_agent_ask_token | default(''), lab_agent_mtrace_token | default(''), llm_gateway_ask_token | default('')]
+              [pete_bot_alert_bearer, pete_bot_notify_bearer, lab_agent_ask_token | default(''),
+               lab_agent_mtrace_token | default(''), llm_gateway_ask_token | default('')]
           - not (media_doctor_token | default('') | trim | length > 0) or (lab_agent_mtrace_token | default('') | length > 0)
         fail_msg: >-
           media-doctor got a token without a binary, or a binary without a token, or a token under 32
