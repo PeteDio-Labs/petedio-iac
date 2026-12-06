@@ -398,8 +398,25 @@ def main() -> int:
     assert "-e GITHUB_ACTOR -e GITHUB_RUN_ID" in wf, "keys.yml does not forward the audit identity"
     passed += 1
 
-    print(f"test-keys: {passed} of 26 cases passed")
-    return 0 if passed == 26 else 1
+    # 27. the stdlib name reader agrees with keys.py's own parse, and an empty prefix is a result
+    spec2 = importlib.util.spec_from_file_location("internal_names", os.path.join(HERE, "internal-names.py"))
+    inames = importlib.util.module_from_spec(spec2)
+    spec2.loader.exec_module(inames)
+    text = ("version: 1\npeople:\n  - name: pedro\nagents:\n  - name: muse\n    owner: pedro\n"
+            "internals:  # the minted ones\n  - name: tracerr-pete-bot\n    owner: pedro\n"
+            "  - name: search-claude\n    owner: pedro\n    note: \"has - name: inside\"\n"
+            "  - name: llm-gateway-shared\n    owner: pedro\n")
+    with tempfile.NamedTemporaryFile("w", suffix=".yml", delete=False) as f:
+        f.write(text)
+    parsed = [i["name"] for i in keys.load_callers(f.name)["internals"]]
+    assert inames.internal_names(text) == parsed, (inames.internal_names(text), parsed)
+    real = keys.load_callers(keys.CALLERS)
+    with open(keys.CALLERS, encoding="utf-8") as fh:
+        assert inames.internal_names(fh.read()) == [i["name"] for i in real.get("internals") or []]
+    passed += 1
+
+    print(f"test-keys: {passed} of 27 cases passed")
+    return 0 if passed == 27 else 1
 
 
 if __name__ == "__main__":
