@@ -10,6 +10,72 @@
     update_cache: true
     cache_valid_time: 3600
 
+# The allowlist loads before prometheus rebinds, so the API is never open to the whole LAN. It is its
+# own table and unit, as in configure-media-dash.yml, and never touches /etc/nftables.conf.
+- name: Install nftables
+  ansible.builtin.apt:
+    name: nftables
+    state: present
+    update_cache: true
+    cache_valid_time: 3600
+
+- name: Create the allowlist directory
+  ansible.builtin.file:
+    path: /etc/prometheus-allowlist
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: Install the query allowlist ruleset
+  ansible.builtin.template:
+    src: prometheus-allowlist.nft.j2
+    dest: /etc/prometheus-allowlist/allowlist.nft
+    owner: root
+    group: root
+    mode: "0644"
+    validate: /usr/sbin/nft -c -f %s
+  notify: Reload prometheus allowlist
+
+- name: Install the allowlist unit
+  ansible.builtin.template:
+    src: prometheus-allowlist.service.j2
+    dest: /etc/systemd/system/prometheus-allowlist.service
+    owner: root
+    group: root
+    mode: "0644"
+  notify: Reload prometheus allowlist
+
+- name: Enable and start the allowlist
+  ansible.builtin.systemd:
+    name: prometheus-allowlist
+    enabled: true
+    state: started
+    daemon_reload: true
+
+- name: Flush handlers so the allowlist is live before prometheus rebinds
+  ansible.builtin.meta: flush_handlers
+
+- name: Read the live allowlist
+  ansible.builtin.command:
+    cmd: nft list table inet prometheus_allow
+  register: prometheus_allow_live
+  changed_when: false
+
+- name: Assert the allowlist is loaded before prometheus binds the LAN
+  ansible.builtin.assert:
+    that:
+      - (prometheus_port | string) in prometheus_allow_live.stdout
+      - "'iif \"lo\" accept' in prometheus_allow_live.stdout"
+      - prometheus_query_sources | select('in', prometheus_allow_live.stdout) | list | length == prometheus_query_sources | length
+      - "'reject' in prometheus_allow_live.stdout"
+    fail_msg: >-
+      table inet prometheus_allow does not carry a loopback accept, every one of
+      {{ prometheus_query_sources }} on {{ prometheus_port }}/tcp, and a reject.
+    success_msg: >-
+      prometheus_allow accepts lo, this host and {{ prometheus_query_sources | join(', ') }} on
+      {{ prometheus_port }}/tcp, and rejects everything else.
+
 - name: Set retention and the listen address
   ansible.builtin.copy:
     content: |
@@ -45,7 +111,7 @@
 # targets it holds and how many answered, so the result names what was examined.
 - name: Wait until prometheus is ready
   ansible.builtin.uri:
-    url: "http://{{ prometheus_listen }}/-/ready"
+    url: "http://{{ prometheus_local_addr }}/-/ready"
     return_content: true
   register: prometheus_ready
   until: prometheus_ready.status == 200
@@ -58,7 +124,7 @@
 
 - name: Read back the targets
   ansible.builtin.uri:
-    url: "http://{{ prometheus_listen }}/api/v1/targets?state=active"
+    url: "http://{{ prometheus_local_addr }}/api/v1/targets?state=active"
     return_content: true
   register: prometheus_targets
 

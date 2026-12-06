@@ -6,7 +6,7 @@ global:
 scrape_configs:
   - job_name: prometheus
     static_configs:
-      - targets: ["{{ prometheus_listen }}"]
+      - targets: ["{{ prometheus_local_addr }}"]
 
   - job_name: node
     static_configs:
