@@ -41,7 +41,10 @@ account=$(aws --profile "$profile" sts get-caller-identity --query Account --out
 echo "account: $account"
 
 root="$(cd "$(dirname "$0")/.." && pwd)"
-out=$(AWS_PROFILE="$profile" terraform -chdir="$root/environments/docs" output -json 2>/dev/null) || { echo "terraform output failed. Run terraform init in environments/docs on a host that reaches MinIO." >&2; exit 1; }
+# The S3 backend reads AWS_ACCESS_KEY_ID and AWS_SECRET_ACCESS_KEY for MinIO, so no AWS profile is set here.
+tferr=$(mktemp)
+out=$(terraform -chdir="$root/environments/docs" output -json 2>"$tferr") || { echo "terraform output failed: $(tail -n 2 "$tferr")" >&2; echo "Export the MinIO state keys and run terraform init in environments/docs on a host that reaches MinIO." >&2; rm -f "$tferr"; exit 1; }
+rm -f "$tferr"
 getout() { printf '%s' "$out" | python3 -c 'import json,sys; print(json.load(sys.stdin)[sys.argv[1]]["value"])' "$1"; }
 bucket=$(getout bucket) || exit 1
 dist=$(getout distribution_id) || exit 1
@@ -49,6 +52,13 @@ user=$(getout deploy_user_name) || exit 1
 [ -n "$bucket" ] && [ -n "$dist" ] && [ -n "$user" ] || { echo "An output is empty. Apply environments/docs first." >&2; exit 1; }
 arn=$(aws --profile "$profile" iam get-user --user-name "$user" --query User.Arn --output text) || { echo "IAM user '$user' does not exist." >&2; exit 1; }
 echo "read bucket, distribution and deploy user from the outputs (user $user)"
+
+# The App key goes on the production environment, so the environment must deploy only from main. Read it before
+# anything is stored, in --check mode too.
+pol="repos/$repo/environments/$env_name/deployment-branch-policies"
+policies=$(gh api "$pol" --jq '[.branch_policies[] | "\(.name):\(.type)"] | join(",")' 2>/dev/null) || { echo "Could not read the deployment branch policies. Run portfolio-deploy-key.sh for this repo first: it creates the environment." >&2; exit 1; }
+[ "$policies" = "main:branch" ] || { echo "Environment $env_name allows '$policies', not only main:branch. Nothing was stored." >&2; exit 1; }
+echo "environment $env_name deploys only from: $policies"
 
 if [ "$check" -eq 0 ]; then
   [ -n "$app_id" ] && [ -n "$app_key" ] || { echo "--app-id and --app-key are required unless you pass --check." >&2; exit 2; }

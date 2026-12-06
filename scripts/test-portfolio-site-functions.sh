@@ -25,6 +25,15 @@ check("dirs: /guide/ -> /guide/index.html", dirs(ev("/guide/")).uri, "/guide/ind
 check("dirs: /guide -> 301 /guide/", [dirs(ev("/guide")).statusCode, dirs(ev("/guide")).headers.location.value], [301, "/guide/"]);
 check("dirs: /_astro/a.css unchanged", dirs(ev("/_astro/a.css")).uri, "/_astro/a.css");
 
+check("dirs: //evil.com/x redirects within the site", dirs(ev("//evil.com/x")).headers.location.value, "/evil.com/x/");
+check("dirs: ///evil.com redirects within the site", dirs(ev("///evil.com")).headers.location.value, "/evil.com/");
+for (const f of ["index-rewrite-pages.js", "index-rewrite-directories.js"]) {
+  for (const g of [false, true]) {
+    const r = render(f, g);
+    check(`render ${f} guard=${g}: no placeholder left`, /__ORIGIN_GUARD__|__SECRET__/.test(r), false);
+  }
+}
+
 const guarded = load(render("index-rewrite-directories.js", true));
 check("guard: no header -> 403", guarded(ev("/guide/")).statusCode, 403);
 check("guard: wrong value -> 403", guarded(ev("/guide/", { "x-docs-origin": { value: "wrong" } })).statusCode, 403);
