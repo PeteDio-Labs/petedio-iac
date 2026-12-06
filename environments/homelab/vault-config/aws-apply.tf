@@ -60,6 +60,7 @@ resource "vault_jwt_auth_backend_role" "deploy_aws_plan" {
   }
   token_policies = [vault_policy.deploy_aws_plan.name]
   token_ttl      = 900
+  token_max_ttl  = 900
 }
 
 resource "vault_jwt_auth_backend_role" "deploy_aws_apply" {
@@ -78,4 +79,5 @@ resource "vault_jwt_auth_backend_role" "deploy_aws_apply" {
   }
   token_policies = [vault_policy.deploy_aws_apply.name]
   token_ttl      = 900
+  token_max_ttl  = 900
 }

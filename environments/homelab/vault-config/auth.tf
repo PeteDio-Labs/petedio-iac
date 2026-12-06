@@ -283,6 +283,7 @@ resource "vault_jwt_auth_backend_role" "plane_ci" {
   }
   token_policies = [vault_policy.plane_ci.name]
   token_ttl      = 300
+  token_max_ttl  = 300
 }
 
 # deploy-tracker role → deploy-tracker policy. The deploy- prefix lets the gated vault-config apply
@@ -304,6 +305,7 @@ resource "vault_jwt_auth_backend_role" "tracker_ci" {
   }
   token_policies = [vault_policy.tracker_ci.name]
   token_ttl      = 300
+  token_max_ttl  = 300
 }
 
 # infra-reconcile role → infra-reconcile policy (PET-294). The nightly job in
