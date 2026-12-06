@@ -54,9 +54,9 @@ BROKEN = re.compile(r"^  (UNMANAGED|MISSING|CHANGED|DUPLICATE|UNKNOWN)\b")
 COUNTED = ("UNMANAGED", "MISSING", "CHANGED", "DUPLICATE")
 SUMMARY = re.compile(r"examined (\d+) planned resources .*\((\d+) managed names\): (\d+) finding\(s\)")
 NOISE = re.compile(r"Refreshing state\.\.\.|^\s*$")
-MASK = re.compile(r"\b[0-9a-f]{8}(?:-?[0-9a-f]{4,})+\b|\b[0-9a-f]{12,}\b|\d+")
+MASK = re.compile(r"\b[0-9a-f]{8}(?:-?[0-9a-f]{4,})+\b|\b[0-9a-f]{12,}\b|\d+", re.I)
 UNREAD = re.compile(r"^\w+: UNREAD\b")
-RESULT = re.compile(r"^vault-config-watch: (ok|FINDINGS|NOT PROVED|[a-z][^.(]*)")
+RESULT = re.compile(r"^vault-config-watch: (ok|FINDINGS|NOT PROVED|[a-z][^.]*)")
 REDIRECT_OK = ("https://",)
 REPEAT_DAYS = 7
 QUIET, SEND = 10, 0
@@ -65,12 +65,16 @@ QUIET, SEND = 10, 0
 def fingerprint(text):
     """Hash the result. A list, not a set: two equal lines are two findings."""
     keep, kind, result, counted, claimed, broken = [], "-", False, 0, None, False
+    kinds = set()
     # split("\n"), never splitlines(): that also splits on \r, \x0c, \x85 and U+2028, which
-    # would let two different names read as one line.
+    # would let two different names read as one line. vault-config-watch.py prints an odd name
+    # as one quoted token, so this and the checks below are a second line of defence.
     for line in text.split("\n"):
         m = KIND.match(line)
         if m:
+            broken = broken or m.group(1) in kinds      # each kind prints its header once
             kind = m.group(1)
+            kinds.add(kind)
         m = FINDING.match(line)
         if m:
             # CHANGED, DUPLICATE and UNKNOWN name an address and print after the kinds.
@@ -195,7 +199,7 @@ def main(argv):
         print(__doc__)
         return 2
     try:
-        with open(argv[2]) as fh:
+        with open(argv[2], newline="") as fh:  # no newline translation: \r stays inside its line
             text = fh.read()
     except OSError:
         text = ""

@@ -88,6 +88,8 @@ class Fingerprint(unittest.TestCase):
             "unread policies": watch_output(live={"policies": None}),
             "unread jwt": watch_output(live={"jwt_roles": None}),
             "nothing printed": "",
+            "input OSError": "vault-config-watch: could not read the input (OSError); nothing was examined.\n",
+            "input ValueError": "vault-config-watch: could not read the input (ValueError); nothing was examined.\n",
             "init abort": "ABORT: terraform init failed.\n",
             "plan abort": "ABORT: terraform plan failed.\n",
             "plan abort, other cause": "Error: Unsupported argument\nABORT: terraform plan failed.\n",
@@ -103,23 +105,59 @@ class Fingerprint(unittest.TestCase):
         self.assertEqual(n.fingerprint(a), n.fingerprint(a.replace("34", "35")))
 
     def test_an_early_stop_ignores_ids_and_refresh_lines(self):
-        a = "Error: denied (request id 3f2a9c1e-77aa-4b1c-9d2e-0a1b2c3d4e5f)\nABORT: terraform plan failed.\n"
-        b = "vault_policy.x: Refreshing state... [id=x]\nError: denied (request id 9e8d7c6b-11bb-4c2d-8e3f-ffeeddccbbaa)\nABORT: terraform plan failed.\n"
+        a = "Error: denied (request id 3f2a9c1e-77aa-4b1c-9d2e-0a1b2c3d4e5f, RequestID 17A3F9C2B1D4E5F6)\nABORT: terraform plan failed.\n"
+        b = "vault_policy.x: Refreshing state... [id=x]\nError: denied (request id 9e8d7c6b-11bb-4c2d-8e3f-ffeeddccbbaa, RequestID 18B4A0D3C2E5F607)\nABORT: terraform plan failed.\n"
         self.assertEqual(n.fingerprint(a), n.fingerprint(b))
         self.assertNotEqual(n.fingerprint(a), n.fingerprint(a.replace("denied", "timeout")))
 
-    def test_a_finding_the_parse_cannot_see_never_repeats(self):
-        for name in ("\nx", "x\ny", "x\n  UNMANAGED  y  is in Vault and main does not declare it"):
-            out = watch_output(live={"policies": ["p1", name]})
-            self.assertIn("1 finding(s)", out)
-            self.assertNotEqual(n.fingerprint(out), n.fingerprint(out), repr(name))
-        whole = watch_output(live={"policies": ["p1", "x"]})
-        self.assertEqual(n.fingerprint(whole), n.fingerprint(whole))
+    HEAD = "policies: 2 in Vault, 1 managed, 1 unmanaged, 0 missing\n"
+    LINE = "  UNMANAGED  %s  is in Vault and main does not declare it\n"
+    TAIL = "vault-config-watch: FINDINGS. examined 4 planned resources and 3 of 3 live listings (4 managed names): %d finding(s), 0 unknown, 0 unread\n"
 
-    def test_a_name_with_a_line_separator_is_one_line(self):
-        line = "policies: 2 in Vault, 1 managed, 1 unmanaged, 0 missing\n  UNMANAGED  x%sTAIL  is in Vault and main does not declare it\nvault-config-watch: FINDINGS. x\n"
-        for sep in ("\r", "\x0c", "\x85", "\u2028"):
-            self.assertNotEqual(n.fingerprint(line % (sep + "A")), n.fingerprint(line % (sep + "B")), repr(sep))
+    def never_repeats(self, log):
+        self.assertNotEqual(n.fingerprint(log), n.fingerprint(log), log)
+
+    def test_the_watch_prints_an_odd_name_as_one_line(self):
+        for name in ("\nx", "x\ny", "x\rjwt_roles: 5 in Vault", "x y"):
+            a = watch_output(live={"policies": ["p1", name]})
+            self.assertEqual(n.fingerprint(a), n.fingerprint(a), repr(name))
+            self.assertNotEqual(n.fingerprint(a), n.fingerprint(watch_output(live={"policies": ["p1", name + "z"]})))
+        forged = watch_output(live={"policies": ["p1", "a  is in Vault and main does not declare it\njwt_roles: 5 in Vault", "z"]})
+        honest = watch_output(live={"policies": ["p1", "a"], "jwt_roles": ["r1", "z"]})
+        self.assertNotEqual(n.fingerprint(forged), n.fingerprint(honest))
+
+    def test_a_result_the_parse_cannot_trust_never_repeats(self):
+        ok = self.HEAD + self.LINE % "x" + self.TAIL % 1
+        self.assertEqual(n.fingerprint(ok), n.fingerprint(ok))
+        self.never_repeats(self.HEAD + self.LINE % "x" + self.TAIL % 2)                      # count says 2, 1 line
+        self.never_repeats(self.HEAD + "  UNMANAGED  \n" + self.TAIL % 1)                    # a broken line
+        self.never_repeats(self.HEAD + "  UNMANAGED  x\n" + self.LINE % "y" + self.TAIL % 1)  # a broken line, count fits
+        self.never_repeats(self.HEAD + self.LINE % "a" + self.HEAD + self.LINE % "z" + self.TAIL % 2)  # a kind twice
+
+    def test_equal_lines_count_twice_and_a_separator_does_not_split(self):
+        tail = "vault-config-watch: FINDINGS. short\n"
+        one, two = self.HEAD + self.LINE % "x" + tail, self.HEAD + self.LINE % "x" * 2 + tail
+        self.assertNotEqual(n.fingerprint(one), n.fingerprint(two))
+        for sep in ("\r", "\x0c", "\x85", " "):
+            a, b = (self.HEAD + self.LINE % f"x{sep}{c}" + self.TAIL % 1 for c in "AB")
+            self.assertEqual(n.fingerprint(a), n.fingerprint(a), repr(sep))
+            self.assertNotEqual(n.fingerprint(a), n.fingerprint(b), repr(sep))
+
+    def test_main_reads_the_file_without_newline_translation(self):
+        with tempfile.TemporaryDirectory() as d:
+            got = []
+            for c in "AB":
+                path = os.path.join(d, c)
+                with open(path, "w", newline="") as fh:
+                    fh.write(self.HEAD + self.LINE % f"x\r{c}" + self.TAIL % 1)
+                buf = io.StringIO()
+                with contextlib.redirect_stdout(buf):
+                    self.assertEqual(n.main(["x", "fingerprint", path]), 0)
+                    self.assertEqual(n.main(["x", "fingerprint", path]), 0)
+                first, second = buf.getvalue().split()
+                self.assertEqual(first, second)
+                got.append(first)
+            self.assertNotEqual(got[0], got[1])
 
 
 class Marker(unittest.TestCase):
@@ -131,6 +169,7 @@ class Marker(unittest.TestCase):
                f"{T}{n.SENT}{A} 2026-12-06\r\n")
         self.assertEqual(n.previous_marker(log), (A, D(2026, 12, 6)))
         for bad in ("", f"{T}{n.SENT}not-a-hash 2026-12-06", f"{T}{n.SENT}{A}", f"{T}{n.SENT}{A} 2026-13-40",
+                    f"{T}{n.SENT}{A} 2026-12-06 and more",                        # text after the date
                     f"{n.SENT}{A} 2026-12-06",                                    # no timestamp: not a log line
                     f"{T}  UNMANAGED  {n.SENT}{A} 2026-12-06",                    # a name inside a finding line
                     f"{T}  UNMANAGED  x\u2028{T}{n.SENT}{A} 2026-12-06",          # a separator inside a name
