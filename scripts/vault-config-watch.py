@@ -38,7 +38,12 @@ import sys
 import urllib.error
 import urllib.request
 
-BUILTIN_POLICIES = {"default", "root"}
+# Policies Vault itself creates, which main cannot declare away. `default-ceiling` ships with
+# Vault 2.0's agent registry: Vault adds it to an agent's ceiling policies, and it reads the
+# agent's own record and two policy definitions. The Mac read it on 2026-12-06: read-only, three
+# paths, attached to no role (PET-993; Pedro chose this over a Terraform declaration). The watch
+# compares names, so a change to a built-in's body does not show here.
+BUILTIN_POLICIES = {"default", "root", "default-ceiling"}
 JWT_MOUNT, SSH_MOUNT = "jwt-github", "ssh-client-signer"
 # kind -> (resource type, the attribute that holds the name, the mount the resource must be on)
 KINDS = {
