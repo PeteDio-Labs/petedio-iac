@@ -40,7 +40,7 @@ case "$1 $2" in
   "iam list-attached-user-policies") echo "${MANAGED:-0}" ;;
   "iam list-groups-for-user") echo 0 ;;
   "iam list-access-keys") case "$*" in *AccessKeyId*) jq -R . "$C/keys" | jq -s . ;; *) grep -c . "$C/keys" || true ;; esac ;;
-  "iam create-access-key") id="AKIANEW$RANDOM"; echo "$id" >> "$C/keys"; printf '{"AccessKey":{"AccessKeyId":"%s","SecretAccessKey":"fake"}}\n' "$id" ;;
+  "iam create-access-key") id="AKIANEW$RANDOM"; echo "$id" >> "$C/keys"; printf '{"AccessKey":{"AccessKeyId":"%s","SecretAccessKey":"leakcanary"}}\n' "$id" ;;
   "iam delete-access-key") a="$*"; k="${a##*--access-key-id }"; grep -v "^$k$" "$C/keys" > "$C/keys.n" || true; mv "$C/keys.n" "$C/keys" ;;
   *) echo "fake aws: unhandled $*" >&2; exit 2 ;;
 esac
@@ -87,7 +87,7 @@ echo "case 1: a first seed"
 fresh; rc="$(run bash "$SEED" --profile p)"
 [ "$rc" = 0 ] && [ "$(keys)" = 1 ] && [ "$(cat "$C/vault.version")" = 1 ] && grep -q '^AWS_SECRET_ACCESS_KEY=' "$C/guest-aws.env" && grep -q -- '-cas=0' "$C/vault.log" \
   && ok "exit 0, 1 key, Vault written with cas=0, file placed in the guest" || bad "rc=$rc keys=$(keys); $(tail -n 3 "$C/out")"
-! grep -q 's3cr3t' "$C/out" "$C/aws.log" "$C/vault.log" && ok "the secret appears in no output and no argv" || bad "the secret leaked into output or argv"
+! grep -q 'leakcanary' "$C/out" "$C/aws.log" "$C/vault.log" && ok "the secret appears in no output and no argv" || bad "the secret leaked into output or argv"
 [ "$(jq -c '[.Statement[].Action]' "$C/policy")" = '["s3:GetObject","s3:ListBucket"]' ] && ok "the policy grants GetObject and ListBucket only" || bad "policy: $(jq -c . "$C/policy")"
 
 echo "case 2: the path already holds a key"
