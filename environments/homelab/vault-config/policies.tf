@@ -225,6 +225,17 @@ resource "vault_policy" "ansible" {
       capabilities = ["read"]
     }
 
+    # A deny beats the wildcard above. These two secrets edit the lab's Cloudflare settings,
+    # and no Ansible play reads them: the keys.yml apply job and the seed scripts reach them
+    # through their own roles. PET-994.
+    path "kv/data/services/keys-cloudflare" {
+      capabilities = ["deny"]
+    }
+
+    path "kv/data/services/failover-dns" {
+      capabilities = ["deny"]
+    }
+
     # kv/db/* — the per-database owner passwords declared in databases.tf.
     #
     # WHY ANSIBLE NEEDS THIS AT ALL. Until Plane, every database password was consumed
