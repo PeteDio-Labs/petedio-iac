@@ -18,13 +18,17 @@ PREFIX="$1"; OUT="$2"
 for t in vault jq; do command -v "$t" >/dev/null || die "$t not in PATH."; done
 
 umask 077
+trap 'rm -f "$OUT.one" "$OUT.new" "$OUT.err"' EXIT
 rc=0
-listing="$(vault kv list -format=json kv/callers/internal 2>/dev/null)" || rc=$?
-if [ "$rc" -eq 2 ]; then
-  listing='[]'   # vault kv list exits 2 when the prefix holds nothing
+listing="$(vault kv list -format=json kv/callers/internal 2>"$OUT.err")" || rc=$?
+if [ "$rc" -eq 2 ] && grep -q "No value found" "$OUT.err"; then
+  listing='[]'   # an empty prefix: Vault says so on stderr and exits 2
 elif [ "$rc" -ne 0 ]; then
-  die "vault kv list kv/callers/internal failed (exit $rc): sealed Vault, bad token or no read access."
+  # Exit 2 also covers a 403 and a sealed Vault, so only the message above counts as empty.
+  die "vault kv list kv/callers/internal failed (exit $rc): $(tr '\n' ' ' <"$OUT.err" | cut -c1-200)"
 fi
+names_out="$(printf '%s' "$listing" | jq -r '.[] | select(endswith("/") | not)')" \
+  || die "kv/callers/internal listing is not a JSON array of names."
 echo '{}' >"$OUT"
 seen=0; read_n=0; names=""
 while IFS= read -r n; do
@@ -40,5 +44,7 @@ while IFS= read -r n; do
   jq -s 'add' "$OUT" "$OUT.one" >"$OUT.new" && mv "$OUT.new" "$OUT"
   rm -f "$OUT.one"
   read_n=$((read_n + 1)); names="$names $caller"
-done < <(printf '%s' "$listing" | jq -r '.[] | select(endswith("/") | not)')
+done <<EOF2
+$names_out
+EOF2
 echo "  internal callers ($PREFIX): read $read_n of $seen entries under kv/callers/internal:${names:- none}"
