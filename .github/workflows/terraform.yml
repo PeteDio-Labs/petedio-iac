@@ -203,6 +203,24 @@ jobs:
         working-directory: environments/authentik
         run: terraform validate
 
+      # environments/docs is the AWS root of the docs site, built from modules/portfolio-site. Nothing else in CI
+      # loads that module, so validate it here, with dummy variable values. The functions
+      # test renders the CloudFront functions the module ships and runs them under node.
+      - name: Init docs root (no backend)
+        working-directory: environments/docs
+        run: terraform init -input=false -backend=false
+
+      - name: Validate docs root
+        working-directory: environments/docs
+        env:
+          TF_VAR_aws_profile: validate
+          TF_VAR_cloudflare_zone_id: validate
+        run: terraform validate
+
+      - name: Test the CloudFront functions
+        working-directory: .
+        run: bash scripts/test-portfolio-site-functions.sh
+
       # environments/offsite-watchdog is the AWS root of the off-site watchdog, its alarms and its
       # budgets (PET-966). Applied by hand from 247. The same explicit, credential-free validate,
       # because `terraform validate` is not recursive and nothing else in CI read the root.
