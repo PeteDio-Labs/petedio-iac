@@ -13,6 +13,41 @@ provider "aws" {
   profile = var.aws_profile
 }
 
+# Cloudflare reads CLOUDFLARE_API_TOKEN from the environment. The Mac exports it from Vault for the apply.
+provider "cloudflare" {}
+
+# The origin boundary. CloudFront refuses a request without this secret in x-docs-origin, and a Cloudflare rule adds it
+# to every request for docs.pdlab.dev after Access has checked the login, so the cloudfront.net address answers 403.
+# The value sits in this state and in the CloudFront function. Rotate it with
+# `terraform apply -replace=random_password.origin`: one apply updates both sides.
+resource "random_password" "origin" {
+  length  = 40
+  special = false
+}
+
+resource "cloudflare_ruleset" "origin_header" {
+  zone_id     = var.cloudflare_zone_id
+  name        = "docs origin header"
+  description = "Adds the origin secret to requests for the docs site."
+  kind        = "zone"
+  phase       = "http_request_late_transform"
+
+  rules = [{
+    action      = "rewrite"
+    description = "Send x-docs-origin to CloudFront for docs.pdlab.dev."
+    enabled     = true
+    expression  = "(http.host eq \"docs.pdlab.dev\")"
+    action_parameters = {
+      headers = {
+        "x-docs-origin" = {
+          operation = "set"
+          value     = random_password.origin.result
+        }
+      }
+    }
+  }]
+}
+
 module "docs" {
   source = "../../modules/portfolio-site"
   providers = {
@@ -29,9 +64,9 @@ module "docs" {
   directory_urls      = true
   allow_inline_script = true
 
-  # CloudFront answers 403 unless the request carries the secret Cloudflare adds, so the cloudfront.net address is no
-  # way around the login.
-  origin_secret = var.origin_secret
+  # CloudFront answers 403 unless the request carries the secret the rule above adds, so the cloudfront.net address is
+  # no way around the login.
+  origin_secret = random_password.origin.result
 
   attach_domain = var.attach_domain
   tags          = { project = "petedio-docs" }

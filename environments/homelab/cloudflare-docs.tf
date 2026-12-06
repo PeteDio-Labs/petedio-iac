@@ -70,40 +70,5 @@ resource "cloudflare_dns_record" "docs_site" {
   depends_on = [cloudflare_zero_trust_access_application.docs]
 }
 
-# The origin boundary. CloudFront refuses a request without this secret in x-docs-origin, and Cloudflare adds it to
-# every request for docs.pdlab.dev, after Access has checked the login. The cloudfront.net address therefore answers 403.
-# The value sits in this state, like the rest of the zone's config, and in the CloudFront function. Rotate it with
-# `terraform apply -replace=random_password.docs_origin`, then apply environments/docs with the new value.
-resource "random_password" "docs_origin" {
-  length  = 40
-  special = false
-}
-
-resource "cloudflare_ruleset" "docs_origin_header" {
-  zone_id     = local.cloudflare_zone_id
-  name        = "docs origin header"
-  description = "Adds the origin secret to requests for the docs site."
-  kind        = "zone"
-  phase       = "http_request_late_transform"
-
-  rules = [{
-    action      = "rewrite"
-    description = "Send x-docs-origin to CloudFront for docs.pdlab.dev."
-    enabled     = true
-    expression  = "(http.host eq \"docs.pdlab.dev\")"
-    action_parameters = {
-      headers = {
-        "x-docs-origin" = {
-          operation = "set"
-          value     = random_password.docs_origin.result
-        }
-      }
-    }
-  }]
-}
-
-output "docs_origin_secret" {
-  description = "The origin secret for environments/docs. Read it with terraform output -raw docs_origin_secret."
-  value       = random_password.docs_origin.result
-  sensitive   = true
-}
+# The origin boundary lives in environments/docs: it makes the origin secret, puts it in the CloudFront function and
+# adds it to requests through a Cloudflare rule, in one apply. See environments/docs/README.md.
