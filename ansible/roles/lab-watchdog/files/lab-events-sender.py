@@ -30,6 +30,10 @@ LOKI = os.environ.get("EVENTS_LOKI", "http://192.168.50.240:3100")
 HEARTBEAT = os.environ.get("EVENTS_HEARTBEAT", "/etc/lab-watchdog/heartbeat")
 CURSOR = os.environ.get("EVENTS_CURSOR", "/var/lib/lab-watchdog/events.cursor")
 LOOKBACK_S = int(os.environ.get("EVENTS_LOOKBACK_S", "3600"))
+# A writer can push a line a few seconds after the line's own timestamp. The query stops this far
+# behind the clock, so the cursor never passes a line that has yet to arrive.
+SETTLE_S = int(os.environ.get("EVENTS_SETTLE_S", "30"))
+FIELD_MAX = 200     # the endpoint keeps 200 characters of each field
 PAGE = 500          # events per Loki query
 MAX_PAGES = 20      # a run ships at most 10,000 events, the rest waits for the next run
 MAX_COUNT = 50      # the endpoint's cap
@@ -59,7 +63,10 @@ def to_event(ts_ns, line):
     level = "error" if kind.endswith(".firing") else "info"
     when = datetime.datetime.fromtimestamp(int(ts_ns) / 1e9, datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
     msg = " ".join(str(x) for x in (kind, d.get("rule", ""), d.get("key", ""), d.get("host", "")) if x)
-    return {"id": str(d.get("event_id") or ts_ns), "ts": when, "source": str(d.get("source", "loki")), "level": level, "msg": msg}
+    # Cut each field to what the endpoint keeps. An uncut field could pass the endpoint's body cap,
+    # and a batch it refuses would hold the cursor in place on every later run.
+    return {"id": str(d.get("event_id") or ts_ns)[:FIELD_MAX], "ts": when, "source": str(d.get("source", "loki"))[:FIELD_MAX],
+            "level": level, "msg": msg[:FIELD_MAX]}
 
 
 def read_cursor():
@@ -70,7 +77,10 @@ def read_cursor():
 
 
 def query(start_ns):
-    qs = urllib.parse.urlencode({"query": '{job="events"}', "start": str(start_ns), "end": str(int(time.time() * 1e9)),
+    end_ns = int((time.time() - SETTLE_S) * 1e9)
+    if end_ns <= start_ns:
+        return []
+    qs = urllib.parse.urlencode({"query": '{job="events"}', "start": str(start_ns), "end": str(end_ns),
                                  "limit": str(PAGE), "direction": "forward"})
     with urllib.request.urlopen(LOKI + "/loki/api/v1/query_range?" + qs, timeout=15) as r:
         body = json.load(r)
@@ -115,6 +125,11 @@ def main(argv):
             rows = query(cursor + 1)
             if not rows:
                 break
+            full = len(rows) >= PAGE
+            # A full page can end inside a run of lines that share one timestamp. Leave that run for
+            # the next page, because the cursor moves past a timestamp as a whole.
+            if full and rows[0][0] < rows[-1][0]:
+                rows = [r for r in rows if r[0] < rows[-1][0]]
             read += len(rows)
             for group in batches([(ts, to_event(ts, line)) for ts, line in rows]):
                 if check:
@@ -126,7 +141,7 @@ def main(argv):
                     cursor = group[-1][0]
                     os.makedirs(os.path.dirname(CURSOR), exist_ok=True)
                     open(CURSOR, "w").write(str(cursor))
-            if check or len(rows) < PAGE:
+            if check or not full:
                 break
             cursor = rows[-1][0]
     except (urllib.error.URLError, OSError, RuntimeError, ValueError) as e:
