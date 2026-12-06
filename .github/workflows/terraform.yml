@@ -160,6 +160,10 @@ jobs:
           scripts/test-portfolio-plan.sh
           scripts/test-seed-aws-portfolio-plan.sh
           scripts/test-authentik-sync.sh
+          scripts/test-seed-authentik-aws.sh
+          scripts/test-authentik-standby.sh
+          scripts/test-seed-authentik-standby.sh
+          scripts/test-authentik-return-to-lab.sh
 
       - name: Init (no backend — a hosted runner has no MinIO creds/LAN)
         run: terraform init -input=false -backend=false

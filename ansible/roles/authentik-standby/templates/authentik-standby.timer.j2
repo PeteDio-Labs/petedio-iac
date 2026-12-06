@@ -1,0 +1,10 @@
+[Unit]
+Description=Run authentik-standby four times a day
+
+[Timer]
+OnCalendar={{ authentik_standby_on_calendar }}
+Persistent=true
+RandomizedDelaySec=300
+
+[Install]
+WantedBy=timers.target

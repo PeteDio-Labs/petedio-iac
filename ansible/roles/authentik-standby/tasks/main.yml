@@ -1,0 +1,187 @@
+---
+# Install the standby restore inside LXC 119, run from the node that holds it. lab-action reaches
+# the nodes only, so the files are staged on the node and pushed with `pct push`.
+
+- name: Stage directory on the node
+  ansible.builtin.file:
+    path: "{{ authentik_standby_stage_dir }}"
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: Stage the standby script
+  ansible.builtin.copy:
+    src: authentik-standby.sh
+    dest: "{{ authentik_standby_stage_dir }}/authentik-standby.sh"
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: Stage the config and the units
+  ansible.builtin.template:
+    src: "{{ item }}.j2"
+    dest: "{{ authentik_standby_stage_dir }}/{{ item }}"
+    owner: root
+    group: root
+    mode: "0644"
+  loop:
+    - standby.conf
+    - authentik-standby.service
+    - authentik-standby.timer
+
+# One line per file: "<sha256>  <path>", or nothing for a file the guest lacks.
+- name: Read what the guest holds
+  ansible.builtin.command:
+    argv:
+      - pct
+      - exec
+      - "{{ authentik_standby_vmid }}"
+      - --
+      - sh
+      - -c
+      - >-
+        sha256sum /usr/local/sbin/authentik-standby.sh /etc/authentik-standby/standby.conf
+        /etc/systemd/system/authentik-standby.service /etc/systemd/system/authentik-standby.timer 2>/dev/null;
+        systemctl is-enabled authentik-standby.timer 2>/dev/null || true
+  register: authentik_standby_guest
+  changed_when: false
+  failed_when: false
+  check_mode: false  # lab-action: read-only
+
+- name: Read what the node staged
+  ansible.builtin.command:
+    argv:
+      - sha256sum
+      - "{{ authentik_standby_stage_dir }}/authentik-standby.sh"
+      - "{{ authentik_standby_stage_dir }}/standby.conf"
+      - "{{ authentik_standby_stage_dir }}/authentik-standby.service"
+      - "{{ authentik_standby_stage_dir }}/authentik-standby.timer"
+  register: authentik_standby_staged
+  changed_when: false
+  failed_when: false
+  check_mode: false  # lab-action: read-only
+
+- name: Decide whether the guest differs
+  ansible.builtin.set_fact:
+    authentik_standby_differs: >-
+      {{ (authentik_standby_staged.stdout_lines | map('split') | map('first') | list)
+         != (authentik_standby_guest.stdout_lines | select('match', '^[0-9a-f]{64} ') | map('split') | map('first') | list)
+         or 'enabled' not in authentik_standby_guest.stdout_lines }}
+
+- name: Report the plan
+  ansible.builtin.debug:
+    msg: >-
+      Staged {{ authentik_standby_staged.stdout_lines | length }} of 4 files on the node (a first check stages none),
+      and read {{ authentik_standby_guest.stdout_lines | select('match', '^[0-9a-f]{64} ') | list | length }} of 4 in
+      guest {{ authentik_standby_vmid }}.
+      {{ 'The guest differs: this run installs the standby.' if authentik_standby_differs
+         else 'The guest matches: nothing to install.' }}
+
+- name: Make the config directory in the guest
+  ansible.builtin.command:
+    argv: [pct, exec, "{{ authentik_standby_vmid }}", --, install, -d, -m, "0700", /etc/authentik-standby]
+  changed_when: true
+  when:
+    - authentik_standby_differs
+    - not ansible_check_mode
+
+- name: Push the files into the guest
+  ansible.builtin.command:
+    argv:
+      - pct
+      - push
+      - "{{ authentik_standby_vmid }}"
+      - "{{ authentik_standby_stage_dir }}/{{ item.src }}"
+      - "{{ item.dest }}"
+      - --perms
+      - "{{ item.mode }}"
+  loop:
+    - { src: authentik-standby.sh, dest: /usr/local/sbin/authentik-standby.sh.new, mode: "0755" }
+    - { src: standby.conf, dest: /etc/authentik-standby/standby.conf, mode: "0644" }
+    - { src: authentik-standby.service, dest: /etc/systemd/system/authentik-standby.service, mode: "0644" }
+    - { src: authentik-standby.timer, dest: /etc/systemd/system/authentik-standby.timer, mode: "0644" }
+  loop_control:
+    label: "{{ item.dest }}"
+  changed_when: true
+  when:
+    - authentik_standby_differs
+    - not ansible_check_mode
+
+# bash reads a script as it runs it, so writing the file in place under a restore could feed
+# that restore half of each version. The rename is atomic, and the lock waits for a run to end.
+- name: Put the script in place under the standby's lock
+  ansible.builtin.command:
+    argv:
+      - pct
+      - exec
+      - "{{ authentik_standby_vmid }}"
+      - --
+      - flock
+      - -w
+      - "900"
+      - /run/authentik-standby.lock
+      - mv
+      - -f
+      - /usr/local/sbin/authentik-standby.sh.new
+      - /usr/local/sbin/authentik-standby.sh
+  changed_when: true
+  when:
+    - authentik_standby_differs
+    - not ansible_check_mode
+
+- name: Enable the timer in the guest
+  ansible.builtin.command:
+    argv:
+      - pct
+      - exec
+      - "{{ authentik_standby_vmid }}"
+      - --
+      - sh
+      - -c
+      - systemctl daemon-reload && systemctl enable --now authentik-standby.timer
+  changed_when: true
+  when:
+    - authentik_standby_differs
+    - not ansible_check_mode
+
+# `status` only prints the state file. It exits 1 when a restore is half done, and the assert
+# below fails the play on that.
+# The last two lines are for the reader: a service whose restart policy is not unless-stopped
+# starts again when the guest reboots, and with no textfile directory the alerts read nothing.
+- name: Read the standby's state
+  ansible.builtin.command:
+    argv:
+      - pct
+      - exec
+      - "{{ authentik_standby_vmid }}"
+      - --
+      - sh
+      - -c
+      - >-
+        if [ -x /usr/local/sbin/authentik-standby.sh ]; then /usr/local/sbin/authentik-standby.sh status || echo half-done-restore=yes;
+        else echo state=not-installed; fi;
+        test -s /etc/authentik-standby/aws.env && echo key=present || echo key=absent;
+        grep -c "restart: unless-stopped" /opt/authentik/docker-compose.yml | sed "s/^/restart-unless-stopped-lines=/";
+        grep -c "restart: always" /opt/authentik/docker-compose.yml | sed "s/^/restart-always-lines=/";
+        test -d /var/lib/prometheus/node-exporter && echo textfile-dir=present || echo textfile-dir=absent
+  register: authentik_standby_state
+  changed_when: false
+  check_mode: false  # lab-action: read-only
+
+- name: Report the standby's state
+  ansible.builtin.debug:
+    msg: "{{ authentik_standby_state.stdout_lines }}"
+
+# `restart: always` starts a stopped server again when the guest or Docker restarts. A standby
+# that starts by itself serves an old copy, or a half-restored one, with nobody asking.
+- name: Refuse a compose file that restarts a stopped container, and a half-done restore
+  ansible.builtin.assert:
+    that:
+      - "'restart-always-lines=0' in authentik_standby_state.stdout_lines"
+      - "'half-done-restore=yes' not in authentik_standby_state.stdout_lines"
+    fail_msg: >-
+      /opt/authentik/docker-compose.yml in guest {{ authentik_standby_vmid }} has a `restart: always` line,
+      or the count was not read, or `status` reports a half-done restore. Set every service to
+      `restart: unless-stopped` (roles/authentik), and read docs/runbooks/authentik-aws.md for the restore.
+    success_msg: "Read /opt/authentik/docker-compose.yml: 0 lines say `restart: always`."
