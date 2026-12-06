@@ -41,7 +41,20 @@ SENT, QUIET_MARK = "watch-dm-sent: ", "watch-dm-quiet: "
 MARKER = re.compile(r"^(?:\ufeff)?\d{4}-\d{2}-\d{2}T[0-9:.]+Z watch-dm-(?:sent|quiet): ([0-9a-f]{64}) (\d{4}-\d{2}-\d{2})$")
 EVENTS = ("schedule", "workflow_dispatch")
 KIND = re.compile(r"^(\w+): (?:\d+ in Vault|UNREAD\b)")
-FINDING = re.compile(r"^  (UNMANAGED|MISSING|CHANGED|DUPLICATE|UNKNOWN) +\S.*$")
+# A finding line must be whole: its keyword, a name, and the sentence the watch ends it with.
+# A name from Vault that holds a newline breaks its line, the broken line is not counted, and
+# the count check below then refuses to compare the result.
+FINDING = re.compile(r"^  (?:(UNMANAGED) +\S.* is in Vault and main does not declare it"
+                     r"|(MISSING) +\S.* is declared on main and Vault does not hold it"
+                     r"|(CHANGED|DUPLICATE|UNKNOWN) +\S.*)$")
+# A drift note is not a finding, but it is part of the result: a hand edit of a resource whose
+# plan already differs adds only this line. It stays until an apply, so it is stable.
+DRIFT = re.compile(r"^  note: drift ")
+BROKEN = re.compile(r"^  (UNMANAGED|MISSING|CHANGED|DUPLICATE|UNKNOWN)\b")
+COUNTED = ("UNMANAGED", "MISSING", "CHANGED", "DUPLICATE")
+SUMMARY = re.compile(r"examined (\d+) planned resources .*\((\d+) managed names\): (\d+) finding\(s\)")
+NOISE = re.compile(r"Refreshing state\.\.\.|^\s*$")
+MASK = re.compile(r"\b[0-9a-f]{8}(?:-?[0-9a-f]{4,})+\b|\b[0-9a-f]{12,}\b|\d+")
 UNREAD = re.compile(r"^\w+: UNREAD\b")
 RESULT = re.compile(r"^vault-config-watch: (ok|FINDINGS|NOT PROVED|[a-z][^.(]*)")
 REDIRECT_OK = ("https://",)
@@ -51,29 +64,45 @@ QUIET, SEND = 10, 0
 
 def fingerprint(text):
     """Hash the result. A list, not a set: two equal lines are two findings."""
-    keep, kind, result = [], "-", False
+    keep, kind, result, counted, claimed, broken = [], "-", False, 0, None, False
     # split("\n"), never splitlines(): that also splits on \r, \x0c, \x85 and U+2028, which
     # would let two different names read as one line.
     for line in text.split("\n"):
         m = KIND.match(line)
         if m:
             kind = m.group(1)
-        if FINDING.match(line):
+        m = FINDING.match(line)
+        if m:
             # CHANGED, DUPLICATE and UNKNOWN name an address and print after the kinds.
-            under = kind if line.split()[0] in ("UNMANAGED", "MISSING") else "-"
+            word = m.group(1) or m.group(2) or m.group(3)
+            under = kind if word in ("UNMANAGED", "MISSING") else "-"
+            counted += word in COUNTED
             keep.append(f"{under}|{line.rstrip()}")
+        elif BROKEN.match(line):
+            broken = True
+        elif DRIFT.match(line):
+            keep.append(line.rstrip())
         elif UNREAD.match(line):
             keep.append(line.rstrip())
         m = RESULT.match(line)
         if m:
             result = True
             keep.append("result " + m.group(1).strip())
+            c = SUMMARY.search(line)
+            if c:
+                claimed = int(c.group(3))
+                keep.append(f"planned {'none' if c.group(1) == '0' else 'some'}, managed {'none' if c.group(2) == '0' else 'some'}")
     if not result:
         # No result line: the watch stopped early (a refused static check, a failed init, plan
         # or fetch, a crash). Nothing else tells those apart, so every line counts, with digits
         # masked so a count or a timestamp does not make one failure look like two.
-        keep += ["early|" + re.sub(r"\d+", "N", ln.rstrip()) for ln in text.split("\n") if ln.strip()]
+        # Ids and terraform's refresh lines are masked or dropped for the same reason.
+        keep += ["early|" + MASK.sub("N", ln.rstrip()) for ln in text.split("\n") if not NOISE.search(ln)]
         keep.append("result none")
+    elif broken or (claimed is not None and claimed != counted):
+        # A finding line is not whole, or the summary counts a finding this parse did not see
+        # as a line. The result cannot be compared, so it never equals an earlier one.
+        keep.append("uncomparable " + os.urandom(16).hex())
     return hashlib.sha256("\n".join(sorted(keep)).encode()).hexdigest()
 
 

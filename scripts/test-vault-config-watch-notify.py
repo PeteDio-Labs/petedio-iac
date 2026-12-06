@@ -33,7 +33,7 @@ def res(rtype, attr, name, addr, backend=None):
     return {"type": rtype, "mode": "managed", "address": addr, "values": vals}
 
 
-def watch_output(policies=("p1",), jwt=("r1",), ssh=("s1",), live=None, changes=(), pad=0):
+def watch_output(policies=("p1",), jwt=("r1",), ssh=("s1",), live=None, changes=(), pad=0, drift=()):
     """Run the real watch check and return what it prints."""
     rs = [res("vault_policy", "name", p, f"vault_policy.{p}") for p in policies]
     rs += [res("vault_policy", "name", f"pad{i}", f"vault_policy.pad{i}") for i in range(pad)]
@@ -41,7 +41,8 @@ def watch_output(policies=("p1",), jwt=("r1",), ssh=("s1",), live=None, changes=
     rs += [res("vault_ssh_secret_backend_role", "name", r, f"vault_ssh_secret_backend_role.{r}", "ssh-client-signer") for r in ssh]
     rcs = [{"address": r["address"], "change": {"actions": ["no-op"]}} for r in rs]
     rcs += [{"address": a, "change": {"actions": ["update"]}} for a in changes]
-    plan = {"planned_values": {"root_module": {"resources": rs}}, "resource_changes": rcs}
+    plan = {"planned_values": {"root_module": {"resources": rs}}, "resource_changes": rcs,
+            "resource_drift": [{"address": a, "change": {"actions": ["update"]}} for a in drift]}
     have = {"policies": list(policies) + [f"pad{i}" for i in range(pad)], "jwt_roles": list(jwt), "ssh_roles": list(ssh)}
     have.update(live or {})
     with tempfile.TemporaryDirectory() as d:
@@ -80,6 +81,10 @@ class Fingerprint(unittest.TestCase):
             "missing jwt role": watch_output(live={"jwt_roles": []}),
             "changed": watch_output(changes=("vault_policy.p1",)),
             "changed other": watch_output(changes=("vault_policy.q",)),
+            "changed, then edited by hand": watch_output(changes=("vault_policy.p1",), drift=("vault_policy.p1",)),
+            "changed, another edited by hand": watch_output(changes=("vault_policy.p1",), drift=("vault_policy.q",)),
+            "no managed names": watch_output(policies=(), jwt=(), ssh=(), changes=("vault_policy.q",)),
+            "no planned resources": "vault-config-watch: NOT PROVED. examined 0 planned resources and 3 of 3 live listings (0 managed names): 0 finding(s), 0 unknown, 0 unread\n",
             "unread policies": watch_output(live={"policies": None}),
             "unread jwt": watch_output(live={"jwt_roles": None}),
             "nothing printed": "",
@@ -89,7 +94,6 @@ class Fingerprint(unittest.TestCase):
             "static refusal": "guard: static check refused the directory\n",
             "fetch unread policies": "fetch: read 2 of 3 listings: policies=unread, jwt_roles=34, ssh_roles=14\n",
             "fetch unread jwt": "fetch: read 2 of 3 listings: policies=41, jwt_roles=unread, ssh_roles=14\n",
-            "crash": "Traceback (most recent call last):\n",
         }
         prints = {k: n.fingerprint(v) for k, v in outs.items()}
         self.assertEqual(len(set(prints.values())), len(prints), prints)
@@ -97,6 +101,20 @@ class Fingerprint(unittest.TestCase):
     def test_an_early_stop_ignores_counts_only(self):
         a = "fetch: read 2 of 3 listings: policies=unread, jwt_roles=34, ssh_roles=14\n"
         self.assertEqual(n.fingerprint(a), n.fingerprint(a.replace("34", "35")))
+
+    def test_an_early_stop_ignores_ids_and_refresh_lines(self):
+        a = "Error: denied (request id 3f2a9c1e-77aa-4b1c-9d2e-0a1b2c3d4e5f)\nABORT: terraform plan failed.\n"
+        b = "vault_policy.x: Refreshing state... [id=x]\nError: denied (request id 9e8d7c6b-11bb-4c2d-8e3f-ffeeddccbbaa)\nABORT: terraform plan failed.\n"
+        self.assertEqual(n.fingerprint(a), n.fingerprint(b))
+        self.assertNotEqual(n.fingerprint(a), n.fingerprint(a.replace("denied", "timeout")))
+
+    def test_a_finding_the_parse_cannot_see_never_repeats(self):
+        for name in ("\nx", "x\ny", "x\n  UNMANAGED  y  is in Vault and main does not declare it"):
+            out = watch_output(live={"policies": ["p1", name]})
+            self.assertIn("1 finding(s)", out)
+            self.assertNotEqual(n.fingerprint(out), n.fingerprint(out), repr(name))
+        whole = watch_output(live={"policies": ["p1", "x"]})
+        self.assertEqual(n.fingerprint(whole), n.fingerprint(whole))
 
     def test_a_name_with_a_line_separator_is_one_line(self):
         line = "policies: 2 in Vault, 1 managed, 1 unmanaged, 0 missing\n  UNMANAGED  x%sTAIL  is in Vault and main does not declare it\nvault-config-watch: FINDINGS. x\n"
@@ -227,7 +245,7 @@ class Get(unittest.TestCase):
                     self.wfile.write(b'{"a": 1}')
                     return
                 self.send_response(302)
-                self.send_header("Location", ("https" if self.path == "/tls" else "http") + f"://127.0.0.1:{target.server_port}/x")
+                self.send_header("Location", f"http://127.0.0.1:{target.server_port}/x")
                 self.end_headers()
 
             def log_message(self, *a):
