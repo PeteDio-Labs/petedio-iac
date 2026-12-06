@@ -51,3 +51,9 @@ lab_watchdog_discord_dm_channel_id: ""
 # file on the host as it is.
 lab_watchdog_heartbeat_url: ""
 lab_watchdog_heartbeat_secret: ""
+
+# The lab events sender. It reads Loki's {job="events"} stream on metrics-240 and posts the events
+# to the off-site watchdog's /events endpoint, with the heartbeat URL and secret above. The timer
+# runs only when the heartbeat config exists, so a sender that cannot post never reads as running.
+lab_events_interval: "2min"
+lab_events_loki_url: "http://192.168.50.240:3100"
