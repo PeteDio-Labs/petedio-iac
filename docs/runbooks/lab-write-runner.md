@@ -18,7 +18,7 @@ It does not stop a wrong job from waiting for the right one.
 | Control | How | What it stops |
 |---|---|---|
 | Scope | Registered with the `petedio-iac` repository, not the org | A job from any other repository |
-| Gate | A root-owned job-started hook, `/usr/local/sbin/lab-write-job-gate` | A job that is not a listed workflow file on `main`, started by `workflow_dispatch`. This covers a branch's copy of a workflow that asks for the `lab-write` label. |
+| Gate | A root-owned job-started hook, `/usr/local/sbin/lab-write-job-gate.sh` | A job that is not a listed workflow file on `main`, started by `workflow_dispatch`. This covers a branch's copy of a workflow that asks for the `lab-write` label. |
 | No root | No Docker, no sudo, and the hook is set in a root-owned systemd drop-in | The runner user editing or unsetting the gate |
 | Label | `lab-write`, which only the apply job asks for | A job landing here by accident |
 
@@ -58,7 +58,8 @@ the box that holds the apply token, so treat a change to that list as a trust-bo
    The play ends by running the gate against a refused job and an allowed one. Its last task
    prints both results.
 3. Dispatch the canary from `main` and from a branch. **Both runs must end red**, with
-   `lab-write gate: REFUSED` in the log.
+   `lab-write gate: REFUSED` in the log. A log that says `FAULT. bash read a job's BASH_ENV`
+   is a failed canary even though the run is red: a job's environment reached the gate.
 
    ```bash
    gh workflow run lab-write-runner-canary.yml --ref main

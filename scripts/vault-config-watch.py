@@ -38,7 +38,12 @@ import sys
 import urllib.error
 import urllib.request
 
-BUILTIN_POLICIES = {"default", "root"}
+# Policies Vault itself creates, which main cannot declare away. `default-ceiling` ships with
+# Vault 2.0's agent registry: Vault adds it to an agent's ceiling policies, and it reads the
+# agent's own record and two policy definitions. The Mac read it on 2026-12-06: read-only, three
+# paths, attached to no role (PET-993; Pedro chose this over a Terraform declaration). The watch
+# compares names, so a change to a built-in's body does not show here.
+BUILTIN_POLICIES = {"default", "root", "default-ceiling"}
 JWT_MOUNT, SSH_MOUNT = "jwt-github", "ssh-client-signer"
 # kind -> (resource type, the attribute that holds the name, the mount the resource must be on)
 KINDS = {
@@ -96,6 +101,18 @@ def resources(module):
     yield from module.get("resources", [])
     for child in module.get("child_modules", []):
         yield from resources(child)
+
+
+def drifted(rc):
+    """The names of the top-level attributes a drift entry changed, never their values. A note
+    that names no attribute cannot be acted on: nobody can tell a provider default that Vault
+    filled in from a hand edit."""
+    change = rc.get("change") or {}
+    before, after = change.get("before") or {}, change.get("after") or {}
+    if not isinstance(before, dict) or not isinstance(after, dict):
+        return "attributes not read"
+    names = sorted(k for k in set(before) | set(after) if before.get(k) != after.get(k))
+    return ",".join(show(k) for k in names) if names else "no attribute differs"
 
 
 def managed(plan):
@@ -163,7 +180,7 @@ def check(plan_path, live_path):
     for rc in changes:
         print(f"  CHANGED    {show(rc.get('address'))} {rc.get('change', {}).get('actions')}  Vault and main disagree; a merge waits for its apply, or Vault was edited")
     for rc in drift:
-        print(f"  note: drift {show(rc.get('address'))}  changed in Vault outside Terraform since the last apply (not counted)")
+        print(f"  note: drift {show(rc.get('address'))} [{drifted(rc)}]  changed in Vault outside Terraform since the last apply (not counted)")
     for addr in unknown:
         print(f"  UNKNOWN    {show(addr)}  the plan does not know this resource's name or mount")
     total = len(plan.get("resource_changes", []))

@@ -71,6 +71,15 @@ class T(unittest.TestCase):
         code, out = run(live=dict(LIVE, policies=list(LIVE["policies"]) + ["deploy-x/y.z"]))
         self.assertIn("  UNMANAGED  deploy-x/y.z  is in Vault", out)
 
+    def test_vault_built_ins_are_not_findings_and_near_names_are(self):
+        live = dict(LIVE, policies=list(LIVE["policies"]) + ["default", "root", "default-ceiling"])
+        code, out = run(live=live)
+        self.assertEqual(code, 0, out)
+        for near in ("default-ceiling2", "default_ceiling", "Default-ceiling", "default-ceiling "):
+            code, out = run(live=dict(LIVE, policies=list(LIVE["policies"]) + [near]))
+            self.assertEqual(code, 1, near)
+            self.assertIn("UNMANAGED", out)
+
     def test_unmanaged_name_is_a_finding_even_when_it_fits_a_declared_pattern(self):
         for kind in ("policies", "jwt_roles", "ssh_roles"):
             live = copy.deepcopy(LIVE)
@@ -110,7 +119,12 @@ class T(unittest.TestCase):
         plan["resource_drift"] = [change("vault_policy.a", ("update",))]
         code, out = run(plan=plan)
         self.assertEqual(code, 0, out)
-        self.assertIn("note: drift vault_policy.a", out)
+        self.assertIn("note: drift vault_policy.a [no attribute differs]", out)
+        plan["resource_drift"][0]["change"].update(before={"policy": "BODY-ONE", "name": "a", "id": "a"},
+                                                   after={"policy": "BODY-TWO", "name": "a", "token_ttl": 5})
+        code, out = run(plan=plan)
+        self.assertIn("note: drift vault_policy.a [id,policy,token_ttl]  changed in Vault", out)
+        self.assertNotIn("BODY", out)                                                       # names, never values
 
     def test_unread_listing_is_never_ok(self):
         for kind in ("policies", "jwt_roles", "ssh_roles"):
