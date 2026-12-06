@@ -43,11 +43,12 @@
     runner_home: /home/runner/actions-runner
     runner_repo: PeteDio-Labs/petedio-iac
     runner_labels: lab-write
-    # The same pin as services/configure-runner.yml. Bump the two together.
-    runner_version: "2.328.0"
-    # The x64 tarball's SHA-256, read from the release download on 2026-12-06. Required here: this
+    # The same pin as services/configure-runner.yml. Bump the two together. GitHub refuses to
+    # register a runner it calls out of date: 2.328.0 got HTTP 404 on 2026-12-06 (PET-993).
+    runner_version: "2.338.2"
+    # The x64 tarball's SHA-256, from the v2.338.2 release asset digest (PET-993). Required: this
     # box holds approved tokens, so it installs no runner the play cannot verify.
-    runner_sha256: "01066fad3a2893e63e6ca880ae3a1fad5bf9329d60e77ee15f2b97c148c3cd4e"
+    runner_sha256: "baebf204307bac6193480852732f0aba2ae97b6c5597c244f4d5558390147c40"
     runner_gate: /usr/local/sbin/lab-write-job-gate
     runner_gate_allow: /etc/lab-write-runner/workflows.allow
     # One line per workflow file that may run here, as GITHUB_WORKFLOW_REF spells it. Adding a
@@ -176,7 +177,18 @@
         remote_src: true
         owner: "{{ runner_user }}"
         group: "{{ runner_user }}"
-        creates: "{{ runner_home }}/config.sh"
+        # Keyed on the version, so a pin bump extracts over the old runner. Keying on config.sh
+        # skipped every bump and left 2.328.0 in place (PET-993). The marker sits outside the
+        # runner user's home, so a job cannot plant it.
+        creates: "/var/lib/lab-write-runner-{{ runner_version }}.extracted"
+
+    - name: Mark the extracted version
+      ansible.builtin.copy:
+        dest: "/var/lib/lab-write-runner-{{ runner_version }}.extracted"
+        content: "{{ runner_version }}\n"
+        owner: root
+        group: root
+        mode: "0644"
 
     - name: Install the runner's OS dependencies
       ansible.builtin.command:
