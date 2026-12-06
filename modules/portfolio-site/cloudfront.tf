@@ -20,36 +20,14 @@ resource "aws_cloudfront_function" "index_rewrite" {
   name    = "${var.name}-index-rewrite"
   runtime = "cloudfront-js-2.0"
   publish = true
-  code    = var.directory_urls ? local.index_rewrite_directories : local.index_rewrite_pages
+  code    = replace(file("${path.module}/functions/${var.directory_urls ? "index-rewrite-directories" : "index-rewrite-pages"}.js"), "  __ORIGIN_GUARD__\n", local.origin_guard)
 }
 
 locals {
-  index_rewrite_pages = <<-EOT
-    function handler(event) {
-      var request = event.request;
-      var uri = request.uri;
-      if (uri.endsWith('/')) {
-        request.uri = uri + 'index.html';
-      } else if (!uri.split('/').pop().includes('.')) {
-        request.uri = uri + '.html';
-      }
-      return request;
-    }
-  EOT
-
-  # A folder URL without its slash gets a 301 to the slash form, so relative links resolve.
-  index_rewrite_directories = <<-EOT
-    function handler(event) {
-      var request = event.request;
-      var uri = request.uri;
-      if (uri.endsWith('/')) {
-        request.uri = uri + 'index.html';
-      } else if (!uri.split('/').pop().includes('.')) {
-        return { statusCode: 301, statusDescription: 'Moved Permanently', headers: { location: { value: uri + '/' } } };
-      }
-      return request;
-    }
-  EOT
+  # With an origin secret, the function refuses any request that lacks the x-docs-origin header with that value, so the
+  # cloudfront.net address cannot be read around the login. Cloudflare adds the header (environments/homelab,
+  # cloudflare-docs.tf). Without a secret the guard is empty and the function is the portfolio's.
+  origin_guard = var.origin_secret == "" ? "" : replace(file("${path.module}/functions/origin-guard.js"), "__SECRET__", var.origin_secret)
 }
 
 resource "aws_cloudfront_distribution" "site" {

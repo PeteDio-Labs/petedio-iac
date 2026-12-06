@@ -8,3 +8,14 @@ variable "attach_domain" {
   type        = bool
   default     = false
 }
+
+variable "origin_secret" {
+  description = "The value CloudFront requires in the x-docs-origin header. It comes from environments/homelab: export TF_VAR_origin_secret=\"$(terraform -chdir=../homelab output -raw docs_origin_secret)\" before you plan or apply. Empty would publish the site to anyone with the cloudfront.net address, so this root refuses an empty value."
+  type        = string
+  sensitive   = true
+
+  validation {
+    condition     = length(var.origin_secret) >= 32
+    error_message = "origin_secret is empty or short. Export TF_VAR_origin_secret from the homelab root's docs_origin_secret output (see README.md)."
+  }
+}

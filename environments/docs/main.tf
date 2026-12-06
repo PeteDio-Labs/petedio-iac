@@ -29,6 +29,10 @@ module "docs" {
   directory_urls      = true
   allow_inline_script = true
 
+  # CloudFront answers 403 unless the request carries the secret Cloudflare adds, so the cloudfront.net address is no
+  # way around the login.
+  origin_secret = var.origin_secret
+
   attach_domain = var.attach_domain
   tags          = { project = "petedio-docs" }
 }

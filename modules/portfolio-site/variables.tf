@@ -84,3 +84,19 @@ variable "allow_inline_script" {
   type        = bool
   default     = false
 }
+
+variable "origin_secret" {
+  description = <<-EOT
+    A shared secret that CloudFront requires in the x-docs-origin request header. Leave empty for a public site.
+    Set it for a private site behind a proxy that adds the header, so the cloudfront.net address answers 403.
+    The value lands in the function's code, so it sits in state: use a random value and rotate it with the proxy rule.
+  EOT
+  type        = string
+  default     = ""
+  sensitive   = true
+
+  validation {
+    condition     = var.origin_secret == "" || (length(var.origin_secret) >= 32 && can(regex("^[A-Za-z0-9]+$", var.origin_secret)))
+    error_message = "origin_secret is empty, or 32 or more letters and digits."
+  }
+}
