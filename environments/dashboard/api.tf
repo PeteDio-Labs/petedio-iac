@@ -74,7 +74,7 @@ data "archive_file" "stub" {
 resource "aws_lambda_function" "api" {
   function_name = "${var.name}-api"
   role          = aws_iam_role.fn.arn
-  runtime       = "nodejs22.x"
+  runtime       = "nodejs24.x"
   architectures = ["arm64"]
   handler       = "handler.handler"
   filename      = data.archive_file.stub.output_path
