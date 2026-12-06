@@ -32,6 +32,7 @@ read, so nothing was proved. A run that examined nothing never exits 0.
 """
 import json
 import os
+import re
 import ssl
 import sys
 import urllib.error
@@ -47,6 +48,16 @@ KINDS = {
 }
 LISTS = {"policies": "sys/policies/acl", "jwt_roles": f"auth/{JWT_MOUNT}/role", "ssh_roles": f"{SSH_MOUNT}/roles"}
 QUIET = (["no-op"], ["read"])
+PLAIN = re.compile(r"[A-Za-z0-9_.\-/\[\]\"]+\Z")
+
+
+def show(name):
+    """A name or address as one printable token. Vault and the plan choose these strings, and
+    scripts/vault-config-watch-notify.py reads this output line by line: a newline, a space or a
+    control character inside a name must not look like another line or another field. Anything
+    outside the plain set prints as a quoted JSON string with every non-ASCII character escaped."""
+    name = str(name)
+    return name if PLAIN.match(name) and not name.startswith('"') else json.dumps(name)
 
 
 def vault_list(addr, token, cafile, path):
@@ -103,7 +114,7 @@ def managed(plan):
                 continue
             if isinstance(vals.get(attr), str) and vals[attr]:
                 if vals[attr] in names[kind]:
-                    duplicate.append(f"{kind} {vals[attr]} ({res.get('address')})")
+                    duplicate.append(f"{kind} {show(vals[attr])} ({show(res.get('address'))})")
                 names[kind].add(vals[attr])
             else:
                 unknown.append(res.get("address"))
@@ -140,9 +151,9 @@ def check(plan_path, live_path):
         findings += len(extra) + len(gone)
         print(f"{kind}: {len(have)} in Vault, {len(names[kind])} managed, {len(extra)} unmanaged, {len(gone)} missing")
         for n in extra:
-            print(f"  UNMANAGED  {n}  is in Vault and main does not declare it")
+            print(f"  UNMANAGED  {show(n)}  is in Vault and main does not declare it")
         for n in gone:
-            print(f"  MISSING    {n}  is declared on main and Vault does not hold it")
+            print(f"  MISSING    {show(n)}  is declared on main and Vault does not hold it")
     changes = [rc for rc in plan.get("resource_changes", []) if rc.get("change", {}).get("actions") not in QUIET]
     # resource_drift is a note, not a finding. Terraform keeps reporting it until an apply rewrites
     # the state, even after Vault matches main again, so counting it would leave the watch red
@@ -150,11 +161,11 @@ def check(plan_path, live_path):
     drift = plan.get("resource_drift", []) or []
     findings += len(changes)
     for rc in changes:
-        print(f"  CHANGED    {rc.get('address')} {rc.get('change', {}).get('actions')}  Vault and main disagree; a merge waits for its apply, or Vault was edited")
+        print(f"  CHANGED    {show(rc.get('address'))} {rc.get('change', {}).get('actions')}  Vault and main disagree; a merge waits for its apply, or Vault was edited")
     for rc in drift:
-        print(f"  note: drift {rc.get('address')}  changed in Vault outside Terraform since the last apply (not counted)")
+        print(f"  note: drift {show(rc.get('address'))}  changed in Vault outside Terraform since the last apply (not counted)")
     for addr in unknown:
-        print(f"  UNKNOWN    {addr}  the plan does not know this resource's name or mount")
+        print(f"  UNKNOWN    {show(addr)}  the plan does not know this resource's name or mount")
     total = len(plan.get("resource_changes", []))
     managed_total = sum(len(v) for v in names.values())
     summary = (f"examined {total} planned resources and {len(KINDS) - len(unread)} of {len(KINDS)} live listings "

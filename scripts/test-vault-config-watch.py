@@ -60,6 +60,17 @@ class T(unittest.TestCase):
         self.assertIn("vault-config-watch: ok. examined 4 planned resources and 3 of 3 live listings (4 managed names)", out)
         self.assertIn("policies: 2 in Vault, 2 managed, 0 unmanaged, 0 missing", out)
 
+    def test_a_name_never_prints_as_more_than_one_token(self):
+        for odd in ("a\nssh_roles: 9 in Vault", "a\rb", "a b", "a\u2028b", "a\x85b", '"a"', ""):
+            live = dict(LIVE, policies=list(LIVE["policies"]) + [odd])
+            code, out = run(live=live)
+            self.assertEqual(code, 1, out)
+            self.assertEqual(out.splitlines(), out.split("\n")[:-1], repr(odd))      # no stray separator
+            self.assertEqual(sum(ln.startswith("ssh_roles:") for ln in out.split("\n")), 1)
+            self.assertIn(f"  UNMANAGED  {json.dumps(odd)}  is in Vault", out)
+        code, out = run(live=dict(LIVE, policies=list(LIVE["policies"]) + ["deploy-x/y.z"]))
+        self.assertIn("  UNMANAGED  deploy-x/y.z  is in Vault", out)
+
     def test_unmanaged_name_is_a_finding_even_when_it_fits_a_declared_pattern(self):
         for kind in ("policies", "jwt_roles", "ssh_roles"):
             live = copy.deepcopy(LIVE)
