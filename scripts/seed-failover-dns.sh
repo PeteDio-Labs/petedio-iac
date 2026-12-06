@@ -48,7 +48,7 @@ die()  { printf '\033[31mERROR\033[0m %s\n' "$*" >&2; exit 1; }
 step() { printf '\n\033[1m==> %s\033[0m\n' "$*"; }
 
 case "${1:-}" in
-  -h|--help) sed -n '2,34p' "$0"; exit 0 ;;
+  -h|--help) sed -n '2,/^set -euo/p' "$0" | sed '$d'; exit 0 ;;
   --rotate) ROTATE=1 ;;
   "") ;;
   *) die "Unknown argument '$1'. Usage: $0 [--rotate]" ;;
@@ -123,6 +123,8 @@ for pair in "$TF_VAULT_PATH:api_token" "$KEYS_VAULT_PATH:api_token" "$LOGS_VAULT
     cmp -s "$TMP/key" <(tr -d '[:space:]' < "$TMP/other") \
       && die "This is the token at $P. The failover token needs its own, with Zone > DNS > Edit only."
     echo "  differs from $P."
+  elif [ "$P" = "$TF_VAULT_PATH" ]; then
+    die "Could not read $P, so I cannot prove this is not the Terraform token. Use a Vault token that can read it."
   else
     echo "  could not read $P to compare; continuing, since the scope checks above passed."
   fi
