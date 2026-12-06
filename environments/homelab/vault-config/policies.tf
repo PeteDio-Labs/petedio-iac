@@ -377,6 +377,13 @@ resource "vault_policy" "pete_bot_cd" {
       capabilities = ["read"]
     }
 
+    # llm-gateway's bearer (PET-964), the model queue and audit that lab-agent and pete-bot call.
+    # Optional: an absent path leaves it uninstalled. The play fails a deploy that would drop an
+    # installed token, so this read has to be granted before the deploy workflow asks for it.
+    path "kv/data/services/llm-gateway" {
+      capabilities = ["read"]
+    }
+
     # The read-only petedio-workspace-mirror App, for lab-agent's petedio-vault fetches.
     # Deploy keys are disabled org-wide; petedio-search reads the vault the same way (PET-542).
     path "kv/data/services/claude-workspace-mirror" {
