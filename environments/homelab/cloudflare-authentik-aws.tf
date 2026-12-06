@@ -19,7 +19,7 @@
 variable "authentik_side" {
   description = "Where auth.pdlab.dev points: lab (LXC 119) or aws (environments/authentik). Move it to aws only after the host reports a restored copy in backups/status.json and accept_restore is false in environments/authentik."
   type        = string
-  default     = "lab"
+  default     = "aws"
 
   validation {
     condition     = contains(["lab", "aws"], var.authentik_side)

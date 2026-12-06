@@ -328,8 +328,8 @@ if [ "$COPY" -eq 1 ]; then
     echo "FINAL COPY PROVEN: copy $STAMP, both sides hold $SRC_COUNTS."
     echo "LXC $VMID's server and worker stay stopped. Sign-in is paused until auth.pdlab.dev moves."
     echo "Next, in this order:"
-    echo "  1. Merge the accept_restore = false change and apply it (aws-apply.yml, root authentik, apply)."
-    echo "  2. Merge the authentik_side = \"aws\" change. The apply on merge moves auth.pdlab.dev."
+    echo "  1. Merge the cutover change (authentik_side = \"aws\", accept_restore = false). The apply on merge moves auth.pdlab.dev."
+    echo "  2. Apply accept_restore = false at once (aws-apply.yml, root authentik, apply)."
     echo "To abandon the cutover instead: $0 --start-lab"
     exit 0
   fi

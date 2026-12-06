@@ -57,10 +57,13 @@ computer for two approvals.
    passes it prints `FINAL COPY PROVEN`. It then arms the standby with that copy's stamp. An armed
    standby restores only a backup of that copy or a later one, so a backup of a rehearsal copy
    never replaces the cutover database.
-6. **Close the restore.** Merge `accept_restore = false` in `environments/authentik` and apply
-   it through `aws-apply.yml`. The host then refuses any later copy.
-7. **Move the name.** Merge `authentik_side = "aws"` in `environments/homelab`. The apply on
-   merge moves the record.
+6. **Move the name.** Merge the cutover change, which sets `authentik_side = "aws"` in
+   `environments/homelab` and `accept_restore = false` in `environments/authentik`. The apply on
+   merge moves the record, with no approval.
+7. **Close the restore.** Dispatch `aws-apply.yml` with `root=authentik` and `apply=true` at once,
+   and approve it. The host then refuses any later copy. One change carries both settings, so
+   the pause is one merge long. In the minutes between steps 6 and 7 the host would still accept
+   a copy, but `--copy-data` and `--final` refuse to make one: 119 is stopped and armed.
 8. **Check each client.** Sign in to Vault (`vault login -method=oidc`), to one Access app such
    as Plane, and to the dashboard. Run one LDAP bind against 119. When one fails, roll back.
 9. **Deploy the checks.** Deploy `metric-alerts` from `main`, so the `authentik-standby-*`

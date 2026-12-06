@@ -60,7 +60,7 @@ variable "accept_restore" {
     then cannot overwrite the live database.
   EOT
   type        = bool
-  default     = true
+  default     = false
 }
 
 variable "backup_retention_days" {
