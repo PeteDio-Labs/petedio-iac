@@ -157,7 +157,7 @@ fresh; rc="$(run ARM_FAILS=1 bash "$SEED" --profile p --final)"
 
 echo "case 11: --start-lab on a stopped 119 that nobody armed"
 fresh; rc="$(run bash -c 'echo stopped > "$LAB/state"; exec bash "$0" --start-lab' "$SEED")"
-[ "$rc" = 1 ] && [ "$(state)" = stopped ] && says "not an armed standby" && ! grep -q 'compose start' "$LAB/log" && ok "exit 1, no start sent, the reason names --force and --rearm" || bad "rc=$rc state=$(state); $(tail -n 3 "$LAB/out")"
+[ "$rc" = 1 ] && [ "$(state)" = stopped ] && says "not an armed standby" && ! grep -q 'compose start' "$LAB/log" && ok "exit 1, no start sent, the reason names --force" || bad "rc=$rc state=$(state); $(tail -n 3 "$LAB/out")"
 fresh; rc="$(run bash -c 'echo stopped > "$LAB/state"; exec bash "$0" --start-lab --force' "$SEED")"
 [ "$rc" = 0 ] && [ "$(state)" = running ] && ok "--force starts it" || bad "rc=$rc state=$(state); $(tail -n 3 "$LAB/out")"
 fresh; rc="$(run NO_STANDBY=1 bash -c 'echo stopped > "$LAB/state"; exec bash "$0" --start-lab' "$SEED")"

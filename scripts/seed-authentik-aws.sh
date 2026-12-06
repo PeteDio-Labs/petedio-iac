@@ -116,7 +116,7 @@ if [ "$START_LAB" -eq 1 ]; then
   ST="$(lab "sh -c 'if [ -x /usr/local/sbin/authentik-standby.sh ]; then /usr/local/sbin/authentik-standby.sh status || true; else echo standby=not-installed; fi'")" || die "could not read the standby's status on LXC $VMID."
   printf '%s\n' "$ST" | sed 's/^/  /'
   if [ -z "$UP" ] && printf '%s\n' "$ST" | grep -q '^armed=no$' && [ "$FORCE" -eq 0 ]; then
-    die "LXC $VMID is stopped and is not an armed standby, so no restore kept its database current. It may be far behind the serving copy. To serve it anyway, pass --force. To make it the standby of the AWS copy again, run: $0 --profile <profile> --rearm"
+    die "LXC $VMID is stopped and is not an armed standby, so no restore kept its database current. It may be far behind the serving copy. When the lab is the copy that serves and you stopped it yourself, pass --force. When AWS serves, read \"The markers on 119\" in docs/runbooks/authentik-aws.md."
   fi
   step "Start Authentik on LXC $VMID"
   lab_start || die "LXC $VMID is not serving. Fix what the line above names, then run this again."
@@ -291,8 +291,10 @@ if [ "$COPY" -eq 1 ]; then
       detail="$(jq -r '.detail // empty' "$TMP/status.json")"
       case "$phase" in
         ok) [ "$got" != "$STAMP" ] || { RESTORED=1; break; } ;;
-        # An error left from an earlier copy is not about this one. The host syncs every two
-        # minutes, so give it twelve polls (three minutes) to pick this copy up first.
+        # An error that names an earlier copy is not about this one: the host syncs every two
+        # minutes, so it gets twelve polls (three minutes) to pick this copy up, then the run
+        # stops. An error that names this copy may clear on the next sync, so it polls on to the
+        # ten-minute limit below.
         error) [ "$got" = "$STAMP" ] || [ "$i" -le 12 ] || die "the host reports an error: $detail. On the host: aws ssm start-session, then journalctl -u authentik-sync." ;;
         waiting|restoring) : ;;
         held) die "the host is held for a return to the lab (state/HOLD). Release it first: ./scripts/authentik-return-to-lab.sh --profile $PROFILE --release-aws" ;;

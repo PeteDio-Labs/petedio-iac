@@ -60,6 +60,7 @@ case "$cmd" in
   *"rm -f /var/lib/authentik-standby/armed"*)
     case "$cmd" in *"flock -w 900 /run/authentik-standby.lock"*) ;; *) echo "fake ssh: a disarm without the lock" >&2; exit 2 ;; esac
     [ "${DISARM_FAILS:-0}" = 1 ] && exit 1
+    [ "${DISARM_LANDS_BUT_FAILS:-0}" = 1 ] && { rm -f "$C/lab-armed"; exit 255; }
     case "$cmd" in *"> /var/lib/authentik-standby/served-at"*) ;; *) echo "fake ssh: a disarm that records no served-at" >&2; exit 2 ;; esac
     rm -f "$C/lab-armed"; echo 1 > "$C/lab-served" ;;
   *"compose stop server worker"*)
@@ -137,6 +138,10 @@ echo "case 12: the start is proven but the disarm fails"
 fresh; rc="$(run env DISARM_FAILS=1 bash "$RET" --profile p)"
 [ "$rc" = 1 ] && [ "$(lab_state)" = stopped ] && [ -s "$C/lab-armed" ] && [ "$(aws_state)" = serving ] && ok "exit 1, 119 stopped and still armed, AWS released" || bad "rc=$rc lab=$(lab_state) aws=$(aws_state); $(tail -n 3 "$C/out")"
 
+echo "case 15: the disarm lands but its ssh reports a failure"
+fresh; rc="$(run env DISARM_LANDS_BUT_FAILS=1 bash "$RET" --profile p)"
+[ "$rc" = 1 ] && [ "$(lab_state)" = stopped ] && [ ! -e "$C/lab-armed" ] && [ "$(aws_state)" = held ] && says "STAYS HELD" && ok "exit 1, 119 stopped and disarmed, so AWS is not released" || bad "rc=$rc lab=$(lab_state) aws=$(aws_state); $(tail -n 3 "$C/out")"
+
 echo "case 13: --release-aws while accept_restore is false"
 fresh; echo held > "$C/aws-state"; echo running > "$C/lab-state"; rm "$C/lab-armed"; rc="$(run bash "$RET" --profile p --release-aws)"
 [ "$rc" = 1 ] && [ "$(aws_state)" = held ] && says "two live copies" && ok "refused while 119 serves: AWS stays held" || bad "rc=$rc aws=$(aws_state); $(tail -n 3 "$C/out")"
@@ -147,5 +152,5 @@ echo "case 14: --release-aws while accept_restore is true, for a second cutover"
 fresh; echo held > "$C/aws-state"; echo running > "$C/lab-state"; rm "$C/lab-armed"; rc="$(run env ACCEPT=true bash "$RET" --profile p --release-aws)"
 [ "$rc" = 0 ] && [ "$(aws_state)" = serving ] && [ "$(lab_state)" = running ] && ok "exit 0: the rehearsal copy is released while the lab serves" || bad "rc=$rc aws=$(aws_state); $(tail -n 3 "$C/out")"
 
-echo "test-authentik-return-to-lab: $PASS passed, $FAIL failed, across 14 cases."
-[ "$FAIL" -eq 0 ] && [ "$PASS" -eq 17 ] || { echo "FAIL: expected 17 checks to pass."; exit 1; }
+echo "test-authentik-return-to-lab: $PASS passed, $FAIL failed, across 15 cases."
+[ "$FAIL" -eq 0 ] && [ "$PASS" -eq 18 ] || { echo "FAIL: expected 18 checks to pass."; exit 1; }

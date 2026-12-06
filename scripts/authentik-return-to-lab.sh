@@ -95,6 +95,12 @@ finish(){
       || { printf '\033[1;31mLXC %s did NOT stop, so the AWS host stays held. Stop 119 by hand, then run: %s --profile %s --release-aws\033[0m\n' "$VMID" "$0" "$PROFILE" >&2; rm -rf "$TMP"; exit "$rc"; }
     refresh
   fi
+  # A disarm whose ssh failed may still have landed. Released then, the AWS copy would serve
+  # with no standby. So read 119 once more, and keep the hold unless it is armed.
+  if [ "$LAB_STARTED" -eq 1 ] && [ "$PROVEN" -eq 0 ] && ! lab "/usr/local/sbin/authentik-standby.sh status" 2>/dev/null | grep -Eq '^armed=[0-9]'; then
+    printf '\033[1;31mLXC %s is stopped and does not read as armed, so the AWS host STAYS HELD. Follow "abandon a proven return" in docs/runbooks/authentik-aws.md.\033[0m\n' "$VMID" >&2
+    rm -rf "$TMP"; exit "$rc"
+  fi
   if [ "$AWS_HELD" -eq 1 ] && [ "$PROVEN" -eq 0 ]; then
     printf '\n\033[1;33m== The return did not finish. Releasing the AWS host ==\033[0m\n'
     release_aws || printf '\033[1;31mThe AWS host is STILL HELD. Run: %s --profile %s --release-aws\033[0m\n' "$0" "$PROFILE" >&2

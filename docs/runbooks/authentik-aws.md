@@ -85,7 +85,8 @@ Every start that disarms also writes `served-at`, the record that 119 ran as a l
 `disarmed` is right only for a short stop while the lab serves. The `authentik-standby-idle`
 alert fires on it after about 15 minutes. What to do depends on which copy serves:
 
-- **The lab serves** (after a return or a rollback). Start 119 again. Do not re-arm it: the lab
+- **The lab serves** (after a return or a rollback). Start 119 again with
+  `./scripts/seed-authentik-aws.sh --start-lab --force`. Do not re-arm it: the lab
   holds the newer data, and a restore would replace it. `accept_restore` is still `false` then,
   so that setting does not tell the two cases apart.
 - **AWS serves**, and `auth.pdlab.dev` never pointed at the lab since 119 was last armed. This is
@@ -101,7 +102,9 @@ newest of those.
 `--force` to serve it anyway.
 
 A 119 that runs while it is armed is the drill. `authentik-standby-armed-but-running` fires
-when that lasts two hours, because no restore runs in that state.
+when that lasts two hours, because no restore runs in that state. Never use `--drill` for a real
+rollback. When 119 runs armed while `auth.pdlab.dev` points at the lab, do not stop it: run
+`pct exec 119 -- rm /var/lib/authentik-standby/armed` first, so no restore replaces the lab's data.
 
 `--copy-data` and `--final` copy only from a 119 that serves and is not armed. So a second
 `--final` after the cutover cannot replace the AWS database with the older lab one.

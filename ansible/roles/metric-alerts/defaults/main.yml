@@ -87,7 +87,7 @@ metric_alerts_rules:
   # Running while armed is the rollback drill, which takes minutes. Left that way, 119 restores
   # nothing and its copy ages while every other rule stays quiet. 24 runs is two hours.
   - name: authentik-standby-armed-but-running
-    summary: "Authentik on 119 runs while it is the armed standby. After a drill, stop it so the restores resume"
+    summary: "Authentik on 119 runs while armed. If auth.pdlab.dev points at AWS, stop 119. If it points at the lab, read the runbook first"
     expr: 'authentik_standby_serving == 1 and authentik_standby_armed == 1'
     for_runs: 24
   # The timer runs every six hours. No good run in 13 hours means two runs failed or the timer stopped.
