@@ -7,9 +7,9 @@
 # shows it healthy with a recent copy. FAILBACK IS MANUAL: a
 # direct invoke with {"action":"switch","to":"lab","confirm_lab":true}. See lambda/failover.py.
 #
-# SECRET. The Cloudflare token (Zone > DNS > Edit on pdlab.dev) and zone id come from
-# kv/services/failover-dns, which scripts/seed-failover-dns.sh writes. They reach SSM as a
-# write-only value, so they never reach state. Cloudflare cannot limit a token to one record, so
+# SECRET. The Cloudflare token (Zone > DNS > Edit on pdlab.dev) and zone id live in the SSM
+# parameter /petedio-watchdog/failover_cloudflare, which scripts/seed-failover-dns.sh writes by
+# hand. Terraform neither writes nor reads it. Cloudflare cannot limit a token to one record, so
 # failover.py edits only the CNAME it names and refuses any other.
 #
 # LOGS. The function writes to the watchdog's log group, because the boundary policy allows only
@@ -25,23 +25,15 @@ locals {
   failover_status_key = "backups/status.json"
 }
 
-ephemeral "vault_kv_secret_v2" "failover" {
+data "aws_caller_identity" "failover" {
   count = local.failover_on ? 1 : 0
-
-  mount = "kv"
-  name  = "services/failover-dns"
 }
 
-resource "aws_ssm_parameter" "failover_cloudflare" {
-  count = local.failover_on ? 1 : 0
-
-  name = local.param_failover
-  type = "SecureString"
-  value_wo = jsonencode({
-    api_token = ephemeral.vault_kv_secret_v2.failover[0].data["api_token"]
-    zone_id   = ephemeral.vault_kv_secret_v2.failover[0].data["zone_id"]
-  })
-  value_wo_version = 1 # bump to push a rotated value from Vault
+# The parameter is not a Terraform resource on purpose. scripts/seed-failover-dns.sh writes it, so
+# the apply keys never hold the write and the token is not in Vault or in state. The role policy
+# below names it by ARN.
+locals {
+  failover_param_arn = local.failover_on ? "arn:aws:ssm:${var.aws_region}:${data.aws_caller_identity.failover[0].account_id}:parameter${local.param_failover}" : ""
 }
 
 resource "aws_iam_role" "failover" {
@@ -61,7 +53,7 @@ data "aws_iam_policy_document" "failover" {
   }
   statement {
     actions   = ["ssm:GetParameter"]
-    resources = [aws_ssm_parameter.failover_cloudflare[0].arn]
+    resources = [local.failover_param_arn]
   }
   statement {
     actions   = ["s3:GetObject"]

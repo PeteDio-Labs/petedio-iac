@@ -218,6 +218,15 @@ VAULT_CA="$(dirname "$0")/../environments/homelab/vault-ca.crt"
 SEAL=$(curl -sS --cacert "$VAULT_CA" -m 8 https://192.168.50.223:8200/v1/sys/seal-status 2>/dev/null | grep -o '"sealed":[a-z]*')
 [ "$SEAL" = '"sealed":false' ] && ok "vault unsealed" || bad "vault" "${SEAL:-unreachable}"
 
+# auth.pdlab.dev is moved at run time by the failover switch (PET-936), and its Terraform record
+# ignores content changes, so no plan shows a record that points at a dead tunnel. Ask the public
+# name instead: Authentik's health URL answers 2xx when the record points at a working side.
+AUTH_CODE=$(curl -s -o /dev/null -w '%{http_code}' -m 10 https://auth.pdlab.dev/-/health/live/ 2>/dev/null || true)
+case "$AUTH_CODE" in
+  2*) ok "auth.pdlab.dev serves" "HTTP $AUTH_CODE through Cloudflare" ;;
+  *) bad "auth.pdlab.dev serves" "HTTP ${AUTH_CODE:-none}: the record may point at a dead tunnel (failover, PET-936)" ;;
+esac
+
 sec "The media pipeline, end to end"
 # A root folder the app cannot see is the difference between a library and a
 # directory listing.

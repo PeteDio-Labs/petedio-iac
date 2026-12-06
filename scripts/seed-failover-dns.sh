@@ -1,32 +1,36 @@
 #!/usr/bin/env bash
-# seed-failover-dns.sh — put a Cloudflare token that can edit DNS records on pdlab.dev into Vault
-# at kv/services/failover-dns, with the zone id. The automatic failover switch (PET-936) uses it to
-# move one record between the Lab and AWS, and back.
+# seed-failover-dns.sh — put a Cloudflare token that can edit DNS records on pdlab.dev into AWS
+# Parameter Store at /petedio-watchdog/failover_cloudflare, with the zone id. The failover switch
+# (PET-936) reads it to move one record between the Lab and AWS.
 #
-# ⚠ PEDRO RUNS THIS, on the Mac with his own Vault login (PET-511). No session runs it.
+# ⚠ PEDRO RUNS THIS, on the Mac with his own Vault login and an AWS profile (PET-511). No session
+# runs it.
+#
+# WHY NOT TERRAFORM. A parameter Terraform writes is readable by the apply keys, which sit in Vault
+# and edit the function. This script writes it directly, so Terraform never holds the write and the
+# token is not in Vault at all. An earlier version wrote kv/services/failover-dns; the Next step
+# below deletes that copy.
 #
 # WHAT THE TOKEN MAY DO. Create it in the Cloudflare dashboard, My Profile > API Tokens > Create
 # Custom Token, with exactly one permission: Zone > DNS > Edit, on the one zone pdlab.dev. Nothing
-# else: no account permission, no tunnel, Access app, Workers or SSL permission. Cloudflare cannot
-# limit a token to one record, so the switch code itself edits only the records it names.
+# else. Cloudflare cannot limit a token to one record, so the switch code edits only the CNAME it
+# names.
 #
 # WHAT THIS CHECKS BEFORE IT WRITES:
 #   1. Cloudflare says the token is active (/user/tokens/verify).
 #   2. The token can list DNS records in the zone from kv/iac/cloudflare.
-#   2a. It cannot read tunnels or Access apps, which probes two likely mistakes. It cannot prove
-#       the token holds no other permission; check the dashboard's summary.
-#   3. The token is not the Terraform token at kv/iac/cloudflare, or another token Vault holds.
-#   4. The path is absent, or you pass --rotate. The write uses check-and-set.
+#   2a. It cannot read tunnels or Access apps (two likely mistakes; it cannot prove the token holds
+#       no other permission, so check the dashboard's summary).
+#   3. The token is not the Terraform token or another Cloudflare token Vault holds.
+#   4. The AWS profile is account 847547470418. The write is read back by digest only.
 #
-# WHERE THE TOKEN COMES FROM. The clipboard: copy it from the dashboard, then run this. The
-# script clears the clipboard once Vault holds the token. The token never reaches argv, the
-# terminal or a transcript: curl reads its header from stdin. This script writes Vault only;
-# copying the token to AWS is a separate step.
+# The token comes from the clipboard, which the script clears at the end. It never reaches argv, the
+# terminal or a transcript: curl reads its header from stdin.
 #
 #   Vault token: $VAULT_TOKEN, else the macOS Keychain item $VAULT_TOKEN_KEYCHAIN_ITEM.
 #   Zone and account id: fields of kv/iac/cloudflare, else $CF_ZONE_ID and $CF_ACCOUNT_ID.
 #
-# Usage: ./scripts/seed-failover-dns.sh [--rotate]
+# Usage: ./scripts/seed-failover-dns.sh --profile <aws profile>
 set -euo pipefail
 umask 077
 
@@ -37,23 +41,25 @@ HOMELAB="$REPO_ROOT/environments/homelab"
 export VAULT_ADDR="${VAULT_ADDR:-https://192.168.50.223:8200}"
 export VAULT_CACERT="${VAULT_CACERT:-$HOMELAB/vault-ca.crt}"
 VAULT_TOKEN_KEYCHAIN_ITEM="${VAULT_TOKEN_KEYCHAIN_ITEM:-vault-root-token}"
-VAULT_PATH="kv/services/failover-dns"
+PARAM="/petedio-watchdog/failover_cloudflare"
+ACCT="847547470418"; REGION="us-east-2"; PROFILE=""
 TF_VAULT_PATH="kv/iac/cloudflare"
 KEYS_VAULT_PATH="kv/services/keys-cloudflare"
 LOGS_VAULT_PATH="kv/services/cloudflare-logs"
 CF_API="https://api.cloudflare.com/client/v4"
-ROTATE=0
 
 die()  { printf '\033[31mERROR\033[0m %s\n' "$*" >&2; exit 1; }
 step() { printf '\n\033[1m==> %s\033[0m\n' "$*"; }
 
-case "${1:-}" in
-  -h|--help) sed -n '2,/^set -euo/p' "$0" | sed '$d'; exit 0 ;;
-  --rotate) ROTATE=1 ;;
-  "") ;;
-  *) die "Unknown argument '$1'. Usage: $0 [--rotate]" ;;
-esac
-for t in vault curl jq security pbpaste pbcopy; do command -v "$t" >/dev/null || die "$t not in PATH"; done
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --profile) PROFILE="${2:?--profile needs a name}"; shift 2 ;;
+    -h|--help) sed -n '2,/^set -euo/p' "$0" | sed '$d'; exit 0 ;;
+    *) die "Unknown argument '$1'. Usage: $0 --profile <aws profile>" ;;
+  esac
+done
+[ -n "$PROFILE" ] || die "Pass --profile <aws profile> for account $ACCT."
+for t in vault aws curl jq security pbpaste pbcopy shasum; do command -v "$t" >/dev/null || die "$t not in PATH"; done
 
 TMP="$(mktemp -d)"
 trap 'rm -rf "$TMP"' EXIT
@@ -131,38 +137,34 @@ for pair in "$TF_VAULT_PATH:api_token" "$KEYS_VAULT_PATH:api_token" "$LOGS_VAULT
   rm -f "$TMP/other"
 done
 
-step "Proving the path state before writing"
-# `vault kv get` exits 2 for an absent path and for a 403, so read the metadata and test the message.
-VERSION=0
-if vault kv get -format=json "$VAULT_PATH" > "$TMP/cur.json" 2>"$TMP/cur.err"; then
-  [ "$(jq -r '.data.data // empty | type' "$TMP/cur.json")" = object ] || die "The current version of $VAULT_PATH is soft-deleted. Undelete or destroy it first."
-  VERSION="$(jq -r '.data.metadata.version' "$TMP/cur.json")"
-  [ "$ROTATE" = 1 ] || { echo "  $VAULT_PATH exists at version $VERSION. Pass --rotate to replace the token. Nothing written."; exit 0; }
-elif vault kv metadata get "$VAULT_PATH" >/dev/null 2>"$TMP/meta.err"; then
-  die "This Vault token sees $VAULT_PATH but cannot read its data. Use a token with read on kv/data/services/failover-dns."
-elif grep -q '^No value found at ' "$TMP/meta.err"; then
-  echo "  $VAULT_PATH is absent."
-else
-  die "Vault refused or failed the read of $VAULT_PATH: $(head -c 200 "$TMP/meta.err")"
-fi
+step "Checking the AWS profile"
+aws_() { aws --profile "$PROFILE" --region "$REGION" --no-cli-pager "$@"; }
+GOT="$(aws_ sts get-caller-identity --query Account --output text 2>/dev/null || true)"
+[ "$GOT" = "$ACCT" ] || die "Profile '$PROFILE' is account '${GOT:-unreadable}', not $ACCT."
+echo "  account $ACCT, $REGION."
 
-step "Writing $VAULT_PATH (check-and-set, version $VERSION)"
+step "Writing $PARAM (SecureString, overwrite)"
 jq -n --rawfile key "$TMP/key" --arg zone_id "$ZONE_ID" \
-  '{api_token: ($key | rtrimstr("\n")), zone_id: $zone_id}' \
-  | vault kv put -cas="$VERSION" "$VAULT_PATH" - >/dev/null
+  '{Name: "'"$PARAM"'", Type: "SecureString", Overwrite: true, Tier: "Standard",
+    Value: ({api_token: ($key | rtrimstr("\n")), zone_id: $zone_id} | tojson)}' > "$TMP/param.json"
+aws_ ssm put-parameter --cli-input-json "file://$TMP/param.json" >/dev/null || die "Could not write $PARAM."
+rm -f "$TMP/param.json"
 
-step "Verifying by read-back (never printing the token)"
-vault kv get -field=api_token "$VAULT_PATH" > "$TMP/back" 2>/dev/null || die "Could not read $VAULT_PATH back."
-cmp -s "$TMP/key" <(tr -d '\n' < "$TMP/back") || die "The token read back from Vault differs from the one given."
-[ "$(vault kv get -field=zone_id "$VAULT_PATH")" = "$ZONE_ID" ] || die "zone_id read-back mismatch."
+step "Verifying by digest (never printing the token)"
+aws_ ssm get-parameter --with-decryption --name "$PARAM" --query Parameter.Value --output text > "$TMP/back" || die "Could not read $PARAM back."
+[ "$(jq -r .api_token "$TMP/back" | tr -d '\n' | shasum -a 256 | cut -d' ' -f1)" = "$(tr -d '\n' < "$TMP/key" | shasum -a 256 | cut -d' ' -f1)" ] \
+  || die "The token read back from $PARAM differs from the one given."
+[ "$(jq -r .zone_id "$TMP/back")" = "$ZONE_ID" ] || die "zone_id read-back mismatch."
 echo "  api_token matches ($LEN characters), zone_id=$ZONE_ID, fields: api_token, zone_id."
 
 printf '' | pbcopy
 echo "  Cleared the clipboard."
 
 step "Next"
+OLD_NAME="failover-dns"  # a name, not a path: nothing reads Vault for this token any more
 cat <<TXT
-  Report: path $VAULT_PATH, new version $((VERSION + 1)), fields api_token ($LEN characters) and
-  zone_id. Never paste the token. The switch workflow reads this path; a Vault policy for it
-  ships in the failover PR.
+  Report: parameter $PARAM written and read back by digest. Never paste the token.
+  An earlier version of this script kept a copy in Vault. Delete it so the token has one home:
+    vault kv metadata delete kv/services/$OLD_NAME
+  (a 404 means it is already gone.)
 TXT

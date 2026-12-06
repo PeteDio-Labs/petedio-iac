@@ -283,7 +283,8 @@ Known limits:
 ### Failover permissions (an admin adds these before the apply)
 
 The boundary and the apply policy above do not cover this function. An admin identity, not the apply
-user, adds the following. Until then the apply fails on a named action, which is the intended stop.
+user, makes the three changes below in one sitting. Until then the apply fails on a named action, which
+is the intended stop.
 
 1. **Boundary** `petedio-watchdog-boundary`: add one statement so the role reads the status file.
 
@@ -294,22 +295,24 @@ user, adds the following. Until then the apply fails on a named action, which is
 
 2. **Apply policy** `petedio-watchdog-apply`: change the Lambda resource from
    `function:petedio-watchdog` to `function:petedio-watchdog*`.
-3. **Keep the apply keys from reading the DNS token.** The apply policy gives `ssm:*` on
-   `/petedio-watchdog/*`, so the keys in `kv/services/aws-watchdog` could read
-   `/petedio-watchdog/failover_cloudflare`. Add a separate explicit deny to the apply user:
+3. **Apply policy**: add an explicit deny, so the apply keys cannot read the DNS token.
 
 ```json
 {"Effect": "Deny", "Action": ["ssm:GetParameter", "ssm:GetParameters", "ssm:GetParameterHistory"],
  "Resource": "arn:aws:ssm:*:ACCOUNT_ID:parameter/petedio-watchdog/failover_cloudflare"}
 ```
 
-   Terraform then writes the parameter and cannot read it back. The provider reads a parameter's
-   metadata with `DescribeParameters`, which the deny leaves alone. If the apply asks for
-   `GetParameter` on it anyway, the plan names it, and you decide whether to accept that exposure.
+Terraform neither writes nor reads that parameter, so the deny costs nothing. One reader remains: the
+apply keys hold `lambda:*` on the function, so they can replace its code and read the token through the
+function role. That is the same trust as the keys themselves, which sit in Vault and are read by the Mac
+apply. To close it, deny `lambda:UpdateFunctionCode` and `lambda:UpdateFunctionConfiguration` on
+`function:petedio-watchdog-failover` for the apply user and deploy that function from an admin identity.
+This README leaves that choice to Pedro.
 
-### Enable and drill (Mac, after the permissions above)
+### Enable and drill (Mac, after the permissions above and a copy under the age limit)
 
-1. `scripts/seed-failover-dns.sh` has put the token at `kv/services/failover-dns`.
+1. Run `scripts/seed-failover-dns.sh --profile <aws profile>`. It writes
+   `/petedio-watchdog/failover_cloudflare` and prints the Vault cleanup command.
 2. Read the Lab tunnel name from the `auth.pdlab.dev` record and the AWS one from
    `terraform output authentik_aws_tunnel_id` in `environments/homelab`, plus `.cfargotunnel.com`.
 3. Apply here with `-var failover_enabled=true`, `failover_lab_cname`, `failover_aws_cname` and
@@ -317,3 +320,6 @@ user, adds the following. Until then the apply fails on a named action, which is
 4. Drill: invoke `petedio-watchdog-failover` with `{"action":"switch","to":"aws","drill":true}`, check
    `https://auth.pdlab.dev` answers, then invoke `{"action":"switch","to":"lab","confirm_lab":true,"drill":true}`
    and check again. Post both payloads and the `failover_event` log lines on PET-936.
+
+`scripts/lab-verify.sh` now asks `https://auth.pdlab.dev/-/health/live/`, because the Terraform record
+ignores content changes and no plan shows a record that points at a dead tunnel.
