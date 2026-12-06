@@ -16,6 +16,7 @@ The gate is deny by default:
   * A policy may not touch sys/, auth/ or identity/, grant sudo, or open a whole mount.
   * A JWT role may not attach a privileged policy, and must bind a repository, sub or workflow_ref.
   * A policy may grant only read and list on kv/(services|db)/<name>, plus ssh signing for deploy-*.
+    A deploy-* policy may also read one key at kv/callers/internal/<name>.
     kv/admin, kv/iac and any other mount stay with scripts/apply-vault-config.sh.
   * A JWT role binds the allowlisted repository, main only, and a token_ttl of 900 seconds or less.
   * An SSH role pins source-address to the two runners, a ttl of 1800 seconds or less, and no
@@ -51,6 +52,10 @@ ROLE_BIND_KEYS = ("repository", "sub", "workflow_ref")
 # mount) is a path the guard cannot call safe, so it goes through scripts/apply-vault-config.sh.
 KV_GRANT = re.compile(r"^kv/(data|metadata)/(services|db)/[a-z0-9][a-z0-9_-]*(/[a-z0-9][a-z0-9_-]*)*$")
 SAFE_CAPS = {"read", "list"}
+# A deploy-* policy may read one internal key the key manager minted, by exact name.
+# keys.yml writes kv/callers/internal/<name>; the service's deploy role reads it. The edge
+# tokens (kv/callers/edge) stay a Mac step, and so does any glob on this prefix.
+INTERNAL_GRANT = re.compile(r"^kv/(data|metadata)/callers/internal/[a-z][a-z0-9-]{1,30}$")
 # A policy the gated apply may create with paths outside KV_GRANT. The guard pins each one to an
 # exact path set: the policy may drop a path but never add one, and grants read only. A change to
 # this table is a change to this file, which a reviewer reads.
@@ -95,6 +100,8 @@ def policy_problems(text, name=None):
             p.append(f'policy path "{raw}" is outside what the gated apply may grant')
         elif path.startswith("kv/"):
             if pinned is not None and path in pinned:
+                pass
+            elif INTERNAL_GRANT.match(path) and str(name or "").startswith("deploy-"):
                 pass
             elif not KV_GRANT.match(path):
                 p.append(f'policy path "{raw}": only kv/data|metadata/(services|db)/<name> may be granted')
