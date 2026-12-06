@@ -10,7 +10,7 @@ The app code is in `petedio-labs/pete-bot` under `dashboard/`. This root owns ex
 |---|---|---|
 | SPA | S3 bucket behind CloudFront (OAC) | Private bucket. A deep link returns `index.html`. |
 | Data | DynamoDB table `dash` (`pk`, `sk`, TTL `expires`) | On demand. Items are snapshots the lab pushes again. |
-| API | HTTP API + one Lambda (`nodejs22.x`, arm64) | Stub handler until the deploy ships `handler.mjs`. |
+| API | HTTP API + one Lambda (`nodejs24.x`, arm64) | Stub handler until the deploy ships `handler.mjs`. |
 | Sign-in | Cognito user pool, one admin-created user, optional TOTP | Does not use Authentik, the first failover service. |
 | DNS | Route 53 zone for `failover.pdlab.dev` | Cloudflare keeps `pdlab.dev` and delegates this subdomain. |
 | Failover | Health check and a PRIMARY alias for `dash.failover.pdlab.dev`, plus a CloudFront origin group to the lab | The origin group stays off until the Access service token exists. |
