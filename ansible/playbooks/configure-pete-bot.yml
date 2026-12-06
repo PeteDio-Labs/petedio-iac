@@ -217,6 +217,23 @@
     llm_gateway_loki_url: http://192.168.50.240:3100/loki/api/v1/push
     llm_gateway_ready: "{{ (llm_gateway_ask_token | default('') | trim | length > 0) and (llm_gateway_binary_src | default('') | length > 0) }}"
 
+    # media-doctor (pete-bot src/doctor, PET-976): the read-only "why is this missing" check, as its own
+    # process on loopback. The deploy passes media_doctor_binary_src and, from kv/services/lab-agent-doctor
+    # (fields token and tracerr_token), media_doctor_token and media_doctor_tracerr_token. It reads tracerr as its
+    # own caller, media-doctor, which is not a write caller, so tracerr refuses it every write tool.
+    # All three set installs it and gives lab-agent ask_doctor; none leaves 237 as it was.
+    media_doctor_user: media-doctor
+    media_doctor_dir: /opt/media-doctor
+    media_doctor_bin: /opt/media-doctor/media-doctor
+    media_doctor_env_file: /etc/media-doctor/media-doctor.env
+    media_doctor_port: 8241
+    media_doctor_url: "http://127.0.0.1:{{ media_doctor_port }}"
+    media_doctor_tracerr_url: http://192.168.50.237:8237
+    media_doctor_ready: >-
+      {{ (media_doctor_token | default('') | trim | length > 0)
+         and (media_doctor_binary_src | default('') | length > 0)
+         and (media_doctor_tracerr_token | default('') | length > 0) }}
+
   pre_tasks:
     # PET-492. pete-bot holds a DOWN that starts inside the backup window and alerts only if
     # its UP misses a deadline. The window comes from the stop-mode jobs, so a change to the
@@ -290,11 +307,48 @@
           - (llm_gateway_ask_token | default('') | trim | length > 0) == (llm_gateway_binary_src | default('') | length > 0)
           - not (llm_gateway_ready | bool) or llm_gateway_ask_token | length >= 32
           - not (llm_gateway_ready | bool) or llm_gateway_ask_token not in
-              [pete_bot_alert_bearer, pete_bot_notify_bearer, lab_agent_ask_token | default('')]
+              [pete_bot_alert_bearer, pete_bot_notify_bearer, lab_agent_ask_token | default(''),
+               media_doctor_token | default(''), lab_agent_mtrace_token | default(''),
+               media_doctor_tracerr_token | default('')]
         fail_msg: >-
           llm-gateway got a token without a binary, or a binary without a token, or a token under 32
           characters, or one that repeats another route's. Seed kv/services/llm-gateway with
           scripts/seed-llm-gateway.sh, then deploy again.
+
+    - name: Assert media-doctor's token is long, distinct and paired with its binary and tracerr's token
+      ansible.builtin.assert:
+        that:
+          - (media_doctor_token | default('') | trim | length > 0) == (media_doctor_binary_src | default('') | length > 0)
+          - not (media_doctor_token | default('') | trim | length > 0) or media_doctor_token | length >= 32
+          - not (media_doctor_token | default('') | trim | length > 0) or media_doctor_token | trim == media_doctor_token
+          - not (media_doctor_token | default('') | trim | length > 0) or media_doctor_token not in
+              [pete_bot_alert_bearer, pete_bot_notify_bearer, lab_agent_ask_token | default(''),
+               lab_agent_mtrace_token | default(''), llm_gateway_ask_token | default(''),
+               media_doctor_tracerr_token | default('')]
+          - not (media_doctor_token | default('') | trim | length > 0) or (media_doctor_tracerr_token | default('') | length > 0)
+          - (media_doctor_tracerr_token | default('')) != (lab_agent_mtrace_token | default('x'))
+        fail_msg: >-
+          media-doctor got a token without a binary, or a binary without a token, or a token under 32
+          characters or with whitespace, or one that repeats another route's, or no tracerr token of its own to read
+          with (kv/services/lab-agent-doctor, field tracerr_token), or a tracerr token that lab-agent also holds.
+          Run scripts/seed-lab-agent-doctor.sh, then deploy again.
+
+    # ⚠ ONCE INSTALLED, A DEPLOY WITHOUT ITS TOKEN IS A FAULT. A Vault refusal reads the same as "not
+    # seeded", and rendering lab-agent's env then would drop ask_doctor under a green deploy.
+    - name: Look for an installed media-doctor unit
+      ansible.builtin.stat:
+        path: /etc/systemd/system/media-doctor.service
+      register: media_doctor_unit_file
+
+    - name: Fail when media-doctor is installed but its token did not arrive
+      ansible.builtin.fail:
+        msg: >-
+          media-doctor is installed on this host, but the deploy passed no token or no tracerr token. Vault
+          refused or could not answer the read of kv/services/lab-agent-doctor.
+          Run scripts/pet-secrets doctor, then deploy again.
+      when:
+        - media_doctor_unit_file.stat.exists
+        - not (media_doctor_ready | bool)
 
     # ⚠ ONCE INSTALLED, A DEPLOY WITHOUT ITS TOKEN IS A FAULT. A Vault refusal on the path reads the same
     # as "not seeded". Rendering lab-agent's env then would drop its gateway line and send every call
@@ -763,6 +817,80 @@
             state: started
             daemon_reload: true
 
+    # ── media-doctor (PET-976) ───────────────────────────────────────────────────────
+    # lab-agent restarts first when its env gains LAB_DOCTOR_TOKEN, and ask_doctor fails to connect until this unit listens.
+    - name: Install media-doctor
+      when: media_doctor_ready | bool
+      block:
+        - name: Create media-doctor's service account
+          ansible.builtin.user:
+            name: "{{ media_doctor_user }}"
+            system: true
+            create_home: false
+            shell: /usr/sbin/nologin
+            state: present
+
+        - name: Create media-doctor's application and configuration directories
+          ansible.builtin.file:
+            path: "{{ item }}"
+            state: directory
+            owner: root
+            group: "{{ media_doctor_user }}"
+            mode: "0750"
+          loop:
+            - "{{ media_doctor_dir }}"
+            - "{{ media_doctor_env_file | dirname }}"
+
+        - name: Install the media-doctor binary
+          ansible.builtin.copy:
+            src: "{{ media_doctor_binary_src }}"
+            dest: "{{ media_doctor_bin }}"
+            owner: root
+            group: "{{ media_doctor_user }}"
+            mode: "0750"
+          notify: Restart media-doctor
+
+        - name: Install media-doctor's environment file
+          ansible.builtin.template:
+            src: media-doctor.env.j2
+            dest: "{{ media_doctor_env_file }}"
+            owner: root
+            group: root
+            mode: "0600"
+          no_log: true
+          notify: Restart media-doctor
+
+        - name: Install media-doctor's systemd unit
+          ansible.builtin.template:
+            src: media-doctor.service.j2
+            dest: /etc/systemd/system/media-doctor.service
+            owner: root
+            group: root
+            mode: "0644"
+          notify: Restart media-doctor
+
+        - name: Enable and start media-doctor
+          ansible.builtin.systemd_service:
+            name: media-doctor
+            enabled: true
+            state: started
+            daemon_reload: true
+
+        - name: Restart media-doctor when its files change, so the check below reads the restarted process
+          ansible.builtin.meta: flush_handlers
+
+        # /health reports how many checks are configured. The doctor refuses to start with fewer than its six, so six or more proves the tool list.
+        # lab-agent restarts before this wait ends, so a failed wait leaves ask_doctor pointing at a doctor that is down; the deploy fails loudly.
+        - name: Wait for media-doctor to answer with all six checks
+          ansible.builtin.uri:
+            url: "{{ media_doctor_url }}/health"
+            return_content: true
+          register: media_doctor_health
+          retries: 10
+          delay: 2
+          until: media_doctor_health.status is defined and media_doctor_health.status == 200 and (media_doctor_health.json.checks | default(0)) >= 6
+          when: not ansible_check_mode
+
     # ── llm-gateway (PET-964) ────────────────────────────────────────────────────────
     # lab-agent restarts first when its env gains the gateway lines, and asks Ollama direct until this unit listens.
     - name: Install llm-gateway
@@ -1126,6 +1254,12 @@
     - name: Restart llm-gateway
       ansible.builtin.systemd_service:
         name: llm-gateway
+        state: restarted
+        daemon_reload: true
+
+    - name: Restart media-doctor
+      ansible.builtin.systemd_service:
+        name: media-doctor
         state: restarted
         daemon_reload: true
 

@@ -377,6 +377,13 @@ resource "vault_policy" "pete_bot_cd" {
       capabilities = ["read"]
     }
 
+    # media-doctor's caller bearer (PET-976), the read-only media diagnosis that lab-agent's ask_doctor calls.
+    # Optional: an absent path leaves it uninstalled. The play fails a deploy that would drop an installed
+    # token, so this read has to be granted before the deploy workflow asks for it.
+    path "kv/data/services/lab-agent-doctor" {
+      capabilities = ["read"]
+    }
+
     # llm-gateway's bearer (PET-964), the model queue and audit that lab-agent and pete-bot call.
     # Optional: an absent path leaves it uninstalled. The play fails a deploy that would drop an
     # installed token, so this read has to be granted before the deploy workflow asks for it.
