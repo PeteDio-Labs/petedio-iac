@@ -38,9 +38,10 @@ step "Compiling the binary"
 # ⚠ NAME THE TARGET. `bun build --compile` builds for the machine it runs on. From 247
 # that is Linux x86_64 and matches 237 by luck; from the Mac it is a Mach-O arm64
 # binary, which the playbook copied into place and systemd refused with
-# `Exec format error` (PET-521). The extra argument is appended to the package's
-# build script.
-( cd "$SRC" && bun install --frozen-lockfile >/dev/null && bun run build --target=bun-linux-x64 )
+# `Exec format error` (PET-521). The package's build:linux script names the target.
+# Don't append --target to `bun run build`: that script ends in `cp`, which takes the
+# flag as its destination and fails with "Not a directory" (PET-976).
+( cd "$SRC" && bun install --frozen-lockfile >/dev/null && bun run build:linux )
 [ -x "$SRC/dist/mtrace" ] || die "bun run build produced no dist/mtrace."
 file -b "$SRC/dist/mtrace" | grep -q '^ELF 64-bit.*x86-64' \
   || die "dist/mtrace is not a Linux x86-64 binary: $(file -b "$SRC/dist/mtrace")"
