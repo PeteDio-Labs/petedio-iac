@@ -33,7 +33,8 @@
 #     `invalid`, and scripts/seed-authentik-aws.sh --start-lab refuses to start that database.
 #   - The first restore after each arming keeps the database 119 held as pre-standby-*.dump.
 #   - Each good restore keeps its verified dump and media as last.dump and last-media.tar.gz,
-#     so `restore-local` can finish a half-done restore with no route to AWS.
+#     so `restore-local` can finish a half-done restore with no route to AWS. Each arming
+#     removes them, so the kept dump is never from before the copy this guest is armed for.
 #   - Every failure exits non-zero and says what it read, and a run that dies anywhere still
 #     writes its state. The metrics file says when the last good run was, so an alert fires on
 #     a standby that stopped checking.
@@ -180,6 +181,8 @@ restore_from() {
 
 # ── 1b. Finish a half-done restore from this guest's own disk ─────────────────────────────────
 if [ "$MODE" = restore-local ]; then
+  # Only for a restore that died. A healthy standby holds a copy at least as new as the kept dump.
+  [ -e "$S/RESTORING" ] || fail "restore-local finishes a half-done restore, and no RESTORING marker is present. Nothing was restored."
   [ -s "$S/last.line" ] && [ -s "$S/last.dump" ] && [ -s "$S/last-media.tar.gz" ] || fail "no local copy: $S/last.dump, last-media.tar.gz and last.line are not all present. The hand recovery is in docs/runbooks/authentik-aws.md."
   last="$(head -n 1 "$S/last.line")"
   grep -Eq '^20[0-9]{2}-[0-9]{2}-[0-9]{2} [0-9a-f]{64} [0-9a-f]{64} [0-9]+$' <<<"$last" || fail "$S/last.line is malformed"

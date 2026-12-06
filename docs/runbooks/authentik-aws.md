@@ -111,8 +111,15 @@ when that lasts two hours, because no restore runs in that state.
 Use it when the AWS copy is down or wrong and cannot give a fresh backup.
 
 1. When SSM reaches the AWS host, hold it first, so two copies never take writes. Through SSM,
-   write `/opt/authentik/state/HOLD` on the host, then run `docker compose stop server worker`
-   in `/opt/authentik`. When SSM does not reach it, go on, and do this step as soon as it does.
+   run these on the host, in this order. When SSM does not reach it, go on, and do this step as
+   soon as it does.
+
+   ```bash
+   echo "rollback to the lab" > /opt/authentik/state/HOLD
+   systemctl stop authentik-sync.timer
+   while [ "$(systemctl show -p ActiveState --value authentik-sync.service)" = activating ]; do sleep 2; done
+   cd /opt/authentik && docker compose stop server worker
+   ```
 2. Run `./scripts/seed-authentik-aws.sh --start-lab`. It prints what 119 holds, refuses a
    half-done restore and a `disarmed` 119, starts 119's server and worker, and disarms the standby.
 3. Merge `authentik_side = "lab"` in `environments/homelab`. The apply on merge moves the record.
@@ -131,8 +138,9 @@ names that backup's day. A password or an account changed on AWS after that day 
 `--start-lab` refuses while `RESTORING` is present, because that database is incomplete. The
 standby keeps the last dump it restored on 119's own disk, so no route to AWS is needed:
 
-1. Run `pct exec 119 -- /usr/local/sbin/authentik-standby.sh restore-local`. It checks the kept
-   dump against its digest, restores it and clears `RESTORING`.
+1. Run `pct exec 119 -- /usr/local/sbin/authentik-standby.sh restore-local`. It runs only while
+   `RESTORING` is present, checks the kept dump against its digest, restores it and clears
+   `RESTORING`. Each arming removes the kept dump, so it is never older than the cutover.
 2. Run `--start-lab` again.
 
 When no kept dump exists, `restore-local` says so. Then restore
@@ -146,12 +154,13 @@ Run it once after the cutover and after any change to the standby. It proves the
 signs you in, and it never moves `auth.pdlab.dev`.
 
 1. Read `authentik-standby.sh status` in 119. It must say `state=standby` and name a backup day.
-2. Stop the timer: `systemctl stop authentik-standby.timer`. Start 119's server and worker with
+2. Stop the timer: `pct exec 119 -- systemctl stop authentik-standby.timer`. Start 119's server and worker with
    `./scripts/seed-authentik-aws.sh --start-lab --drill`, which keeps the standby armed.
 3. From the LAN, open `http://192.168.50.119:9000` and sign in with your password and second
    factor. Open the admin interface and check that the user and application counts look right.
-4. Stop the server and worker (`docker compose stop server worker` in `/opt/authentik`). Then
-   start the timer and run `systemctl start authentik-standby.service`. The drill wrote to the
+4. Stop the server and worker (`docker compose stop server worker` in `/opt/authentik`, inside
+   119). Then, with `pct exec 119 --`, run `systemctl start authentik-standby.timer` and
+   `systemctl start authentik-standby.service`. The drill wrote to the
    database, so `--drill` marked the copy as changed, and this run restores the backup again.
 
 When you start 119 without `--drill` by mistake, the standby is disarmed. Stop 119 and run
@@ -161,6 +170,19 @@ Run the drill after the first backup that follows the cutover, when `status` nam
 Before that, 119 holds the cutover database itself and there is nothing to restore after a drill.
 
 Record the date and the result on the PET item. A drill that was never run is not a tested rollback.
+
+## Changing the Authentik version
+
+The standby restores only a backup written by its own version. So change both sides together:
+
+1. Raise `authentik_version` in `environments/authentik` and in `roles/authentik`, in one change.
+2. After the AWS host runs the new version, set the image tag in `/opt/authentik/docker-compose.yml`
+   inside 119 to the same version and run `docker compose pull server worker` there. Leave the
+   server and worker stopped. `authentik-upgrade.sh` refuses a stopped stack, so this is a hand
+   step until the upgrade script has a standby mode.
+
+Between the two steps each standby run fails with `skew`, and `authentik-standby-not-running`
+fires after 13 hours. 119 keeps the copy it holds.
 
 ## Planned return to the lab
 

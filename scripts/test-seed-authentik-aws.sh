@@ -35,7 +35,8 @@ case "$cmd" in
   *"> /var/lib/authentik-standby/armed"*)
     case "$cmd" in *"flock -w 900 /run/authentik-standby.lock"*) ;; *) echo "fake ssh: arming without the lock" >&2; exit 2 ;; esac
     [ "${ARM_FAILS:-0}" = 1 ] && exit 1
-    case "$cmd" in *"rm -f /var/lib/authentik-standby/restored /var/lib/authentik-standby/served-at"*) rm -f "$LAB/restored" "$LAB/served" ;; *) echo "fake ssh: arming without clearing restored and served-at" >&2; exit 2 ;; esac
+    case "$cmd" in *"compose ps --status running --services"*) [ "$(cat "$LAB/state")" = stopped ] || exit 1 ;; esac
+    case "$cmd" in *"rm -f /var/lib/authentik-standby/restored /var/lib/authentik-standby/served-at /var/lib/authentik-standby/last.dump /var/lib/authentik-standby/last-media.tar.gz /var/lib/authentik-standby/last.line"*) rm -f "$LAB/restored" "$LAB/served" ;; *) echo "fake ssh: arming without clearing restored, served-at and the kept dump" >&2; exit 2 ;; esac
     printf '%s\n' "$cmd" | sed -n 's/.*echo "\([0-9TZ]*\) .*/\1/p' > "$LAB/armed" ;;
   *"standby=not-installed"*|*"authentik-standby.sh status")
     [ "${NO_STANDBY:-0}" = 1 ] && { echo standby=not-installed; exit 0; }
@@ -70,6 +71,7 @@ case "$1 $2" in
       *" s3://"*migrate/READY) cut -d' ' -f1 "$3" > "$LAB/stamp" ;;
       *" s3://"*) ;;
       *backups/status.json*)
+        if [ -n "${STATUS_STAMP+x}" ]; then printf '{"phase":"ok","restored_stamp":"%s","accept_restore":"%s"}\n' "$STATUS_STAMP" "${STATUS_ACCEPT:-false}" > "$4"; exit 0; fi
         n="$(( $(cat "$LAB/polls" 2>/dev/null || echo 0) + 1 ))"; echo "$n" > "$LAB/polls"
         if [ "${HOST_ERROR:-0}" = 1 ] || [ "$n" -le "${OLD_ERROR_POLLS:-0}" ]; then printf '{"phase":"error","detail":"restore check failed","restored_stamp":""}\n' > "$4"
         else printf '{"checked_at":"t","phase":"ok","restored_stamp":"%s","restored_counts":"%s"}\n' "$(cat "$LAB/stamp")" "$DST_COUNTS" > "$4"; fi ;;
@@ -162,23 +164,23 @@ fresh; rc="$(run NO_STANDBY=1 bash -c 'echo stopped > "$LAB/state"; exec bash "$
 [ "$rc" = 0 ] && [ "$(state)" = running ] && ok "a guest with no standby installed starts as before" || bad "rc=$rc state=$(state); $(tail -n 3 "$LAB/out")"
 
 echo "case 12: --rearm"
-fresh; rc="$(run ACCEPT=false bash -c 'echo stopped > "$LAB/state"; echo R > "$LAB/restored"; exec bash "$0" --profile p --rearm' "$SEED")"
-[ "$rc" = 0 ] && [ "$(cat "$LAB/armed")" = 20261201T000000Z ] && [ ! -e "$LAB/restored" ] && [ "$(state)" = stopped ] && ok "exit 0, armed with the copy stamp LATEST names, restored cleared, 119 left stopped" || bad "rc=$rc; $(tail -n 3 "$LAB/out")"
+fresh; rc="$(run ACCEPT=false STATUS_STAMP=20261205T000000Z bash -c 'echo stopped > "$LAB/state"; echo R > "$LAB/restored"; exec bash "$0" --profile p --rearm' "$SEED")"
+[ "$rc" = 0 ] && [ "$(cat "$LAB/armed")" = 20261205T000000Z ] && [ ! -e "$LAB/restored" ] && [ "$(state)" = stopped ] && ok "exit 0, armed with the copy the AWS host reports, not the older one LATEST names, restored cleared, 119 left stopped" || bad "rc=$rc; $(tail -n 3 "$LAB/out")"
 fresh; rc="$(run bash -c 'echo stopped > "$LAB/state"; exec bash "$0" --profile p --rearm' "$SEED")"
 [ "$rc" = 1 ] && [ ! -e "$LAB/armed" ] && says "not declared the serving copy" && ok "refused while accept_restore is true" || bad "rc=$rc; $(tail -n 3 "$LAB/out")"
-fresh; rc="$(run ACCEPT=false bash "$SEED" --profile p --rearm)"
+fresh; rc="$(run ACCEPT=false STATUS_STAMP=20261205T000000Z bash "$SEED" --profile p --rearm)"
 [ "$rc" = 1 ] && [ ! -e "$LAB/armed" ] && says "never a restore target" && ok "refused while 119 serves" || bad "rc=$rc; $(tail -n 3 "$LAB/out")"
-fresh; rc="$(run ACCEPT=false LATEST_COPY= bash -c 'echo stopped > "$LAB/state"; exec bash "$0" --profile p --rearm' "$SEED")"
-[ "$rc" = 1 ] && [ ! -e "$LAB/armed" ] && says "no copy= stamp" && ok "refused when LATEST names no copy" || bad "rc=$rc; $(tail -n 3 "$LAB/out")"
+fresh; rc="$(run ACCEPT=false STATUS_STAMP= bash -c 'echo stopped > "$LAB/state"; exec bash "$0" --profile p --rearm' "$SEED")"
+[ "$rc" = 1 ] && [ ! -e "$LAB/armed" ] && says "no restored_stamp" && ok "refused when the AWS host names no copy" || bad "rc=$rc; $(tail -n 3 "$LAB/out")"
 
 echo "case 13: the host still shows an error from an earlier copy on the first polls"
 fresh; rc="$(run OLD_ERROR_POLLS=3 bash "$SEED" --profile p --final)"
 [ "$rc" = 0 ] && says "FINAL COPY PROVEN" && [ "$(state)" = stopped ] && ok "exit 0: the old error is waited out and the copy is proven" || bad "rc=$rc state=$(state); $(tail -n 3 "$LAB/out")"
 
 echo "case 14: --rearm on a 119 that served as a live copy"
-fresh; rc="$(run ACCEPT=false bash -c 'echo stopped > "$LAB/state"; echo 1700000000 > "$LAB/served"; exec bash "$0" --profile p --rearm' "$SEED")"
+fresh; rc="$(run ACCEPT=false STATUS_STAMP=20261205T000000Z bash -c 'echo stopped > "$LAB/state"; echo 1700000000 > "$LAB/served"; exec bash "$0" --profile p --rearm' "$SEED")"
 [ "$rc" = 1 ] && [ ! -e "$LAB/armed" ] && says "do NOT re-arm" && ok "refused: accept_restore is false, but 119 served after it was last armed" || bad "rc=$rc; $(tail -n 3 "$LAB/out")"
-fresh; rc="$(run ACCEPT=false bash -c 'echo stopped > "$LAB/state"; echo 1700000000 > "$LAB/served"; exec bash "$0" --profile p --rearm --discard-lab-writes' "$SEED")"
+fresh; rc="$(run ACCEPT=false STATUS_STAMP=20261205T000000Z bash -c 'echo stopped > "$LAB/state"; echo 1700000000 > "$LAB/served"; exec bash "$0" --profile p --rearm --discard-lab-writes' "$SEED")"
 [ "$rc" = 0 ] && [ -s "$LAB/armed" ] && [ ! -e "$LAB/served" ] && ok "--discard-lab-writes arms it and clears served-at" || bad "rc=$rc; $(tail -n 3 "$LAB/out")"
 
 echo "case 15: a copy from a 119 that is not the serving copy"

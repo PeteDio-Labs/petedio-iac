@@ -178,7 +178,7 @@ rc="$(run env)"
 rc="$(set +e; env PATH="$FAKE:$PATH" bash "$SB" restore-local > "$C/out" 2>&1; echo $?)"
 [ "$rc" = 0 ] && dropped && ! grep -q "^run " "$C/docker.log" && [ ! -e "$STANDBY_STATE_DIR/RESTORING" ] && [ "$(restored)" = "$TODAY" ] && [ "$(metric authentik_standby_valid)" = 1 ] \
   && ok "restore-local restores the kept dump with no call to AWS, and clears RESTORING" || bad "rc=$rc restored=$(restored); log: $(cat "$C/docker.log" | cut -c1-60 | tr "\n" ";"); $(ls "$STANDBY_STATE_DIR" | tr "\n" " ")"
-echo "tampered" > "$STANDBY_STATE_DIR/last.dump"; : > "$C/docker.log"
+echo "tampered" > "$STANDBY_STATE_DIR/last.dump"; touch "$STANDBY_STATE_DIR/RESTORING"; : > "$C/docker.log"
 rc="$(set +e; env PATH="$FAKE:$PATH" bash "$SB" restore-local > "$C/out" 2>&1; echo $?)"
 [ "$rc" = 1 ] && says "does not match the digest" && ! dropped && ok "restore-local refuses a kept dump whose digest differs" || bad "rc=$rc; $(tail -n 2 "$C/out")"
 
@@ -196,6 +196,11 @@ fresh stopped; offer "$TODAY"; sed -i "1s/^$TODAY/2026-13-45/" "$C/s3/backups/LA
 rc="$(run env)"
 [ "$rc" != 0 ] && ! dropped && grep -q "died before it reported" "$STANDBY_STATE_DIR/state" && [ "$(metric authentik_standby_last_ok_run_timestamp_seconds)" = 0 ] && ok "exit $rc, and the state file and metrics still record the failed run" || bad "rc=$rc; state: $(cat "$STANDBY_STATE_DIR/state" 2>/dev/null | tr '\n' ' '); $(tail -n 2 "$C/out")"
 
+echo "case 20: restore-local on a healthy standby"
+fresh stopped; offer "$TODAY"; rc="$(run env)"; : > "$C/docker.log"
+rc="$(set +e; env PATH="$FAKE:$PATH" bash "$SB" restore-local > "$C/out" 2>&1; echo $?)"
+[ "$rc" = 1 ] && says "no RESTORING marker" && ! dropped && ok "exit 1, nothing dropped" || bad "rc=$rc; $(tail -n 2 "$C/out")"
+
 echo "case 18: armed again, but this guest served after the backup AWS offers was taken"
 fresh stopped; offer "$TODAY"; echo "$(( $(date -u +%s) + 600 ))" > "$STANDBY_STATE_DIR/served-at"
 rc="$(run env)"
@@ -210,5 +215,5 @@ echo "20260101T000000Z $(( $(date -u +%s) - 60 ))" > "$STANDBY_STATE_DIR/armed";
 rc="$(run env)"
 [ "$rc" = 0 ] && [ "$(ls "$STANDBY_STATE_DIR"/pre-standby-*.dump | wc -l)" = 2 ] && ok "two pre-standby dumps are present after two armings" || bad "rc=$rc; $(ls "$STANDBY_STATE_DIR")"
 
-echo "test-authentik-standby: $PASS passed, $FAIL failed, across 19 cases."
-[ "$FAIL" -eq 0 ] && [ "$PASS" -eq 30 ] || { echo "FAIL: expected 30 checks to pass."; exit 1; }
+echo "test-authentik-standby: $PASS passed, $FAIL failed, across 20 cases."
+[ "$FAIL" -eq 0 ] && [ "$PASS" -eq 31 ] || { echo "FAIL: expected 31 checks to pass."; exit 1; }

@@ -136,7 +136,7 @@ finish(){
   rm -rf "$TMP"
   if [ "$LAB_STOPPED" -eq 1 ] && [ "$PROVEN" -eq 0 ]; then
     printf '\n\033[1;33m== The final copy did not finish. Starting LXC %s again ==\033[0m\n' "$VMID"
-    lab_start || printf '\033[1;31mLXC %s did NOT start. Run: %s --start-lab\033[0m\n' "$VMID" "$0" >&2
+    lab_start || printf '\033[1;31mLXC %s did NOT start, and it holds the newest copy. Run: %s --start-lab --force\033[0m\n' "$VMID" "$0" >&2
   fi
   exit "$rc"
 }
@@ -183,12 +183,17 @@ if [ "$REARM" -eq 1 ]; then
   if [ -n "$SERVED" ] && [ "$DISCARD" -eq 0 ]; then
     die "LXC $VMID served as a live copy (served_at=$SERVED) after it was last armed. Re-arming replaces its database with the AWS backup, so every sign-in change made on the lab since then is lost. When auth.pdlab.dev pointed at the lab at any time since, do NOT re-arm: the lab holds the newer data. When it never did (a drill started without --drill, or a return abandoned before the name moved), run this again with --discard-lab-writes. Nothing was armed."
   fi
-  aws_ s3 cp "s3://$BUCKET/backups/LATEST" "$TMP/LATEST" --only-show-errors || die "could not read backups/LATEST."
-  CSTAMP="$(sed -n 's/^copy=//p' "$TMP/LATEST" | head -n 1)"
-  printf '%s' "$CSTAMP" | grep -Eq '^[0-9]{8}T[0-9]{6}Z$' || die "backups/LATEST names no copy= stamp. Nothing was armed."
-  locked "install -d -m 0700 /var/lib/authentik-standby && echo \"$CSTAMP \$(date -u +%s)\" > /var/lib/authentik-standby/armed && rm -f /var/lib/authentik-standby/restored /var/lib/authentik-standby/served-at" || die "could not arm the standby on LXC $VMID."
+  # Arm with the copy the AWS host serves, which its own status names. backups/LATEST can still
+  # name an earlier copy, between a cutover and the first backup after it. Armed with this stamp,
+  # the standby waits for a backup of this copy and restores no earlier one.
+  aws_ s3 cp "s3://$BUCKET/backups/status.json" "$TMP/status.json" --only-show-errors || die "could not read backups/status.json."
+  CSTAMP="$(jq -r '.restored_stamp // empty' "$TMP/status.json")"
+  printf '%s' "$CSTAMP" | grep -Eq '^[0-9]{8}T[0-9]{6}Z$' || die "backups/status.json names no restored_stamp, so the copy the AWS host serves is unknown. Nothing was armed."
+  [ "$(jq -r '.accept_restore // empty' "$TMP/status.json")" = "false" ] || die "the AWS host itself reports accept_restore '$(jq -r '.accept_restore // empty' "$TMP/status.json")', so it has not taken the accept_restore = false change. Nothing was armed."
+  # The stopped check runs again inside the lock, so a start between the read above and this line is seen.
+  locked "cd /opt/authentik && ! docker compose ps --status running --services | grep -Eq \"^(server|worker)\\$\" && install -d -m 0700 /var/lib/authentik-standby && echo \"$CSTAMP \$(date -u +%s)\" > /var/lib/authentik-standby/armed && rm -f /var/lib/authentik-standby/restored /var/lib/authentik-standby/served-at /var/lib/authentik-standby/last.dump /var/lib/authentik-standby/last-media.tar.gz /var/lib/authentik-standby/last.line" || die "could not arm the standby on LXC $VMID: its server or worker runs, or the write failed. Nothing was armed."
   refresh
-  echo "  LXC $VMID is armed as the standby of copy $CSTAMP (the $(sed -n 1p "$TMP/LATEST" | cut -d' ' -f1) backup is the newest)."
+  echo "  LXC $VMID is armed as the standby of copy $CSTAMP, the copy the AWS host serves."
   echo "  The standby run that follows replaces 119's database with that backup. It first keeps the"
   echo "  database 119 holds as /var/lib/authentik-standby/pre-standby-*.dump."
   exit 0
@@ -306,7 +311,7 @@ if [ "$COPY" -eq 1 ]; then
     [ "$DST_COUNTS" = "$SRC_COUNTS" ] || die "the counts differ. LXC $VMID: $SRC_COUNTS. AWS: $DST_COUNTS. The cutover stops here."
     # Arm the standby with this copy's stamp. From here 119 restores AWS backups, but only
     # backups of this copy or a later one, never a backup of an earlier rehearsal copy.
-    locked "install -d -m 0700 /var/lib/authentik-standby && echo \"$STAMP \$(date -u +%s)\" > /var/lib/authentik-standby/armed && rm -f /var/lib/authentik-standby/restored /var/lib/authentik-standby/served-at" || die "could not arm the standby on LXC $VMID, so the cutover stops here."
+    locked "install -d -m 0700 /var/lib/authentik-standby && echo \"$STAMP \$(date -u +%s)\" > /var/lib/authentik-standby/armed && rm -f /var/lib/authentik-standby/restored /var/lib/authentik-standby/served-at /var/lib/authentik-standby/last.dump /var/lib/authentik-standby/last-media.tar.gz /var/lib/authentik-standby/last.line" || die "could not arm the standby on LXC $VMID, so the cutover stops here."
     PROVEN=1
     refresh
     echo "  LXC $VMID is armed as the standby of copy $STAMP"

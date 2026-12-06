@@ -145,7 +145,8 @@
     - authentik_standby_differs
     - not ansible_check_mode
 
-# `status` only prints the state file. It exits 1 when a restore is half done, which fails the play.
+# `status` only prints the state file. It exits 1 when a restore is half done, and the assert
+# below fails the play on that.
 # The last two lines are for the reader: a service whose restart policy is not unless-stopped
 # starts again when the guest reboots, and with no textfile directory the alerts read nothing.
 - name: Read the standby's state
@@ -158,7 +159,7 @@
       - sh
       - -c
       - >-
-        if [ -x /usr/local/sbin/authentik-standby.sh ]; then /usr/local/sbin/authentik-standby.sh status;
+        if [ -x /usr/local/sbin/authentik-standby.sh ]; then /usr/local/sbin/authentik-standby.sh status || echo half-done-restore=yes;
         else echo state=not-installed; fi;
         test -s /etc/authentik-standby/aws.env && echo key=present || echo key=absent;
         grep -c "restart: unless-stopped" /opt/authentik/docker-compose.yml | sed "s/^/restart-unless-stopped-lines=/";
@@ -174,11 +175,13 @@
 
 # `restart: always` starts a stopped server again when the guest or Docker restarts. A standby
 # that starts by itself serves an old copy, or a half-restored one, with nobody asking.
-- name: Refuse a compose file that restarts a stopped container
+- name: Refuse a compose file that restarts a stopped container, and a half-done restore
   ansible.builtin.assert:
     that:
       - "'restart-always-lines=0' in authentik_standby_state.stdout_lines"
+      - "'half-done-restore=yes' not in authentik_standby_state.stdout_lines"
     fail_msg: >-
       /opt/authentik/docker-compose.yml in guest {{ authentik_standby_vmid }} has a `restart: always` line,
-      or the count was not read. Set every service to `restart: unless-stopped` (roles/authentik) first.
+      or the count was not read, or `status` reports a half-done restore. Set every service to
+      `restart: unless-stopped` (roles/authentik), and read docs/runbooks/authentik-aws.md for the restore.
     success_msg: "Read /opt/authentik/docker-compose.yml: 0 lines say `restart: always`."
