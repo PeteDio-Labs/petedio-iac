@@ -161,6 +161,19 @@ class T(unittest.TestCase):
         self.assertEqual(pol("deploy-staging-249", KV + "data/callers/edge/*"), 1)
         self.assertEqual(pol("deploy-other", KV + "data/callers/edge/staging"), 1)           # only the pinned name
 
+    def test_deploy_policy_reads_one_internal_key(self):
+        def pol(name, path, caps='"read"'):
+            body = 'path "%s" {\n capabilities=[%s]\n}' % (path, caps)
+            return run([rc("vault_policy.n", "vault_policy", ["create"], {"name": name, "policy": body})])[0]
+        self.assertEqual(pol("deploy-x", KV + "data/callers/internal/llm-gateway-shared"), 0)
+        self.assertEqual(pol("deploy-x", KV + "metadata/callers/internal/llm-gateway-shared", '"read","list"'), 0)
+        for bad in (KV + "data/callers/internal/*", KV + "data/callers/internal", KV + "data/callers/internal/a/b",
+                    KV + "data/callers/edge/muse", KV + "data/callers/*", KV + "data/callers/internal/Bad",
+                    KV + "data/callers/internal/ab\n", KV + "data/callers/internal/ab\n../x", KV + "data/callers/internal/-ab"):
+            self.assertEqual(pol("deploy-x", bad), 1, bad)
+        self.assertEqual(pol("deploy-x", KV + "data/callers/internal/x1", '"read","update"'), 1)
+        self.assertEqual(pol("plane-ci", KV + "data/callers/internal/x1"), 1)   # deploy-* only
+
     def test_known_list_is_not_unknown(self):
         # Terraform writes after_unknown as [false] for a list whose elements are all known.
         r = rc("vault_jwt_auth_backend_role.n", "vault_jwt_auth_backend_role", ["create"], {**ROLE, "token_policies": ["deploy-x"]})

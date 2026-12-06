@@ -1,0 +1,60 @@
+# Fewer Mac steps
+
+Most Mac steps come from three gaps. This page names each gap, the fix and the order, so a
+thread knows which Mac step to remove next. Pedro dropped a Discord approve button on
+2026-12-06: he taps `lab-write` from the GitHub link.
+
+```mermaid
+flowchart LR
+  subgraph before[Before: a Mac step]
+    S1[seed script<br/>root Vault token] --> V1[(Vault)]
+    P1[apply-vault-config.sh<br/>root Vault token] --> V1
+  end
+  subgraph after[After: a tap]
+    C[callers.yml<br/>internals list] --> K[keys.yml<br/>sync, one tap]
+    K --> V2[(kv/callers/internal/name)]
+    D[deploy-* policy<br/>vault-config-apply, one tap] -->|reads| V2
+    SVC[service deploy] --> D
+  end
+```
+
+## Gap 1: the consumer's read grant needed the Mac
+
+Until this change, a `deploy-*` policy could not read `kv/callers/internal/<name>`, so the guard
+in `scripts/vault-config-guard.py` refused it and the grant went through
+`scripts/apply-vault-config.sh`. The guard now allows exactly one grant of that shape: read
+(and list on metadata) of one named key, on a policy whose name starts `deploy-`. It still
+refuses a glob, the parent path, `kv/callers/edge` and any write capability.
+
+## Gap 2: a seed script mints a bearer the key manager can mint
+
+`keys.yml` already mints an `internals` entry in `secrets/callers.yml` into
+`kv/callers/internal/<name>`. To retire a seed script that mints a random bearer:
+
+1. Add the name to `internals` in `secrets/callers.yml`.
+2. Dispatch `keys.yml` with `action=sync` and tap `lab-write`.
+3. Grant the service's `deploy-*` policy a read of the key (gap 1), and tap `vault-config-apply`.
+4. Make the deploy read `kv/callers/internal/<name>` first and fall back to the old field,
+   as `scripts/internal-callers.sh` does for tracerr and search (PET-978).
+
+## Limit: hand-named policies still need the Mac
+
+The gated apply writes only `deploy-*`, `plane-ci` and `secrets-register` policies. A consumer
+whose policy has another name, such as `pete-bot-cd` (`policies.tf`), still needs one
+`apply-vault-config.sh` run to add its read of an internal key. To avoid that run, give a new
+consumer a `deploy-<name>` policy through `deploy-hosts.tf`. Migrating `pete-bot-cd` is a single
+Mac step, and a later key needs none.
+
+## What stays with Pedro
+
+| Kind | Examples | Why |
+|---|---|---|
+| Created in an outside account | GitHub App keys, Proton, Discord, Anthropic | The account owner makes the secret. |
+| Root or privileged Vault changes | `vault-config-*`, break-glass, SSH CA | The guard refuses them on purpose. |
+| Minted through another system's API | Cloudflare tokens, Plane PATs, MinIO service accounts | A gated workflow can do this once a parent token sits in Vault. See PET items for each. |
+
+## Order
+
+1. Gap 1 and the first `internals` migration (llm-gateway, which already uses the key manager).
+2. Migrate the other random-bearer seeds, one PET item each.
+3. Mint Cloudflare tokens from a parent token, in a separate reviewed PR (trust boundary).

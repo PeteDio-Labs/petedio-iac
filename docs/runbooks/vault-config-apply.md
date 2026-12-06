@@ -17,6 +17,7 @@ on `main`:
   device, mounts, the SSH CA, or the `lab-runner` and `pedro` SSH roles.
 - Grant a policy path under `sys/`, `auth/` or `identity/`, grant `sudo`, or open a whole mount.
 - Attach a policy to a JWT role unless it is `plane-ci`, `secrets-register`, `deploy-*` or already on the role. Use a glob claim or `bound_claims_type`.
+- Grant a `deploy-*` policy more than read of one `kv/callers/internal/<name>` key, or any `kv/callers/edge` key.
 - Create an SSH role that is not `deploy-<name>` signing only for itself, or grant signing on any other role.
 
 `scripts/vault-config-guard.py` enforces the list, and the `vault-config-apply` Vault policy grants writes only to `deploy-*` policies and
