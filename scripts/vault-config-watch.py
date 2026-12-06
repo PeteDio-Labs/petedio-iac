@@ -111,8 +111,19 @@ def drifted(rc):
     before, after = change.get("before") or {}, change.get("after") or {}
     if not isinstance(before, dict) or not isinstance(after, dict):
         return "attributes not read"
-    names = sorted(k for k in set(before) | set(after) if before.get(k) != after.get(k))
-    return ",".join(show(k) for k in names) if names else "no attribute differs"
+    names = sorted(k for k in set(before) | set(after) if not same(before.get(k), after.get(k)))
+    return ",".join(show(k) for k in names)
+
+
+def same(a, b):
+    """Equal, where unset and empty are one value. Terraform stores an attribute the config
+    leaves out as null, and the provider reads Vault's empty list, map or string back for it. That
+    showed as drift on a new role (alias_metadata, oidc_scopes, token_bound_cidrs, PET-993) when
+    nothing in Vault had changed. A list that gains a member, a map that gains a key and a flag
+    that turns false or 0 all still differ."""
+    empty = (None, [], {}, "")
+    return a == b or (any(a == e and type(a) is type(e) for e in empty)
+                      and any(b == e and type(b) is type(e) for e in empty))
 
 
 def managed(plan):
@@ -179,8 +190,15 @@ def check(plan_path, live_path):
     findings += len(changes)
     for rc in changes:
         print(f"  CHANGED    {show(rc.get('address'))} {rc.get('change', {}).get('actions')}  Vault and main disagree; a merge waits for its apply, or Vault was edited")
+    quiet_drift = 0
     for rc in drift:
-        print(f"  note: drift {show(rc.get('address'))} [{drifted(rc)}]  changed in Vault outside Terraform since the last apply (not counted)")
+        what = drifted(rc)
+        if not what:
+            quiet_drift += 1        # only unset against empty: the provider's reading, not an edit
+            continue
+        print(f"  note: drift {show(rc.get('address'))} [{what}]  changed in Vault outside Terraform since the last apply (not counted)")
+    if quiet_drift:
+        print(f"drift: {quiet_drift} of {len(drift)} entries differ only in unset against empty, and are not listed")
     for addr in unknown:
         print(f"  UNKNOWN    {show(addr)}  the plan does not know this resource's name or mount")
     total = len(plan.get("resource_changes", []))

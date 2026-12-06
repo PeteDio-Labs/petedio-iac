@@ -119,7 +119,18 @@ class T(unittest.TestCase):
         plan["resource_drift"] = [change("vault_policy.a", ("update",))]
         code, out = run(plan=plan)
         self.assertEqual(code, 0, out)
-        self.assertIn("note: drift vault_policy.a [no attribute differs]", out)
+        self.assertNotIn("note: drift", out)                                                 # nothing differs
+        self.assertIn("drift: 1 of 1 entries differ only in unset against empty", out)
+        plan["resource_drift"][0]["change"].update(
+            before={"alias_metadata": None, "oidc_scopes": None, "token_bound_cidrs": None, "x": ""},
+            after={"alias_metadata": {}, "oidc_scopes": [], "token_bound_cidrs": [], "x": None})
+        code, out = run(plan=plan)
+        self.assertEqual(code, 0, out)
+        self.assertNotIn("note: drift", out)
+        for before, after in ((None, ["10.0.0.0/8"]), ([], ["a"]), ({}, {"k": "v"}), (None, False), (None, 0), (True, None), ("", "x")):
+            plan["resource_drift"][0]["change"].update(before={"token_bound_cidrs": before}, after={"token_bound_cidrs": after})
+            code, out = run(plan=plan)
+            self.assertIn("note: drift vault_policy.a [token_bound_cidrs]", out, (before, after))
         plan["resource_drift"][0]["change"].update(before={"policy": "BODY-ONE", "name": "a", "id": "a"},
                                                    after={"policy": "BODY-TWO", "name": "a", "token_ttl": 5})
         code, out = run(plan=plan)
