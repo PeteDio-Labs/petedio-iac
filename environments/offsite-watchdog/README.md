@@ -231,3 +231,40 @@ the apply user cannot attach an EC2 stop or another destination. A failover acti
 reviewed grant. The policy leaves out `sns:CreateTopic`, `sns:DeleteTopic`, `sns:SetTopicAttributes` and
 `sns:Publish`. A user who can create or delete a topic can set its access policy and grant itself
 publishing, so an admin owns the topics. If a plan asks for one of these, an admin reviews it.
+
+## Failover switch for `auth.pdlab.dev` (PET-936)
+
+`failover.tf` and `lambda/failover.py` move the `auth.pdlab.dev` CNAME between the Lab tunnel and the
+AWS tunnel. It runs in AWS, because a Lab outage also stops the Lab runner. It is off until you set
+`failover_enabled = true`.
+
+| Event | Result |
+|---|---|
+| `lab-dark` goes to ALARM | The record moves to AWS, if `auth-aws.pdlab.dev` answers. If it does not, the switch refuses and logs why. |
+| `lab-dark` goes to OK | The record moves back to the Lab. |
+| Any other alarm on the topic | Ignored. |
+| Direct invoke `{"action":"switch","to":"aws","drill":true}` | The recorded drill. The same call with `"to":"lab"` is the rollback. A drill skips the dwell. |
+
+Rules the code enforces, each covered by `python3 scripts/test-failover-switch.py` (19 checks):
+it edits one CNAME by exact name, refuses a record that points at neither tunnel, holds a flip for
+10 minutes after the last one, reads the record back after writing, and logs one `failover_event` line
+per decision without the token.
+
+Known limits:
+
+- A flip back that lands inside the 10-minute dwell is held, and `lab-dark` sends no second OK. Run
+  the rollback invoke, or wait for the next state change.
+- The Cloudflare token can edit every DNS record in the zone. The code limits itself to one record;
+  the token does not.
+- `homelab` sets `ignore_changes = [content, comment]` on the `auth.pdlab.dev` record, so
+  `authentik_side` only decides where it starts. Read the record, not the variable, to learn the side.
+
+### Enable and drill (Mac, Pedro's say-so)
+
+1. `scripts/seed-failover-dns.sh` has put the token at `kv/services/failover-dns`.
+2. Read the two tunnel names: the Lab's from the `auth.pdlab.dev` record, the AWS one from
+   `terraform output authentik_aws_tunnel_id` in `environments/homelab` plus `.cfargotunnel.com`.
+3. Apply here with `-var failover_enabled=true -var failover_lab_cname=... -var failover_aws_cname=...`.
+4. Drill: invoke `petedio-watchdog-failover` with `{"action":"switch","to":"aws","drill":true}`, check
+   `https://auth.pdlab.dev` answers, then invoke with `"to":"lab"` and check again. Post both payloads
+   and the log lines on PET-936.

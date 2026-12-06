@@ -88,3 +88,31 @@ variable "extra_alarm_action_arns" {
   type        = list(string)
   default     = []
 }
+
+variable "failover_enabled" {
+  description = "Create the auth.pdlab.dev failover switch (PET-936). Off by default, so a plan with no Cloudflare token in Vault still works."
+  type        = bool
+  default     = false
+}
+
+variable "failover_lab_cname" {
+  description = "The Lab tunnel's CNAME target, <tunnel id>.cfargotunnel.com. Not a secret. Read it from the auth.pdlab.dev record before the first switch."
+  type        = string
+  default     = ""
+
+  validation {
+    condition     = var.failover_lab_cname == "" || can(regex("^[a-z0-9-]+\\.cfargotunnel\\.com$", var.failover_lab_cname))
+    error_message = "failover_lab_cname must look like <id>.cfargotunnel.com."
+  }
+}
+
+variable "failover_aws_cname" {
+  description = "The authentik-aws tunnel's CNAME target, <tunnel id>.cfargotunnel.com. Not a secret."
+  type        = string
+  default     = ""
+
+  validation {
+    condition     = var.failover_aws_cname == "" || can(regex("^[a-z0-9-]+\\.cfargotunnel\\.com$", var.failover_aws_cname))
+    error_message = "failover_aws_cname must look like <id>.cfargotunnel.com."
+  }
+}

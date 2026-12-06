@@ -79,6 +79,12 @@ resource "cloudflare_dns_record" "authentik" {
 
   # The aws side must have its ingress rule before the name points at it.
   depends_on = [cloudflare_zero_trust_tunnel_cloudflared_config.authentik_aws]
+
+  # PET-936: the failover switch (environments/offsite-watchdog) moves this record at run time,
+  # so var.authentik_side only sets it at creation. Without this, the next apply would move it back.
+  lifecycle {
+    ignore_changes = [content, comment]
+  }
 }
 
 resource "cloudflare_zero_trust_access_policy" "authentik_aws" {
