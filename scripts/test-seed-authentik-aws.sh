@@ -35,7 +35,10 @@ case "$cmd" in
   *"> /var/lib/authentik-standby/armed"*)
     case "$cmd" in *"flock -w 900 /run/authentik-standby.lock"*) ;; *) echo "fake ssh: arming without the lock" >&2; exit 2 ;; esac
     [ "${ARM_FAILS:-0}" = 1 ] && exit 1
-    case "$cmd" in *"compose ps --status running --services"*) [ "$(cat "$LAB/state")" = stopped ] || exit 1 ;; esac
+    case "$cmd" in *"compose ps --status running --services"*)
+      case "$cmd" in *'r=$(docker compose ps --status running --services) && '*) ;; *) echo "fake ssh: the stopped check pipes a read whose failure would pass" >&2; exit 2 ;; esac
+      [ "${PS_FAILS_IN_LOCK:-0}" = 1 ] && exit 1
+      [ "$(cat "$LAB/state")" = stopped ] || exit 1 ;; esac
     case "$cmd" in *"rm -f /var/lib/authentik-standby/restored /var/lib/authentik-standby/served-at /var/lib/authentik-standby/last.dump /var/lib/authentik-standby/last-media.tar.gz /var/lib/authentik-standby/last.line"*) rm -f "$LAB/restored" "$LAB/served" ;; *) echo "fake ssh: arming without clearing restored, served-at and the kept dump" >&2; exit 2 ;; esac
     printf '%s\n' "$cmd" | sed -n 's/.*echo "\([0-9TZ]*\) .*/\1/p' > "$LAB/armed" ;;
   *"standby=not-installed"*|*"authentik-standby.sh status")
@@ -183,6 +186,9 @@ fresh; rc="$(run ACCEPT=false STATUS_STAMP=20261205T000000Z bash -c 'echo stoppe
 fresh; rc="$(run ACCEPT=false STATUS_STAMP=20261205T000000Z bash -c 'echo stopped > "$LAB/state"; echo 1700000000 > "$LAB/served"; exec bash "$0" --profile p --rearm --discard-lab-writes' "$SEED")"
 [ "$rc" = 0 ] && [ -s "$LAB/armed" ] && [ ! -e "$LAB/served" ] && ok "--discard-lab-writes arms it and clears served-at" || bad "rc=$rc; $(tail -n 3 "$LAB/out")"
 
+fresh; rc="$(run ACCEPT=false STATUS_STAMP=20261205T000000Z PS_FAILS_IN_LOCK=1 bash -c 'echo stopped > "$LAB/state"; exec bash "$0" --profile p --rearm' "$SEED")"
+[ "$rc" = 1 ] && [ ! -e "$LAB/armed" ] && says "Nothing was armed" && ok "a failed read of the stack inside the lock arms nothing" || bad "rc=$rc; $(tail -n 3 "$LAB/out")"
+
 echo "case 15: a copy from a 119 that is not the serving copy"
 fresh; rc="$(run bash -c 'echo stopped > "$LAB/state"; echo 20261201T000000Z > "$LAB/armed"; exec bash "$0" --profile p --final' "$SEED")"
 [ "$rc" = 1 ] && [ "$(state)" = stopped ] && ! uploaded && ! grep -q pg_dump "$LAB/log" && says "not the copy that serves" && ok "--final refuses a stopped 119: nothing dumped, uploaded or started" || bad "rc=$rc state=$(state); $(tail -n 3 "$LAB/out")"
@@ -196,4 +202,4 @@ fresh; rc="$(run bash "$SEED" --profile p --rearm --final)"
 [ "$rc" = 2 ] && [ ! -s "$LAB/aws.log" ] && [ ! -s "$LAB/log" ] && ok "--rearm with --final exits 2 before any call" || bad "rc=$rc; $(tail -n 3 "$LAB/out")"
 
 echo "test-seed-authentik-aws: $PASS passed, $FAIL failed, across 16 cases."
-[ "$FAIL" -eq 0 ] && [ "$PASS" -eq 25 ] || { echo "FAIL: expected 25 checks to pass."; exit 1; }
+[ "$FAIL" -eq 0 ] && [ "$PASS" -eq 26 ] || { echo "FAIL: expected 26 checks to pass."; exit 1; }
