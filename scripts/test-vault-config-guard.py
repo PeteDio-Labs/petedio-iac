@@ -19,20 +19,39 @@ def run(changes, extra=()):
 
 
 SUB = "repo:PeteDio-Labs/petedio-iac:ref:refs/heads/main"
-ROLE = {"bound_audiences": ["a"], "bound_claims": {"sub": SUB}, "token_policies": ["plane-ci"], "bound_claims_type": "string", "token_ttl": 600}
-SSH = {"key_type": "ca", "allow_user_certificates": True, "allow_user_key_ids": False,
+IAC = "PeteDio-Labs/petedio-iac"
+WF = {"repository": IAC, "ref": "refs/heads/main", "workflow_ref": IAC + "/.github/workflows/deploy-x.yml@refs/heads/main"}
+ROLE = {"role_name": "plane-ci", "backend": "jwt-github", "role_type": "jwt", "user_claim": "actor",
+        "bound_audiences": ["a"], "bound_claims": {"sub": SUB}, "token_policies": ["plane-ci"],
+        "bound_claims_type": "string", "token_ttl": 600}
+DEPLOY = {**ROLE, "role_name": "deploy-x", "token_policies": ["deploy-x"], "bound_claims": WF}
+SSH = {"backend": "ssh-client-signer", "key_type": "ca", "allow_user_certificates": True, "allow_user_key_ids": False,
        "default_critical_options": {"source-address": "192.168.50.232/32,192.168.50.233/32"},
        "allowed_critical_options": "petedio-no-overrides", "allowed_extensions": "", "ttl": "1800", "max_ttl": "1800"}
 
-
 KV = "kv/"  # split from the path so secrets-register sees no kv reference
+
+
+def stanza(path, caps='"read"'):
+    return 'path "%s" {\n  capabilities = [%s]\n}\n' % (path, caps)
+
+
+def pol(text, name="deploy-n", action="create"):
+    return run([rc("vault_policy.n", "vault_policy", [action], {"name": name, "policy": text})])[0]
+
+
+def role(after, before=None):
+    return run([rc("vault_jwt_auth_backend_role.n", "vault_jwt_auth_backend_role", ["update" if before else "create"], after, before)])[0]
+
+
+OK = stanza(KV + "data/services/n")
 
 
 class T(unittest.TestCase):
     def test_sub_claim_update_allowed(self):
         code, out = run([rc("vault_jwt_auth_backend_role.plane_ci", "vault_jwt_auth_backend_role", ["update"],
                             {**ROLE, "bound_claims": {"sub": SUB + ",repo:PeteDio-Labs/petedio-vault:ref:refs/heads/main"}}, {**ROLE})])
-        self.assertEqual(code, 0); self.assertIn("+ bound_claims.sub: repo:PeteDio-Labs/petedio-vault:ref:refs/heads/main", out)
+        self.assertEqual(code, 0, out); self.assertIn("+ bound_claims.sub: repo:PeteDio-Labs/petedio-vault:ref:refs/heads/main", out)
         self.assertIn("examined 1 resource changes", out)
 
     def test_delete_refused(self):
@@ -40,241 +59,366 @@ class T(unittest.TestCase):
         self.assertEqual(run([rc("vault_policy.a", "vault_policy", ["delete", "create"], {"policy": ""})])[0], 1)
 
     def test_protected_and_unknown_type_refused(self):
-        self.assertEqual(run([rc("vault_policy.vault_config_apply", "vault_policy", ["update"], {"policy": ""})])[0], 1)
-        self.assertEqual(run([rc("vault_policy.breakglass_247", "vault_policy", ["update"], {"policy": ""})])[0], 1)
+        self.assertEqual(run([rc("vault_policy.vault_config_apply", "vault_policy", ["update"], {"name": "deploy-n", "policy": OK})])[0], 1)
+        self.assertEqual(run([rc("vault_policy.breakglass_247", "vault_policy", ["update"], {"name": "deploy-n", "policy": OK})])[0], 1)
         self.assertEqual(run([rc("vault_mount.kv", "vault_mount", ["update"], {})])[0], 1)
         self.assertEqual(run([rc("vault_audit.file", "vault_audit", ["create"], {})])[0], 1)
 
+    def test_the_fixture_policy_passes(self):
+        # Every refusal below is measured against this: the same policy, one thing changed.
+        self.assertEqual(pol(OK), 0)
+        self.assertEqual(pol("# a comment\n" + OK + "// another\n"), 0)
+        self.assertEqual(pol(OK + '# path "sys/x" {}\n'), 0)
+        self.assertEqual(pol(stanza(KV + "data/services/n", '"read", "list",')), 0)
+
     def test_policy_content(self):
-        bad = ['path "sys/policies/acl/*" {\n capabilities=["update"]\n}', 'path "' + "kv/" + 'data/*" {\n capabilities=["read"]\n}',  # split so secrets-register sees no kv reference
-               'path "kv/data/x" {\n capabilities=["read","sudo"]\n}', 'path "auth/token/create" {\n capabilities=["update"]\n}']
-        for b in bad:
-            self.assertEqual(run([rc("vault_policy.n", "vault_policy", ["create"], {"policy": b})])[0], 1, b)
-        ok = 'path "kv/data/services/plane" {\n capabilities=["read"]\n}'
-        self.assertEqual(run([rc("vault_policy.n", "vault_policy", ["create"], {"name": "deploy-n", "policy": ok})])[0], 0)
+        for path, caps in (("sys/policies/acl/x", '"update"'), ("sys/policies/acl/*", '"update"'), (KV + "data/*", '"read"'),
+                           ("auth/token/create", '"update"'), ("identity/entity", '"read"'),
+                           ("cubbyhole/x", '"read"'), ("database/creds/x", '"read"'), ("transit/keys/x", '"read"')):
+            self.assertEqual(pol(stanza(path, caps)), 1, path)
+        for caps in ('"read","sudo"', '"read","update"', '"delete"', '"create"', '"patch"', '"read","bogus"', ''):
+            self.assertEqual(pol(stanza(KV + "data/services/n", caps)), 1, caps)
+        self.assertEqual(pol(""), 0)   # no stanza grants nothing
 
     def test_privileged_policy_update_refused(self):
-        self.assertEqual(run([rc("vault_policy.ci_read", "vault_policy", ["update"], {"name": "ci-read", "policy": ""})])[0], 1)
+        self.assertEqual(pol(OK, name="ci-read", action="update"), 1)
 
     def test_policy_name_must_be_writable_by_the_apply_token(self):
-        ok = 'path "kv/data/services/plane" {\n capabilities=["read"]\n}'
-        for name in ("pete-bot-cd", "foo", "", None, "deploy-", "Deploy-x", "plane-ci2"):
-            self.assertEqual(run([rc("vault_policy.n", "vault_policy", ["update"], {"name": name, "policy": ok})])[0], 1, name)
-        for name in ("deploy-pete-bot", "plane-ci", "secrets-register"):
-            self.assertEqual(run([rc("vault_policy.n", "vault_policy", ["update"], {"name": name, "policy": ok})])[0], 0, name)
+        for name in ("foo", "", None, "deploy-", "Deploy-x", "plane-ci2", "media-dash-cd"):
+            self.assertEqual(pol("", name=name, action="update"), 1, name)
+        for name in ("deploy-pete-bot", "plane-ci", "secrets-register", "pete-bot-cd"):
+            self.assertEqual(pol("", name=name, action="update"), 0, name)
 
-    def test_role_privileged_policy_refused(self):
-        r = {**ROLE, "token_policies": ["ci-read"]}
-        self.assertEqual(run([rc("vault_jwt_auth_backend_role.n", "vault_jwt_auth_backend_role", ["create"], r)])[0], 1)
-        r = {"bound_audiences": ["a"], "bound_claims": {"actor": "x"}, "token_policies": ["p"]}
-        self.assertEqual(run([rc("vault_jwt_auth_backend_role.n", "vault_jwt_auth_backend_role", ["create"], r)])[0], 1)
+    def test_name_with_a_trailing_newline_is_refused(self):
+        # `$` matches before a final newline, so a padded name passed the name rule and missed its pin.
+        for name in ("pete-bot-cd\n", "deploy-terraform-plan\n", "deploy-n\n", "plane-ci\n"):
+            self.assertEqual(pol(stanza(KV + "data/services/plane"), name=name, action="update"), 1, repr(name))
+        self.assertEqual(role({**DEPLOY, "role_name": "deploy-x\n"}), 1)
+        self.assertEqual(role({**DEPLOY, "token_policies": ["deploy-x\n"]}), 1)
 
+    # --- the parser: one grammar, and nothing outside it -------------------------------------
+    def test_grammar_refuses_what_it_does_not_read(self):
+        inner = KV + "data/services/n"
+        for text in (
+            'path "%s" {\n  capabilities = ["read"]\n  allowed_parameters = {"a" = []}\n}' % inner,
+            # a nested map before the list: a search for the first closing brace stopped short of it
+            'path "%s" {\n  allowed_parameters = {"read" = []}\n  capabilities = ["create", "update", "delete"]\n}' % inner,
+            'path "%s" {\n  capabilities = ["read"]\n  capabilities = ["update"]\n}' % inner,
+            'path "%s" {\n  min_wrapping_ttl = "1s"\n  capabilities = ["read"]\n}' % inner,
+            OK + "/* block\n# */\n" + stanza("sys/policies/acl/x", '"update", "sudo"'),
+            OK + "/* block */\n",
+            OK + 'path "%s2" { capabilities = ["read"] } extra' % inner,
+            OK + 'path "%s2" {\n  capabilities = ["read"] # trailing\n}' % inner,
+            'path "%s" {\n  capabilities = <<EOT\n["read"]\nEOT\n}' % inner,
+            OK.replace('"', "'"),
+            'path "%s" {\n  capabilities = ["read"]\n' % inner,                 # unclosed
+            'path "%s" "x" {\n  capabilities = ["read"]\n}' % inner,
+            '"path" "%s" {\n  capabilities = ["read"]\n}' % inner,
+            'path "%s" {\n  capabilities = "read"\n}' % inner,
+            'path = "%s"\n' % inner,
+            '{"path": {"%s": {"capabilities": ["read"]}}}' % inner,
+            ' \n{"path": {}}',
+            OK + OK,                                                             # the same path twice
+            OK + stanza(inner, '"update"'),
+        ):
+            self.assertEqual(pol(text), 1, text)
+
+    def test_grammar_refuses_odd_characters_and_line_breaks(self):
+        hidden = stanza("sys/policies/acl/x", '"update"').replace("\n", " ")
+        for sep in ("\r", "\x0b", "\x0c", "\x1c", "\x85", "\u2028", "\u2029", "\x00", "\u00a0"):
+            # Python's splitlines() breaks on these and Vault's parser does not, or the reverse.
+            self.assertEqual(pol(OK + "#" + sep + hidden + "\n"), 1, repr(sep))
+            self.assertEqual(pol(OK.replace(" {", sep + "{")), 1, repr(sep))
+        self.assertEqual(pol(OK + "# caf\u00e9\n"), 1)       # even in a comment: one rule, no exceptions
+
+    def test_paths_with_wildcards_escapes_and_odd_forms(self):
+        for path in ("ssh-*/sign/lab-runner", "s*/sign/lab-runner", "+/sign/lab-runner", "/ssh-client-signer/sign/deploy-n",
+                     "ssh-client-signer/+/lab-runner", "kv/+/x", "*/sign/x", "*", "+", KV + "data/services/*",
+                     KV + "data/services/n*", KV + "data/services/n/*", KV + "data/services/+", "/" + KV + "data/services/n",
+                     KV + "data//services/n", KV + "data/services/../admin/x", KV + "data/services/n/", KV + "data/services/n ",
+                     "\\u0073ys/policies/acl/x", KV + "data/${x}", KV + "data/%{x}", "sy\u0455/x", KV + "data/services/N", ""):
+            self.assertEqual(pol(stanza(path)), 1, path)
+
+    def test_unknown_values_refused(self):
+        c = rc("vault_policy.n", "vault_policy", ["create"], {"name": "deploy-n"})
+        c["change"]["after_unknown"] = {"policy": True}
+        self.assertEqual(run([c])[0], 1)
+        r = rc("vault_jwt_auth_backend_role.n", "vault_jwt_auth_backend_role", ["create"], DEPLOY)
+        r["change"]["after_unknown"] = {"bound_claims": {"sub": True}}
+        self.assertEqual(run([r])[0], 1)
+        r["change"]["after_unknown"] = {"token_period": True}
+        self.assertEqual(run([r])[0], 1)
+
+    # --- what a policy may read ---------------------------------------------------------------
+    def test_policy_reads_its_own_service_and_listed_others(self):
+        def reads(name, path, caps='"read"'):
+            return pol(stanza(KV + path, caps), name=name)
+        for name, path in (("deploy-x", "data/services/x"), ("deploy-x", "metadata/services/x"), ("deploy-x", "data/db/x"),
+                           ("deploy-x", "data/services/x/child"), ("plane-ci", "data/services/plane"),
+                           ("secrets-register", "data/services/secrets-register"),
+                           ("deploy-codex-248", "data/services/pete-bot"), ("deploy-plane", "data/services/plane-tom"),
+                           ("deploy-aws-apply", "data/services/aws-ci/authentik-apply"),
+                           ("deploy-lab-watchdog", "data/services/aws-watchdog")):
+            self.assertEqual(reads(name, path), 0, (name, path))
+        for name, path in (("deploy-x", "data/services/plane"), ("deploy-x", "data/services/pete-bot"),
+                           ("deploy-x", "data/services/x-other"), ("deploy-pete", "data/services/pete-bot"),
+                           ("deploy-x", "data/db/plane"), ("deploy-x", "data/admin/postgres"), ("deploy-x", "data/admin/root-token"),
+                           ("deploy-x", "data/iac/lxc-ssh"), ("deploy-x", "data/iac/proxmox"), ("deploy-x", "metadata/admin/x"),
+                           ("deploy-x", "data/x"), ("deploy-x", "data/services"), ("deploy-x", "data/callers/edge/muse"),
+                           ("deploy-plane", "data/db/plane-tom"),                      # the row lists services, not db
+                           ("deploy-aws-plan", "data/services/aws-ci/authentik-apply"),
+                           ("deploy-aws-plan", "data/services/aws-ci"), ("deploy-codex-248", "data/services/pete-bot/child")):
+            self.assertEqual(reads(name, path), 1, (name, path))
+        self.assertEqual(reads("deploy-x", "data/services/x", '"read","update"'), 1)
+
+    def test_high_value_services_refused(self):
+        # No policy name claims one of these, on the data or the metadata side, or by a child path.
+        for k in sorted(g.HIGH_VALUE_SERVICES):
+            for name in ("deploy-x", "deploy-" + k, k):
+                for path in ("data/services/" + k, "metadata/services/" + k, "data/services/%s/child" % k, "data/db/" + k):
+                    if g.POLICY_NAME_WRITABLE.match(name):
+                        self.assertEqual(pol(stanza(KV + path), name=name), 1, (name, path))
+        self.assertEqual(pol(stanza(KV + "data/services/aws-watchdog"), name="deploy-lab-watchdog"), 0)   # the one listed pair
+        self.assertEqual(pol(stanza(KV + "metadata/services/aws-watchdog"), name="deploy-lab-watchdog"), 0)
+
+    def test_policy_signs_only_its_own_role(self):
+        sign = "ssh-client-signer/sign/"
+        self.assertEqual(pol(stanza(sign + "deploy-n", '"update"')), 0)
+        for path in (sign + "lab-runner", sign + "deploy-x", sign + "pedro", sign + "*", "ssh-client-signer/roles/deploy-n",
+                     "ssh-client-signer/config/ca", sign + "deploy-n/x", "ssh-host-signer/sign/deploy-n"):
+            self.assertEqual(pol(stanza(path, '"update"')), 1, path)
+        for caps in ('"update","sudo"', '"create","update"', '"read"', '"update","delete"'):
+            self.assertEqual(pol(stanza(sign + "deploy-n", caps)), 1, caps)
+        self.assertEqual(pol(stanza(sign + "plane-ci", '"update"'), name="plane-ci"), 1)   # only deploy-* signs
+
+    def test_pinned_policy_may_not_widen(self):
+        def pinned(name, *paths):
+            return pol("".join(stanza(p) for p in paths), name=name)
+        ok = [KV + "data/iac/minio", KV + "data/admin/postgres"]
+        self.assertEqual(pinned("deploy-terraform-plan", *ok), 0)
+        self.assertEqual(pinned("deploy-terraform-plan", *ok, KV + "data/iac/lxc-ssh"), 1)   # not in the pinned set
+        self.assertEqual(pinned("deploy-other", *ok), 1)                                      # only the pinned name
+        self.assertEqual(pinned("deploy-terraform-plan", KV + "data/admin/*"), 1)
+        ok = [KV + "data/services/staging-app", KV + "data/callers/edge/staging"]
+        self.assertEqual(pinned("deploy-staging-249", *ok), 0)
+        self.assertEqual(pinned("deploy-staging-249", *ok, KV + "data/callers/edge/muse"), 1)
+        self.assertEqual(pinned("deploy-staging-249", KV + "data/callers/edge/*"), 1)
+        self.assertEqual(pinned("deploy-other", KV + "data/callers/edge/staging"), 1)
+
+    def test_internal_key_is_pinned_per_policy(self):
+        def reads(name, path, caps='"read"'):
+            return pol(stanza(path, caps), name=name)
+        key = KV + "data/callers/internal/llm-gateway-shared"
+        self.assertEqual(reads("pete-bot-cd", key), 0)
+        self.assertEqual(reads("pete-bot-cd", KV + "metadata/callers/internal/llm-gateway-shared", '"read","list"'), 0)
+        self.assertEqual(reads("deploy-x", key), 1)                                      # no row for deploy-x
+        self.assertEqual(reads("plane-ci", key), 1)
+        self.assertEqual(reads("pete-bot-cd", KV + "data/callers/internal/other-key"), 1)   # not its key
+        for bad in ("*", "", "a/b", "Bad", "-ab", "llm-gateway-shared/x"):
+            self.assertEqual(reads("pete-bot-cd", KV + "data/callers/internal/" + bad), 1, bad)
+        self.assertEqual(reads("pete-bot-cd", KV + "data/callers/internal"), 1)
+        self.assertEqual(reads("pete-bot-cd", key, '"read","update"'), 1)
+        g.INTERNAL_READS["deploy-two"] = {"a1", "b1"}          # a row may not list two keys either
+        try:
+            two = "".join(stanza(KV + "data/callers/internal/" + k) for k in ("a1", "b1"))
+            self.assertEqual(pol(two, name="deploy-two"), 1)
+        finally:
+            del g.INTERNAL_READS["deploy-two"]
+
+    def test_pinned_cd_policy(self):
+        def cd(*paths, name="pete-bot-cd", caps='"read"'):
+            return pol("".join(stanza(x, caps) for x in paths), name=name, action="update")
+        self.assertEqual(cd(KV + "data/services/pete-bot", KV + "data/services/llm-gateway"), 0)
+        self.assertEqual(cd("ssh-client-signer/sign/deploy-pete-bot", caps='"update"'), 0)
+        self.assertEqual(cd("ssh-client-signer/sign/deploy-pete-bot", caps='"update","sudo"'), 1)
+        self.assertEqual(cd(KV + "data/services/plane"), 1)                                  # another service's secret
+        self.assertEqual(cd(KV + "data/services/pete-bot-new"), 1)                           # not in the set
+        self.assertEqual(cd(KV + "data/services/pete-bot-cd"), 1)                            # the own-name rule does not apply
+        self.assertEqual(cd("ssh-client-signer/sign/deploy-plane", caps='"update"'), 1)
+        self.assertEqual(cd(KV + "data/services/pete-bot", caps='"read","update"'), 1)
+        self.assertEqual(cd(KV + "data/services/pete-bot", name="media-dash-cd"), 1)         # not writable by the apply token
+
+    def test_the_diff_shows_every_stanza_the_rules_read(self):
+        before = stanza(KV + "data/services/n")
+        after = before + stanza(KV + "metadata/services/n", '"list"')
+        code, out = run([rc("vault_policy.n", "vault_policy", ["update"], {"name": "deploy-n", "policy": after},
+                            {"name": "deploy-n", "policy": before})])
+        self.assertEqual(code, 0, out)
+        self.assertIn("policy path kv/metadata/services/n: - -> list", out)
+        self.assertNotIn("policy path kv/data/services/n:", out)
+        # Text already in Vault that is outside the grammar: the diff says so and lists everything.
+        code, out = run([rc("vault_policy.n", "vault_policy", ["update"], {"name": "deploy-n", "policy": after},
+                            {"name": "deploy-n", "policy": before + "/* x */"})])
+        self.assertEqual(code, 0, out)
+        self.assertIn("outside the guard's grammar", out); self.assertIn("policy path kv/data/services/n: - -> read", out)
+
+    # --- JWT roles ----------------------------------------------------------------------------
+    def test_role_fixtures_pass(self):
+        self.assertEqual(role(ROLE), 0)
+        self.assertEqual(role(DEPLOY), 0)
+        self.assertEqual(role({**DEPLOY, "bound_claims": {**WF, "event_name": "schedule,workflow_dispatch"}}), 0)
+        self.assertEqual(role({**DEPLOY, "id": "auth/jwt-github/role/deploy-x", "token_period": 0, "token_bound_cidrs": [],
+                               "claim_mappings": None, "token_type": "default", "token_max_ttl": 900}), 0)
+
+    def test_role_policy_allowlist(self):
+        self.assertEqual(role({**DEPLOY, "token_policies": ["deploy-tracker2"]}), 0)
+        self.assertEqual(role({**DEPLOY, "token_policies": ["media-ci"]}), 1)             # an existing policy, not allowlisted
+        self.assertEqual(role({**DEPLOY, "token_policies": ["media-ci"]}, before={**DEPLOY, "token_policies": ["media-ci"]}), 0)
+        for bad in (["ci-read"], ["deploy-x", "terraform"], ["root"], ["vault-config-apply"], ["pete-bot-cd"], None):
+            self.assertEqual(role({**DEPLOY, "token_policies": bad}), 1, bad)
+
+    def test_role_identity_fields(self):
+        for kw in ({"role_name": "media-ci"}, {"role_name": "vault-config-apply"}, {"role_name": None},
+                   {"backend": "jwt"}, {"backend": "oidc"}, {"role_type": "oidc"}, {"user_claim": "sub"}, {"token_type": "batch"},
+                   {"bound_claims_type": "glob"}, {"bound_audiences": []}):
+            self.assertEqual(role({**DEPLOY, **kw}), 1, kw)
+
+    def test_role_fields_the_guard_does_not_read_must_be_unset(self):
+        for kw in ({"token_period": 3600}, {"token_explicit_max_ttl": 86400}, {"token_num_uses": 5}, {"bound_subject": "x"},
+                   {"claim_mappings": {"a": "b"}}, {"groups_claim": "g"}, {"disable_bound_claims_parsing": True},
+                   {"expiration_leeway": -1}, {"not_before_leeway": 600}, {"clock_skew_leeway": 600}, {"max_age": 1},
+                   {"allowed_redirect_uris": ["http://x"]}, {"oidc_scopes": ["x"]}, {"namespace": "n"},
+                   {"user_claim_json_pointer": True}, {"some_field_a_later_provider_adds": "x"}):
+            self.assertEqual(role({**DEPLOY, **kw}), 1, kw)
+
+    def test_role_repository_is_always_checked(self):
+        def claims(**kw):
+            c = {**WF, **kw}
+            return role({**DEPLOY, "bound_claims": {k: v for k, v in c.items() if v is not None}})
+        self.assertEqual(claims(), 0)
+        evil = "evil/repo/.github/workflows/deploy-x.yml@refs/heads/main"
+        self.assertEqual(claims(repository="evil/repo"), 1)
+        self.assertEqual(claims(repository=None), 1)                        # a workflow_ref and a ref, and no repository
+        self.assertEqual(claims(repository=None, workflow_ref=evil), 1)
+        self.assertEqual(claims(workflow_ref=evil), 1)
+        self.assertEqual(claims(repository=IAC + ",evil/repo"), 1)          # Vault accepts any entry of a list
+        self.assertEqual(claims(workflow_ref=WF["workflow_ref"] + "," + evil), 1)
+        self.assertEqual(claims(repository="PeteDio-Labs/petedio-pm"), 1)   # another repo in the org
+        self.assertEqual(claims(workflow_ref="PeteDio-Labs/petedio-pm/.github/workflows/drain.yml@refs/heads/main"), 1)
+        self.assertEqual(claims(workflow_ref=IAC + "/.github/workflows/deploy-x.yml@refs/heads/dev"), 1)
+        self.assertEqual(claims(workflow_ref=IAC + "/.github/workflows/deploy-x.yml@refs/pull/1/merge"), 1)
+        self.assertEqual(claims(workflow_ref="x"), 1)
+        self.assertEqual(claims(ref="refs/heads/dev"), 1)
+        self.assertEqual(claims(ref="refs/heads/main,refs/heads/dev"), 1)
+        self.assertEqual(claims(ref=None), 1)                               # no ref
+        self.assertEqual(claims(workflow_ref=None), 1)                      # any workflow on main
+        self.assertEqual(role({**DEPLOY, "bound_claims": {"actor": "x"}}), 1)
+        self.assertEqual(role({**DEPLOY, "bound_claims": {}}), 1)
+
+    def test_role_sub_names_only_repositories_the_role_may_bind(self):
+        def sub(value, **kw):
+            return role({**DEPLOY, "bound_claims": {"sub": value}, **kw})
+        self.assertEqual(sub(SUB), 0)
+        self.assertEqual(sub("repo:PeteDio-Labs@1/petedio-iac@2:ref:refs/heads/main"), 0)
+        for bad in ("repo:PeteDio-Labs/petedio-pm:ref:refs/heads/main",          # another repo in the org
+                    SUB + ",repo:PeteDio-Labs/petedio-pm:ref:refs/heads/main",
+                    "repo:evil/x:ref:refs/heads/main", "repo:PeteDio-Labs/x:ref:refs/heads/feature",
+                    "repo:PeteDio-Labs/*", "repo:PeteDio-Labs/petedio-iac:environment:lab-write",
+                    "repo:PeteDio-Labs/petedio-iac:pull_request", SUB + "\n", SUB + " "):
+            self.assertEqual(sub(bad), 1, bad)
+
+    def test_pull_request_subject_needs_plane_ci_as_the_only_policy(self):
+        pr = "repo:PeteDio-Labs/petedio-vault:pull_request"
+        def r(name, pols, before=None):
+            return role({**ROLE, "role_name": name, "token_policies": pols, "bound_claims": {"sub": pr}}, before)
+        self.assertEqual(r("plane-ci", ["plane-ci"]), 0)
+        self.assertEqual(r("plane-ci", ["plane-ci", "deploy-x"]), 1)        # the name does not earn it; the policies do
+        self.assertEqual(r("plane-ci", ["deploy-x"]), 1)
+        self.assertEqual(r("deploy-x", ["deploy-x"]), 1)
+        self.assertEqual(r("plane-ci", []), 1)
+        had = {**ROLE, "token_policies": ["plane-ci", "media-ci"]}
+        self.assertEqual(r("plane-ci", ["plane-ci", "media-ci"], before=had), 1)
+
+    def test_pinned_roles_for_other_repositories(self):
+        pm = "repo:PeteDio-Labs/petedio-pm:ref:refs/heads/main"
+        def r(name, pols, sub):
+            return role({**ROLE, "role_name": name, "token_policies": pols, "bound_claims": {"sub": sub}})
+        self.assertEqual(r("deploy-tracker", ["deploy-tracker"], pm), 0)
+        self.assertEqual(r("deploy-tracker", ["deploy-tracker", "deploy-x"], pm), 1)   # the pin holds the policies too
+        self.assertEqual(r("deploy-tracker", ["deploy-tracker"], SUB), 1)               # and only its repository
+        self.assertEqual(r("deploy-tracker", ["deploy-tracker"], pm.replace("ref:refs/heads/main", "pull_request")), 1)
+        media = "PeteDio-Labs/petedio-media-iac"
+        mp = {**DEPLOY, "role_name": "deploy-media-plan", "token_policies": ["deploy-media-plan"],
+              "bound_claims": {"repository": media, "ref": "refs/heads/main", "event_name": "workflow_run",
+                               "workflow_ref": media + "/.github/workflows/terraform-plan-pr.yml@refs/heads/main"}}
+        self.assertEqual(role(mp), 0)
+        self.assertEqual(role({**mp, "token_policies": ["deploy-terraform-plan"]}), 1)
+        self.assertEqual(role({**mp, "role_name": "deploy-x", "token_policies": ["deploy-x"]}), 1)
+
+    def test_role_ttl(self):
+        for kw in ({"token_ttl": 901}, {"token_ttl": 0}, {"token_ttl": None}, {"token_max_ttl": 3600}, {"token_ttl": "x"}):
+            self.assertEqual(role({**DEPLOY, **kw}), 1, kw)
+
+    def test_known_list_is_not_unknown(self):
+        # Terraform writes after_unknown as [false] for a list whose elements are all known.
+        r = rc("vault_jwt_auth_backend_role.n", "vault_jwt_auth_backend_role", ["create"], DEPLOY)
+        r["change"]["after_unknown"] = {"id": True, "token_policies": [False], "bound_audiences": [False], "bound_claims": {}}
+        self.assertEqual(run([r])[0], 0)
+        r["change"]["after_unknown"] = {"token_policies": [True]}
+        self.assertEqual(run([r])[0], 1)
+
+    # --- SSH roles ----------------------------------------------------------------------------
     def test_ssh_role_allowlist(self):
         def r(name, users, default=None):
             return run([rc("vault_ssh_secret_backend_role.n", "vault_ssh_secret_backend_role", ["create"],
                            {**SSH, "name": name, "allowed_users": users, "default_user": default or users})])[0]
         self.assertEqual(r("deploy-x", "deploy-x"), 0)
         for name, users in (("deploy-x", "root"), ("lab-runner", "lab-runner"), ("deploy-x", "deploy-*"),
-                            ("deploy-x", "deploy-x,root"), ("x", "x")):
+                            ("deploy-x", "deploy-x,root"), ("x", "x"), ("deploy-x\n", "deploy-x\n")):
             self.assertEqual(r(name, users), 1, (name, users))
-
-    def test_policy_may_not_grant_other_ssh_signing(self):
-        for path in ("ssh-client-signer/sign/lab-runner", "ssh-client-signer/sign/*", "ssh-client-signer/roles/x"):
-            pol = 'path "%s" {\n capabilities=["update"]\n}' % path
-            self.assertEqual(run([rc("vault_policy.n", "vault_policy", ["create"], {"name": "deploy-n", "policy": pol})])[0], 1, path)
-        ok = 'path "ssh-client-signer/sign/deploy-n" {\n capabilities=["update"]\n}'
-        self.assertEqual(run([rc("vault_policy.n", "vault_policy", ["create"], {"name": "deploy-n", "policy": ok})])[0], 0)
-        other = 'path "ssh-client-signer/sign/deploy-x" {\n capabilities=["update"]\n}'   # another deploy's role
-        self.assertEqual(run([rc("vault_policy.n", "vault_policy", ["create"], {"name": "deploy-n", "policy": other})])[0], 1)
-
-    def test_policy_glob_and_format_bypasses(self):
-        def pol(text):
-            return run([rc("vault_policy.n", "vault_policy", ["create"], {"name": "deploy-n", "policy": text})])[0]
-        for path in ("ssh-*/sign/lab-runner", "s*/sign/lab-runner", "+/sign/lab-runner", "/ssh-client-signer/sign/lab-runner",
-                     "ssh-client-signer/+/lab-runner", "kv/+/x", "*/sign/x"):
-            self.assertEqual(pol('path "%s" {\n capabilities=["update"]\n}' % path), 1, path)
-        self.assertEqual(pol('{"path": {"ssh-client-signer/sign/lab-runner": {"capabilities": ["update"]}}}'), 1)
-        self.assertEqual(pol(' \n{"path": {}}'), 1)
-        self.assertEqual(pol('path \'ssh-client-signer/sign/lab-runner\' {\n capabilities=["update"]\n}'), 1)
-        self.assertEqual(pol('path "kv/data/services/plane" {\n capabilities=["read"]\n}\n# path "sys/x" {}'), 0)
-
-    def test_escapes_interpolation_and_unknowns_refused(self):
-        def pol(text):
-            return run([rc("vault_policy.n", "vault_policy", ["create"], {"name": "deploy-n", "policy": text})])[0]
-        self.assertEqual(pol('path "\\u0073ys/policies/acl/x" {\n capabilities=["update"]\n}'), 1)
-        self.assertEqual(pol('path "kv/' + 'data/${x}" {\n capabilities=["read"]\n}'), 1)
-        self.assertEqual(pol('path "sy\u0455/x" {\n capabilities=["read"]\n}'), 1)
-        c = rc("vault_policy.n", "vault_policy", ["create"], {"name": "deploy-n"})
-        c["change"]["after_unknown"] = {"policy": True}
-        self.assertEqual(run([c])[0], 1)
-        r = rc("vault_jwt_auth_backend_role.n", "vault_jwt_auth_backend_role", ["create"], ROLE)
-        r["change"]["after_unknown"] = {"bound_claims": {"sub": True}}
-        self.assertEqual(run([r])[0], 1)
-
-    def test_role_policy_allowlist_and_claims(self):
-        def r(pols, claims=None, typ="string", before=None):
-            a = {**ROLE, "token_policies": pols, "bound_claims_type": typ}
-            if claims: a["bound_claims"] = claims
-            return run([rc("vault_jwt_auth_backend_role.n", "vault_jwt_auth_backend_role", ["update" if before else "create"], a, before)])[0]
-        self.assertEqual(r(["deploy-x"]), 0)
-        self.assertEqual(r(["deploy-tracker"]), 0)
-        self.assertEqual(r(["media-ci"]), 1)             # an existing policy, not allowlisted
-        self.assertEqual(r(["media-ci"], before={**ROLE, "token_policies": ["media-ci"]}), 0)  # unchanged on an existing role
-        self.assertEqual(r(["plane-ci"], typ="glob"), 1)
-        self.assertEqual(r(["plane-ci"], claims={"sub": "repo:PeteDio-Labs/*"}), 1)
-
-    def test_privileged_policy_update_refused(self):
-        self.assertEqual(run([rc("vault_policy.ci_read", "vault_policy", ["update"], {"name": "ci-read", "policy": ""})])[0], 1)
-
-    def test_role_privileged_policy_refused(self):
-        r = {**ROLE, "token_policies": ["ci-read"]}
-        self.assertEqual(run([rc("vault_jwt_auth_backend_role.n", "vault_jwt_auth_backend_role", ["create"], r)])[0], 1)
-        r = {"bound_audiences": ["a"], "bound_claims": {"actor": "x"}, "token_policies": ["p"]}
-        self.assertEqual(run([rc("vault_jwt_auth_backend_role.n", "vault_jwt_auth_backend_role", ["create"], r)])[0], 1)
-
-    def test_policy_kv_allowlist(self):
-        def pol(path, caps='"read"'):
-            return run([rc("vault_policy.n", "vault_policy", ["create"], {"name": "deploy-x", "policy": 'path "%s" {\n capabilities=[%s]\n}' % (path, caps)})])[0]
-        self.assertEqual(pol("kv/data/services/plane"), 0)
-        self.assertEqual(pol("kv/data/db/plane"), 0)
-        for bad in (KV + "data/admin/root-token", "kv/data/admin/postgres", "kv/data/iac/lxc-ssh", "kv/data/iac/proxmox",
-                    KV + "metadata/admin/x", "kv/data/services/*", "cubbyhole/x", "database/creds/x", "transit/keys/x"):
-            self.assertEqual(pol(bad), 1, bad)
-        self.assertEqual(pol("kv/data/services/plane", '"read","update"'), 1)
-        self.assertEqual(pol("kv/data/services/plane", '"delete"'), 1)
-
-    def test_pinned_policy_may_not_widen(self):
-        def pol(name, *paths):
-            body = "\n".join('path "%s" {\n capabilities=["read"]\n}' % p for p in paths)
-            return run([rc("vault_policy.n", "vault_policy", ["create"], {"name": name, "policy": body})])[0]
-        ok = [KV + "data/iac/minio", KV + "data/admin/postgres"]
-        self.assertEqual(pol("deploy-terraform-plan", *ok), 0)
-        self.assertEqual(pol("deploy-terraform-plan", *ok, KV + "data/iac/lxc-ssh"), 1)   # not in the pinned set
-        self.assertEqual(pol("deploy-other", *ok), 1)                                      # only the pinned name
-        self.assertEqual(pol("deploy-terraform-plan", KV + "data/admin/*"), 1)
-
-    def test_staging_deploy_pin(self):
-        def pol(name, *paths):
-            body = "\n".join('path "%s" {\n capabilities=["read"]\n}' % p for p in paths)
-            return run([rc("vault_policy.n", "vault_policy", ["update"], {"name": name, "policy": body})])[0]
-        ok = [KV + "data/services/staging-app", KV + "data/callers/edge/staging"]
-        self.assertEqual(pol("deploy-staging-249", *ok), 0)
-        self.assertEqual(pol("deploy-staging-249", *ok, KV + "data/callers/edge/muse"), 1)  # not in the pinned set
-        self.assertEqual(pol("deploy-staging-249", KV + "data/callers/edge/*"), 1)
-        self.assertEqual(pol("deploy-other", KV + "data/callers/edge/staging"), 1)           # only the pinned name
-
-    def test_deploy_policy_reads_one_internal_key(self):
-        def pol(name, path, caps='"read"'):
-            body = 'path "%s" {\n capabilities=[%s]\n}' % (path, caps)
-            return run([rc("vault_policy.n", "vault_policy", ["create"], {"name": name, "policy": body})])[0]
-        self.assertEqual(pol("pete-bot-cd", KV + "data/callers/internal/llm-gateway-shared"), 0)
-        self.assertEqual(pol("pete-bot-cd", KV + "metadata/callers/internal/llm-gateway-shared", '"read","list"'), 0)
-        self.assertEqual(pol("deploy-x", KV + "data/callers/internal/llm-gateway-shared"), 1)   # not in INTERNAL_READS
-        self.assertEqual(pol("pete-bot-cd", KV + "data/callers/internal/other-key"), 1)          # not its key
-        for bad in (KV + "data/callers/internal/*", KV + "data/callers/internal", KV + "data/callers/internal/a/b",
-                    KV + "data/callers/edge/muse", KV + "data/callers/*", KV + "data/callers/internal/Bad",
-                    KV + "data/callers/internal/ab\n", KV + "data/callers/internal/ab\n../x", KV + "data/callers/internal/-ab"):
-            self.assertEqual(pol("pete-bot-cd", bad), 1, bad)
-        self.assertEqual(pol("pete-bot-cd", KV + "data/callers/internal/llm-gateway-shared", '"read","update"'), 1)
-        self.assertEqual(pol("plane-ci", KV + "data/callers/internal/llm-gateway-shared"), 1)
-
-    def test_one_internal_key_per_policy(self):
-        g.INTERNAL_READS["deploy-two"] = {"a1", "b1"}
-        try:
-            body = "\n".join('path "kv/data/callers/internal/%s" {\n capabilities=["read"]\n}' % k for k in ("a1", "b1"))
-            self.assertEqual(run([rc("vault_policy.n", "vault_policy", ["create"], {"name": "deploy-two", "policy": body})])[0], 1)
-        finally:
-            del g.INTERNAL_READS["deploy-two"]
-
-    def test_high_value_services_refused(self):
-        def pol(name, key):
-            body = 'path "kv/data/services/%s" {\n capabilities=["read"]\n}' % key
-            return run([rc("vault_policy.n", "vault_policy", ["create"], {"name": name, "policy": body})])[0]
-        for k in ("failover-dns", "keys-cloudflare", "aws-watchdog", "cloudflare-logs"):
-            self.assertEqual(pol("deploy-x", k), 1, k)
-        self.assertEqual(pol("deploy-lab-watchdog", "aws-watchdog"), 0)   # the one listed pair
-        self.assertEqual(pol("deploy-x", "plane"), 0)
-
-    def test_strict_grammar(self):
-        def pol(text):
-            return run([rc("vault_policy.n", "vault_policy", ["create"], {"name": "deploy-n", "policy": text})])[0]
-        ok = 'path "kv/data/services/plane" {\n  capabilities = ["read"]\n}\n'
-        self.assertEqual(pol(ok), 0)
-        self.assertEqual(pol("# a comment\n" + ok + "// another\n"), 0)
-        # Anything beyond path stanzas with one capabilities list is refused, not partly read.
-        self.assertEqual(pol('path "kv/data/services/plane" {\n  capabilities = ["read"]\n  allowed_parameters = {"a" = []}\n}'), 1)
-        self.assertEqual(pol('path "kv/data/services/plane" {\n  allowed_parameters = {"a" = []}\n  capabilities = ["read"]\n}'), 1)
-        self.assertEqual(pol(ok + '/* block\n# */\n' + ok), 1)
-        self.assertEqual(pol(ok + 'path "kv/data/services/plane" { capabilities = ["read"] } extra'), 1)
-        self.assertEqual(pol(ok + 'path "kv/data/services/x" {\n  capabilities = ["read"] # trailing\n}'), 1)
-        self.assertEqual(pol('path "kv/data/services/plane" {\n  capabilities = <<EOT\n["read"]\nEOT\n}'), 1)
-        self.assertEqual(pol(ok.replace('"', "'")), 1)
-
-    def test_pull_request_subject_only_for_plane_ci(self):
-        r = dict(ROLE, bound_claims={"sub": "repo:PeteDio-Labs/petedio-iac:pull_request"}, token_policies=["deploy-x"])
-        def code(name):
-            return run([rc("vault_jwt_auth_backend_role.n", "vault_jwt_auth_backend_role", ["create"], dict(r, role_name=name))])[0]
-        self.assertEqual(code("deploy-x"), 1)
-        r["token_policies"] = ["plane-ci"]
-        self.assertEqual(code("plane-ci"), 0)
-
-    def test_pinned_cd_policy(self):
-        def pol(*paths, name="pete-bot-cd", caps='"read"'):
-            body = "\n".join('path "%s" {\n capabilities=[%s]\n}' % (x, caps) for x in paths)
-            return run([rc("vault_policy.n", "vault_policy", ["update"], {"name": name, "policy": body})])[0]
-        self.assertEqual(pol(KV + "data/services/pete-bot", KV + "data/services/llm-gateway"), 0)
-        self.assertEqual(pol(KV + "data/callers/internal/llm-gateway-shared"), 0)             # one minted key
-        self.assertEqual(pol("ssh-client-signer/sign/deploy-pete-bot", caps='"update"'), 0)
-        self.assertEqual(pol(KV + "data/services/plane"), 1)                                  # another service's secret
-        self.assertEqual(pol(KV + "data/services/pete-bot-new"), 1)                           # not in the set
-        self.assertEqual(pol("ssh-client-signer/sign/deploy-plane", caps='"update"'), 1)
-        self.assertEqual(pol(KV + "data/callers/internal/*"), 1)
-        self.assertEqual(pol(KV + "data/services/pete-bot", caps='"read","update"'), 1)
-        self.assertEqual(pol(KV + "data/services/pete-bot", name="media-dash-cd"), 1)         # not writable by the apply token
-
-    def test_known_list_is_not_unknown(self):
-        # Terraform writes after_unknown as [false] for a list whose elements are all known.
-        r = rc("vault_jwt_auth_backend_role.n", "vault_jwt_auth_backend_role", ["create"], {**ROLE, "token_policies": ["deploy-x"]})
-        r["change"]["after_unknown"] = {"token_policies": [False], "bound_audiences": [False], "bound_claims": {}}
-        self.assertEqual(run([r])[0], 0)
-        r["change"]["after_unknown"] = {"token_policies": [True]}
-        self.assertEqual(run([r])[0], 1)
 
     def test_ssh_role_pins_options(self):
         def r(**kw):
             return run([rc("vault_ssh_secret_backend_role.n", "vault_ssh_secret_backend_role", ["create"],
                            {**SSH, "name": "deploy-x", "allowed_users": "deploy-x", "default_user": "deploy-x", **kw})])[0]
         self.assertEqual(r(), 0)
+        self.assertEqual(r(allowed_user_key_config=[{"type": "ed25519", "lengths": [0]}], default_extensions={},
+                           algorithm_signer="default", allow_host_certificates=False), 0)
         for kw in ({"default_critical_options": {}}, {"default_critical_options": {"source-address": "0.0.0.0/0"}},
                    {"allowed_critical_options": "source-address"}, {"allowed_extensions": "permit-port-forwarding"},
-                   {"ttl": "3600"}, {"max_ttl": "86400"}, {"ttl": ""}, {"key_type": "otp"}, {"allow_user_key_ids": True}):
+                   {"ttl": "3600"}, {"max_ttl": "86400"}, {"ttl": ""}, {"key_type": "otp"}, {"allow_user_key_ids": True},
+                   # fields the guard does not read must be unset
+                   {"allow_host_certificates": True}, {"default_extensions": {"permit-pty": ""}}, {"allowed_domains": "x"},
+                   {"allow_bare_domains": True}, {"allow_subdomains": True}, {"allowed_users_template": True},
+                   {"default_user_template": True}, {"allow_empty_principals": True}, {"cidr_list": "0.0.0.0/0"},
+                   {"backend": "ssh-host-signer"}, {"namespace": "n"}, {"a_later_field": 1}):
             self.assertEqual(r(**kw), 1, kw)
 
-    def test_jwt_role_claim_values(self):
-        def r(claims=None, **kw):
-            a = {**ROLE, **kw}
-            if claims is not None: a["bound_claims"] = claims
-            return run([rc("vault_jwt_auth_backend_role.n", "vault_jwt_auth_backend_role", ["create"], a)])[0]
-        self.assertEqual(r(), 0)
-        wf = {"repository": "PeteDio-Labs/petedio-iac", "ref": "refs/heads/main", "workflow_ref": "x"}
-        self.assertEqual(r(wf), 0)
-        self.assertEqual(r({**wf, "repository": "evil/repo"}), 1)
-        self.assertEqual(r({**wf, "ref": "refs/heads/dev"}), 1)
-        self.assertEqual(r({"repository": "PeteDio-Labs/petedio-iac", "workflow_ref": "x"}), 1)  # no ref
-        self.assertEqual(r({"repository": "PeteDio-Labs/petedio-iac", "ref": "refs/heads/main"}), 1)  # any workflow
-        self.assertEqual(r({"sub": "repo:evil/x:ref:refs/heads/main"}), 1)
-        self.assertEqual(r({"sub": "repo:PeteDio-Labs/x:ref:refs/heads/feature"}), 1)
-        self.assertEqual(r(token_ttl=901), 1)
-        self.assertEqual(r(token_ttl=0), 1)
-        self.assertEqual(r(token_max_ttl=3600), 1)
-
+    # --- the plan as a whole ------------------------------------------------------------------
     def test_digest_pins_the_plan(self):
         ch = [rc("vault_jwt_auth_backend_role.plane_ci", "vault_jwt_auth_backend_role", ["update"], ROLE, ROLE)]
-        _, out = run(ch)
+        code, out = run(ch)
+        self.assertEqual(code, 0, out)
         d = [l for l in out.splitlines() if l.startswith("plan-digest:")][0].split()[1]
         self.assertEqual(run(ch, ("--expect-digest", d))[0], 0)
-        ch2 = [rc("vault_jwt_auth_backend_role.plane_ci", "vault_jwt_auth_backend_role", ["update"], {**ROLE, "token_policies": ["other"]}, ROLE)]
+        ch2 = [rc("vault_jwt_auth_backend_role.plane_ci", "vault_jwt_auth_backend_role", ["update"], {**ROLE, "token_ttl": 300}, ROLE)]
+        self.assertEqual(run(ch2)[0], 0)
         self.assertEqual(run(ch2, ("--expect-digest", d))[0], 1)
+
+    def test_one_refusal_refuses_the_plan(self):
+        good = rc("vault_policy.a", "vault_policy", ["create"], {"name": "deploy-n", "policy": OK})
+        bad = rc("vault_policy.b", "vault_policy", ["create"], {"name": "deploy-n", "policy": stanza("sys/policies/acl/x", '"update"')})
+        code, out = run([good, bad])
+        self.assertEqual(code, 1); self.assertIn("examined 2 resource changes: 1 to apply, 1 refused", out)
+
+    def test_declared_policies_still_pass(self):
+        # The guard's tables and the tree drift apart in silence otherwise: a policy the tree declares
+        # under a gated name must pass as written, or its next change becomes a Mac step unannounced.
+        import glob, re
+        root = os.path.join(os.path.dirname(__file__), "..", "environments", "homelab", "vault-config")
+        heredoc = re.compile(r'resource "vault_policy" "\w+" \{\s*name\s*=\s*"([^"]+)"\s*(?:#[^\n]*\s*)*policy\s*=\s*<<-EOT\n(.*?)\n\s*EOT', re.S)
+        seen, expected_refusals = [], {"secrets-register"}   # it lists kv/metadata/*, which stays a Mac step
+        for f in sorted(glob.glob(os.path.join(root, "*.tf"))):
+            for name, text in heredoc.findall(open(f).read()):
+                text = text.replace("${vault_mount.ssh_client_signer.path}", "ssh-client-signer")
+                text = text.replace("${vault_ssh_secret_backend_role.pete_bot_deploy.name}", "deploy-pete-bot")
+                if not g.POLICY_NAME_WRITABLE.match(name) or "${" in text:
+                    continue
+                seen.append(name)
+                problems = g.policy_problems(text, name)
+                self.assertEqual(bool(problems), name in expected_refusals, (name, problems))
+        self.assertGreaterEqual(len(seen), 8, seen)          # a pattern that matches nothing proves nothing
+        self.assertIn("pete-bot-cd", seen); self.assertIn("deploy-terraform-plan", seen)
 
     def test_empty_plan_says_what_it_examined(self):
         code, out = run([])
