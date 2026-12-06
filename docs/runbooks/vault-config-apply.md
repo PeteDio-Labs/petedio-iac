@@ -13,6 +13,7 @@ on `main`:
 ## What the gated path never does
 
 - Delete or replace a resource.
+- Change `pete-bot-cd` beyond its pinned path set and one internal key, or its role.
 - Change `vault-config-*` policies and roles, the break-glass policy, userpass, MFA, the audit
   device, mounts, the SSH CA, or the `lab-runner` and `pedro` SSH roles.
 - Grant a policy path under `sys/`, `auth/` or `identity/`, grant `sudo`, or open a whole mount.
