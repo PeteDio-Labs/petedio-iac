@@ -177,6 +177,8 @@
     lab_agent_metrics_peer: 192.168.50.240
     # Kits to offer the media assistant. Empty offers every kit.
     lab_agent_media_toolkits: ""
+    # off, shadow or on. shadow logs one plan call beside each media answer and changes no answer. on routes read questions through the state machine.
+    lab_agent_machine: shadow
     lab_agent_mcp_peer: 192.168.50.112
     lab_agent_access_team_domain: petedillo-labs.cloudflareaccess.com
     lab_agent_access_emails: [pedelgadillo@gmail.com]
