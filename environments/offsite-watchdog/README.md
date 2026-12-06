@@ -178,7 +178,7 @@ credits from the calculation, so they track gross spend. `petedio-monthly-5usd` 
 ## Tests
 
 `python3 scripts/test-offsite-watchdog.py` drives `lambda/handler.py` against fakes. It is not wired
-into CI. `terraform validate` needs the provider downloads, so run it from 247 before the first plan.
+into CI. CI runs `terraform validate` on this root without credentials. Run `terraform plan` from 247 for the real check.
 
 ## CloudWatch alarms, lab events and billing alarm
 
@@ -202,7 +202,7 @@ unconfirmed subscription receives nothing.
 
 ### Alarm permissions
 
-An admin creates one SNS topic first, `petedio-watchdog-alarms` in us-east-2, with the default access policy. Terraform only reads them.
+An admin creates one SNS topic first, `petedio-watchdog-alarms` in us-east-2, with the default access policy. Terraform only reads it.
 Put the JSON below in a customer-managed policy named `petedio-watchdog-alarms` and attach it to
 `petedio-terraform-watchdog`, as for the budgets policy. An admin identity creates it.
 
