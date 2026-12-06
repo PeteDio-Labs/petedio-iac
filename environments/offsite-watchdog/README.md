@@ -188,7 +188,7 @@ into CI. `terraform validate` needs the provider downloads, so run it from 247 b
 |---|---|
 | `lab-dark` alarm | Fires when `HeartbeatAgeSeconds` stays above `heartbeat_max_age_seconds` for two 5-minute periods, or when the checker reports nothing. It emails the `petedio-watchdog-alarms` topic. `extra_alarm_action_arns` takes a failover action later. |
 | `check-<name>` alarms | One per entry in `public_checks`, such as Authentik on EC2. They read `CheckUp`. |
-| `billing` alarm | Fires when estimated gross charges pass `billing_alarm_usd`. It lives in us-east-1 with its own topic. Turn on "Receive Billing Alerts" once in the account's billing preferences first. |
+| Billing alarm | A fifth notification on the `petedio-credit-burn` budget (`budgets.tf`) emails when gross charges pass `billing_alarm_usd`. It replaces a CloudWatch billing alarm: the organization's service control policy denies SNS in us-east-1, where `EstimatedCharges` lives. It needs no topic and no "Receive Billing Alerts" setting. |
 | Lab events | `POST <events_url>` with the heartbeat secret header and a JSON list of up to 50 events. Each event keeps `id`, `ts`, `source`, `level` and `msg`, and lands in `/aws/lambda/petedio-watchdog` as a `lab_event` line. The lab has no sender yet: Alloy forwards only to Loki. A later change adds a sender that converts the lab's event lines to this format, and until then the endpoint receives nothing. |
 
 The function writes its metrics as embedded-metric-format log lines, so the function role needs
@@ -202,8 +202,7 @@ unconfirmed subscription receives nothing.
 
 ### Alarm permissions
 
-An admin creates two SNS topics first, `petedio-watchdog-alarms` in us-east-2 and
-`petedio-watchdog-billing` in us-east-1, with the default access policy. Terraform only reads them.
+An admin creates one SNS topic first, `petedio-watchdog-alarms` in us-east-2, with the default access policy. Terraform only reads them.
 Put the JSON below in a customer-managed policy named `petedio-watchdog-alarms` and attach it to
 `petedio-terraform-watchdog`, as for the budgets policy. An admin identity creates it.
 
@@ -212,8 +211,7 @@ Put the JSON below in a customer-managed policy named `petedio-watchdog-alarms` 
  "Action": "cloudwatch:PutMetricAlarm",
  "Resource": "arn:aws:cloudwatch:*:ACCOUNT_ID:alarm:petedio-watchdog-*",
  "Condition": {"ForAllValues:StringEquals": {"cloudwatch:AlarmActions": [
-   "arn:aws:sns:us-east-2:ACCOUNT_ID:petedio-watchdog-alarms",
-   "arn:aws:sns:us-east-1:ACCOUNT_ID:petedio-watchdog-billing"]}}},
+   "arn:aws:sns:us-east-2:ACCOUNT_ID:petedio-watchdog-alarms"]}}},
 {"Effect": "Allow",
  "Action": ["cloudwatch:DeleteAlarms", "cloudwatch:ListTagsForResource",
             "cloudwatch:TagResource", "cloudwatch:UntagResource"],
@@ -228,7 +226,7 @@ Put the JSON below in a customer-managed policy named `petedio-watchdog-alarms` 
  "Resource": "*"}
 ```
 
-The condition on `PutMetricAlarm` limits every alarm's actions to the two watchdog topics, so
+The condition on `PutMetricAlarm` limits every alarm's actions to the watchdog topic, so
 the apply user cannot attach an EC2 stop or another destination. A failover action needs its own
 reviewed grant. The policy leaves out `sns:CreateTopic`, `sns:DeleteTopic`, `sns:SetTopicAttributes` and
 `sns:Publish`. A user who can create or delete a topic can set its access policy and grant itself

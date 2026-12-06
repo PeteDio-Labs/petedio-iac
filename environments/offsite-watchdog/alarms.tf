@@ -68,38 +68,6 @@ resource "aws_cloudwatch_metric_alarm" "check_down" {
   ok_actions    = [data.aws_sns_topic.alarms.arn]
 }
 
-# Billing metrics exist only in us-east-1, and an alarm can notify only a topic in its own
-# region, so this one has its own topic. EstimatedCharges is gross spend before credits, the
-# same basis as the budgets in budgets.tf. It needs "Receive Billing Alerts" turned on once in
-# the account's billing preferences.
-data "aws_sns_topic" "billing" {
-  provider = aws.us_east_1
-  name     = "${local.name}-billing"
-}
-
-resource "aws_sns_topic_subscription" "billing_email" {
-  provider = aws.us_east_1
-  for_each = toset(var.budget_alert_emails)
-
-  topic_arn = data.aws_sns_topic.billing.arn
-  protocol  = "email"
-  endpoint  = each.value
-}
-
-resource "aws_cloudwatch_metric_alarm" "billing" {
-  provider = aws.us_east_1
-
-  alarm_name          = "${local.name}-billing"
-  alarm_description   = "Estimated gross AWS charges this month passed ${var.billing_alarm_usd} USD. Credits expire ${var.credit_expires}."
-  namespace           = "AWS/Billing"
-  metric_name         = "EstimatedCharges"
-  dimensions          = { Currency = "USD" }
-  statistic           = "Maximum"
-  comparison_operator = "GreaterThanThreshold"
-  threshold           = var.billing_alarm_usd
-  period              = 21600
-  evaluation_periods  = 1
-  treat_missing_data  = "notBreaching" # the metric publishes a few times a day, so gaps are normal
-
-  alarm_actions = [data.aws_sns_topic.billing.arn]
-}
+# The billing alarm is a budget notification (budgets.tf), not a CloudWatch alarm (PET-966).
+# EstimatedCharges exists only in us-east-1, an alarm can notify only a topic in its own region,
+# and the organization's service control policy denies SNS there. Budgets email directly.
