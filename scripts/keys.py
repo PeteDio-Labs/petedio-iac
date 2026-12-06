@@ -294,7 +294,15 @@ class Vault:
             return []  # Vault answers 404 to a LIST of an empty prefix
         if code != 200:
             raise Fail(f"Vault LIST {VAULT_MOUNT}/metadata/{prefix} returned {code}")
-        return sorted(k for k in j.get("data", {}).get("keys", []) if not k.endswith("/"))
+        names = sorted(k for k in j.get("data", {}).get("keys", []) if not k.endswith("/"))
+        if prefix == INTERNAL_PREFIX:
+            # A name Vault lists reaches log lines and action strings, so refuse one that
+            # callers.yml could not have declared.
+            bad = [n for n in names if not NAME_RE.fullmatch(n)]
+            if bad:
+                raise Fail(f"{len(bad)} entries under kv/{prefix} have names outside {NAME_RE.pattern}; "
+                           "remove them in Vault before running keys.yml")
+        return names
 
     def metadata(self, name: str, prefix: str = VAULT_PREFIX) -> dict:
         code, j = self._call("GET", f"{VAULT_MOUNT}/metadata/{prefix}/{name}")
@@ -576,7 +584,10 @@ def cmd_list() -> int:
         exp = cm.get("expires_at", "")
         when = parse_time(exp)
         left = ", expiry unknown"
-        if when is not None:
+        if when is None:
+            i_expired += 1  # a key with no rotation deadline fails the run, as an edge token does
+            left = ", expiry unknown (FAILED: rotate it)"
+        else:
             left = f", {(when - now).days} days left"
             if when <= now:
                 i_expired += 1
@@ -640,7 +651,11 @@ def cmd_sync(expect: str) -> int:
     for a in actions:
         verb, name = a.split(" ", 1)
         if verb == "create-internal":
-            version = _mint_internal(vault, name, internals[name]["owner"])
+            try:
+                version = _mint_internal(vault, name, internals[name]["owner"])
+            except Fail:
+                vault.destroy(name, INTERNAL_PREFIX)  # a half-written key has no deadline; start clean
+                raise
             created += 1
             print(f"audit: create internal {name} owner {internals[name]['owner']} {_who()} Vault version {version}")
         elif verb == "revoke-internal":

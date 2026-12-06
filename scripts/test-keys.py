@@ -376,8 +376,18 @@ def main() -> int:
     os.environ.pop("GITHUB_ACTOR"); os.environ.pop("GITHUB_RUN_ID")
     passed += 1
 
-    print(f"test-keys: {passed} of 23 cases passed")
-    return 0 if passed == 23 else 1
+    # 24. a key with no deadline fails list, and an unlisted odd name is refused
+    fake = Fake()
+    fake.ivault["gw-shared"] = {"version": 1, "custom": {"owner": "pedro"}, "data": {"token": "x"}}
+    rc, out = run(fake, callers(internals=("gw-shared",)), ["list"])
+    assert rc == 1 and "FAILED" in out, out
+    fake.ivault["Bad::name"] = {"version": 1, "custom": {}, "data": {"token": "x"}}
+    rc, out = run(fake, callers(internals=("gw-shared",)), ["plan"])
+    assert rc == 1 and "outside" in out, out
+    passed += 1
+
+    print(f"test-keys: {passed} of 24 cases passed")
+    return 0 if passed == 24 else 1
 
 
 if __name__ == "__main__":

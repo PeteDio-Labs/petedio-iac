@@ -17,7 +17,7 @@
 #
 # SECURITY. Only main, only workflow_dispatch and only this file mint either Vault role
 # (vault-config/keys.tf); keys-sync also binds environment lab-write. keys-list reads metadata
-# under kv/callers/edge and nothing else. keys-sync also writes there and reads the Cloudflare
+# under kv/callers/edge and kv/callers/internal, and nothing else. keys-sync also writes there and reads the Cloudflare
 # token at kv/services/keys-cloudflare, which can edit Access service tokens only. The run log is
 # public: scripts/keys.py prints names, versions and dates, masks every secret it receives, and
 # never prints a Cloudflare response body. The owner reads the value from Vault, never from here.
