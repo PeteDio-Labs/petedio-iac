@@ -55,7 +55,7 @@ umask 077
 "$REPO_ROOT/scripts/internal-callers.sh" tracerr "$TMP/internal.json"
 vault kv get -format=json kv/services/media/dashboard \
   | python3 -c '
-import json, os, sys, yaml
+import json, os, sys
 d = json.load(sys.stdin)["data"]["data"]
 missing = [k for k in ("ssh_private_key", "ssh_public_key") if not d.get(k)]
 if missing:
@@ -85,7 +85,8 @@ if not cd_pub and os.environ.get("ALLOW_NO_CD_KEY") != "1":
              "scripts/seed-media-dash-cd-key.sh, then run this again. "
              "ALLOW_NO_CD_KEY=1 skips the key on purpose.")
 
-yaml.safe_dump({
+# JSON is valid YAML, so ansible reads this file as extra vars and the Mac needs no PyYAML.
+json.dump({
     "media_dash_ssh_private_key": d["ssh_private_key"],
     "media_dash_ssh_public_key": d["ssh_public_key"],
     "mtrace_caller_tokens": caller_tokens,
