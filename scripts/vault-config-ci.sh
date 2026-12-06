@@ -1,24 +1,48 @@
 #!/usr/bin/env bash
-# vault-config-ci.sh plan|apply: the steps of .github/workflows/vault-config-apply.yml.
+# vault-config-ci.sh plan|apply|watch: the steps of .github/workflows/vault-config-apply.yml and
+# vault-config-watch.yml.
 #
 # plan  : terraform plan, then the guard. Writes `digest` and `changes` to $GITHUB_OUTPUT.
 # apply : terraform plan again, the guard with EXPECT_DIGEST, then apply the saved plan and plan once
 #         more, which must report no changes. Every failure exits non-zero.
+# watch : terraform plan without the state lock, then scripts/vault-config-watch.py compares the
+#         plan with the names Vault holds. It applies nothing. Exit 1 = a finding, 3 = not proved.
 set -euo pipefail
 umask 077
 # The OIDC token is already short-lived. The provider would otherwise mint a child token, which the policies do not allow.
 export TERRAFORM_VAULT_SKIP_CHILD_TOKEN=true
-trap 'rm -f /tmp/vc-init.log /tmp/vc-plan.txt /tmp/vc-plan.json /tmp/vc-digest /tmp/vc-guard.txt /tmp/vc-verify.txt "$PWD"/tfplan 2>/dev/null' EXIT
+trap 'rm -f /tmp/vc-init.log /tmp/vc-plan.txt /tmp/vc-plan.json /tmp/vc-digest /tmp/vc-guard.txt /tmp/vc-verify.txt /tmp/vc-live.json "$PWD"/tfplan 2>/dev/null' EXIT
 MODE="${1:-}"
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$ROOT/environments/homelab/vault-config"
 out="${GITHUB_OUTPUT:-/dev/null}"
 
-terraform init -input=false -reconfigure >/tmp/vc-init.log 2>&1 || { tail -15 /tmp/vc-init.log; echo "ABORT: terraform init failed."; exit 1; }
+case "$MODE" in
+  plan|apply|watch) ;;
+  *) echo "usage: $0 plan|apply|watch" >&2; exit 2 ;;
+esac
+# The watch only reads, so it takes no state lock: a lock held here would fail an approved apply
+# that starts in the same minute.
+lock=()
+[ "$MODE" != "watch" ] || lock=(-lock=false)
+
+# Before Terraform reads the root at all: a data source runs while it plans, and in the apply job
+# that is while the job holds the approved token. The guard's static check refuses one here.
+python3 "$ROOT/scripts/vault-config-guard.py" --static "$PWD"
+
+terraform init -input=false -reconfigure -lockfile=readonly >/tmp/vc-init.log 2>&1 || { tail -15 /tmp/vc-init.log; echo "ABORT: terraform init failed."; exit 3; }
 rm -f tfplan
-terraform plan -input=false -no-color -out=tfplan >/tmp/vc-plan.txt 2>&1 || { tail -30 /tmp/vc-plan.txt; echo "ABORT: terraform plan failed."; exit 1; }
+terraform plan -input=false -no-color "${lock[@]}" -out=tfplan >/tmp/vc-plan.txt 2>&1 || { tail -30 /tmp/vc-plan.txt; echo "ABORT: terraform plan failed."; exit 3; }
 terraform show -json tfplan >/tmp/vc-plan.json
 grep -E '^(Plan:|No changes)' /tmp/vc-plan.txt || true
+
+if [ "$MODE" = "watch" ]; then
+  rm -f tfplan
+  # set -e ends the run on a failed fetch (exit 3) or a finding (exit 1), with that exit code.
+  python3 "$ROOT/scripts/vault-config-watch.py" fetch /tmp/vc-live.json
+  python3 "$ROOT/scripts/vault-config-watch.py" check /tmp/vc-plan.json /tmp/vc-live.json
+  exit 0
+fi
 
 args=()
 [ "$MODE" = "apply" ] && [ -n "${EXPECT_DIGEST:-}" ] && args=(--expect-digest "$EXPECT_DIGEST")

@@ -43,4 +43,5 @@ resource "vault_jwt_auth_backend_role" "secrets_register" {
   }
   token_policies = [vault_policy.secrets_register.name]
   token_ttl      = 600
+  token_max_ttl  = 600
 }
