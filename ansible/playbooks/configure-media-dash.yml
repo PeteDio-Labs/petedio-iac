@@ -179,12 +179,15 @@
     # A caller named here may use only these write tools; tracerr answers 403 on the rest.
     # A write caller absent here may use all of them. lab-agent cannot blocklist a queue item
     # or update a service. It can run a search, request_replace_movie, which deletes one
-    # movie's file, and request_plex_refresh, which scans one library section and deletes nothing.
-    # The Discord Confirm tap gates all three. request_replace_movie joined on Pedro's word
+    # movie's file, request_plex_refresh, which scans one library section and deletes nothing, and
+    # request_grab_release, which grabs the one release Radarr rejected only for the seeder minimum.
+    # The Discord Confirm tap gates all four. request_replace_movie joined on Pedro's word
     # (2026-12-04) after The Runner and Fear Street downloaded as the wrong films. request_plex_refresh
     # joined on Pedro's word (2026-12-06, MED-38) for a title imported but not shown in Plex.
+    # request_grab_release joined on Pedro's word (2026-12-06, MED-35): it overrides one seeder rejection
+    # and nothing else; tracerr refuses any other rejection, a movie with a file, and a changed release.
     mtrace_write_scopes:
-      lab-agent: ["search_missing", "request_replace_movie", "request_plex_refresh"]
+      lab-agent: ["search_missing", "request_replace_movie", "request_plex_refresh", "request_grab_release"]
 
   pre_tasks:
     - name: Assert the LAN bind and allowlist are sane
