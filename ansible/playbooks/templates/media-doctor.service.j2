@@ -1,0 +1,40 @@
+# {{ ansible_managed }}
+# media-doctor (PET-976). The read-only "why is this missing" check: six tracerr reads, no write tool.
+#
+# It holds one bearer for callers and lab-agent's tracerr read token. It listens on loopback only.
+[Unit]
+Description=media-doctor — read-only media diagnosis (PET-976)
+After=network-online.target
+Wants=network-online.target
+
+# In [Unit], not [Service], for the reason pete-bot.service gives: under [Service] systemd
+# ignores them and a crash loop never reaches the failed state.
+StartLimitIntervalSec=300
+StartLimitBurst=5
+
+[Service]
+Type=simple
+User={{ media_doctor_user }}
+Group={{ media_doctor_user }}
+EnvironmentFile={{ media_doctor_env_file }}
+ExecStart={{ media_doctor_bin }}
+Restart=on-failure
+RestartSec=5s
+
+# 237 has little memory and pete-bot shares it. The doctor is killed before pete-bot is.
+MemoryMax=96M
+OOMScoreAdjust=500
+
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictSUIDSGID=true
+LockPersonality=true
+RestrictAddressFamilies=AF_INET AF_INET6
+
+[Install]
+WantedBy=multi-user.target
