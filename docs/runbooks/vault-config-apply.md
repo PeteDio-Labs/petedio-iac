@@ -10,13 +10,49 @@ on `main`:
    must be empty.
 3. If the guard refuses a change, run `scripts/apply-vault-config.sh` on the Mac instead.
 
+## The three controls
+
+The apply token can write `deploy-*` policies and roles, and Vault cannot limit what a policy
+says. So three controls stand around the token, and each covers what the others cannot.
+
+| Control | When it acts | What it stops or shows |
+|---|---|---|
+| The guard, `scripts/vault-config-guard.py` | Before the apply, in both jobs | A change that widens access. It refuses the plan. |
+| The runner, `runner-write-250` | While the apply job holds the token | Other code on the same box. It takes no other job ([`lab-write-runner`](lab-write-runner.md)). |
+| The watch, `scripts/vault-config-watch.py` | After, four times a day | A policy or role in Vault that `main` does not declare. It DMs Pedro. |
+
+The watch is detection: it does not undo a write. To respond to a finding, read the run summary,
+then remove the undeclared policy or role from the Mac with a root token.
+
 ## What the guard reads
 
-The guard accepts a policy only when it is stanzas of `path "<path>" { capabilities = [...] }`
-and full-line comments. It refuses any other attribute, a block comment, a heredoc, a trailing
-comment or trailing text, so the text it examines is the text Vault reads. A `deploy-*` policy may
-sign only the SSH role of its own name and may not read the high-value service secrets listed in
-`HIGH_VALUE_SERVICES`. A role binds a `pull_request` subject only when it is `plane-ci`.
+The guard parses a policy. It does not search it. It accepts only stanzas of
+`path "<path>" { capabilities = [...] }` and full-line comments, in printable ASCII. It refuses
+the whole policy on anything else: another attribute, a nested map, a block comment, a heredoc, a
+trailing comment, a wildcard, an escape, or a path given twice. So the text it examines is the
+text Vault reads.
+
+Each path must then be one of these, with read and list only on `kv`:
+
+- The policy's own service secret: `deploy-<n>` or `<n>` reads `kv/data/services/<n>` and
+  `kv/data/db/<n>`, with their metadata and child paths.
+- Another service's secret that the policy's row in `SERVICE_READS` lists.
+- A path in the policy's row in `PINNED_POLICIES` or `CD_POLICIES`.
+- The one internal key the policy's row in `INTERNAL_READS` lists.
+- `ssh-client-signer/sign/<its own name>`, with `update` only.
+
+The names in `HIGH_VALUE_SERVICES` open more than one service. The own-name rule never grants
+them, so only a `SERVICE_READS` row does.
+
+The guard reads a JWT or SSH role attribute by attribute. An attribute it does not know must be
+unset, so a provider release that adds a field cannot add a hole. A JWT role binds `petedio-iac`,
+`main`, and a workflow file on `main`. A role binds another repository only through its row in
+`ROLE_PINS`, which pins its policies too. A role binds a `pull_request` subject or any repository
+in the org only when `plane-ci` is its only policy.
+
+To allow a new read or a new role shape, add a row to the table in a reviewed PR. The tests in
+`scripts/test-vault-config-guard.py` hold one passing fixture per kind and change one thing at a
+time, and `vault-config-guard-check` runs them on every pull request.
 
 ## What the gated path never does
 
@@ -26,7 +62,7 @@ sign only the SSH role of its own name and may not read the high-value service s
   device, mounts, the SSH CA, or the `lab-runner` and `pedro` SSH roles.
 - Grant a policy path under `sys/`, `auth/` or `identity/`, grant `sudo`, or open a whole mount.
 - Attach a policy to a JWT role unless it is `plane-ci`, `secrets-register`, `deploy-*` or already on the role. Use a glob claim or `bound_claims_type`.
-- Grant a `deploy-*` policy more than read of one `kv/callers/internal/<name>` key, or any `kv/callers/edge` key.
+- Grant a policy another service's secret, or an internal key, that its row in the guard's tables does not list. Grant any `kv/callers/edge` key outside a pinned row.
 - Create an SSH role that is not `deploy-<name>` signing only for itself, or grant signing on any other role.
 
 `scripts/vault-config-guard.py` enforces the list, and the `vault-config-apply` Vault policy grants writes only to `deploy-*` policies and

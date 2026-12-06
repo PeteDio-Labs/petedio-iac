@@ -8,6 +8,10 @@
 # guard prints addresses, attribute names and claim values, never a secret. Layers and limits:
 # environments/homelab/vault-config/vault-config-apply.tf. Anything the guard refuses stays a
 # Mac step (scripts/apply-vault-config.sh).
+#
+# The guard is not the only control. scripts/vault-config-watch.py runs nightly from
+# vault-config-watch.yml and reports any policy or role in Vault that main does not declare, or
+# declares differently (docs/runbooks/vault-config-apply.md).
 name: vault-config-apply
 
 on:
@@ -69,7 +73,12 @@ jobs:
     concurrency:
       group: lab-write
       cancel-in-progress: false
-    runs-on: [self-hosted, linux, x64, homelab]
+    # The apply job runs on runner-write-250 only. That box takes jobs from this repository alone,
+    # and a root-owned gate on it refuses every job except this file on main, so the approved token
+    # never shares a box with another repository's code or a branch's copy of a workflow
+    # (docs/runbooks/lab-write-runner.md). The plan job stays on the shared runners: its token
+    # reads and cannot write, and this job plans again and runs the guard itself.
+    runs-on: [self-hosted, linux, x64, lab-write]
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3

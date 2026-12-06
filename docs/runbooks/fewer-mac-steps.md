@@ -68,6 +68,8 @@ to `POLICY_NAME_WRITABLE`, then repeat the single Mac run.
 
 ## Rule for changes to the gated path itself
 
-A change to `scripts/vault-config-guard.py`, `vault-config-apply.tf`, `keys.tf` or
-`lab-playbook-guard.py` needs a Codex review on high or Pedro's own review. A Claude review does
-not stand in for either, because these files decide what every other review can miss.
+A change to `scripts/vault-config-guard.py`, `scripts/vault-config-watch.py`,
+`vault-config-apply.tf`, `keys.tf`, `lab-playbook-guard.py` or
+`ansible/playbooks/services/configure-runner-write.yml` needs a Codex review on high or Pedro's
+own review. A Claude review does not stand in for either, because these files decide what every
+other review can miss.

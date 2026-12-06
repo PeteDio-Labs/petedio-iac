@@ -44,7 +44,7 @@ ROLE_POLICY_ALLOW = re.compile(r"(plane-ci|secrets-register|deploy-[a-z0-9-]+)\Z
 POLICY_NAME_WRITABLE = re.compile(r"(plane-ci|secrets-register|pete-bot-cd|deploy-[a-z0-9-]+)\Z")
 SSH_ROLE_NAME = re.compile(r"deploy-[a-z0-9-]+\Z")
 PRIVILEGED_POLICIES = {
-    "vault-config-apply", "vault-config-plan", "breakglass-247", "terraform", "ansible", "ansible-247",
+    "vault-config-apply", "vault-config-plan", "vault-config-watch", "breakglass-247", "terraform", "ansible", "ansible-247",
     "ci-read", "claude-ops", "claude-247-deploy", "lab-action-read", "root",
 }
 ROLE_BIND_KEYS = ("repository", "sub", "workflow_ref")

@@ -244,13 +244,13 @@ class T(unittest.TestCase):
         code, out = run([rc("vault_policy.n", "vault_policy", ["update"], {"name": "deploy-n", "policy": after},
                             {"name": "deploy-n", "policy": before})])
         self.assertEqual(code, 0, out)
-        self.assertIn("policy path kv/metadata/services/n: - -> list", out)
-        self.assertNotIn("policy path kv/data/services/n:", out)
+        self.assertIn("policy path " + KV + "metadata/services/n: - -> list", out)
+        self.assertNotIn("policy path " + KV + "data/services/n:", out)
         # Text already in Vault that is outside the grammar: the diff says so and lists everything.
         code, out = run([rc("vault_policy.n", "vault_policy", ["update"], {"name": "deploy-n", "policy": after},
                             {"name": "deploy-n", "policy": before + "/* x */"})])
         self.assertEqual(code, 0, out)
-        self.assertIn("outside the guard's grammar", out); self.assertIn("policy path kv/data/services/n: - -> read", out)
+        self.assertIn("outside the guard's grammar", out); self.assertIn("policy path " + KV + "data/services/n: - -> read", out)
 
     # --- JWT roles ----------------------------------------------------------------------------
     def test_role_fixtures_pass(self):
@@ -407,7 +407,7 @@ class T(unittest.TestCase):
         import glob, re
         root = os.path.join(os.path.dirname(__file__), "..", "environments", "homelab", "vault-config")
         heredoc = re.compile(r'resource "vault_policy" "\w+" \{\s*name\s*=\s*"([^"]+)"\s*(?:#[^\n]*\s*)*policy\s*=\s*<<-EOT\n(.*?)\n\s*EOT', re.S)
-        seen, expected_refusals = [], {"secrets-register"}   # it lists kv/metadata/*, which stays a Mac step
+        seen, expected_refusals = [], {"secrets-register"}   # it lists all KV metadata, which stays a Mac step
         for f in sorted(glob.glob(os.path.join(root, "*.tf"))):
             for name, text in heredoc.findall(open(f).read()):
                 text = text.replace("${vault_mount.ssh_client_signer.path}", "ssh-client-signer")

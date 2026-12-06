@@ -146,3 +146,44 @@ output "runner_2_id" {
   description = "VMID of the second self-hosted runner container (pve02)."
   value       = module.runner_2.vm_id
 }
+
+# runner-write (LXC 250): the runner for the gated vault-config apply, and nothing else (PET-993).
+#
+# WHY A SEPARATE BOX. Runners 232 and 233 are long-lived services that every repository in the org
+# can target, and a job leaves its user's files and processes behind for the next job. A job that
+# holds a token Pedro approved must not start on a box where unapproved code ran before it. This
+# box takes jobs from petedio-iac only, and a root-owned gate refuses every job except the listed
+# workflow files on main (ansible/playbooks/services/configure-runner-write.yml).
+#
+# It sits on pve03 beside Vault and the state bucket, which are all the apply job reaches. It has
+# no Docker and no LXC features, so nothing here needs configure-lxc-features.yml.
+#
+# ⚠ TERRAFORM OWNS THE CONTAINER ONLY. Until the playbook registers the runner, a job that asks
+# for the `lab-write` label waits in the queue. docs/runbooks/lab-write-runner.md has the order.
+module "runner_write" {
+  source = "../../modules/proxmox-lxc"
+
+  vm_id          = 250
+  hostname       = "runner-write-250"
+  ipv4_address   = "192.168.50.250/24"
+  ssh_public_key = var.ssh_public_key
+
+  target_node      = "pve03"
+  cores            = 2
+  memory_dedicated = 2048
+  memory_swap      = 512
+  disk_size        = 12
+
+  # pve03 has no thin pool, so the root disk goes on its directory store, as runner-232's does.
+  datastore_id = "local"
+  bridge       = "vmbr0"
+
+  template_file_id = "local:vztmpl/debian-13-standard_13.6-1_amd64.tar.zst"
+
+  description = "GitHub Actions runner for the gated vault-config apply only (PET-993). Managed by Terraform."
+}
+
+output "runner_write_id" {
+  description = "VMID of the runner that takes only the gated vault-config apply."
+  value       = module.runner_write.vm_id
+}
