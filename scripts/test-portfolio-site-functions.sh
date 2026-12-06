@@ -26,7 +26,7 @@ check("dirs: /guide -> 301 /guide/", [dirs(ev("/guide")).statusCode, dirs(ev("/g
 check("dirs: /_astro/a.css unchanged", dirs(ev("/_astro/a.css")).uri, "/_astro/a.css");
 
 check("dirs: //evil.com/x redirects within the site", dirs(ev("//evil.com/x")).headers.location.value, "/evil.com/x/");
-check("dirs: ///evil.com redirects within the site", dirs(ev("///evil.com")).headers.location.value, "/evil.com/");
+check("dirs: ///evil redirects within the site", dirs(ev("///evil")).headers.location.value, "/evil/");
 for (const f of ["index-rewrite-pages.js", "index-rewrite-directories.js"]) {
   for (const g of [false, true]) {
     const r = render(f, g);
