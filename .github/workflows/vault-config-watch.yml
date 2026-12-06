@@ -86,7 +86,7 @@ jobs:
           {
             echo "### vault-config-watch"
             echo '```'
-            grep -E '^(policies|jwt_roles|ssh_roles|  (UNMANAGED|MISSING|CHANGED|DRIFT|UNKNOWN)|vault-config-watch:|fetch:|ABORT)' watch.log 2>/dev/null || echo "no output: the watch did not run"
+            grep -E '^(policies|jwt_roles|ssh_roles|  (UNMANAGED|MISSING|CHANGED|DUPLICATE|UNKNOWN|note: drift)|vault-config-watch:|fetch:|ABORT)' watch.log 2>/dev/null || echo "no output: the watch did not run"
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
       - name: DM Pedro

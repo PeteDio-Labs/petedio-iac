@@ -34,4 +34,4 @@ jobs:
           g="$(sed -n 's/^Ran \([0-9]*\) tests.*/\1/p' guard.log)"
           w="$(sed -n 's/^Ran \([0-9]*\) tests.*/\1/p' watch.log)"
           echo "vault-config-guard-check: ran ${g:-0} guard tests and ${w:-0} watch tests"
-          [ "${g:-0}" -ge 40 ] && [ "${w:-0}" -ge 9 ] || { echo "::error::Fewer tests ran than the floor (40 guard, 9 watch)."; exit 1; }
+          [ "${g:-0}" -ge 43 ] && [ "${w:-0}" -ge 10 ] || { echo "::error::Fewer tests ran than the floor (43 guard, 10 watch)."; exit 1; }

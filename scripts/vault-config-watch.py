@@ -88,8 +88,8 @@ def resources(module):
 
 
 def managed(plan):
-    """kind -> the exact names the plan manages, plus the addresses whose name the plan does not know."""
-    names, unknown = {k: set() for k in KINDS}, []
+    """kind -> the exact names the plan manages, the addresses with an unknown name, and names declared twice."""
+    names, unknown, duplicate = {k: set() for k in KINDS}, [], []
     for res in resources(plan.get("planned_values", {}).get("root_module", {})):
         if res.get("mode") != "managed":
             continue
@@ -102,10 +102,12 @@ def managed(plan):
                     unknown.append(res.get("address"))
                 continue
             if isinstance(vals.get(attr), str) and vals[attr]:
+                if vals[attr] in names[kind]:
+                    duplicate.append(f"{kind} {vals[attr]} ({res.get('address')})")
                 names[kind].add(vals[attr])
             else:
                 unknown.append(res.get("address"))
-    return names, unknown
+    return names, unknown, duplicate
 
 
 def check(plan_path, live_path):
@@ -123,8 +125,10 @@ def check(plan_path, live_path):
     if "planned_values" not in plan or "resource_changes" not in plan:
         print("vault-config-watch: the plan holds no planned_values or resource_changes; nothing was examined.")
         return 3
-    names, unknown = managed(plan)
-    findings, unread = 0, []
+    names, unknown, duplicate = managed(plan)
+    findings, unread = len(duplicate), []
+    for d in duplicate:
+        print(f"  DUPLICATE  {d}  two addresses declare one name, so one silently replaces the other")
     for kind in KINDS:
         have = live.get(kind)
         if not isinstance(have, list) or not all(isinstance(x, str) for x in have):

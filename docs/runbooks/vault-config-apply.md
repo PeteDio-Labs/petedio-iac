@@ -40,10 +40,10 @@ Each path must then be one of these, with read and list only on `kv`:
 - A read the policy's row in `KV_READS` lists, on the data or the metadata side.
 - A path in the policy's row in `PINNED_POLICIES` or `CD_POLICIES`.
 - The one internal key the policy's row in `INTERNAL_READS` lists.
-- `ssh-client-signer/sign/<its own name>`, with `update` only.
+- `ssh-client-signer/sign/<its own name>`, with `update` only, when `SSH_SIGNERS_OWN` lists the policy.
 
 No rule turns a policy's name into a read. A name is free to choose and a secret is not, so a
-policy for a new service needs a row in `KV_READS` in the same PR.
+policy for a new service needs a row in `KV_READS`, and in `SSH_SIGNERS_OWN` when it signs, in the same PR.
 
 The guard reads a JWT or SSH role attribute by attribute. An attribute it does not know must be
 unset, so a provider release that adds a field cannot add a hole. A JWT role:
@@ -52,13 +52,22 @@ unset, so a provider release that adds a field cannot add a hole. A JWT role:
 - binds `petedio-iac`, `main` and one workflow file on `main`, unless its row in `ROLE_PINS`
   names another repository,
 - sets `token_ttl` and `token_max_ttl` to 900 seconds or less,
-- keeps every claim it binds on an update, and never widens `environment` or `event_name`,
+- keeps every claim it binds on an update, never widens `environment` or `event_name`, and never changes `repository`, `ref`, `workflow_ref` or its subject,
+- names the org's audience and no other,
 - binds a `pull_request` subject or any repository in the org only when it is `plane-ci`.
 
 The guard also reads the configuration the plan came from. It refuses a provisioner, a data
 source, a module, and any resource or provider that is not Vault's, because each one runs code
 while the job holds a token. `vault-config-guard.py --static` checks the same on the `.tf` files
-before Terraform runs, since a data source runs during the plan itself.
+before Terraform runs, since a data source runs during the plan itself. That check also pins
+`versions.tf`, `providers.tf`, `backend.tf` and `.terraform.lock.hcl` by hash, and
+`terraform init` runs with `-lockfile=readonly`: those four files choose which provider binary
+runs and where the state and the token go. To bump the Vault provider, change the lock file and
+its hash in `PINNED_FILES` in one PR.
+
+A change is a create or an update of one address. The guard refuses any other action, a value
+marked sensitive (the approver would not see it), and a name that two addresses declare (a Vault
+write replaces what holds the name).
 
 To allow a new read or a new role shape, add a row to the table in a reviewed PR. The tests in
 `scripts/test-vault-config-guard.py` hold one passing fixture per kind and change one thing at a

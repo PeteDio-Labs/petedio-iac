@@ -116,6 +116,16 @@ ROLE_PINS = {
     "deploy-tracker": {"PeteDio-Labs/petedio-pm"},
     "deploy-media-plan": {"PeteDio-Labs/petedio-media-iac"},
 }
+# The policies that may sign the SSH role of their own name. A name alone earns no signing grant:
+# an SSH role of that name may already exist and open a host.
+SSH_SIGNERS_OWN = {
+    "deploy-plane", "deploy-minio-data", "deploy-metrics", "deploy-lab-watchdog", "deploy-codex-248",
+    "deploy-backup-store", "deploy-staging-249", "deploy-uptime-kuma",
+}
+AUDIENCES = ["https://github.com/PeteDio-Labs"]
+# Claims that say who mints a role. An update may not change them: re-pointing a role at another
+# workflow file is a new role, and a new role is judged with no history to lean on.
+FIXED_CLAIMS = ("repository", "ref", "workflow_ref")
 # These roles may bind any repository in the org and a pull_request subject: plane-ci reads one
 # secret, and its worst case is a wrong work-item state.
 PR_ROLES = {"plane-ci"}
@@ -209,13 +219,13 @@ def policy_problems(text, name=None):
     for path, caps in stanzas:
         capset = set(caps)
         kv, key = KV_GRANT.match(path), INTERNAL_GRANT.match(path)
-        if path == f"ssh-client-signer/sign/{name}" and SSH_ROLE_NAME.match(name) \
+        if path == f"ssh-client-signer/sign/{name}" and name in SSH_SIGNERS_OWN \
                 or cd_set is not None and path in cd_set and path.startswith("ssh-client-signer/sign/"):
             if capset != {"update"}:
                 p.append(f'policy path "{path}": a signing path takes update and nothing else')
             continue
         if not path.startswith("kv/"):
-            p.append(f'policy path "{path}" is outside what the gated apply may grant; a policy signs only the role of its own name')
+            p.append(f'policy path "{path}" is outside what the gated apply may grant; a policy signs only the role of its own name, and only with a row in SSH_SIGNERS_OWN')
             continue
         if capset - SAFE_CAPS:
             p.append(f'policy path "{path}": only read and list may be granted on kv')
@@ -312,11 +322,15 @@ def role_problems(after, before=None, unknown=None):
     for k in NARROWING_CLAIMS:
         if k in was and k in claims and set(values(claims[k])) - set(values(was[k])):
             p.append(f"bound_claims.{k} gains an entry; an update may not widen it")
+    if before is not None:
+        for k in FIXED_CLAIMS + (() if pr_role else ("sub",)):
+            if k in claims and str(claims[k]) != str(was.get(k)):
+                p.append(f"bound_claims.{k} changes; an update may not change who mints a role")
     for k, v in claims.items():
         if re.search(r"[*?]", str(v)) or not str(v).isascii() or re.search(r"\s", str(v)):
             p.append(f"bound_claims.{k} contains a wildcard, a space or a non-ASCII character")
-    if not after.get("bound_audiences"):
-        p.append("role has no bound_audiences")
+    if after.get("bound_audiences") != AUDIENCES:
+        p.append(f"bound_audiences must be exactly {AUDIENCES}")
     if "repository" not in claims and "sub" not in claims:
         p.append("role binds neither repository nor sub, so the guard cannot tell which repository mints it")
     if "repository" in claims:
@@ -404,8 +418,29 @@ def has_unknown(v):
     return v is True
 
 
+NAME_ATTR = {"vault_policy": "name", "vault_jwt_auth_backend_role": "role_name", "vault_ssh_secret_backend_role": "name"}
+
+
+def duplicate_names(plan):
+    """(type, name) pairs that more than one address holds, counting unchanged resources too.
+
+    A Vault write is an upsert. A create at a second address under a live role's name would
+    replace that role, and the rules would judge it as a new role with no claims to keep.
+    """
+    seen, dup = {}, set()
+    for rc in plan.get("resource_changes", []):
+        attr = NAME_ATTR.get(rc.get("type"))
+        for side in ("before", "after"):
+            name = (rc.get("change", {}).get(side) or {}).get(attr) if attr else None
+            if isinstance(name, str):
+                if seen.setdefault((rc["type"], name), rc["address"]) != rc["address"]:
+                    dup.add((rc["type"], name))
+    return dup
+
+
 def examine(plan):
     allowed, refused, noop = [], [], 0
+    dup = duplicate_names(plan)
     for rc in plan.get("resource_changes", []):
         acts = rc["change"]["actions"]
         if acts in (["no-op"], ["read"]):
@@ -413,14 +448,19 @@ def examine(plan):
             continue
         addr, typ = rc["address"], rc["type"]
         why = []
-        if "delete" in acts:
-            why.append(f"actions {acts} remove or replace a live resource")
+        if acts not in (["create"], ["update"]):
+            why.append(f"actions {acts}: the gated apply takes a create or an update and nothing else")
         if typ not in ALLOWED_TYPES:
             why.append(f"type {typ} is not in the allowed set")
         if PROTECTED_ADDR.match(MODULE_PREFIX.sub("", addr)):
             why.append("protected address")
         after = rc["change"].get("after") or {}
         unknown = rc["change"].get("after_unknown") or {}
+        if has_unknown(rc["change"].get("after_sensitive")):
+            why.append("a value is marked sensitive, so the approver would not see what changes")
+        if (typ, after.get(NAME_ATTR.get(typ))) in dup:
+            why.append(f"{typ} name {after.get(NAME_ATTR.get(typ))!r} is declared at more than one address; "
+                       "a second write under a live name replaces it with no history")
         for attr in CHECKED.get(typ, ()):
             if has_unknown(unknown.get(attr)):
                 why.append(f"{attr} is unknown until apply, so the guard cannot read it")
@@ -454,9 +494,15 @@ def config_problems(plan):
     if not isinstance(conf, dict) or not isinstance(conf.get("root_module"), dict):
         return ["the plan holds no configuration, so the guard cannot tell what it runs"], 0
     p = []
-    extra = sorted(set(conf.get("provider_config") or {}) - {"vault"})
+    providers = conf.get("provider_config") or {}
+    extra = sorted(set(providers) - {"vault"})
     if extra:
         p.append(f"configuration uses providers other than vault: {extra}")
+    vault = providers.get("vault") or {}
+    if vault.get("full_name") != VAULT_PROVIDER:
+        p.append(f"the vault provider is {vault.get('full_name')!r}, not {VAULT_PROVIDER}")
+    if vault.get("expressions"):
+        p.append(f"the vault provider is configured in code ({sorted(vault['expressions'])}); it takes its address and token from the job")
     root = conf["root_module"]
     if root.get("module_calls"):
         p.append(f"configuration calls modules: {sorted(root['module_calls'])}")
@@ -467,47 +513,85 @@ def config_problems(plan):
             p.append(f"{addr}: a data source runs at plan time; this root declares none")
         if not str(r.get("type") or "").startswith("vault_"):
             p.append(f"{addr}: only vault_* resources belong in this root")
+        if r.get("provider_config_key") != "vault":
+            p.append(f"{addr}: uses provider {r.get('provider_config_key')!r}")
         if r.get("provisioners"):
             p.append(f"{addr}: a provisioner runs a command while the job holds the apply token")
     return p, len(res)
 
 
+VAULT_PROVIDER = "registry.terraform.io/hashicorp/vault"
+# The files that decide which provider binary runs, where the state lives and where the token
+# goes. Each is pinned by SHA-256, so a change to one is a change to this file too. To bump the
+# provider, update the lock file and its hash here in one reviewed PR.
+PINNED_FILES = {
+    "versions.tf": "74654a4eed17c0073d9dbf5aa240c58f093fd964fd832710f739ea5b04afecfe",
+    "providers.tf": "1728c96cd2a2908735c1e0aeb72605f8a134a8f1618ad933f9a2bf5f69d87eed",
+    "backend.tf": "dce65c05bac08878408a20ea3195a6d23b561f028b4c8c72d9fa5e9bc265d310",
+    ".terraform.lock.hcl": "584ab35e382c18a94d8df0acf2a87b4f5e95bd21629ebb0719512a8c7fd08999",
+}
+OTHER_FILES = {"README.md"}
 STATIC_REFUSE = (
-    (re.compile(r'\bprovisioner\s+"'), "a provisioner"),
+    (re.compile(r'\bprovisioner\b'), "a provisioner"),
     (re.compile(r'\bconnection\s*\{'), "a connection block"),
     (re.compile(r'\bdata\s+"'), "a data source"),
     (re.compile(r'\bmodule\s+"'), "a module"),
     (re.compile(r'\bresource\s+"(?!vault_)'), "a resource that is not vault_*"),
     (re.compile(r'\bephemeral\s+"'), "an ephemeral resource"),
+    (re.compile(r'\bterraform\s*\{'), "a terraform block outside the pinned files"),
+    (re.compile(r'\bprovider\s+"'), "a provider block outside the pinned files"),
+    (re.compile(r'\bbackend\s+"'), "a backend outside the pinned files"),
+    (re.compile(r'\b(file|filebase64|filebase64sha\d+|filesha\d+|filemd5|templatefile|fileset|fileexists|pathexpand|abspath)\s*\('),
+     "a function that reads the runner's files"),
 )
 
 
 def static_problems(directory):
     """Read the root's files before Terraform runs. Returns (problems, files read).
 
-    Terraform runs a data source while it plans, so a check on the finished plan comes too late
-    for one. This reads the source text. It is a tripwire, not a parser: it refuses a keyword even
-    inside a comment or a string, which is the safe direction, and config_problems() reads the
-    parsed configuration afterwards.
+    Terraform loads a provider and runs a data source while it plans, and in the apply job that is
+    while the job holds the approved token. A check on the finished plan comes too late for either,
+    so this reads the directory first:
+
+      * Every entry is a .tf file, the lock file or the README. A plugin directory, a CLI config
+        file, a variables file or a JSON-syntax file is refused.
+      * The files in PINNED_FILES match their hashes: they choose the provider, the backend and the
+        provider's settings.
+      * No other file holds a line that STATIC_REFUSE matches.
+
+    The line check is a tripwire, not a parser. It skips full-line comments and otherwise refuses
+    a keyword wherever it stands, which is the safe direction. config_problems() reads the parsed
+    configuration afterwards.
     """
     import os
     p, read = [], 0
-    for fn in sorted(os.listdir(directory)):
+    names = sorted(os.listdir(directory))
+    for fn in sorted(set(PINNED_FILES) - set(names)):
+        p.append(f"{fn}: a pinned file is missing")
+    for fn in names:
         path = os.path.join(directory, fn)
-        if fn.endswith((".tf.json", ".tofu", ".tofu.json", ".tfvars", ".tfvars.json")) and os.path.isfile(path):
-            p.append(f"{fn}: the gated root takes .tf files only")
+        if os.path.islink(path) or not os.path.isfile(path):
+            p.append(f"{fn}: not a regular file; the gated root holds .tf files, the lock file and the README only")
             continue
-        if not fn.endswith(".tf"):
+        if fn in PINNED_FILES:
+            with open(path, "rb") as fh:
+                if hashlib.sha256(fh.read()).hexdigest() != PINNED_FILES[fn]:
+                    p.append(f"{fn}: differs from the text the guard pins; change it and its hash in PINNED_FILES in one reviewed PR")
+            read += fn.endswith(".tf")
             continue
-        if os.path.islink(path):
-            p.append(f"{fn}: a symlink, which the guard does not follow")
+        if fn in OTHER_FILES:
+            continue
+        if not fn.endswith(".tf") or fn.endswith("_override.tf") or fn == "override.tf":
+            p.append(f"{fn}: the gated root holds .tf files, the lock file and the README only")
             continue
         read += 1
         with open(path, encoding="utf-8", errors="replace") as fh:
             for n, line in enumerate(fh, 1):
+                if line.lstrip().startswith(("#", "//")):
+                    continue
                 for pat, what in STATIC_REFUSE:
                     if pat.search(line):
-                        p.append(f"{fn}:{n}: {what}; it can run code while the job holds a token")
+                        p.append(f"{fn}:{n}: {what}; it can run code or move a credential while the job holds a token")
     return p, read
 
 
@@ -570,7 +654,8 @@ def main(argv):
         if problems or read == 0:
             print(f"guard: static check refused after reading {read} .tf files: {len(problems)} problem(s). Nothing was planned.")
             return 1
-        print(f"guard: static check read {read} .tf files: no provisioner, data source, module or non-vault resource")
+        print(f"guard: static check read {read} .tf files and {len(PINNED_FILES)} pinned files: no provisioner, data source, module, "
+              "non-vault resource, file read or unpinned provider setting")
         return 0
     with open(argv[0]) as fh:
         plan = json.load(fh)

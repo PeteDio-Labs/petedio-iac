@@ -69,6 +69,13 @@ class T(unittest.TestCase):
             self.assertIn("UNMANAGED  deploy-b", out)
             self.assertIn("FINDINGS", out)
 
+    def test_one_name_at_two_addresses_is_a_finding(self):
+        plan = copy.deepcopy(PLAN)
+        plan["planned_values"]["root_module"]["resources"].append(res("vault_policy", "vault_policy.twin", name="deploy-a"))
+        code, out = run(plan=plan)
+        self.assertEqual(code, 1)
+        self.assertIn("DUPLICATE  policies deploy-a (vault_policy.twin)", out)
+
     def test_missing_name_is_a_finding(self):
         live = copy.deepcopy(LIVE)
         live["jwt_roles"] = []
