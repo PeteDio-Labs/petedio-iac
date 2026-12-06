@@ -49,6 +49,9 @@ ls -lh "$SRC/dist/mtrace"
 step "Reading kv/services/media/dashboard"
 TMP="$(mktemp -d)"; trap 'rm -rf "$TMP"' EXIT
 umask 077
+# Callers the key manager minted (kv/callers/internal/tracerr-<caller>, PET-978) win over a
+# legacy token_<caller> field.
+"$REPO_ROOT/scripts/internal-callers.sh" tracerr "$TMP/internal.json"
 vault kv get -format=json kv/services/media/dashboard \
   | python3 -c '
 import json, os, sys, yaml
@@ -67,6 +70,7 @@ for key, value in d.items():
         caller_tokens[key[len("token_"):]] = value
 if d.get("api_token") and "pete-bot" not in caller_tokens:
     caller_tokens["pete-bot"] = d["api_token"]
+caller_tokens.update(json.load(open(sys.argv[2])))
 
 if not caller_tokens:
     sys.exit("kv/services/media/dashboard has no caller tokens (token_<name> fields, or "
@@ -88,7 +92,7 @@ yaml.safe_dump({
     # scripts/seed-media-dash-cd-key.sh writes it.
     "media_dash_cd_public_key": cd_pub,
 }, open(sys.argv[1], "w"))
-' "$TMP/extra.yml"
+' "$TMP/extra.yml" "$TMP/internal.json"
 
 step "Running configure-media-dash.yml"
 cd "$REPO_ROOT/ansible"
