@@ -123,9 +123,20 @@
 
 # The sender posts with the heartbeat URL and secret. Without that file it has nowhere to post, so
 # its timer stays off.
+#
+# Check mode does not write the unit file, so on a first deploy the unit is absent and the enable
+# task fails with "Could not find the requested service" (PET-1007). The task skips in that one
+# case and runs everywhere else, including a check run on a host that already has the unit.
+- name: Read back whether the events sender timer unit exists
+  ansible.builtin.stat:
+    path: /etc/systemd/system/lab-events-sender.timer
+  register: lab_events_timer_unit
+
 - name: Enable the events sender timer when the heartbeat config is present
   ansible.builtin.systemd:
     name: lab-events-sender.timer
     enabled: true
     state: started
-  when: lab_watchdog_heartbeat_file.stat.exists
+  when:
+    - lab_watchdog_heartbeat_file.stat.exists
+    - lab_events_timer_unit.stat.exists or not ansible_check_mode
