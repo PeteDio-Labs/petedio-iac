@@ -42,7 +42,8 @@ def watch_output(policies=("p1",), jwt=("r1",), ssh=("s1",), live=None, changes=
     rcs = [{"address": r["address"], "change": {"actions": ["no-op"]}} for r in rs]
     rcs += [{"address": a, "change": {"actions": ["update"]}} for a in changes]
     plan = {"planned_values": {"root_module": {"resources": rs}}, "resource_changes": rcs,
-            "resource_drift": [{"address": a, "change": {"actions": ["update"]}} for a in drift]}
+            "resource_drift": [{"address": a, "change": {"actions": ["update"], "before": {"policy": "one"},
+                                                         "after": {"policy": "two"}}} for a in drift]}
     have = {"policies": list(policies) + [f"pad{i}" for i in range(pad)], "jwt_roles": list(jwt), "ssh_roles": list(ssh)}
     have.update(live or {})
     with tempfile.TemporaryDirectory() as d:
