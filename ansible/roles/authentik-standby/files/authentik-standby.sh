@@ -139,7 +139,15 @@ read -r armed_copy armed_at < "$S/armed"
 grep -Eq '^[0-9]{8}T[0-9]{6}Z [0-9]+$' <<<"$armed_copy $armed_at" || fail "$S/armed is malformed"
 # Replace this guest's database and media with one verified dump. $1 dump, $2 media, $3 label.
 restore_from() {
-  local pgver tables users
+  local pgver tables users sid media
+  # Where the server keeps its media. 119 mounts a named Docker volume at /media, and a bind
+  # mount of $D/media is the other layout, so ask the server container itself. Read before
+  # anything is dropped, so a guest whose media cannot be found keeps the copy it holds.
+  sid="$(dc ps -aq server | head -n 1)" || fail "could not read the server container in $D"
+  [ -n "$sid" ] || fail "no server container exists in $D, so where its media lives is unknown. Nothing was restored."
+  media="$(docker inspect -f '{{range .Mounts}}{{if eq .Destination "/media"}}{{.Source}}{{end}}{{end}}' "$sid")" || fail "could not inspect the server container"
+  case "$media" in /?*) : ;; *) fail "the server container has no /media mount (read '$media'). Nothing was restored." ;; esac
+  [ -d "$media" ] || fail "the server's media directory $media does not exist. Nothing was restored."
   dc up -d --wait postgresql || fail "Postgres on this guest did not start"
   pgver="$(dc exec -T postgresql sh -c 'psql -U "$POSTGRES_USER" -d postgres -tAc "show server_version_num"' | tr -d '[:space:]')" || fail "could not read this guest's Postgres version"
   case "$pgver" in ''|*[!0-9]*) fail "could not read this guest's Postgres version" ;; esac
@@ -172,11 +180,12 @@ restore_from() {
   install -d -m 0755 "$S/media.new"
   (umask 022 && tar -xzf "$2" -C "$S/media.new" --no-same-owner) || fail "could not unpack the $3 media"
   chown -R "$APP_UID:$APP_UID" "$S/media.new" || fail "could not set the owner of the $3 media"
-  rm -rf "$S/media.old"
-  [ ! -d "$D/media" ] || mv "$D/media" "$S/media.old" || fail "could not move the old media aside"
-  mv "$S/media.new" "$D/media" || fail "could not put the $3 media in place"
-  rm -rf "$S/media.old"
-  log "restored the $3 backup: $tables tables, $users users"
+  # Replace the contents and keep the directory: it may be a volume's own data directory. A
+  # death in here leaves RESTORING, so the next run does the whole restore again.
+  find "$media" -mindepth 1 -maxdepth 1 -exec rm -rf {} + || fail "could not clear the old media in $media"
+  cp -a "$S/media.new/." "$media/" || fail "could not put the $3 media in $media"
+  rm -rf "$S/media.new"
+  log "restored the $3 backup: $tables tables, $users users, media in $media"
 }
 
 # ── 1b. Finish a half-done restore from this guest's own disk ─────────────────────────────────

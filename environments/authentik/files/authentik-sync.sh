@@ -39,7 +39,12 @@ log() { echo "authentik-sync: $*"; }
 
 status() { # $1 phase, $2 detail
   local health
-  health="$(docker inspect -f '{{.State.Health.Status}}' authentik-server-1 2>/dev/null || echo absent)"
+  # A missing container makes `docker inspect -f` print an empty line and then fail, so the
+  # fallback `|| echo absent` made "\nabsent", a raw newline inside a JSON string. Read the value
+  # alone, and fall back after it, so status.json always parses.
+  health="$(docker inspect -f '{{.State.Health.Status}}' authentik-server-1 2>/dev/null)" || health=""
+  health="$(printf '%s' "$health" | tr -d '[:space:]')"
+  [ -n "$health" ] || health=absent
   printf '{"checked_at":"%s","phase":"%s","detail":"%s","server_health":"%s","restored_stamp":"%s","restored_counts":"%s","accept_restore":"%s"}\n' \
     "$(date -u +%FT%TZ)" "$1" "$2" "$health" "$(cat "$S/restored-stamp" 2>/dev/null || true)" "$(cat "$S/restored-counts" 2>/dev/null || true)" "${ACCEPT_RESTORE:-unknown}" \
     > "$S/status.json"
