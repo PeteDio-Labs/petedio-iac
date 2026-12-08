@@ -105,6 +105,37 @@ metric_alerts_rules:
     expr: 'time() - authentik_standby_last_ok_run_timestamp_seconds > 13 * 3600'
     for_runs: 2
 
+  # Vault is public on secrets.pdlab.dev (PET-947). roles/vault-release-watch reads the running
+  # version and Vault's changelog every six hours. The series carry installed, latest and two count
+  # labels, so a newer release (even a patch on an older line) is a new series and posts again, and
+  # an update resolves the old one.
+  - name: vault-security-release
+    summary: "SECURITY RELEASE: Vault is public and a newer release fixes a vulnerability. Update Vault now (installed and latest are in the labels)"
+    expr: 'vault_release_security_behind > 0'
+    for_runs: 1
+  - name: vault-security-release-unpatched
+    summary: "STILL UNPATCHED: a Vault security release is more than a day old and Vault is public. Update it today"
+    expr: 'vault_release_security_behind > 0 and time() - vault_release_security_oldest_timestamp_seconds > 86400'
+    for_runs: 1
+  - name: vault-release-available
+    summary: "A newer Vault release exists, with no security fix flagged. Update when convenient"
+    expr: 'vault_release_versions_behind > 0 and vault_release_security_behind == 0'
+    for_runs: 1
+  - name: vault-release-unjudged
+    summary: "The Vault changelog has no section for the installed version, so the release check cannot tell what is newer or whether it is a security fix"
+    expr: 'vault_release_changelog_ok == 0'
+    for_runs: 2
+  # Six-hourly runs. Nothing good for 14 hours means two runs failed or the timer stopped, and the
+  # security rule above reads nothing. `absent` catches a host that never wrote the file.
+  - name: vault-release-check-stale
+    summary: "The Vault release check has not read Vault and its changelog in 14 hours, so a security release would go unseen"
+    expr: 'time() - vault_release_last_ok_run_timestamp_seconds > 14 * 3600'
+    for_runs: 2
+  - name: vault-release-check-unread
+    summary: "The Vault release check reports no metrics, so a security release would go unseen"
+    expr: 'absent(vault_release_last_ok_run_timestamp_seconds)'
+    for_runs: 3
+
 # Absent by default. The deploy script passes them from kv/services/lab-watchdog, fields
 # discord_bot_token and discord_dm_channel_id. A run without both leaves the file on the host as
 # it is, and the timer stays off.
