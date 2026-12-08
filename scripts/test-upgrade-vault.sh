@@ -29,6 +29,8 @@ case "$1 $2" in
   "secrets list") echo '{"kv/":{},"sys/":{}}' ;;
   "audit list") echo '{"file/":{}}' ;;
   "policy read")
+    # Vault's CLI exits 2 for the built-in root policy: it has no stored body.
+    [ "$3" = root ] && { echo "No policy named: root" >&2; exit 2; }
     [ "$ver" != "${FAKE_OLD:-2.0.1}" ] && [ "${FAKE_POLICY_BAD:-0}" = 1 ] && [ "$3" = keys-list ] && { echo "duplicate attribute" >&2; exit 2; }
     echo 'path "x" {}' ;;
   "read auth/oidc/config") echo ok ;;
@@ -102,6 +104,21 @@ NAMES_SNAP=1 run stop "a policy no longer parses" --version 2.2.2 -- FAKE_POLICY
 NAMES_SNAP=1 run stop "root token dead after" --version 2.2.2 -- FAKE_TOKEN_DEAD_AFTER=1
 NAMES_SNAP=1 run stop "public name down" --version 2.2.2 -- FAKE_C1=000
 NAMES_SNAP=1 run stop "edge no longer denies init" --version 2.2.2 -- FAKE_C2=200
+
+# The play connects with verification on, so every https host in it must be one the certificate names.
+n=$((n + 1))
+PLAY="$HERE/../ansible/playbooks/vault/upgrade-vault.yml"
+CERT="$HERE/../environments/homelab/vault-ca.crt"
+SANS="$(openssl x509 -in "$CERT" -noout -ext subjectAltName 2>/dev/null)"
+bad=""
+for h in $(grep -v '^ *#' "$PLAY" | grep -o 'https://[^:/" ]*' | sed 's#https://##' | sort -u); do
+  case "$SANS" in *"$h"*) : ;; *) bad="$bad $h" ;; esac
+done
+hosts="$(grep -v '^ *#' "$PLAY" | grep -c 'https://')"
+if [ -z "$SANS" ]; then fail=$((fail + 1)); echo "FAIL: the certificate's SANs were not read"
+elif [ "$hosts" -lt 1 ]; then fail=$((fail + 1)); echo "FAIL: found no https host in the play, so the SAN check proved nothing"
+elif [ -n "$bad" ]; then fail=$((fail + 1)); echo "FAIL: the play connects to a host the certificate does not name:$bad"
+else pass=$((pass + 1)); fi
 
 echo "test-upgrade-vault: $pass of $n cases passed"
 [ "$fail" = 0 ] && [ "$n" -gt 0 ]

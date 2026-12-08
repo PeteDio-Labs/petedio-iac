@@ -133,10 +133,12 @@ done
 echo "  policies, auth methods, mounts and audit devices match what they were"
 N=0
 while IFS= read -r p; do
+  # `root` is in the list and has no stored body: the CLI answers "No policy named: root" for it.
+  [ "$p" = root ] && continue
   vault policy read "$p" >/dev/null 2>&1 || die "policy '$p' no longer reads. Vault 2.0.4 and later reject HCL with duplicate attributes."
   N=$((N + 1))
 done < "$TMP/before/policies"
-echo "  read back all $N policies"
+echo "  read back $N policy bodies (root has none, and stays in the list comparison)"
 vault read auth/oidc/config >/dev/null 2>&1 || die "auth/oidc/config does not read after the upgrade."
 echo "  auth/oidc/config reads"
 
