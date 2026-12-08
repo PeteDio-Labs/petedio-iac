@@ -83,7 +83,8 @@ PY
 pxy() {  # <label> <uris json> <fail 0|1> <want pass|stop> <want patches> <want uris json after>
   label="$1"; n=$((n + 1)); rm -f "$W/port" "$W/written"; : > "$W/args.log"
   FAKE_URIS="$2" FAKE_FAIL="$3" FAKE_SECRET="$SECRET" python3 "$W/fake-authentik.py" "$W/port" & srv=$!
-  i=0; while [ ! -s "$W/port" ] && [ $i -lt 50 ]; do sleep 0.1; i=$((i + 1)); done
+  i=0; while [ ! -s "$W/port" ] && [ $i -lt 400 ]; do sleep 0.1; i=$((i + 1)); done
+  [ -s "$W/port" ] || { fail=$((fail + 1)); echo "FAIL: $label: the fake Authentik did not start in 40 s"; kill "$srv" 2>/dev/null; return; }
   port="$(cat "$W/port")"
   got=stop
   if out="$(env FAKE_FAKE=1 FAKE_AK_TOKEN=tok AUTHENTIK_URL="http://127.0.0.1:$port" PATH="$W/bin:$PATH" FAKE_DIR="$W" FAKE_ARGS_LOG="$W/args.log" VAULT_TOKEN=fake "${TEST_BASH:-bash}" "$SCRIPT" 2>&1)"; then got=pass; fi
