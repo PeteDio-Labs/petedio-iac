@@ -237,6 +237,15 @@ jobs:
         working-directory: environments/offsite-watchdog
         run: terraform validate
 
+      # environments/offsite-backup holds the offsite bucket and its write-only IAM user. Applied by hand.
+      - name: Init offsite-backup root (no backend)
+        working-directory: environments/offsite-backup
+        run: terraform init -input=false -backend=false
+
+      - name: Validate offsite-backup root
+        working-directory: environments/offsite-backup
+        run: terraform validate
+
   # --- Privileged apply ---------------------------------------------------------------
   # Self-hosted, INSIDE the homelab. Runs ONLY on push to main (post-merge, trusted code) and
   # is gated behind the hosted `validate` job. The only job that mints Vault creds + touches
