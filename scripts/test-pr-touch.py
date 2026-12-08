@@ -66,6 +66,8 @@ with_removed = None
 ok &= check("an added declaration is not a removal", rc == 0)
 rc, out = case({"environments/homelab/b.tf": ("replace", "x = 1\n")})
 ok &= check("a declaration deleted from a kept file is flagged", rc == 1 and "proxmox_lxc.a" in out)
+rc, out = case({"environments/homelab/a.tf": "++ x\nregion = \"eu-west-1\"\n"})
+ok &= check("a content line starting with ++ does not hide later flags", rc == 1 and "eu-west-1" in out)
 rc, out = case({}, "")
 ok &= check("an empty diff passes", rc == 0)
 rc, out = case({"README.md": "us-east-1 is denied\n"})

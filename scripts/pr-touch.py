@@ -57,12 +57,18 @@ def analyse(repo, base, head):
     names = git(repo, "diff", "--name-status", "--no-renames", f"{base}...{head}").splitlines()
     files = [(l.split("\t")[0], l.split("\t", 1)[1]) for l in names if "\t" in l]
     added, removed = {}, {}
-    cur = None
+    cur, header = None, False
     for line in git(repo, "diff", "-U0", "--no-renames", f"{base}...{head}").splitlines():
-        if line.startswith("+++ "):
-            cur = line[6:] if line.startswith("+++ b/") else None
-        elif line.startswith("--- "):
-            if line.startswith("--- a/"):
+        # File headers (--- a/x, +++ b/y) sit between `diff --git` and the first `@@`. Inside a
+        # hunk, a line that starts with `+++` or `---` is content, so do not read it as a header.
+        if line.startswith("diff --git "):
+            header, cur = True, None
+        elif line.startswith("@@"):
+            header = False
+        elif header:
+            if line.startswith("+++ b/"):
+                cur = line[6:]
+            elif line.startswith("--- a/") and cur is None:
                 cur = line[6:]
         elif line.startswith("+") and cur:
             added.setdefault(cur, []).append(line[1:])

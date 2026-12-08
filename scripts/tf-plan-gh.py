@@ -10,6 +10,8 @@ already required by lab-action.yml. Reads GH_TOKEN and GH_REPO from the environm
   upsert     PR_NUMBER FILE [--update-only] [--mark NAME]
                                    creates or updates the bot's marked comment (default mark:
                                    terraform-plan-comment; pr-touch.yml uses --mark pr-touch)
+  set-status HEAD_SHA STATE DESCRIPTION
+                                   sets the `destroy-gate` commit status (pending, success or failure)
   destroy-gate PR_NUMBER HEAD_SHA
                                    reads the plan comment, sets commit status `destroy-gate` on
                                    HEAD_SHA (failure when the plan removes resources and the PR
@@ -101,7 +103,7 @@ def destroy_gate(n, head):
     """
     plan = [c for c in all_comments(n)
             if c["user"]["login"] == "github-actions[bot]" and c["body"].startswith(MARK)]
-    if not plan or head[:7] not in plan[0]["body"]:
+    if not plan or f"head `{head[:7]}`" not in plan[0]["body"]:
         print(f"No plan comment names head {head[:7]}, so the destroy gate has nothing to judge.")
         return 0
     removes = "This plan removes" in plan[0]["body"]
@@ -135,6 +137,10 @@ def main():
             return 2
         mark = f"<!-- {args[args.index('--mark') + 1]} -->" if "--mark" in args else MARK
         return upsert(args[0], args[1], "--update-only" in args, mark)
+    if cmd == "set-status":
+        api("POST", f"statuses/{args[0]}", {"state": args[1], "context": "destroy-gate", "description": args[2][:140]})
+        print(f"destroy-gate {args[1]} on {args[0][:7]}: {args[2]}")
+        return 0
     if cmd == "destroy-gate":
         return destroy_gate(args[0], args[1])
     print(__doc__)

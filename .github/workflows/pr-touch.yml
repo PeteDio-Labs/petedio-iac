@@ -57,12 +57,13 @@ jobs:
           set +e
           printf '%s' "$PR_BODY" > body.txt
           mkdir "$RUNNER_TEMP/tools"
-          # Main's script when main has it; the PR's own only while main lacks it (the PR that adds it).
+          # Always main's copy of each script. Only the PR that adds a script, or the destroy-gate
+          # command, has no main copy to use, and then it runs its own once.
           for f in pr-touch.py tf-plan-gh.py; do
             git show "$BASE_SHA:scripts/$f" > "$RUNNER_TEMP/tools/$f" 2>/dev/null || git show "$HEAD_SHA:scripts/$f" > "$RUNNER_TEMP/tools/$f"
           done
-          # tf-plan-gh.py on main may lack newer commands; take the PR's copy of that one helper.
-          git show "$HEAD_SHA:scripts/tf-plan-gh.py" > "$RUNNER_TEMP/tools/tf-plan-gh.py"
+          grep -q 'def destroy_gate' "$RUNNER_TEMP/tools/tf-plan-gh.py" && grep -q -- '--mark' "$RUNNER_TEMP/tools/tf-plan-gh.py" \
+            || git show "$HEAD_SHA:scripts/tf-plan-gh.py" > "$RUNNER_TEMP/tools/tf-plan-gh.py"
           python3 -I "$RUNNER_TEMP/tools/pr-touch.py" . --base "$BASE_SHA" --head "$HEAD_SHA" --body-file body.txt > comment.md
           RC=$?
           echo "rc=$RC" >> "$GITHUB_OUTPUT"
@@ -81,7 +82,10 @@ jobs:
       - name: Re-judge the destroy gate
         if: always()
         shell: bash
-        run: python3 -I "$RUNNER_TEMP/tools/tf-plan-gh.py" destroy-gate "$PR" "$HEAD_SHA" || true
+        run: |
+          # Exit 1 is a judged failure, which the status carries; any other code is an error.
+          RC=0; python3 -I "$RUNNER_TEMP/tools/tf-plan-gh.py" destroy-gate "$PR" "$HEAD_SHA" || RC=$?
+          [ "$RC" -le 1 ]
 
       - name: Fail on a flag with no reason
         if: steps.report.outputs.rc == '1'
