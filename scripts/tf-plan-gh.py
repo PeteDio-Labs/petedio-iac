@@ -10,9 +10,10 @@ already required by lab-action.yml. Reads GH_TOKEN and GH_REPO from the environm
   upsert     PR_NUMBER FILE [--update-only] [--mark NAME]
                                    creates or updates the bot's marked comment (default mark:
                                    terraform-plan-comment; pr-touch.yml uses --mark pr-touch)
-  destroy-gate PR_NUMBER PLAN_COMMENT_FILE
-                                   exit 1 when the plan removes resources and the PR body has no
-                                   `Destroy-ok: <reason>` line
+  destroy-gate PR_NUMBER HEAD_SHA
+                                   reads the plan comment, sets commit status `destroy-gate` on
+                                   HEAD_SHA (failure when the plan removes resources and the PR
+                                   body has no `Destroy-ok: <reason>` line), exit 1 on failure
 """
 import json
 import os
@@ -91,18 +92,29 @@ def upsert(n, path, update_only=False, mark=MARK):
     return 0
 
 
-def destroy_gate(n, path):
-    """Fail a plan that removes resources unless the PR body gives a reason."""
-    text = open(path).read()
-    if "This plan removes" not in text:
-        print("The plan removes nothing, so the destroy gate has nothing to check.")
+def destroy_gate(n, head):
+    """Set the `destroy-gate` commit status on the PR head, where the merge desk reads checks.
+
+    A `workflow_run` check lands on main's commit, so it would never show on the PR. The status
+    is set on HEAD_SHA instead. It reads the plan comment this workflow posted for that head.
+    Nothing to judge (no plan comment for this head) sets nothing.
+    """
+    plan = [c for c in all_comments(n)
+            if c["user"]["login"] == "github-actions[bot]" and c["body"].startswith(MARK)]
+    if not plan or head[:7] not in plan[0]["body"]:
+        print(f"No plan comment names head {head[:7]}, so the destroy gate has nothing to judge.")
         return 0
+    removes = "This plan removes" in plan[0]["body"]
     m = DESTROY_OK.search(api("GET", f"pulls/{n}").get("body") or "")
-    if m:
-        print(f"The plan removes resources; the PR body gives a reason: {m.group(1)[:200]}")
-        return 0
-    print("::error::This plan removes resources and the PR body has no 'Destroy-ok: <reason>' line.")
-    return 1
+    if not removes:
+        state, desc = "success", "The plan removes no resources."
+    elif m:
+        state, desc = "success", "Plan removes resources; PR body gives a Destroy-ok reason."
+    else:
+        state, desc = "failure", "Plan removes resources; add 'Destroy-ok: <reason>' to the PR body."
+    api("POST", f"statuses/{head}", {"state": state, "context": "destroy-gate", "description": desc})
+    print(f"destroy-gate {state} on {head[:7]}: {desc}")
+    return 1 if state == "failure" else 0
 
 
 def main():
@@ -118,6 +130,9 @@ def main():
         print(api("GET", f"pulls/{args[0]}")["head"]["sha"])
         return 0
     if cmd == "upsert":
+        if "--mark" in args and args.index("--mark") + 1 >= len(args):
+            print("--mark needs a name")
+            return 2
         mark = f"<!-- {args[args.index('--mark') + 1]} -->" if "--mark" in args else MARK
         return upsert(args[0], args[1], "--update-only" in args, mark)
     if cmd == "destroy-gate":

@@ -19,7 +19,8 @@ def case(change, body=""):
         git = lambda *a: run("git", "-C", d, "-c", "user.email=t@t", "-c", "user.name=t", *a)
         git("init", "-q", "-b", "main")
         for p, c in {"environments/homelab/a.tf": "a = 1\n", "ansible/playbooks/x.yml": "- hosts: media_dash\n  roles:\n    - role: demo\n",
-                     "ansible/roles/demo/tasks/main.yml": "- debug: msg=hi\n"}.items():
+                     "ansible/roles/demo/tasks/main.yml": "- debug: msg=hi\n",
+                     "environments/homelab/b.tf": "resource \"proxmox_lxc\" \"a\" {}\nx = 1\n"}.items():
             os.makedirs(os.path.dirname(os.path.join(d, p)), exist_ok=True)
             open(os.path.join(d, p), "w").write(c)
         git("add", "-A"); git("commit", "-qm", "base"); git("checkout", "-qb", "pr")
@@ -27,6 +28,8 @@ def case(change, body=""):
             f = os.path.join(d, p)
             if c is None:
                 os.remove(f)
+            elif isinstance(c, tuple):
+                open(f, "w").write(c[1])
             else:
                 os.makedirs(os.path.dirname(f), exist_ok=True)
                 open(f, "a").write(c)
@@ -58,6 +61,13 @@ rc, out = case({"environments/homelab/a.tf": "removed {\n  from = x.y\n}\n"})
 ok &= check("removed block is flagged", rc == 1)
 rc, out = case({"ansible/roles/demo/tasks/main.yml": "  state: stopped\n"})
 ok &= check("stop is flagged", rc == 1 and "stops or disables" in out)
+rc, out = case({"environments/homelab/a.tf": "resource \"x\" \"y\" {}\n"})
+with_removed = None
+ok &= check("an added declaration is not a removal", rc == 0)
+rc, out = case({"environments/homelab/b.tf": ("replace", "x = 1\n")})
+ok &= check("a declaration deleted from a kept file is flagged", rc == 1 and "proxmox_lxc.a" in out)
+rc, out = case({}, "")
+ok &= check("an empty diff passes", rc == 0)
 rc, out = case({"README.md": "us-east-1 is denied\n"})
 ok &= check("prose is not flagged", rc == 0)
 r = run(sys.executable, "-I", T, "/nonexistent", "--base", "main", "--head", "pr")

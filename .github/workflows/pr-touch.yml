@@ -7,8 +7,10 @@
 # PR body has a `Touch-ok: <reason>` line. The plan's own destroys are gated in terraform-plan-pr.yml.
 #
 # SAFETY. GitHub-hosted, no id-token, no secrets. A `pull_request` run uses the PR's own workflow
-# file, so the PR's author already controls what runs here; the only power at stake is a PR
-# comment. The scripts come from the PR head, so a change to them is checked by its own PR.
+# file, so a PR author can still edit this file and turn the check off: the check is a guard
+# against a thread's mistake, not against a hostile collaborator, and the merge desk's tier
+# for a workflow change is what covers that. The scripts come from main when main has them.
+# This job also re-judges the plan's `destroy-gate` status when the body is edited.
 # Same-repo pull requests only, because a fork's token cannot comment. It reaches no lab host: the live read is the
 # full-send skill's before-read step.
 name: pr-touch
@@ -28,6 +30,7 @@ jobs:
     permissions:
       contents: read
       pull-requests: write
+      statuses: write
     concurrency:
       group: pr-touch-${{ github.event.pull_request.number }}
       cancel-in-progress: true
@@ -54,7 +57,12 @@ jobs:
           set +e
           printf '%s' "$PR_BODY" > body.txt
           mkdir "$RUNNER_TEMP/tools"
-          for f in pr-touch.py tf-plan-gh.py; do git show "$HEAD_SHA:scripts/$f" > "$RUNNER_TEMP/tools/$f"; done
+          # Main's script when main has it; the PR's own only while main lacks it (the PR that adds it).
+          for f in pr-touch.py tf-plan-gh.py; do
+            git show "$BASE_SHA:scripts/$f" > "$RUNNER_TEMP/tools/$f" 2>/dev/null || git show "$HEAD_SHA:scripts/$f" > "$RUNNER_TEMP/tools/$f"
+          done
+          # tf-plan-gh.py on main may lack newer commands; take the PR's copy of that one helper.
+          git show "$HEAD_SHA:scripts/tf-plan-gh.py" > "$RUNNER_TEMP/tools/tf-plan-gh.py"
           python3 -I "$RUNNER_TEMP/tools/pr-touch.py" . --base "$BASE_SHA" --head "$HEAD_SHA" --body-file body.txt > comment.md
           RC=$?
           echo "rc=$RC" >> "$GITHUB_OUTPUT"
@@ -68,6 +76,12 @@ jobs:
           CUR=$(python3 -I "$RUNNER_TEMP/tools/tf-plan-gh.py" head-sha "$PR")
           [ "$CUR" = "$HEAD_SHA" ] || { echo "PR head moved to $CUR; no comment for $HEAD_SHA."; exit 0; }
           python3 -I "$RUNNER_TEMP/tools/tf-plan-gh.py" upsert "$PR" comment.md --mark pr-touch
+
+      # An edit to the body (adding `Destroy-ok:`) re-judges the plan's status without a new push.
+      - name: Re-judge the destroy gate
+        if: always()
+        shell: bash
+        run: python3 -I "$RUNNER_TEMP/tools/tf-plan-gh.py" destroy-gate "$PR" "$HEAD_SHA" || true
 
       - name: Fail on a flag with no reason
         if: steps.report.outputs.rc == '1'

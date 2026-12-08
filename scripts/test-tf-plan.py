@@ -351,17 +351,25 @@ def destroy_gate_case():
     spec = importlib.util.spec_from_file_location("g", os.path.join(HERE, "tf-plan-gh.py"))
     g = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(g)
-    with tempfile.NamedTemporaryFile("w", suffix=".md", delete=False) as f:
-        f.write("### ⚠ This plan removes 1 resource(s)\n")
-    with tempfile.NamedTemporaryFile("w", suffix=".md", delete=False) as q:
-        q.write("**1 to add.**\n")
-    out = []
-    for body in ("", "Destroy-ok: replacing the dead node"):
-        g.api = lambda m, p, b=None, body=body: {"body": body}
-        out.append(g.destroy_gate(1, f.name))
-    out.append(g.destroy_gate(1, q.name))
-    os.unlink(f.name); os.unlink(q.name)
-    return out == [1, 0, 0]
+    head = "abcdef1234567"
+    posted, out = [], []
+    def run(plan, body):
+        posted.clear()
+        def api(m, p, b=None):
+            if m == "POST":
+                posted.append(b["state"]); return {}
+            if p.startswith("pulls/"):
+                return {"body": body}
+            return [{"user": {"login": "github-actions[bot]"}, "body": g.MARK + "\n" + plan}]
+        g.api = api
+        rc = g.destroy_gate(1, head)
+        return rc, list(posted)
+    rem = "### ⚠ This plan removes 1 resource(s)\nhead `abcdef1`\n"
+    out.append(run(rem, "") == (1, ["failure"]))
+    out.append(run(rem, "Destroy-ok: replacing the dead node") == (0, ["success"]))
+    out.append(run("**1 to add.** head `abcdef1`", "") == (0, ["success"]))
+    out.append(run(rem.replace("abcdef1", "0000000"), "") == (0, []))
+    return all(out)
 
 
 results.append(check("a plan that removes resources needs a Destroy-ok line", destroy_gate_case(), True))

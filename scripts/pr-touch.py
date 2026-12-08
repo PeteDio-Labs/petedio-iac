@@ -26,7 +26,7 @@ DESTROY = [
     (re.compile(r"^\s*removed\s*\{"), "a `removed` block (check it keeps `destroy = false`)"),
     (re.compile(r"\bterraform\s+(?:apply\s+.*-destroy|destroy)\b|\s-destroy\b"), "a Terraform destroy"),
     (re.compile(r"\bterraform\s+state\s+rm\b"), "`terraform state rm`"),
-    (re.compile(r"^\s*(?:state|status):\s*absent\b"), "an Ansible `state: absent`"),
+    (re.compile(r"(?:^|[\s-])(?:state|status)\s*[:=]\s*absent\b"), "an Ansible `state: absent`"),
     (re.compile(r"\bpct\s+destroy\b|\bqm\s+destroy\b"), "a guest destroy"),
     (re.compile(r"^\s*prevent_destroy\s*=\s*false"), "`prevent_destroy = false`"),
 ]
@@ -34,7 +34,7 @@ TOUCH_OK = re.compile(r"^\s*Touch-ok:\s*(\S.*)$", re.M | re.I)
 
 
 def git(repo, *a):
-    r = subprocess.run(["git", "-C", repo, *a], capture_output=True, text=True)
+    r = subprocess.run(["git", "-C", repo, *a], capture_output=True, text=True, errors="replace")
     if r.returncode:
         raise RuntimeError(r.stderr.strip() or f"git {' '.join(a)} failed")
     return r.stdout
@@ -56,13 +56,18 @@ def playbook_hosts(repo, head):
 def analyse(repo, base, head):
     names = git(repo, "diff", "--name-status", "--no-renames", f"{base}...{head}").splitlines()
     files = [(l.split("\t")[0], l.split("\t", 1)[1]) for l in names if "\t" in l]
-    added = {}
+    added, removed = {}, {}
     cur = None
     for line in git(repo, "diff", "-U0", "--no-renames", f"{base}...{head}").splitlines():
-        if line.startswith("+++ b/"):
-            cur = line[6:]
-        elif line.startswith("+") and not line.startswith("+++") and cur:
+        if line.startswith("+++ "):
+            cur = line[6:] if line.startswith("+++ b/") else None
+        elif line.startswith("--- "):
+            if line.startswith("--- a/"):
+                cur = line[6:]
+        elif line.startswith("+") and cur:
             added.setdefault(cur, []).append(line[1:])
+        elif line.startswith("-") and cur:
+            removed.setdefault(cur, []).append(line[1:])
 
     r = {"files": len(files), "terraform": {}, "ansible": [], "hosts": set(), "workflows": [],
          "monitors": [], "scripts": [], "flags": []}
@@ -76,7 +81,7 @@ def analyse(repo, base, head):
         if p.startswith("ansible/"):
             role = re.match(r"ansible/roles/([^/]+)/", p)
             if p.startswith("ansible/playbooks/") and p in pb:
-                r["ansible"].append(p); r["hosts"].update(h for hs in pb[p][0] for h in hs.split(","))
+                r["ansible"].append(p); r["hosts"].update(h.strip() for hs in pb[p][0] for h in hs.split(","))
             elif role:
                 for path, (hosts, roles) in pb.items():
                     if role.group(1) in roles:
@@ -89,6 +94,14 @@ def analyse(repo, base, head):
             r["monitors"].append(p)
         if p.startswith("scripts/"):
             r["scripts"].append(p)
+    # A declaration deleted from a file that still exists: the plan shows the effect, but only
+    # for environments/homelab, so name it here for every root.
+    for p, lines in removed.items():
+        if p.endswith(".tf") and not any(st == "D" and f == p for st, f in files):
+            for ln in lines:
+                m = re.match(r'\s*(resource|module)\s+"([^"]+)"(?:\s+"([^"]+)")?', ln)
+                if m:
+                    r["flags"].append((p, f"removes the `{m.group(1)}` declaration `{'.'.join(g for g in m.groups()[1:] if g)}`: apply destroys it unless a `removed` or `moved` block says otherwise"))
     for p, lines in added.items():
         if p.endswith((".md", ".txt")):
             continue
@@ -101,7 +114,7 @@ def analyse(repo, base, head):
             for rx, why in DESTROY:
                 if rx.search(ln):
                     r["flags"].append((p, why))
-            if re.search(r"\b(?:state:\s*stopped|enabled:\s*(?:false|no)|onboot\s*=\s*false)\b", ln):
+            if re.search(r"\b(?:state:\s*stopped|started\s*[:=]\s*(?:false|no)|onboot\s*=\s*false|(?:pct|qm)\s+(?:stop|shutdown)|systemctl\s+(?:stop|disable))\b", ln):
                 r["flags"].append((p, "stops or disables something: confirm the target is running now"))
     r["ansible"] = sorted(set(r["ansible"]))
     r["hosts"] = sorted(h for h in r["hosts"] if h and h != "localhost")
@@ -166,5 +179,14 @@ def main():
     return 1 if needs else 0
 
 
+def safe_main():
+    # Exit 1 means "flags and no reason". Any crash is exit 2, so it never reads as a flag.
+    try:
+        return main()
+    except Exception as e:  # noqa: BLE001
+        print(f"ERROR: pr-touch crashed, so nothing was examined: {type(e).__name__}: {e}", file=sys.stderr)
+        return 2
+
+
 if __name__ == "__main__":
-    sys.exit(main())
+    sys.exit(safe_main())
