@@ -1,5 +1,6 @@
-// Managed by Ansible (PET-709). Reads the journal, drops lines below warning unless the unit is
-// listed, and pushes to Loki.
+// Managed by Ansible (PET-709, PET-982). Reads the journal, drops lines below warning unless the unit is
+// listed, and pushes to Loki. On a media host it also tails the app log files and labels them
+// stack="media", app="<name>".
 loki.relabel "journal" {
   forward_to = []
 
@@ -11,6 +12,20 @@ loki.relabel "journal" {
     source_labels = ["__journal_priority_keyword"]
     target_label  = "level"
   }
+{% for u in alloy_journal_media_units %}
+  rule {
+    source_labels = ["__journal__systemd_unit"]
+    regex         = "{{ u.unit | replace('.', '[.]') }}"
+    target_label  = "stack"
+    replacement   = "media"
+  }
+  rule {
+    source_labels = ["__journal__systemd_unit"]
+    regex         = "{{ u.unit | replace('.', '[.]') }}"
+    target_label  = "app"
+    replacement   = "{{ u.app }}"
+  }
+{% endfor %}
 }
 
 loki.source.journal "read" {
@@ -22,11 +37,89 @@ loki.source.journal "read" {
 
 loki.process "filter" {
   stage.match {
-    selector = "{level=~\"notice|info|debug\", unit!~\"{{ alloy_journal_always_units | join('|') }}\"}"
+    selector = "{level=~\"notice|info|debug\", unit!~\"{{ (alloy_journal_always_units + (alloy_journal_media_units | map(attribute='unit') | list)) | join('|') }}\"}"
     action   = "drop"
+  }
+{% if alloy_journal_media_units | selectattr('app', 'equalto', 'tracerr') | list | length > 0 %}
+  // tracerr logs one "WRITE <tool> caller=... target=..." line per write action and one
+  // "WRITE DENIED" line per refused one. Mark them as audit events: who changed what.
+  stage.match {
+    selector = "{app=\"tracerr\"} |~ \"^WRITE \""
+    stage.static_labels {
+      values = { event = "audit" }
+    }
+  }
+{% endif %}
+  forward_to = [loki.write.lab.receiver]
+}
+{% if alloy_journal_media_files | length > 0 %}
+
+local.file_match "media" {
+  path_targets = [
+{% for f in alloy_journal_media_files %}
+    { "__path__" = "{{ f.path }}", "app" = "{{ f.app }}", "format" = "{{ f.format }}", "stack" = "media", "job" = "media-logs", "host" = "{{ inventory_hostname }}" },
+{% endfor %}
+  ]
+}
+
+loki.source.file "media" {
+  targets    = local.file_match.media.targets
+  forward_to = [loki.process.media.receiver]
+}
+
+loki.process "media" {
+  // Redact before anything leaves the host: *arr URLs carry apikey=, Plex URLs carry X-Plex-Token=.
+  stage.replace {
+    expression = "(?i)(?:api_?key|x-plex-token|token|password)=([^&\\s\"']+)"
+    replace    = "<redacted>"
+  }
+
+  stage.match {
+    selector = "{format=\"arr\"}"
+    stage.regex {
+      expression = "^[^|]*\\|(?P<lvl>Trace|Debug|Info|Warn|Error|Fatal)\\|"
+    }
+  }
+  stage.match {
+    selector = "{format=\"qbittorrent\"}"
+    stage.regex {
+      expression = "^\\((?P<lvl>[NIWC])\\)"
+    }
+  }
+  stage.match {
+    selector = "{format=\"bazarr\"}"
+    stage.regex {
+      expression = "^\\S+ \\S+ - \\S+ \\(\\d+\\) : (?P<lvl>[A-Z]+) \\("
+    }
+  }
+  stage.match {
+    selector = "{format=\"plex\"}"
+    stage.regex {
+      expression = "^\\w{3} \\d{2}, \\d{4} [\\d:.]+ \\[\\w+\\] (?P<lvl>[A-Z]+) - "
+    }
+  }
+
+  // One vocabulary with the journal's: debug, info, warning, error. A line with no level (a stack
+  // trace continuation) keeps no level label.
+{% raw %}
+  stage.template {
+    source   = "level"
+    template = "{{ if .lvl }}{{ $l := ToLower .lvl }}{{ if or (eq $l \"warn\") (eq $l \"w\") }}warning{{ else if or (eq $l \"c\") (eq $l \"critical\") (eq $l \"fatal\") }}error{{ else if or (eq $l \"n\") (eq $l \"i\") }}info{{ else }}{{ $l }}{{ end }}{{ end }}"
+  }
+{% endraw %}
+  stage.labels {
+    values = { level = "" }
+  }
+  stage.match {
+    selector = "{level=~\"debug|trace|verbose\"}"
+    action   = "drop"
+  }
+  stage.label_drop {
+    values = ["format"]
   }
   forward_to = [loki.write.lab.receiver]
 }
+{% endif %}
 
 loki.write "lab" {
   endpoint {
