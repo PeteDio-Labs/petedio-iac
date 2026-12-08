@@ -65,6 +65,11 @@
 # deploy instead of surfacing six hours later. The service runs the watcher and prints what it read.
 - name: Run the watcher once
   ansible.builtin.command: /usr/local/sbin/vault-release-watch
+  # The same environment as the service, so the first run checks the endpoint and writes the file
+  # the timer will use.
+  environment:
+    VAULT_RELEASE_HEALTH: "{{ vault_release_watch_health_url }}"
+    VAULT_RELEASE_OUT: "{{ vault_release_watch_textfile_dir }}/vault_release.prom"
   register: vault_release_watch_first
   changed_when: false
 

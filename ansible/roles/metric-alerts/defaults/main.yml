@@ -97,8 +97,9 @@ metric_alerts_rules:
     for_runs: 2
 
   # Vault is public on secrets.pdlab.dev (PET-947). roles/vault-release-watch reads the running
-  # version and Vault's changelog every six hours. The series carry installed and latest labels, so a
-  # newer release is a new series and posts again, and an update resolves the old one.
+  # version and Vault's changelog every six hours. The series carry installed, latest and two count
+  # labels, so a newer release (even a patch on an older line) is a new series and posts again, and
+  # an update resolves the old one.
   - name: vault-security-release
     summary: "SECURITY RELEASE: Vault is public and a newer release fixes a vulnerability. Update Vault now (installed and latest are in the labels)"
     expr: 'vault_release_security_behind > 0'

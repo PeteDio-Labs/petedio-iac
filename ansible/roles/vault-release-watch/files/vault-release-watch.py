@@ -16,8 +16,8 @@ that say it last succeeded as they were, so the stale-run rule pages. Metrics, o
 atomically:
 
   vault_release_last_ok_run_timestamp_seconds
-  vault_release_versions_behind{installed,latest}
-  vault_release_security_behind{installed,latest}      stable releases newer than installed whose section is a security fix
+  vault_release_versions_behind{installed,latest,newer,security}
+  vault_release_security_behind{installed,latest,newer,security}      stable releases newer than installed whose section is a security fix
   vault_release_security_oldest_timestamp_seconds      publication time of the oldest such release, 0 when none
   vault_release_changelog_ok                           0 when the installed version has no section in the changelog, so the list of newer ones cannot be trusted
 
@@ -109,7 +109,10 @@ def assess(installed, secs):
 
 
 def render(f, now):
-    lab = 'installed="%s",latest="%s"' % (f["installed"], f["latest"])
+    # The labels are the alert's identity (roles/metric-alerts keys state by them). The two counts
+    # mean a release newer than the one already posted is a new series and posts again, even when
+    # `latest` stays put because the new release belongs to an older line, such as a 1.19 patch.
+    lab = 'installed="%s",latest="%s",newer="%d",security="%d"' % (f["installed"], f["latest"], f["behind"], f["security"])
     return "\n".join([
         "# HELP vault_release_last_ok_run_timestamp_seconds Last run that read Vault and the changelog.",
         "# TYPE vault_release_last_ok_run_timestamp_seconds gauge",

@@ -114,10 +114,57 @@ except RuntimeError as err:
 
 # render: labels, every metric, parseable lines.
 text = m.render(m.assess("2.0.1", secs), 1234)
-check("render carries installed and latest labels", 'installed="2.0.1",latest="2.0.4"' in text, text)
+check("render carries installed, latest and count labels", 'installed="2.0.1",latest="2.0.4",newer="3",security="2"' in text, text)
 for name in ("vault_release_last_ok_run_timestamp_seconds", "vault_release_versions_behind", "vault_release_security_behind",
              "vault_release_security_oldest_timestamp_seconds", "vault_release_changelog_ok"):
     check("render has " + name, any(l.startswith(name) for l in text.splitlines()), text)
+
+# A new security release on an OLDER line leaves `latest` alone and must still be a new alert series.
+spec2 = importlib.util.spec_from_file_location("metric_alerts", os.path.join(ROOT, "ansible", "roles", "metric-alerts", "files", "metric-alerts.py"))
+ma = importlib.util.module_from_spec(spec2)
+spec2.loader.exec_module(ma)
+
+
+def series_of(text, metric):
+    for line in text.splitlines():
+        if line.startswith(metric + "{"):
+            labels = dict(kv.split("=", 1) for kv in line[line.index("{") + 1:line.index("}")].split(","))
+            return {"metric": {k: v.strip('"') for k, v in labels.items()}, "value": [0, line.rsplit(" ", 1)[1]]}
+    raise AssertionError(metric)
+
+
+LINES = """## 2.0.4
+### November 20, 2026
+
+SECURITY:
+
+* acl: a fix on the 2.0 line.
+
+## 1.19.5
+### November 10, 2026
+
+SECURITY:
+
+* core: a fix on the 1.19 line.
+
+## 1.19.0
+### October 1, 2026
+
+BUG FIXES:
+
+* core: the installed release.
+"""
+patched = LINES.replace("## 1.19.5", "## 1.19.6\n### November 25, 2026\n\nSECURITY:\n\n* core: a later 1.19 patch.\n\n## 1.19.5", 1)
+first = series_of(m.render(m.assess("1.19.0", m.sections(LINES)), 1), "vault_release_security_behind")
+second = series_of(m.render(m.assess("1.19.0", m.sections(patched)), 1), "vault_release_security_behind")
+check("the patched changelog keeps latest the same", first["metric"]["latest"] == second["metric"]["latest"] == "2.0.4" and first["metric"] != second["metric"], (first, second))
+sent = []
+rule = {"name": "vault-security-release", "summary": "x", "expr": "x", "for_runs": 1}
+_, _, st = ma.evaluate([rule], {}, query_fn=lambda e: [first], post_fn=lambda t: sent.append(t) or True, event_fn=lambda *a: True)
+_, _, st = ma.evaluate([rule], st, query_fn=lambda e: [first], post_fn=lambda t: sent.append(t) or True, event_fn=lambda *a: True)
+check("the same release set posts once", len(sent) == 1, sent)
+_, _, st = ma.evaluate([rule], st, query_fn=lambda e: [second], post_fn=lambda t: sent.append(t) or True, event_fn=lambda *a: True)
+check("a new security patch on an older line posts again", sum(1 for t in sent if t.startswith("FIRING")) == 2, sent)
 
 # installed_version: sealed and enterprise-suffixed answers still read; no version raises.
 ok_fetch = lambda url, ctx=None: json.dumps({"version": "2.0.1+ent", "sealed": True})
