@@ -60,6 +60,29 @@ metric_alerts_rules:
     summary: "zpool-autoclear hit its hourly limit and stopped clearing. Reboot pve02"
     expr: 'zpool_autoclear_held == 1'
     for_runs: 1
+  # Space on the media and downloads datasets that pve02 serves to pve03 over NFS (MED space alert, 2026-12-08).
+  # /mnt/media read 29 percent free on 2026-12-08 and nothing warned before it got there. `media-space-low`
+  # is the level, `media-space-fills-soon` is the trend, and `media-space-unread` stops either from reading
+  # green over an empty series (a wrong mountpoint, or a node exporter without the zfs collector).
+  - name: media-space-low
+    summary: "A media or downloads volume on pve02 has under 20 percent free. Plan a prune before imports stall"
+    expr: 'node_filesystem_avail_bytes{instance=~"192.168.50.11:.*",fstype="zfs",mountpoint=~".*/(media|downloads)"} / node_filesystem_size_bytes{instance=~"192.168.50.11:.*",fstype="zfs",mountpoint=~".*/(media|downloads)"} < 0.20'
+    for_runs: 3
+  - name: media-space-critical
+    severity: page
+    summary: "A media or downloads volume on pve02 has under 8 percent free. Imports are about to stall"
+    expr: 'node_filesystem_avail_bytes{instance=~"192.168.50.11:.*",fstype="zfs",mountpoint=~".*/(media|downloads)"} / node_filesystem_size_bytes{instance=~"192.168.50.11:.*",fstype="zfs",mountpoint=~".*/(media|downloads)"} < 0.08'
+    for_runs: 3
+  - name: media-space-fills-soon
+    summary: "A media or downloads volume on pve02 is on course to fill within 21 days at the last week's pace"
+    expr: >-
+      predict_linear(node_filesystem_avail_bytes{instance=~"192.168.50.11:.*",fstype="zfs",mountpoint=~".*/(media|downloads)"}[7d], 21 * 86400) < 0
+      and node_filesystem_avail_bytes{instance=~"192.168.50.11:.*",fstype="zfs",mountpoint=~".*/(media|downloads)"} / node_filesystem_size_bytes{instance=~"192.168.50.11:.*",fstype="zfs",mountpoint=~".*/(media|downloads)"} < 0.35
+    for_runs: 12
+  - name: media-space-unread
+    summary: "No media or downloads volume on pve02 reports free space, so the three space rules read nothing"
+    expr: 'absent(node_filesystem_avail_bytes{instance=~"192.168.50.11:.*",fstype="zfs",mountpoint=~".*/(media|downloads)"})'
+    for_runs: 3
   # The timer runs every minute. A run older than 10 minutes means the recovery is not running.
   - name: zpool-autoclear-stale
     severity: page
