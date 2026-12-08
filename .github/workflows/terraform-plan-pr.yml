@@ -197,7 +197,7 @@ jobs:
           if [ "$VERDICT" = ok ]; then
             python3 -I scripts/tf-plan-gh.py set-status "$HEAD_SHA" pending "Waiting for the plan to be judged."
           else
-            python3 -I scripts/tf-plan-gh.py set-status "$HEAD_SHA" failure "No plan ran for this head ($VERDICT). Plan locally and add Destroy-ok if it removes resources."
+            python3 -I scripts/tf-plan-gh.py set-status "$HEAD_SHA" failure "No plan ran for this head ($VERDICT). Plan locally; a Destroy-ok line cannot clear this. Push a change that plans, or Pedro merges."
           fi
 
       # A refusal is not a plan. Colour the check so a green run never stands for work not done.

@@ -11,7 +11,7 @@
 # against a thread's mistake, not against a hostile collaborator, and the merge desk's tier
 # for a workflow change is what covers that. The scripts come from main when main has them.
 # It holds no `statuses` permission: the `destroy-gate` status is set only by main's
-# terraform-plan-pr.yml and destroy-gate-rejudge.yml, so a PR's own workflow cannot forge it.
+# terraform-plan-pr.yml and destroy-gate-rejudge.yml, so this job does not forge it by accident. Like the check itself, that is protection against a thread's mistake.
 # Same-repo pull requests only, because a fork's token cannot comment. It reaches no lab host: the live read is the
 # full-send skill's before-read step.
 name: pr-touch

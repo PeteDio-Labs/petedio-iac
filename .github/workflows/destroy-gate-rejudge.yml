@@ -4,7 +4,8 @@
 # runs on `pull_request_target`, so GitHub runs MAIN's copy of this file and scripts, whoever
 # opened the PR. It checks out nothing from the PR and reads the plan comment and the body
 # through the API only. It holds `statuses: write` and no other credential, and the PR's own
-# workflows hold none, so a PR cannot forge the status.
+# workflows hold none. This guards against a thread's mistake, not a hostile collaborator: a
+# same-repo author can still add a workflow of their own that posts a status.
 name: destroy-gate-rejudge
 
 on:
