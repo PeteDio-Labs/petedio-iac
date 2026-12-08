@@ -209,6 +209,21 @@ itself, and 119 follows after the AWS side is proven.
    is a hand step until the standby role carries it. The next standby run restores the AWS
    backup, which proves the two sides agree.
 
+### What the lines from 2024.12 to 2026.11 change
+
+Read from the release notes in the Authentik repository on 2026-12-08, and checked against the
+host's own reads that day (no duplicate group name, one tenant, no RAC provider).
+
+| Line | What it changes here |
+|---|---|
+| 2025.4 | Sessions move from the cache to the database. Expect everyone to sign in again. |
+| 2025.8 | The worker gets a different task engine. A quiet instance upgrades while stopped. |
+| 2025.10 | Redis is no longer used. The service stays in the compose file until the walk ends. Postgres takes about half again as many connections (9 of 100 were in use). The default `email` scope now sends `email_verified: false`. Nothing in this repository reads that claim; an app that needs it true gets a custom scope mapping. |
+| 2025.12 | Group names must be unique, or the migration fails. Files move from `/media` to `/data/media`: the compose file mounts `./media` at both. |
+| 2026.5 | The server listens on `[::]` by default. |
+| 2026.8 | Forwarded headers count only from trusted proxy networks. The default covers `172.16.0.0/12`, which holds the compose network that `cloudflared` and the server share. |
+| 2026.11 | RAC endpoints become devices, and the upgrade stops on extra tenant schemas. Neither exists here. |
+
 The compose file on the AWS host is written by `authentik-sync.sh` from `config/compose.yml.tmpl`
 with the tag of the version that runs, so a hand-run `docker compose` there never jumps the
 database ahead.

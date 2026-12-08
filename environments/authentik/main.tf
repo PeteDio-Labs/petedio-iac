@@ -196,12 +196,6 @@ locals {
     "compose.yml.tmpl" = templatefile("${path.module}/files/docker-compose.yml.tftpl", {
       authentik_version = "__AUTHENTIK_TAG__"
     })
-    # For the one sync run that still uses the script from before compose.yml.tmpl. That script
-    # starts whatever tag this file names, so it stays at the version that ran then. Remove this
-    # object in the change that first raises authentik_version.
-    "docker-compose.yml" = templatefile("${path.module}/files/docker-compose.yml.tftpl", {
-      authentik_version = "2024.12.5"
-    })
     "settings.env" = join("\n", [
       "# Written by environments/authentik (PET-932). The host reads it on every sync.",
       "BUCKET=${local.bucket}",
