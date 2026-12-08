@@ -224,6 +224,14 @@
     llm_gateway_ollama_model: qwen3:8b
     # The audit pushes straight to Loki, so shipping does not depend on Alloy's journal filter on 237.
     llm_gateway_loki_url: http://192.168.50.240:3100/loki/api/v1/push
+    # The hosted Anthropic lanes (llm-gateway#5) switch on only when the deploy passes BOTH halves of the gateway's
+    # Vault login. The gateway then reads the key from kv/services/anthropic itself, at run time.
+    llm_gateway_vault_addr: https://192.168.50.223:8200
+    llm_gateway_vault_ca_file: /etc/llm-gateway/vault-ca.pem
+    llm_gateway_vault_role_id_file: /etc/llm-gateway/vault-role-id
+    llm_gateway_vault_secret_id_file: /etc/llm-gateway/vault-secret-id
+    llm_gateway_anthropic_monthly_cap_usd: 100
+    llm_gateway_anthropic_enabled: "{{ (llm_gateway_ready | bool) and (llm_gateway_vault_role_id | default('') | trim | length > 0) and (llm_gateway_vault_secret_id | default('') | trim | length > 0) }}"
     llm_gateway_ready: "{{ (llm_gateway_ask_token | default('') | trim | length > 0) and (llm_gateway_binary_src | default('') | length > 0) }}"
 
     # media-doctor (pete-bot src/doctor, PET-976): the read-only "why is this missing" check, as its own
@@ -323,6 +331,16 @@
           llm-gateway got a token without a binary, or a binary without a token, or a token under 32
           characters, or one that repeats another route's. Seed kv/services/llm-gateway with
           scripts/seed-llm-gateway.sh, then deploy again.
+
+    # ⚠ HALF A LOGIN IS A SEED THAT STOPPED HALFWAY, AND IT WOULD SWITCH THE LANES OFF WITHOUT A WORD.
+    - name: Assert llm-gateway's Vault login is whole or absent
+      ansible.builtin.assert:
+        that:
+          - (llm_gateway_vault_role_id | default('') | trim | length > 0) == (llm_gateway_vault_secret_id | default('') | trim | length > 0)
+          - (llm_gateway_vault_role_id | default('') | trim | length == 0) or (llm_gateway_ready | bool)
+        fail_msg: >-
+          llm-gateway got a role id without a secret id, or the reverse, or a Vault login without its bearer
+          and binary. Run scripts/seed-llm-gateway-anthropic.sh (it writes both), then deploy again.
 
     - name: Assert media-doctor's token is long, distinct and paired with its binary and tracerr's token
       ansible.builtin.assert:
@@ -946,6 +964,36 @@
             owner: root
             group: "{{ llm_gateway_user }}"
             mode: "0750"
+          notify: Restart llm-gateway
+
+        # The gateway's Vault login, as two files only the service reads. Absent when the hosted lanes are off, and
+        # removed then, so switching them off leaves no credential on the host. no_log keeps both out of the run output.
+        - name: Install the gateway's Vault login files
+          ansible.builtin.copy:
+            content: "{{ item.content }}"
+            dest: "{{ item.dest }}"
+            owner: root
+            group: "{{ llm_gateway_user }}"
+            mode: "0440"
+          loop:
+            - { dest: "{{ llm_gateway_vault_role_id_file }}", content: "{{ llm_gateway_vault_role_id | default('') | trim }}" }
+            - { dest: "{{ llm_gateway_vault_secret_id_file }}", content: "{{ llm_gateway_vault_secret_id | default('') | trim }}" }
+            - { dest: "{{ llm_gateway_vault_ca_file }}", content: "{{ lookup('ansible.builtin.file', playbook_dir ~ '/../../environments/homelab/vault-ca.crt') }}" }
+          loop_control:
+            label: "{{ item.dest }}"
+          no_log: true
+          when: llm_gateway_anthropic_enabled | bool
+          notify: Restart llm-gateway
+
+        - name: Remove the gateway's Vault login files when the hosted lanes are off
+          ansible.builtin.file:
+            path: "{{ item }}"
+            state: absent
+          loop:
+            - "{{ llm_gateway_vault_role_id_file }}"
+            - "{{ llm_gateway_vault_secret_id_file }}"
+            - "{{ llm_gateway_vault_ca_file }}"
+          when: not (llm_gateway_anthropic_enabled | bool)
           notify: Restart llm-gateway
 
         - name: Install llm-gateway's environment file

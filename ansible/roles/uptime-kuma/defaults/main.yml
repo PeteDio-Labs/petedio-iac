@@ -326,7 +326,16 @@ uptime_kuma_monitors:
   - name: search
     type: http
     url: "http://192.168.50.246:8526/healthz"
-    description: "petedio-search on ollama-246. Liveness only."
+    description: "petedio-search on ollama-246. Liveness only; search-freshness watches the index."
+
+  # The index is stale: no refresh has finished with every source ok in the last 3 hours, or one has failed
+  # since. A fresh deploy reads DOWN here until its first refresh ends, which is true: nothing is indexed yet.
+  - name: search-freshness
+    type: http
+    url: "http://192.168.50.246:8526/freshz"
+    max_retries: 2
+    retry_interval: 300
+    description: "DOWN means the petedio-search (Recall) index is older than SEARCH_STALE_MINUTES or a source keeps failing. The body gives refreshed_at and age_minutes. Check the refresh timer on 246."
 
   # -- the one monitor that is ALLOWED to depend on the resolver ---------------
   # DNS is not self-hosted, so the router is a real single point of failure and
