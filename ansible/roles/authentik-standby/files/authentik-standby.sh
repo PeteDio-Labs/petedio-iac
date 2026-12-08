@@ -250,7 +250,7 @@ fi
 # Checked before anything is dropped, so a skew leaves the copy here as it is.
 if [ -z "$their_ver" ] || [ -z "$our_ver" ] || [ "$their_ver" != "$our_ver" ]; then
   rm -f "$S/dl/"*
-  fail "skew: the backup was written by Authentik '${their_ver:-unknown}', and this guest runs '${our_ver:-unknown}'. Nothing was restored. Set both to one version (authentik_version in environments/authentik and in roles/authentik)."
+  fail "skew: the backup was written by Authentik '${their_ver:-unknown}', and this guest runs '${our_ver:-unknown}'. Nothing was restored. Set both to one version (authentik_version in environments/authentik and authentik_standby_version in roles/authentik-standby)."
 fi
 
 if [ "$latest" != "$(cat "$S/restored" 2>/dev/null || true)" ] || [ -e "$S/RESTORING" ]; then

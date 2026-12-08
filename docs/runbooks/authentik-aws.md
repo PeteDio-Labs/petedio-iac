@@ -203,11 +203,17 @@ itself, and 119 follows after the AWS side is proven.
    rollback serves the copy from before the upgrade. Each standby run fails with `skew` during
    that time, and `authentik-standby-not-running` fires after 13 hours. The LDAP outpost on 119
    runs the old version against the new server until step 5.
-5. **Move 119.** Raise `authentik_version` in `roles/authentik`, set the image tags in
-   `/opt/authentik/docker-compose.yml` inside 119 to the same version, and recreate only `ldap`.
-   Leave the server and worker stopped. `authentik-upgrade.sh` refuses a stopped stack, so this
-   is a hand step until the standby role carries it. The next standby run restores the AWS
-   backup, which proves the two sides agree.
+5. **Move 119.** After the AWS host reports the target in `backups/status.json`, set
+   `authentik_standby_version` in `roles/authentik-standby` and `authentik_version` in
+   `roles/authentik` to it, and apply `services/configure-authentik-standby.yml`. The role sets
+   the tag on the server, worker and ldap image lines in `/opt/authentik/docker-compose.yml`,
+   adds a `/data/media` mount beside each `/media` mount, pulls both images, and recreates only
+   `ldap`. The server and worker stay stopped. The role keeps a copy of the compose file as
+   `docker-compose.yml.pre-version-<time>`.
+6. **Wait for one restore.** From step 5 until the next standby run restores an AWS backup of
+   the target version, 119 holds new images over the old database, and the old way back is gone.
+   Do not start 119 in that time. The AWS host dumps at 07:30 UTC, and `authentik-standby.sh
+   status` reports `state=standby` with that day's backup when the two sides agree.
 
 ### What the lines from 2024.12 to 2026.11 change
 
