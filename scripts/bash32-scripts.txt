@@ -10,3 +10,5 @@ scripts/seed-authentik-aws.sh
 scripts/seed-authentik-standby.sh
 scripts/authentik-return-to-lab.sh
 scripts/deploy-vault-tunnel.sh
+scripts/upgrade-vault.sh
+scripts/test-upgrade-vault.sh
