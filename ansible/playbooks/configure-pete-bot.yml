@@ -74,8 +74,11 @@
     # petedio-usaa, pdlabs-portfolio (UI goes through staging on Pedro's word) and toonish-ui
     # (kit merges are batched until Pedro approves) stay off until Pedro decides each one.
     pete_bot_desk_repos: petedio-workspace,petedio-vault,petedio-pm,petedio-iac,petedio-media-iac,petedio-media-control,petedio-search
-    # Kuma alert triage (PET-964). Off until Pedro sets it to true in a PR, after reading the first hints on staging data.
-    pete_bot_triage_enabled: false
+    # Kuma alert triage (PET-964). On since Pedro's go on 2026-12-08. It only adds a one-line hint to a DM after the
+    # DM is sent, and it never decides whether an alert goes out. To turn it off, set this to false and re-run the play.
+    pete_bot_triage_enabled: true
+    # Loki on metrics-240. pete-bot reads it for the dashboard's model-call table (PET-1011). Empty leaves that table off.
+    pete_bot_loki_url: http://192.168.50.240:3100
     # Repos a thread may ask Codex to review (request_codex_review) where the desk never decides or
     # merges. pete-bot is here because its PRs need a second opinion, and its own merges stay off the
     # desk. A repo needs the desk App installed on it, because the request reads the PR through it.
