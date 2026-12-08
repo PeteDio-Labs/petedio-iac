@@ -196,6 +196,13 @@ locals {
     "compose.yml.tmpl" = templatefile("${path.module}/files/docker-compose.yml.tftpl", {
       authentik_version = "__AUTHENTIK_TAG__"
     })
+    # Nothing reads this object. The host renders its own docker-compose.yml from compose.yml.tmpl.
+    # It stays because scripts/aws-apply-run.sh refuses a plan that deletes, and a `removed` block
+    # cannot name one instance of a for_each. The tag is the one the object was written with, so
+    # the plan shows no change to it. Do not raise it.
+    "docker-compose.yml" = templatefile("${path.module}/files/docker-compose.yml.tftpl", {
+      authentik_version = "2024.12.5"
+    })
     "settings.env" = join("\n", [
       "# Written by environments/authentik (PET-932). The host reads it on every sync.",
       "BUCKET=${local.bucket}",
