@@ -118,3 +118,14 @@ variable "primary" {
     error_message = "primary must be \"lab\" or \"aws\"."
   }
 }
+
+variable "lab_first_handles_tunnel_down" {
+  description = <<-EOT
+    Set true only after a path exists for a disconnected Lab tunnel. Cloudflare answers that case
+    with HTTP 530 (error 1033), and CloudFront cannot fail over on 530, so a Lab-first origin
+    group would show an error during a Lab outage. Until then, primary = "lab" still orders the
+    AWS copy first.
+  EOT
+  type        = bool
+  default     = false
+}

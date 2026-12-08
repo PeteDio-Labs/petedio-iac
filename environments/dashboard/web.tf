@@ -76,6 +76,9 @@ resource "aws_cloudfront_origin_access_control" "site" {
 locals {
   # The fallback needs all three: both Access token halves, and the flag that says the lab verifies
   # the viewer's Cognito JWT itself. The service token proves only that CloudFront called.
+  # Lab-first needs a path for a dead tunnel: Cloudflare answers 530 (error 1033), and CloudFront
+  # cannot fail over on 530. Until that path exists, the AWS copy answers first.
+  lab_first    = var.primary == "lab" && var.lab_first_handles_tunnel_down
   lab_fallback = var.lab_access_client_id != null && var.lab_access_client_secret != null && var.lab_verifies_viewer_jwt
 
   csp = join("; ", [
@@ -221,7 +224,7 @@ resource "aws_cloudfront_distribution" "site" {
       # The first member answers while it is healthy. A GET falls to the second member on a
       # 500, 502, 503, 504 or timeout, and returns to the first on the next request (failback).
       dynamic "member" {
-        for_each = var.primary == "lab" ? ["lab", "api"] : ["api", "lab"]
+        for_each = local.lab_first ? ["lab", "api"] : ["api", "lab"]
         content {
           origin_id = member.value
         }
