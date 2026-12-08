@@ -92,7 +92,7 @@ if [ "$DO_KEY" = 1 ]; then
   [ "${#KEY}" -ge 40 ] || die "that key is too short (${#KEY} characters). Nothing was written."
   # key=- reads the value from stdin, so it never reaches argv.
   printf '%s' "$KEY" | vault kv put "$KEY_PATH" api_key=- >/dev/null || die "vault kv put failed for $KEY_PATH."
-  GOT="$(vault kv get -field=api_key "$KEY_PATH")"
+  GOT="$(vault kv get -field=api_key "$KEY_PATH")" || die "the read-back of $KEY_PATH failed."
   [ "$GOT" = "$KEY" ] || die "the read-back of $KEY_PATH does not match the write."
   echo "  api_key: ${#KEY} characters written and read back"
   unset KEY GOT
@@ -107,8 +107,8 @@ if [ "$DO_LOGIN" = 1 ]; then
 import json, os
 print(json.dumps({"vault_role_id": os.environ["ROLE_ID"], "vault_secret_id": os.environ["SECRET_ID"]}))' \
     | vault kv patch "$GW_PATH" - >/dev/null || die "vault kv patch failed for $GW_PATH."
-  GOT_ID="$(vault kv get -field=vault_role_id "$GW_PATH")"
-  GOT_SECRET="$(vault kv get -field=vault_secret_id "$GW_PATH")"
+  GOT_ID="$(vault kv get -field=vault_role_id "$GW_PATH")" || die "the read-back of vault_role_id failed."
+  GOT_SECRET="$(vault kv get -field=vault_secret_id "$GW_PATH")" || die "the read-back of vault_secret_id failed."
   [ "$GOT_ID" = "$ROLE_ID" ] && [ "$GOT_SECRET" = "$SECRET_ID" ] || die "the read-back of $GW_PATH does not match the write."
   echo "  vault_role_id: ${#GOT_ID} characters; vault_secret_id: ${#GOT_SECRET} characters; both read back"
   vault kv get -field=ask_token "$GW_PATH" >/dev/null || die "ask_token is gone from $GW_PATH after the patch."
