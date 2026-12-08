@@ -12,3 +12,5 @@ scripts/authentik-return-to-lab.sh
 scripts/deploy-vault-tunnel.sh
 scripts/upgrade-vault.sh
 scripts/test-upgrade-vault.sh
+scripts/seed-offsite-backup.sh
+scripts/offsite-restore-test.sh

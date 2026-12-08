@@ -46,6 +46,8 @@ case "$SOURCE" in
     ( cd /tmp && runuser -u postgres -- pg_dump -Fc --no-owner "$PG_DATABASE" ) > "$OBJ" || die "pg_dump of $PG_DATABASE failed."
     COUNT="$(runuser -u postgres -- psql -At -d "$PG_DATABASE" -c "select count(*) from information_schema.tables where table_schema='public'")" || die "could not count tables."
     UNIT=tables
+    PRODUCER="$(pg_dump --version | sed -n 's/.* \([0-9][0-9]*\)\..*/\1/p;s/.* \([0-9][0-9]*\)$/\1/p' | head -n1)"
+    [ -n "$PRODUCER" ] || die "could not read the pg_dump major version."
     ;;
   minio)
     : "${MINIO_BUCKET:?}" "${MINIO_URL:?}" "${MINIO_ENV:?}"
@@ -68,7 +70,11 @@ case "$SOURCE" in
     done
     COUNT=0
     while IFS= read -r k; do
-      case "$k" in */|*..*) continue ;; esac   # skip folder markers and any traversal
+      case "$k" in */) continue ;; esac   # a folder marker holds no data
+      # Refuse, never skip, a key that would write outside the tree: a leading slash or a path
+      # component that is exactly "." or "..". A dot inside a name ("report..pdf") is fine.
+      case "/$k/" in /*//*|*/./*|*/../*) die "object key '$k' in $MINIO_BUCKET cannot be stored safely. Nothing was backed up." ;; esac
+      case "$k" in /*) die "object key '$k' in $MINIO_BUCKET starts with a slash. Nothing was backed up." ;; esac
       mkdir -p "$TREE/$(dirname "$k")"
       encoded="$(printf '%s' "$k" | jq -sRr '@uri' | sed 's/%2F/\//g')"
       mget -o "$TREE/$k" "$MINIO_URL/$MINIO_BUCKET/$encoded" || die "could not read $k from $MINIO_BUCKET."
@@ -79,6 +85,7 @@ case "$SOURCE" in
     tar -C "$TREE" -cf - . | zstd -q -3 -o "$OBJ" || die "tar or zstd failed."
     rm -rf "$TREE"
     UNIT=objects
+    PRODUCER=""
     ;;
   *) die "SOURCE '$SOURCE' is not pgdump or minio." ;;
 esac
@@ -100,8 +107,8 @@ ETAG="$(tr -d '\r' < "$HDR" | awk -F': ' 'tolower($1)=="etag"{gsub(/"/,"",$2); p
 SSE="$(tr -d '\r' < "$HDR" | awk -F': ' 'tolower($1)=="x-amz-server-side-encryption"{print $2}')"
 [ "$SSE" = AES256 ] || die "S3 did not report AES256 encryption for $KEY (got '${SSE:-none}')."
 
-jq -n --arg name "$NAME" --arg key "$KEY" --arg taken "$STAMP" --argjson size "$SIZE" --arg sha "$SUM" --argjson count "$COUNT" --arg unit "$UNIT" \
-  '{name:$name,key:$key,taken:$taken,size:$size,sha256:$sha,count:$count,unit:$unit}' > "$WORK/status.json"
+jq -n --arg name "$NAME" --arg key "$KEY" --arg taken "$STAMP" --argjson size "$SIZE" --arg sha "$SUM" --argjson count "$COUNT" --arg unit "$UNIT" --arg producer "$PRODUCER" \
+  '{name:$name,key:$key,taken:$taken,size:$size,sha256:$sha,count:$count,unit:$unit,pg_major:$producer}' > "$WORK/status.json"
 CODE="$(signed "$AWS_ACCESS_KEY_ID" "$AWS_SECRET_ACCESS_KEY" "$REGION" s3 -o /dev/null -w '%{http_code}' \
   -H "x-amz-content-sha256: $(sha256sum "$WORK/status.json" | cut -d' ' -f1)" -H 'x-amz-server-side-encryption: AES256' \
   --upload-file "$WORK/status.json" "https://s3.$REGION.amazonaws.com/$BUCKET/status/$NAME.json")" || CODE=000
