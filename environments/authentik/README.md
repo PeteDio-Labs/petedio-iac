@@ -25,6 +25,7 @@ User data installs Docker and a timer, once. Every two minutes the timer runs `f
 4. Leaves the stack as it is while `state/HOLD` exists.
 5. Takes one hop along `UPGRADE_PATH` when the version that runs is not `AUTHENTIK_VERSION`.
 6. Starts the stack and waits for it to report healthy.
+7. Writes `backups/report.txt`: fixed, read-only facts about the host and its database (versions, duplicate group names, disk, memory, the compose network). It prints no value from `.env`. Read it with `aws s3 cp s3://<bucket>/backups/report.txt -` when SSM is closed to you.
 
 It never starts an empty Authentik. A fresh install serves its initial-setup flow to anyone, so the stack stays down until the first copy is restored. Each run writes `/opt/authentik/state/status.json` with what it examined.
 
