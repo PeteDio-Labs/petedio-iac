@@ -7,6 +7,7 @@
 #   scripts/lab-probe.sh mtrace   <args>   # title=<text>   -> tracerr trace_request, as caller lab-agent
 #   scripts/lab-probe.sh media_ask <args> # question=<text> -> lab-agent POST /v1/media/ask
 #   scripts/lab-probe.sh guests           # {"data":{"guests":[{vmid,node,status}]}} for scripts/check-staleness.py
+#   scripts/lab-probe.sh vzdump_log node=pve02   # why a node's newest vzdump run left a guest out: task status and failure lines
 #   scripts/lab-probe.sh backup_jobs      # the cluster's vzdump jobs: id, schedule, storage, mode, enabled (PET-884)
 #   scripts/lab-probe.sh guest_unit vmid=119   # one fixed unit in one fixed guest: state, port, journal tail (node-exporter on Authentik)
 #   scripts/lab-probe.sh prometheus       # alert rules on metrics-240: metric-alerts rules, Prometheus rules, alerts, targets
@@ -75,6 +76,42 @@ if [ "$PROBE" = guests ]; then
     fi
   done
   echo "FAILED: no node answered pvesh, so no guest was read." >&2; exit 1
+fi
+
+# vzdump_log reads why a node's last backup run left a guest out (MED backups-pve02, 2026-12-08). It asks the node that
+# the caller names (node=pve01|pve02|pve03, nothing else) for its three newest vzdump tasks and prints, per task, the
+# start time, status and exit code. For the newest task it prints only log lines that name a failure or a skip
+# (ERROR, WARN, failed, skipping, unable, timeout, lock), cut to 300 characters, at most 40, and the task's last
+# line. It prints no guest name and no path outside what those lines carry. The last line says how many tasks and
+# log lines were read, so an empty answer reads as "0 lines", never as a pass.
+if [ "$PROBE" = vzdump_log ]; then
+  only node
+  NODE_NAME="${KV[node]:-pve02}"
+  case "$NODE_NAME" in pve01) NIP=192.168.50.12 ;; pve02) NIP=192.168.50.11 ;; pve03) NIP=192.168.50.10 ;; *) die "node must be pve01, pve02 or pve03" ;; esac
+  TASKS="$(ssh -n -o ConnectTimeout=8 -o BatchMode=yes "$NIP" "pvesh get /nodes/$NODE_NAME/tasks --typefilter vzdump --limit 3 --output-format json" 2>/dev/null)" \
+    && [ -n "$TASKS" ] || { echo "FAILED: $NODE_NAME did not answer for its vzdump tasks, so nothing was examined." >&2; exit 1; }
+  printf '%s' "$TASKS" | python3 -c '
+import json, sys, time
+for x in json.load(sys.stdin):
+    print("task start=%sZ status=%s" % (time.strftime("%Y-%m-%d %H:%M:%S", time.gmtime(x.get("starttime", 0))), x.get("status", "running")))
+'
+  UPID="$(printf '%s' "$TASKS" | python3 -c 'import json,sys; t=json.load(sys.stdin); print(t[0]["upid"] if t else "")')"
+  NTASKS="$(printf '%s' "$TASKS" | python3 -c 'import json,sys; print(len(json.load(sys.stdin)))')"
+  [ -n "$UPID" ] || { echo "probe vzdump_log: read 0 vzdump tasks on $NODE_NAME, so no run was examined"; exit 1; }
+  [[ "$UPID" =~ ^UPID:[A-Za-z0-9:@._-]+$ ]] || die "the task id from $NODE_NAME has an unexpected shape"
+  LOG="$(ssh -n -o ConnectTimeout=8 -o BatchMode=yes "$NIP" "pvesh get /nodes/$NODE_NAME/tasks/$UPID/log --limit 5000 --output-format json" 2>/dev/null)" \
+    && [ -n "$LOG" ] || { echo "FAILED: $NODE_NAME did not answer for the newest task's log, so the run was not examined." >&2; exit 1; }
+  printf '%s' "$LOG" | python3 -c '
+import json, re, sys
+lines = [x.get("t", "") for x in json.load(sys.stdin)]
+pat = re.compile(r"ERROR|WARN|failed|skipping|unable|timeout|lock", re.I)
+hits = [l[:300] for l in lines if pat.search(l)]
+for l in hits[:40]:
+    print("log: " + l)
+print("last: " + (lines[-1][:300] if lines else "(empty log)"))
+print("probe vzdump_log: read %d task(s) on %s, %d log line(s), %d matched a failure word" % (int(sys.argv[1]), sys.argv[2], len(lines), len(hits)))
+' "$NTASKS" "$NODE_NAME"
+  exit 0
 fi
 
 # backup_jobs asks the first node that answers for the cluster's vzdump jobs and prints, per job, the id,
@@ -391,5 +428,5 @@ case "$PROBE" in
     echo "probe schedule: env on=$ON, $RUNS run record(s) shown"
     [ "$ON" = 1 ] || exit 1 ;;
 
-  *) die "'$PROBE' is not a probe (journal, mtrace, media_ask, guests, health, backup_jobs, ollama_ps, prometheus, guest_unit, schedule, gateway)" ;;
+  *) die "'$PROBE' is not a probe (journal, mtrace, media_ask, guests, health, backup_jobs, vzdump_log, ollama_ps, prometheus, guest_unit, schedule, gateway)" ;;
 esac
