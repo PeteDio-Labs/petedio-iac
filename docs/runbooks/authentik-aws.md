@@ -193,10 +193,12 @@ itself, and 119 follows after the AWS side is proven.
    and to `backups/upgrade/` in the bucket, and starts the next version, which migrates the
    database. Sign-in is down from the stop until the new version reports healthy.
    `backups/status.json` shows `phase` `upgrading` and the `version` that runs.
-3. **A hop that does not come up healthy is put back.** The host restores the dump from before
-   that hop, starts the version that wrote it, writes `state/upgrade-blocked`, and reports
-   `error`. It does not try that hop again until someone removes the file. The journal of
-   `authentik-sync` holds the last server lines.
+3. **A hop that fails or is cut off is put back.** The host restores the dump from before that
+   hop, starts the version that wrote it, and reports `error`. `state/upgrade-blocked` exists
+   from the stop until the hop succeeds, so no failure repeats the downtime: the host does not
+   try that hop again until someone removes the file. A reboot in the middle of a hop leaves
+   `state/upgrade-inflight`, and the next run puts the old database back before anything opens
+   it. The journal of `authentik-sync` holds the last server lines.
 4. **119 stays on the old version until the walk ends.** It is the way back: an emergency
    rollback serves the copy from before the upgrade. Each standby run fails with `skew` during
    that time, and `authentik-standby-not-running` fires after 13 hours. The LDAP outpost on 119

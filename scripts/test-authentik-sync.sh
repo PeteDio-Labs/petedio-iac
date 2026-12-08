@@ -205,11 +205,32 @@ rc="$(FAIL_PULL=1 run)"
 [ "$rc" = 1 ] && says "Nothing was stopped" && ! grep -q 'stop server worker' "$DOCKER_LOG" && [ "$(disk_tag)" = 2024.12.5 ] && [ "$(ver)" = 2024.12.5 ] && ok "failed pull: exit 1, nothing stopped, the compose file is back at 2024.12.5" || bad "rc=$rc disk=$(disk_tag); $(tail -n 3 "$CASE/out")"
 : > "$DOCKER_LOG"; rc="$(SMALL_DUMP=1 run)"
 [ "$rc" = 1 ] && says "the hop does not start" && [ "$(ver)" = 2024.12.5 ] && [ "$(disk_tag)" = 2024.12.5 ] && started && ! grep -q pg_restore "$DOCKER_LOG" && ok "small dump: exit 1, the hop does not start, 2024.12.5 started again" || bad "rc=$rc; $(tail -n 3 "$CASE/out")"
+: > "$DOCKER_LOG"; rc="$(run)"
+[ "$rc" = 1 ] && says "failed earlier" && ! grep -q 'stop server worker' "$DOCKER_LOG" && started && ok "after a failed dump the next run does not stop sign-in again" || bad "rc=$rc; $(tail -n 3 "$CASE/out")"
+
+echo "case 14: a hop that was cut off"
+live; TARGET=2025.2.4; UPATH=2025.2.4; settings false
+echo 2025.2.4 > "$AUTHENTIK_DIR/state/upgrade-inflight"; head -c 200000 /dev/zero > "$AUTHENTIK_DIR/state/upgrade-pre-2025.2.4.dump"
+rc="$(run)"
+[ "$rc" = 1 ] && says "was cut off" && grep -q pg_restore "$DOCKER_LOG" && grep -A1 pg_restore "$DOCKER_LOG" | grep -q 'tag=2024.12.5' && [ ! -e "$AUTHENTIK_DIR/state/upgrade-inflight" ] && [ "$(cat "$AUTHENTIK_DIR/state/upgrade-blocked")" = 2025.2.4 ] && [ "$(ver)" = 2024.12.5 ] && started && ok "the old database is put back on the old tag, and the hop is blocked" || bad "rc=$rc; $(tail -n 3 "$CASE/out")"
+live; TARGET=2025.2.4; UPATH=2025.2.4; settings false
+echo 2025.2.4 > "$AUTHENTIK_DIR/state/upgrade-inflight"
+rc="$(run)"
+[ "$rc" = 1 ] && says "cannot be put back" && ! started && ! grep -q dropdb "$DOCKER_LOG" && ok "cut off with no dump: the stack stays down and nothing is dropped" || bad "rc=$rc; $(tail -n 3 "$CASE/out")"
+live; TARGET=2025.2.4; UPATH=2025.2.4; settings false
+echo 2025.2.4 > "$AUTHENTIK_DIR/state/version"; echo 2025.2.4 > "$AUTHENTIK_DIR/state/upgrade-inflight"; echo 2025.2.4 > "$AUTHENTIK_DIR/state/upgrade-blocked"
+rc="$(run)"
+[ "$rc" = 0 ] && [ "$(phase)" = ok ] && ! grep -q pg_restore "$DOCKER_LOG" && [ ! -e "$AUTHENTIK_DIR/state/upgrade-inflight" ] && [ ! -e "$AUTHENTIK_DIR/state/upgrade-blocked" ] && ok "a hop that finished before its cleanup is left alone, and the markers go" || bad "rc=$rc; $(tail -n 3 "$CASE/out")"
 
 echo "case 13: a copy from the lab is refused between versions"
 live; TARGET=2025.2.4; UPATH=2025.2.4; settings true; offer_copy S2
 rc="$(FAIL_PULL=1 run)"
 says "between versions" && [ "$(stamp)" = S1 ] && ! grep -q dropdb "$DOCKER_LOG" && ok "the copy is refused and nothing is dropped" || bad "rc=$rc stamp=$(stamp); $(tail -n 3 "$CASE/out")"
 
-echo "test-authentik-sync: $PASS passed, $FAIL failed, across 13 cases."
-[ "$FAIL" -eq 0 ] && [ "$PASS" -eq 28 ] || { echo "FAIL: expected 28 checks to pass."; exit 1; }
+echo "case 15: a changed script runs at once"
+live; printf '#!/bin/bash\necho "authentik-sync: the new script ran"\n' > "$FAKE_S3/config/authentik-sync.sh"
+rc="$(run)"
+[ "$rc" = 0 ] && says "the new script ran" && ! started && ok "the new script replaces this run before it acts" || bad "rc=$rc; $(tail -n 3 "$CASE/out")"
+
+echo "test-authentik-sync: $PASS passed, $FAIL failed, across 15 cases."
+[ "$FAIL" -eq 0 ] && [ "$PASS" -eq 33 ] || { echo "FAIL: expected 33 checks to pass."; exit 1; }

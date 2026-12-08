@@ -17,7 +17,8 @@
 #   - It leaves the stack alone while state/HOLD exists (a planned return to the lab).
 #   - It moves between Authentik versions one release line per run, along UPGRADE_PATH, because
 #     Authentik refuses to skip a line and cannot downgrade. Each hop dumps the database first,
-#     and a hop that does not come up healthy is put back from that dump (PET-932).
+#     and a hop that fails or is cut off is put back from that dump and not tried again until
+#     someone removes state/upgrade-blocked (PET-932).
 #   - Waiting is exit 0 with a "waiting:" line; any failed read or command is exit 1, so
 #     `systemctl status authentik-sync` and the journal show it.
 # Every run writes state/status.json with what it examined. It carries the row counts of the
@@ -66,7 +67,15 @@ done
 # shellcheck disable=SC1091
 . "$D/config/settings.env"
 : "${PARAM_PREFIX:?settings.env sets no PARAM_PREFIX}" "${ACCEPT_RESTORE:?settings.env sets no ACCEPT_RESTORE}"
-install -m 0700 "$D/config/authentik-sync.sh" "$D/bin/authentik-sync.sh"   # takes effect next run
+# A changed script runs at once, in place of this one. Otherwise the old script would act on the
+# new settings for one run, and a setting such as UPGRADE_PATH needs the script it shipped with.
+if ! cmp -s "$D/config/authentik-sync.sh" "$D/bin/authentik-sync.sh"; then
+  install -m 0700 "$D/config/authentik-sync.sh" "$D/bin/authentik-sync.sh"
+  if [ -z "${AUTHENTIK_SYNC_REEXEC:-}" ]; then
+    log "the script changed in the bucket. Running the new one."
+    AUTHENTIK_SYNC_REEXEC=1 exec "$D/bin/authentik-sync.sh"
+  fi
+fi
 install -m 0700 "$D/config/authentik-backup.sh" "$D/bin/authentik-backup.sh"
 
 # ── 1b. Which Authentik version runs ───────────────────────────────────────────────────────────
@@ -248,6 +257,39 @@ fi
 ver_gt() { [ "$1" != "$2" ] && [ "$(printf '%s\n%s\n' "$1" "$2" | sort -V | tail -n 1)" = "$1" ]; }
 converge() { dc up -d --remove-orphans --wait --wait-timeout 300; }
 
+# Restore the dump from before the hop to $1 and start the version that wrote it. The marker
+# goes first, so no later run tries the hop again by itself.
+put_back() {
+  local to="$1" dump="$S/upgrade-pre-$1.dump"
+  echo "$to" > "$S/upgrade-blocked"
+  dc stop server worker || true
+  render_compose "$cur"
+  [ -s "$dump" ] || { log "no dump at $dump, so the $cur database cannot be put back. The stack stays down."; status error "upgrade to $to failed and its dump is missing"; exit 1; }
+  dc up -d --wait postgresql
+  dc exec -T postgresql sh -c 'dropdb -U "$POSTGRES_USER" --if-exists --force "$POSTGRES_DB" && createdb -U "$POSTGRES_USER" -O "$POSTGRES_USER" "$POSTGRES_DB"' \
+    && dc exec -T postgresql sh -c 'pg_restore -U "$POSTGRES_USER" -d "$POSTGRES_DB" --no-owner --role="$POSTGRES_USER" --exit-on-error' < "$dump" \
+    || { log "the restore of the $cur dump FAILED. The stack stays down. The dump is at $dump and in the bucket."; status error "upgrade to $to failed and the restore failed"; exit 1; }
+  rm -f "$S/upgrade-inflight"
+  converge || { log "the $cur stack did not come back healthy after the restore."; status error "upgrade to $to failed, $cur not healthy after restore"; exit 1; }
+  log "put back: the $cur database from before the hop serves again."
+}
+
+# state/upgrade-inflight exists from the moment a new version may start migrating the database
+# until state/version names it. A run that finds it was cut off in between (a reboot, a kill),
+# so the database may be half migrated and the old version must not open it.
+if [ -s "$S/upgrade-inflight" ]; then
+  inflight="$(cat "$S/upgrade-inflight")"
+  if [ "$inflight" = "$cur" ]; then
+    rm -f "$S/upgrade-inflight" "$S/upgrade-blocked"   # the hop finished; only the cleanup was cut off
+  else
+    [[ "$inflight" =~ $VER_RE ]] || { log "state/upgrade-inflight holds '$inflight', which is not a release tag. The stack stays as it is."; status error "bad state/upgrade-inflight"; exit 1; }
+    log "the hop to $inflight was cut off before it finished. Putting the $cur database back."
+    put_back "$inflight"
+    status error "upgrade to $inflight was cut off, put back to $cur"
+    exit 1
+  fi
+fi
+
 if [ "$cur" != "$AUTHENTIK_VERSION" ]; then
   ver_gt "$AUTHENTIK_VERSION" "$cur" \
     || { log "refused: AUTHENTIK_VERSION is $AUTHENTIK_VERSION, older than the $cur that runs. Authentik cannot downgrade."; converge || true; status error "downgrade refused, runs $cur"; exit 1; }
@@ -260,7 +302,7 @@ if [ "$cur" != "$AUTHENTIK_VERSION" ]; then
   [ -n "$next" ] && [ "${last:-}" = "$AUTHENTIK_VERSION" ] \
     || { log "refused: UPGRADE_PATH ('$UPGRADE_PATH') does not lead from $cur to $AUTHENTIK_VERSION. Authentik refuses to skip a release line, so the path names each one."; converge || true; status error "no upgrade path from $cur"; exit 1; }
   if [ "$(cat "$S/upgrade-blocked" 2>/dev/null || true)" = "$next" ]; then
-    log "the hop to $next failed earlier and was put back. Read the journal, then remove $S/upgrade-blocked to try again."
+    log "the hop to $next failed earlier. Read the journal, then remove $S/upgrade-blocked to try again."
     converge || { status error "stack not healthy at $cur"; exit 1; }
     status error "upgrade to $next failed earlier, runs $cur"
     exit 1
@@ -268,7 +310,7 @@ if [ "$cur" != "$AUTHENTIK_VERSION" ]; then
 
   log "upgrade: $cur -> $next (going to $AUTHENTIK_VERSION)"
   status upgrading "$cur -> $next"
-  # Pull while the old version still serves, so a failed pull costs no downtime.
+  # Pull while the old version still serves, so a failed pull costs no downtime and may repeat.
   render_compose "$next"
   if ! dc pull -q server; then
     render_compose "$cur"
@@ -277,38 +319,36 @@ if [ "$cur" != "$AUTHENTIK_VERSION" ]; then
     status error "pull of $next failed, runs $cur"; exit 1
   fi
   render_compose "$cur"
+  # From here the hop costs downtime. The marker goes first, so a failure of any command below
+  # stops the next run from taking sign-in down again every two minutes. Success removes it.
+  echo "$next" > "$S/upgrade-blocked"
   dc stop server worker
   dc up -d --wait postgresql
   # The way back for this hop: an exact dump, taken while nothing writes.
   rm -f "$S"/upgrade-pre-*.dump
   dump="$S/upgrade-pre-$next.dump"
-  dc exec -T postgresql sh -c 'pg_dump -Fc -U "$POSTGRES_USER" "$POSTGRES_DB"' > "$dump"
-  size="$(stat -c %s "$dump")"
+  dc exec -T postgresql sh -c 'pg_dump -Fc -U "$POSTGRES_USER" "$POSTGRES_DB"' > "$dump" || true
+  size="$(stat -c %s "$dump" 2>/dev/null || echo 0)"
   if [ "$size" -le 100000 ] || ! aws s3 cp "$dump" "s3://$BUCKET/backups/upgrade/from-$cur-to-$next.dump" --only-show-errors; then
-    log "the dump before $next is $size bytes or did not upload, so the hop does not start."
+    log "the dump before $next is $size bytes or did not upload, so the hop does not start. $cur starts again."
     converge || true
     status error "dump before $next failed, runs $cur"; exit 1
   fi
   log "dumped the $cur database before the hop: $size bytes, also at backups/upgrade/from-$cur-to-$next.dump"
 
+  echo "$next" > "$S/upgrade-inflight"
   render_compose "$next"
   # The server migrates the database when it starts. 900 s, because a hop can carry many migrations.
   if dc up -d --wait --wait-timeout 900 server worker; then
     echo "$next" > "$S/version"
+    rm -f "$S/upgrade-inflight" "$S/upgrade-blocked"
     docker image rm "ghcr.io/goauthentik/server:$cur" >/dev/null 2>&1 || true
     log "upgraded: $cur -> $next, server and worker healthy"
     cur="$next"
   else
     log "the $next server or worker did not come up healthy. Putting the $cur database back. Last server lines:"
     dc logs --no-color --tail 30 server 2>&1 | sed 's/^/  | /' || true
-    echo "$next" > "$S/upgrade-blocked"
-    dc stop server worker || true
-    render_compose "$cur"
-    dc exec -T postgresql sh -c 'dropdb -U "$POSTGRES_USER" --if-exists --force "$POSTGRES_DB" && createdb -U "$POSTGRES_USER" -O "$POSTGRES_USER" "$POSTGRES_DB"' \
-      && dc exec -T postgresql sh -c 'pg_restore -U "$POSTGRES_USER" -d "$POSTGRES_DB" --no-owner --role="$POSTGRES_USER" --exit-on-error' < "$dump" \
-      || { log "the restore of the $cur dump FAILED. The stack stays down. The dump is at $dump and in the bucket."; status error "upgrade to $next failed and the restore failed"; exit 1; }
-    converge || { log "the $cur stack did not come back healthy after the restore."; status error "upgrade to $next failed, $cur not healthy after restore"; exit 1; }
-    log "put back: the $cur database from before the hop serves again."
+    put_back "$next"
     status error "upgrade to $next failed, put back to $cur"
     exit 1
   fi
