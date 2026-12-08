@@ -21,7 +21,7 @@ variable "permissions_boundary_arn" {
 }
 
 variable "instance_type" {
-  description = "Authentik's server, worker, Postgres and Redis need about 1.5 GiB. t4g.small has 2 GiB, and the host adds 2 GiB of swap."
+  description = "Authentik's server, worker and Postgres need about 1.5 GiB. t4g.small has 2 GiB, and the host adds 2 GiB of swap."
   type        = string
   default     = "t4g.small"
 }
