@@ -53,6 +53,31 @@
   register: media_log_read
   when: alloy_journal_media_files | length > 0
 
+# The relay binds the bridge address. Alloy does not retry a failed bind, so wait for the address before
+# Alloy starts. After the wait, start anyway: a missing bridge must not stop this host's own shipping.
+- name: Create the Alloy unit drop-in directory
+  ansible.builtin.file:
+    path: /etc/systemd/system/alloy.service.d
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+  when: alloy_journal_relay_address | length > 0
+
+- name: Wait for the relay address before Alloy starts
+  ansible.builtin.copy:
+    content: |
+      [Unit]
+      After=network-online.target
+      [Service]
+      ExecStartPre=/bin/sh -c 'for i in $(seq 1 30); do ip -4 -o addr show | grep -q " {{ alloy_journal_relay_address }}/" && exit 0; sleep 2; done; exit 0'
+    dest: /etc/systemd/system/alloy.service.d/relay.conf
+    owner: root
+    group: root
+    mode: "0644"
+  when: alloy_journal_relay_address | length > 0
+  notify: Restart alloy
+
 - name: Land the Alloy config
   ansible.builtin.template:
     src: config.alloy.j2

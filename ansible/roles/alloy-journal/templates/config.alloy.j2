@@ -130,7 +130,7 @@ loki.process "media" {
 {% if alloy_journal_relay_address | length > 0 %}
 
 // Relay for {{ alloy_journal_relay_host }} (PET-982). It listens on the bridge address only. Whatever the sender
-// says, the lines leave carrying this host name and stack="media"; only the labels listed in label_keep survive.
+// says, the lines leave carrying this host name and stack="media"; only level, unit and filename survive, and host, stack, app and job are set here.
 loki.source.api "relay" {
   http {
     listen_address = "{{ alloy_journal_relay_address }}"
@@ -142,10 +142,10 @@ loki.source.api "relay" {
 loki.process "relay" {
 {{ redact() }}
   stage.label_keep {
-    values = ["level", "unit", "filename", "job", "app"]
+    values = ["level", "unit", "filename"]
   }
   stage.static_labels {
-    values = { host = "{{ alloy_journal_relay_host }}", stack = "media" }
+    values = { host = "{{ alloy_journal_relay_host }}", stack = "media", app = "{{ alloy_journal_relay_host }}", job = "relayed" }
   }
   forward_to = [loki.write.lab.receiver]
 }

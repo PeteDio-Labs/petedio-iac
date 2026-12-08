@@ -11,7 +11,7 @@
 # and units. plex-gpu has one NIC on the .86 mesh and no route to Loki is proved, so its play block
 # tests the route first and skips the host with a message when Loki does not answer. plex-remote (244)
 # sits on an isolated bridge with no route to the lab, on purpose. It pushes to a relay that Alloy runs on
-# pve03's bridge address (10.244.0.1:3500), and pve03 forwards to Loki. Run pve03 before plex-remote.
+# pve03's bridge address (10.244.0.1:3500), and pve03 forwards to Loki. A second play runs plex-remote after pve03.
 # pve01 joins in a later step.
 # Add a group to `hosts:` to widen it, and widen it one group at a time: each host gains an apt
 # repository and a service.
@@ -59,11 +59,10 @@
     - proxmox
     - media_read
     - media_log_only
-    - media_remote_logs
     - pve_new
   become: true
   gather_facts: true
-  vars:
+  vars: &log_vars
     # What each media host logs. A format picks the level parser (roles/alloy-journal/templates). A unit
     # ships every line from the journal and gets the same labels. ⚠ Paths are the apps' defaults:
     # the role reads each file as the alloy user and fails the host when one is missing or unreadable.
@@ -104,7 +103,6 @@
         alloy_journal_loki_url: http://10.244.0.1:3500/loki/api/v1/push
       pve03:
         alloy_journal_relay_address: 10.244.0.1
-        alloy_journal_relay_port: 3500
         alloy_journal_relay_host: plex-remote
     alloy_journal_loki_url: >-
       {{ (alloy_host_overrides[inventory_hostname] | default({})).alloy_journal_loki_url
@@ -135,5 +133,14 @@
     - name: End the play for plex-gpu when Loki is out of reach
       ansible.builtin.meta: end_host
       when: inventory_hostname == 'plex-gpu' and plex_gpu_loki_route.status | default(-1) != 200
+  roles:
+    - alloy-journal
+
+# plex-remote pushes to the relay on pve03, so it runs after the play above has put the relay up.
+- name: Ship the journal from plex-remote through the relay on pve03
+  hosts: media_remote_logs
+  become: true
+  gather_facts: true
+  vars: *log_vars
   roles:
     - alloy-journal
