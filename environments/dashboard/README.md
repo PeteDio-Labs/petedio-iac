@@ -1,6 +1,6 @@
 # Lab dashboard, AWS side
 
-Terraform for the AWS primary of the lab dashboard. The SPA, API and sign-in live here. pete-bot on 237 stays the warm Lab fallback.
+Terraform for the AWS copy of the lab dashboard. The SPA, API and sign-in live here. `var.primary` picks which copy answers `GET /api/dashboard` first. The default is `lab`: pete-bot on 237 answers, and the AWS copy is the warm standby that takes over per request and gives the request back when the Lab recovers.
 
 The app code is in `petedio-labs/pete-bot` under `dashboard/`. This root owns existence and permissions. It never owns code: a deploy user ships the SPA and the Lambda bundle.
 

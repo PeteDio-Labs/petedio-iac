@@ -102,3 +102,19 @@ variable "credit_expires" {
   type        = string
   default     = "2027-04-20"
 }
+
+variable "primary" {
+  description = <<-EOT
+    Which copy answers `GET /api/dashboard` first: "lab" (pete-bot on 237, through the Cloudflare
+    tunnel) or "aws" (the API and DynamoDB). The other copy is the warm standby, and CloudFront
+    switches to it per request and back again with no operator step. The group exists only when
+    the Lab fallback variables are set, so this has no effect before then.
+  EOT
+  type        = string
+  default     = "lab"
+
+  validation {
+    condition     = contains(["lab", "aws"], var.primary)
+    error_message = "primary must be \"lab\" or \"aws\"."
+  }
+}

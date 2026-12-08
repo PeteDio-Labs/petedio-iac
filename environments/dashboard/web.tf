@@ -218,11 +218,13 @@ resource "aws_cloudfront_distribution" "site" {
       failover_criteria {
         status_codes = [500, 502, 503, 504]
       }
-      member {
-        origin_id = "api"
-      }
-      member {
-        origin_id = "lab"
+      # The first member answers while it is healthy. A GET falls to the second member on a
+      # 500, 502, 503, 504 or timeout, and returns to the first on the next request (failback).
+      dynamic "member" {
+        for_each = var.primary == "lab" ? ["lab", "api"] : ["api", "lab"]
+        content {
+          origin_id = member.value
+        }
       }
     }
   }
