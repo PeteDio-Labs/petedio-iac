@@ -65,10 +65,12 @@
         # qBittorrent's own log, in the compose config volume. gluetun and the port-sync container log to
         # Docker only; they join through the journald log driver in a later step (see the PR).
         files: [{ path: /opt/qbittorrent-vpn/qbittorrent/config/qBittorrent/logs/qbittorrent.log, app: qbittorrent, format: qbittorrent }]
+      # Two Plex servers, named by role: plex-home (VM 236, the home server, Quick Sync) and plex-remote
+      # (CT 244). The inventory alias plex-gpu still names 236 until its guest is renamed.
       plex-gpu:
         files:
           - path: /var/lib/plexmediaserver/Library/Application Support/Plex Media Server/Logs/Plex Media Server.log
-            app: plex
+            app: plex-home
             format: plex
       media-dash-237:
         # tracerr. Its journal lines include one WRITE line per write action, labelled event="audit".
