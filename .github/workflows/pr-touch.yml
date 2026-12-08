@@ -6,9 +6,10 @@
 # workflows it names. A flag (a delete, a stop, a non-us-east-2 region) fails the check until the
 # PR body has a `Touch-ok: <reason>` line. The plan's own destroys are gated in terraform-plan-pr.yml.
 #
-# SAFETY. GitHub-hosted, no id-token, no secrets, and it runs main's copy of the script: the PR
-# is checked out as data under pr/ and nothing in it executes. Same-repo pull requests only,
-# because a fork's token cannot comment. It reaches no lab host: the live read is the
+# SAFETY. GitHub-hosted, no id-token, no secrets. A `pull_request` run uses the PR's own workflow
+# file, so the PR's author already controls what runs here; the only power at stake is a PR
+# comment. The scripts come from the PR head, so a change to them is checked by its own PR.
+# Same-repo pull requests only, because a fork's token cannot comment. It reaches no lab host: the live read is the
 # full-send skill's before-read step.
 name: pr-touch
 
@@ -52,19 +53,21 @@ jobs:
         run: |
           set +e
           printf '%s' "$PR_BODY" > body.txt
-          python3 -I scripts/pr-touch.py . --base "$BASE_SHA" --head "$HEAD_SHA" --body-file body.txt > comment.md
+          mkdir "$RUNNER_TEMP/tools"
+          for f in pr-touch.py tf-plan-gh.py; do git show "$HEAD_SHA:scripts/$f" > "$RUNNER_TEMP/tools/$f"; done
+          python3 -I "$RUNNER_TEMP/tools/pr-touch.py" . --base "$BASE_SHA" --head "$HEAD_SHA" --body-file body.txt > comment.md
           RC=$?
           echo "rc=$RC" >> "$GITHUB_OUTPUT"
           [ "$RC" -le 1 ] || { echo "::error::pr-touch could not read the diff"; exit 1; }
 
       - name: Post the comment
-        if: always() && hashFiles('comment.md') != ''
+        if: always() && (steps.report.outputs.rc == '0' || steps.report.outputs.rc == '1')
         shell: bash
         run: |
           set -euo pipefail
-          CUR=$(python3 -I scripts/tf-plan-gh.py head-sha "$PR")
+          CUR=$(python3 -I "$RUNNER_TEMP/tools/tf-plan-gh.py" head-sha "$PR")
           [ "$CUR" = "$HEAD_SHA" ] || { echo "PR head moved to $CUR; no comment for $HEAD_SHA."; exit 0; }
-          python3 -I scripts/tf-plan-gh.py upsert "$PR" comment.md --mark pr-touch
+          python3 -I "$RUNNER_TEMP/tools/tf-plan-gh.py" upsert "$PR" comment.md --mark pr-touch
 
       - name: Fail on a flag with no reason
         if: steps.report.outputs.rc == '1'
