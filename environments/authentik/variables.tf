@@ -46,7 +46,7 @@ variable "authentik_version" {
     (docs/runbooks/authentik-aws.md, "Changing the Authentik version").
   EOT
   type        = string
-  default     = "2024.12.5"
+  default     = "2026.11.0"
 
   validation {
     condition     = can(regex("^20[0-9]{2}\\.[0-9]+\\.[0-9]+$", var.authentik_version))
@@ -63,7 +63,20 @@ variable "authentik_upgrade_path" {
     come up healthy. Empty when authentik_version is the version that runs.
   EOT
   type        = list(string)
-  default     = []
+  default = [
+    # From 2024.12.5: the newest patch of each release line, read from the upstream tags on
+    # 2026-12-08. docs/runbooks/authentik-aws.md lists what each line changes here.
+    "2025.2.4",
+    "2025.4.4",
+    "2025.6.4",
+    "2025.8.6",
+    "2025.10.4",
+    "2025.12.6",
+    "2026.2.7",
+    "2026.5.9",
+    "2026.8.7",
+    "2026.11.0",
+  ]
 
   validation {
     condition     = alltrue([for v in var.authentik_upgrade_path : can(regex("^20[0-9]{2}\\.[0-9]+\\.[0-9]+$", v))])
