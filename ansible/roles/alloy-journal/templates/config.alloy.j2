@@ -1,6 +1,18 @@
 // Managed by Ansible (PET-709, PET-982). Reads the journal, drops lines below warning unless the unit is
 // listed, and pushes to Loki. On a media host it also tails the app log files and labels them
 // stack="media", app="<name>".
+{% macro redact() %}
+  // Redact before anything leaves the host: *arr URLs carry apikey=, Plex URLs carry X-Plex-Token=, and
+  // headers or JSON carry the same names after a colon.
+  stage.replace {
+    expression = "(?i)(?:api_?key|x-plex-token|token|password)=([^&\\s\"']+)"
+    replace    = "<redacted>"
+  }
+  stage.replace {
+    expression = "(?i)[\"']?(?:api_?key|x-api-key|x-plex-token)[\"']?\\s*:\\s*[\"']?([^\"'\\s,&}]+)"
+    replace    = "<redacted>"
+  }
+{% endmacro %}
 loki.relabel "journal" {
   forward_to = []
 
@@ -36,7 +48,7 @@ loki.source.journal "read" {
 }
 
 loki.process "filter" {
-  stage.match {
+{{ redact() }}  stage.match {
     selector = "{level=~\"notice|info|debug\", unit!~\"{{ (alloy_journal_always_units + (alloy_journal_media_units | map(attribute='unit') | list)) | join('|') }}\"}"
     action   = "drop"
   }
@@ -63,18 +75,13 @@ local.file_match "media" {
 }
 
 loki.source.file "media" {
-  targets    = local.file_match.media.targets
-  forward_to = [loki.process.media.receiver]
+  targets        = local.file_match.media.targets
+  tail_from_end  = true
+  forward_to     = [loki.process.media.receiver]
 }
 
 loki.process "media" {
-  // Redact before anything leaves the host: *arr URLs carry apikey=, Plex URLs carry X-Plex-Token=.
-  stage.replace {
-    expression = "(?i)(?:api_?key|x-plex-token|token|password)=([^&\\s\"']+)"
-    replace    = "<redacted>"
-  }
-
-  stage.match {
+{{ redact() }}  stage.match {
     selector = "{format=\"arr\"}"
     stage.regex {
       expression = "^[^|]*\\|(?P<lvl>Trace|Debug|Info|Warn|Error|Fatal)\\|"
@@ -89,7 +96,7 @@ loki.process "media" {
   stage.match {
     selector = "{format=\"bazarr\"}"
     stage.regex {
-      expression = "^\\S+ \\S+ - \\S+ \\(\\d+\\) : (?P<lvl>[A-Z]+) \\("
+      expression = "^\\S+ \\S+ - \\S+\\s+\\(\\d+\\)\\s+:\\s+(?P<lvl>[A-Z]+) \\("
     }
   }
   stage.match {
