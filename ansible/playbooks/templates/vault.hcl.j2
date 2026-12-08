@@ -19,6 +19,15 @@ listener "tcp" {
   address       = "0.0.0.0:8200"
   tls_cert_file = "/opt/vault/tls/vault.crt"
   tls_key_file  = "/opt/vault/tls/vault.key"
+
+  # Public traffic reaches Vault through the cloudflared connector on this host (PET-947), which
+  # connects from loopback and carries the visitor's address in X-Forwarded-For. Trust that header
+  # from loopback only, so a LAN client cannot claim another address, and so rate limit quotas
+  # count each visitor on their own. A request with no header keeps the peer address.
+  x_forwarded_for_authorized_addrs       = ["127.0.0.1"]
+  x_forwarded_for_reject_not_authorized  = false
+  x_forwarded_for_reject_not_present     = false
+  x_forwarded_for_hop_skips              = 0
 }
 
 api_addr     = "https://192.168.50.223:8200"
