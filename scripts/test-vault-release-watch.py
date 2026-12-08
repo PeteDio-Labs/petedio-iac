@@ -160,10 +160,10 @@ second = series_of(m.render(m.assess("1.19.0", m.sections(patched)), 1), "vault_
 check("the patched changelog keeps latest the same", first["metric"]["latest"] == second["metric"]["latest"] == "2.0.4" and first["metric"] != second["metric"], (first, second))
 sent = []
 rule = {"name": "vault-security-release", "summary": "x", "expr": "x", "for_runs": 1}
-_, _, st = ma.evaluate([rule], {}, query_fn=lambda e: [first], post_fn=lambda t: sent.append(t) or True, event_fn=lambda *a: True)
-_, _, st = ma.evaluate([rule], st, query_fn=lambda e: [first], post_fn=lambda t: sent.append(t) or True, event_fn=lambda *a: True)
+_, _, st = ma.evaluate([rule], {}, query_fn=lambda e: [first], post_fn=lambda t: sent.append(t) or True, event_fn=lambda *a: True, quiet_fn=lambda _: False)
+_, _, st = ma.evaluate([rule], st, query_fn=lambda e: [first], post_fn=lambda t: sent.append(t) or True, event_fn=lambda *a: True, quiet_fn=lambda _: False)
 check("the same release set posts once", len(sent) == 1, sent)
-_, _, st = ma.evaluate([rule], st, query_fn=lambda e: [second], post_fn=lambda t: sent.append(t) or True, event_fn=lambda *a: True)
+_, _, st = ma.evaluate([rule], st, query_fn=lambda e: [second], post_fn=lambda t: sent.append(t) or True, event_fn=lambda *a: True, quiet_fn=lambda _: False)
 check("a new security patch on an older line posts again", any("security=3" in t and "FIRING" in t for t in sent[1:]), sent)
 
 # installed_version: sealed and enterprise-suffixed answers still read; no version raises.
