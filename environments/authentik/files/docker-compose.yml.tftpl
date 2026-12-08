@@ -20,36 +20,27 @@ services:
       POSTGRES_USER: $${PG_USER:-authentik}
       POSTGRES_DB: $${PG_DB:-authentik}
 
-  redis:
-    image: docker.io/library/redis:7-alpine
-    restart: unless-stopped
-    command: --save 60 1 --loglevel warning
-    healthcheck:
-      test: ["CMD-SHELL", "redis-cli ping | grep PONG"]
-      interval: 30s
-      timeout: 3s
-      retries: 5
-      start_period: 20s
-    volumes:
-      - ./redis:/data
+  # No Redis: Authentik stopped using it at 2025.10, and this file serves 2025.12 and later only.
+  # A host on an older version cannot start from it. The sync script removes the old container
+  # (`--remove-orphans`) and leaves ./redis on disk.
 
   server:
     image: ghcr.io/goauthentik/server:${authentik_version}
     restart: unless-stopped
     command: server
     environment: &authentik_env
-      AUTHENTIK_REDIS__HOST: redis
       AUTHENTIK_POSTGRESQL__HOST: postgresql
       AUTHENTIK_POSTGRESQL__USER: $${PG_USER:-authentik}
       AUTHENTIK_POSTGRESQL__NAME: $${PG_DB:-authentik}
       AUTHENTIK_POSTGRESQL__PASSWORD: $${PG_PASS}
     env_file: [.env]
     volumes:
-      - ./media:/media
+      # From 2025.12 Authentik keeps files under /data, and media under /data/media.
+      - ./data:/data
+      - ./media:/data/media
       - ./custom-templates:/templates
     depends_on:
       postgresql: { condition: service_healthy }
-      redis: { condition: service_healthy }
 
   worker:
     image: ghcr.io/goauthentik/server:${authentik_version}
@@ -58,12 +49,12 @@ services:
     environment: *authentik_env
     env_file: [.env]
     volumes:
-      - ./media:/media
+      - ./data:/data
+      - ./media:/data/media
       - ./certs:/certs
       - ./custom-templates:/templates
     depends_on:
       postgresql: { condition: service_healthy }
-      redis: { condition: service_healthy }
 
   # The connector for the authentik-aws tunnel. Its ingress lives in Cloudflare
   # (environments/homelab/cloudflare-authentik-aws.tf) and points at http://server:9000.

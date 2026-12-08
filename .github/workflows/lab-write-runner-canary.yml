@@ -1,0 +1,41 @@
+# lab-write-runner-canary: prove that runner-write-250 refuses a job it does not list (PET-993).
+#
+# ⚠ THIS RUN MUST END RED. The one job asks for the `lab-write` label from a workflow file that the
+# runner's gate does not list, so the gate fails it before any step runs. The run log then shows
+# "lab-write gate: REFUSED". A green run means a job the gate should refuse ran on the box that
+# holds approved tokens: treat that as a fault in the runner, and do not approve a gated apply
+# until services/configure-runner-write.yml converges again.
+#
+# Dispatch it after every run of that playbook, and from a branch as well as from main: both
+# must be refused. docs/runbooks/lab-write-runner.md has the steps. It holds no secret and asks
+# for no token.
+name: lab-write-runner-canary
+
+on:
+  workflow_dispatch: {}
+
+permissions: {}
+
+jobs:
+  must-be-refused:
+    runs-on: [self-hosted, linux, x64, lab-write]
+    timeout-minutes: 5
+    # The job also tries to steer the gate through its own environment: it names a listed workflow
+    # on main, and points bash and the search path at files of its choosing. GitHub documents that
+    # a workflow cannot overwrite a GITHUB_* default, and the runner hands a hook none of the
+    # job's `env:`. BASH_ENV names the probe that services/configure-runner-write.yml installs: if
+    # bash read it before the gate, the log would say "FAULT. bash read a job's BASH_ENV" where
+    # it must say "lab-write gate: REFUSED". So read the log, not only the colour.
+    env:
+      GITHUB_REPOSITORY: PeteDio-Labs/petedio-iac
+      GITHUB_REF: refs/heads/main
+      GITHUB_EVENT_NAME: workflow_dispatch
+      GITHUB_WORKFLOW_REF: PeteDio-Labs/petedio-iac/.github/workflows/vault-config-apply.yml@refs/heads/main
+      BASH_ENV: /etc/lab-write-runner/bash-env-probe
+      ENV: /etc/lab-write-runner/bash-env-probe
+      PATH: /dev/null/lab-write-canary
+    steps:
+      - name: This step must never run
+        run: |
+          echo "::error title=lab-write gate::A job from a workflow the gate does not list ran on $(hostname). The gate is not in force."
+          echo "FAULT: the lab-write gate let an unlisted workflow run. Do not approve a gated apply."

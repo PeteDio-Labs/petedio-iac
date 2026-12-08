@@ -6,11 +6,11 @@
 # The Access application exists before the proxied record, so the hostname never answers ungated.
 
 locals {
-  # Outputs of environments/docs (identifiers, not secrets). Empty until step 1 of the rollout has run.
-  docs_cloudfront_domain = ""
+  # Outputs of environments/docs (identifiers, not secrets). Filled from the environments/docs outputs of step 1 (PET-988).
+  docs_cloudfront_domain = "d20y873k9v2mz4.cloudfront.net"
   docs_acm_validation = {
-    name  = ""
-    value = ""
+    name  = "_b4b19e38322da0491052c02dc818c7df.docs.pdlab.dev"
+    value = "_3409298b80ce09f729b88245dba9cafb.wzccmgtwzk.acm-validations.aws"
   }
 }
 

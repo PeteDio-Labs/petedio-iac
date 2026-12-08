@@ -150,4 +150,5 @@ resource "vault_jwt_auth_backend_role" "host_deploy" {
   }
   token_policies = [vault_policy.host_deploy[each.key].name]
   token_ttl      = 900
+  token_max_ttl  = 900
 }
