@@ -103,7 +103,9 @@ def destroy_gate(n, head):
     """
     plan = [c for c in all_comments(n)
             if c["user"]["login"] == "github-actions[bot]" and c["body"].startswith(MARK)]
-    if not plan or f"head `{head[:7]}`" not in plan[0]["body"]:
+    # Only the plan job writes this phrase. A refused, error or no-plan comment names the head too,
+    # and must never read as a judged plan.
+    if not plan or f"Plan of the merge of this pull request (head `{head[:7]}`)" not in plan[0]["body"]:
         print(f"No plan comment names head {head[:7]}, so the destroy gate has nothing to judge.")
         return 0
     removes = "This plan removes" in plan[0]["body"]

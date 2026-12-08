@@ -364,10 +364,13 @@ def destroy_gate_case():
         g.api = api
         rc = g.destroy_gate(1, head)
         return rc, list(posted)
-    rem = "### ⚠ This plan removes 1 resource(s)\nhead `abcdef1`\n"
+    foot = "_Plan of the merge of this pull request (head `abcdef1`), with `-lock=false`._"
+    rem = "### ⚠ This plan removes 1 resource(s)\n" + foot
+    refused = "### Terraform plan not run\n... (head `abcdef1`)"
     out.append(run(rem, "") == (1, ["failure"]))
     out.append(run(rem, "Destroy-ok: replacing the dead node") == (0, ["success"]))
-    out.append(run("**1 to add.** head `abcdef1`", "") == (0, ["success"]))
+    out.append(run("**1 to add.**\n" + foot, "") == (0, ["success"]))
+    out.append(run(refused, "Touch-ok: x") == (0, []))
     out.append(run(rem.replace("abcdef1", "0000000"), "") == (0, []))
     return all(out)
 

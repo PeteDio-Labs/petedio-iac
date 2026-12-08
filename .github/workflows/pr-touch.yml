@@ -10,7 +10,8 @@
 # file, so a PR author can still edit this file and turn the check off: the check is a guard
 # against a thread's mistake, not against a hostile collaborator, and the merge desk's tier
 # for a workflow change is what covers that. The scripts come from main when main has them.
-# This job also re-judges the plan's `destroy-gate` status when the body is edited.
+# It holds no `statuses` permission: the `destroy-gate` status is set only by main's
+# terraform-plan-pr.yml and destroy-gate-rejudge.yml, so a PR's own workflow cannot forge it.
 # Same-repo pull requests only, because a fork's token cannot comment. It reaches no lab host: the live read is the
 # full-send skill's before-read step.
 name: pr-touch
@@ -30,7 +31,6 @@ jobs:
     permissions:
       contents: read
       pull-requests: write
-      statuses: write
     concurrency:
       group: pr-touch-${{ github.event.pull_request.number }}
       cancel-in-progress: true
@@ -62,6 +62,7 @@ jobs:
           for f in pr-touch.py tf-plan-gh.py; do
             git show "$BASE_SHA:scripts/$f" > "$RUNNER_TEMP/tools/$f" 2>/dev/null || git show "$HEAD_SHA:scripts/$f" > "$RUNNER_TEMP/tools/$f"
           done
+          grep -q -- '--mark' "$RUNNER_TEMP/tools/tf-plan-gh.py" || echo "::notice::main has no --mark helper yet; using this PR's copy of tf-plan-gh.py"
           grep -q 'def destroy_gate' "$RUNNER_TEMP/tools/tf-plan-gh.py" && grep -q -- '--mark' "$RUNNER_TEMP/tools/tf-plan-gh.py" \
             || git show "$HEAD_SHA:scripts/tf-plan-gh.py" > "$RUNNER_TEMP/tools/tf-plan-gh.py"
           python3 -I "$RUNNER_TEMP/tools/pr-touch.py" . --base "$BASE_SHA" --head "$HEAD_SHA" --body-file body.txt > comment.md
@@ -77,15 +78,6 @@ jobs:
           CUR=$(python3 -I "$RUNNER_TEMP/tools/tf-plan-gh.py" head-sha "$PR")
           [ "$CUR" = "$HEAD_SHA" ] || { echo "PR head moved to $CUR; no comment for $HEAD_SHA."; exit 0; }
           python3 -I "$RUNNER_TEMP/tools/tf-plan-gh.py" upsert "$PR" comment.md --mark pr-touch
-
-      # An edit to the body (adding `Destroy-ok:`) re-judges the plan's status without a new push.
-      - name: Re-judge the destroy gate
-        if: always()
-        shell: bash
-        run: |
-          # Exit 1 is a judged failure, which the status carries; any other code is an error.
-          RC=0; python3 -I "$RUNNER_TEMP/tools/tf-plan-gh.py" destroy-gate "$PR" "$HEAD_SHA" || RC=$?
-          [ "$RC" -le 1 ]
 
       - name: Fail on a flag with no reason
         if: steps.report.outputs.rc == '1'
