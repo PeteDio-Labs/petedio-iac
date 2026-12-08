@@ -191,8 +191,16 @@ resource "aws_s3_bucket_policy" "this" {
 # What the host syncs. Each change here reaches the host within two minutes of the apply.
 locals {
   config_files = {
+    # The host renders this with the version that runs there, which trails authentik_version
+    # while it walks authentik_upgrade_path (files/authentik-sync.sh, section 5).
+    "compose.yml.tmpl" = templatefile("${path.module}/files/docker-compose.yml.tftpl", {
+      authentik_version = "__AUTHENTIK_TAG__"
+    })
+    # For the one sync run that still uses the script from before compose.yml.tmpl. That script
+    # starts whatever tag this file names, so it stays at the version that ran then. Remove this
+    # object in the change that first raises authentik_version.
     "docker-compose.yml" = templatefile("${path.module}/files/docker-compose.yml.tftpl", {
-      authentik_version = var.authentik_version
+      authentik_version = "2024.12.5"
     })
     "settings.env" = join("\n", [
       "# Written by environments/authentik (PET-932). The host reads it on every sync.",
@@ -200,6 +208,8 @@ locals {
       "PARAM_PREFIX=${local.param_prefix}",
       "AWS_REGION=${var.aws_region}",
       "ACCEPT_RESTORE=${var.accept_restore}",
+      "AUTHENTIK_VERSION=${var.authentik_version}",
+      "UPGRADE_PATH=\"${join(" ", var.authentik_upgrade_path)}\"",
       "",
     ])
     "authentik-sync.sh"   = file("${path.module}/files/authentik-sync.sh")

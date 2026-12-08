@@ -40,8 +40,10 @@ variable "vpc_cidr" {
 
 variable "authentik_version" {
   description = <<-EOT
-    The Authentik image tag. It must equal authentik_version in ansible/roles/authentik/defaults/main.yml
-    while the lab copy exists, because the database moves between the two by pg_dump and pg_restore.
+    The Authentik version the host is going to. The host runs it once it has walked
+    authentik_upgrade_path. LXC 119 must reach the same version before its standby restores again,
+    because the database moves between the two by pg_dump and pg_restore
+    (docs/runbooks/authentik-aws.md, "Changing the Authentik version").
   EOT
   type        = string
   default     = "2024.12.5"
@@ -49,6 +51,27 @@ variable "authentik_version" {
   validation {
     condition     = can(regex("^20[0-9]{2}\\.[0-9]+\\.[0-9]+$", var.authentik_version))
     error_message = "authentik_version is a release tag such as 2024.12.5."
+  }
+}
+
+variable "authentik_upgrade_path" {
+  description = <<-EOT
+    The release tags the host walks to reach authentik_version, oldest first, ending in
+    authentik_version. Authentik refuses to skip a release line and cannot downgrade, so name the
+    newest patch of each line between the version that runs and the target. The host takes one
+    hop per sync run, dumps the database before each, and puts that dump back when a hop does not
+    come up healthy. Empty when authentik_version is the version that runs.
+  EOT
+  type        = list(string)
+  default     = []
+
+  validation {
+    condition     = alltrue([for v in var.authentik_upgrade_path : can(regex("^20[0-9]{2}\\.[0-9]+\\.[0-9]+$", v))])
+    error_message = "Each entry of authentik_upgrade_path is a release tag such as 2025.2.4."
+  }
+  validation {
+    condition     = length(var.authentik_upgrade_path) == 0 || var.authentik_upgrade_path[length(var.authentik_upgrade_path) - 1] == var.authentik_version
+    error_message = "authentik_upgrade_path ends in authentik_version."
   }
 }
 

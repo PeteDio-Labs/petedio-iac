@@ -181,18 +181,35 @@ Record the date and the result on the PET item. A drill that was never run is no
 
 ## Changing the Authentik version
 
-The standby restores only a backup written by its own version. So change both sides together:
+Authentik refuses to skip a release line and cannot downgrade. The AWS host walks the lines by
+itself, and 119 follows after the AWS side is proven.
 
-1. Raise `authentik_version` in `environments/authentik` and in `roles/authentik`, in one change.
-2. After the AWS host runs the new version, set the image tag in `/opt/authentik/docker-compose.yml`
-   inside 119 to the same version and run `docker compose pull server worker` there. Leave the
-   server and worker stopped. Every start from the Mac scripts is `docker compose up -d`, which
-   recreates the two containers from the new image, so a rollback opens the database with the
-   version that wrote it. `authentik-upgrade.sh` refuses a stopped stack, so this is a hand
-   step until the upgrade script has a standby mode.
+1. **Name the path.** In `environments/authentik`, set `authentik_version` to the target and
+   `authentik_upgrade_path` to the newest patch of each release line between the version that
+   runs and the target, ending in the target. Read the release notes of each line first. Apply it
+   through `aws-apply.yml`.
+2. **The host takes one hop per sync run.** Each hop pulls the image while the old version still
+   serves, stops the server and worker, dumps the database to `state/upgrade-pre-<version>.dump`
+   and to `backups/upgrade/` in the bucket, and starts the next version, which migrates the
+   database. Sign-in is down from the stop until the new version reports healthy.
+   `backups/status.json` shows `phase` `upgrading` and the `version` that runs.
+3. **A hop that does not come up healthy is put back.** The host restores the dump from before
+   that hop, starts the version that wrote it, writes `state/upgrade-blocked`, and reports
+   `error`. It does not try that hop again until someone removes the file. The journal of
+   `authentik-sync` holds the last server lines.
+4. **119 stays on the old version until the walk ends.** It is the way back: an emergency
+   rollback serves the copy from before the upgrade. Each standby run fails with `skew` during
+   that time, and `authentik-standby-not-running` fires after 13 hours. The LDAP outpost on 119
+   runs the old version against the new server until step 5.
+5. **Move 119.** Raise `authentik_version` in `roles/authentik`, set the image tags in
+   `/opt/authentik/docker-compose.yml` inside 119 to the same version, and recreate only `ldap`.
+   Leave the server and worker stopped. `authentik-upgrade.sh` refuses a stopped stack, so this
+   is a hand step until the standby role carries it. The next standby run restores the AWS
+   backup, which proves the two sides agree.
 
-Between the two steps each standby run fails with `skew`, and `authentik-standby-not-running`
-fires after 13 hours. 119 keeps the copy it holds.
+The compose file on the AWS host is written by `authentik-sync.sh` from `config/compose.yml.tmpl`
+with the tag of the version that runs, so a hand-run `docker compose` there never jumps the
+database ahead.
 
 ## Planned return to the lab
 
