@@ -143,7 +143,7 @@ def render(r, reason):
     data = {"files": r["files"], "terraform_roots": sorted(r["terraform"]), "playbooks": r["ansible"],
             "inventory_groups": r["hosts"], "monitors": r["monitors"],
             "flags": [{"file": p, "why": w} for p, w in r["flags"]], "reason": reason or None}
-    L.append(f"\n<!-- pr-touch-json {json.dumps(data, separators=(',', ':'))} -->")
+    L.append(f"\n<!-- pr-touch-json {json.dumps(data, separators=(',', ':')).replace('--', '-\\u002d')} -->")
     return "\n".join(L)
 
 
