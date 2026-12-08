@@ -44,10 +44,44 @@ case "$remote" in
     python3 -c 'import sys; compile(open(sys.argv[1]).read(), "mint.py", "exec")' "$FAKE_DIR/mint.py" || exit 1
     grep -q INTENT_API "$FAKE_DIR/mint.py" || exit 1
     grep -q 'expiring=True' "$FAKE_DIR/mint.py" || exit 1
-    grep -q 'timedelta(hours=24)' "$FAKE_DIR/mint.py" || exit 1
+    grep -q 'AK_MINT_HOURS' "$FAKE_DIR/mint.py" || exit 1
+    case "$remote" in *"AK_MINT_HOURS='24'"*) ;; *) echo "lab mint is not 24 hours" >&2; exit 1 ;; esac
     echo "some warning from ak"
     [ "${FAKE_NO_MARKER:-0}" = 1 ] || echo "MINTED_TOKEN_KEY=$FAKE_KEY" ;;
   *) echo "unexpected remote: $remote" >&2; exit 1 ;;
+esac
+SH
+
+# Fake aws: sts, ec2 and ssm. The SSM command is re-parsed by sh the way the host would, with
+# `cd` and `docker` as functions that print their arguments NUL-separated.
+cat > "$W/bin/aws" <<'SH'
+#!/usr/bin/env bash
+printf 'aws %s\n' "$*" >> "$FAKE_ARGS_LOG"
+case "$*" in
+  *"sts get-caller-identity"*) echo "${FAKE_ACCT:-847547470418}" ;;
+  *"ec2 describe-instances"*)
+    case "${FAKE_INSTANCES:-1}" in 0) echo '[]' ;; 2) echo '["i-aaa","i-bbb"]' ;; *) echo '["i-0123456789"]' ;; esac ;;
+  *"ssm send-command"*)
+    [ "${FAKE_SSM_SEND_FAIL:-0}" = 1 ] && { echo "AccessDenied" >&2; exit 254; }
+    pf="$(printf '%s' "$*" | sed -n 's/.*--parameters file:\/\/\([^ ]*\).*/\1/p')"
+    cmd="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["commands"][1])' "$pf")"
+    sh -c "cd() { :; }; docker() { shift; printf '%s\\0' \"\$@\"; }; $cmd" > "$FAKE_DIR/argv" || exit 1
+    code_arg="$(tr '\0' '\n' < "$FAKE_DIR/argv" | tail -n 1)"
+    case "$code_arg" in
+      'exec(__import__("base64").b64decode("'*'").decode())') ;;
+      *) echo "bad code argument: $code_arg" >&2; exit 1 ;;
+    esac
+    b64="${code_arg#exec(__import__(\"base64\").b64decode(\"}"; b64="${b64%\").decode())}"
+    printf '%s' "$b64" | base64 -d > "$FAKE_DIR/mint.py" || exit 1
+    python3 -c 'import sys; compile(open(sys.argv[1]).read(), "mint.py", "exec")' "$FAKE_DIR/mint.py" || exit 1
+    grep -q 'expiring=True' "$FAKE_DIR/mint.py" || exit 1
+    tr '\0' '\n' < "$FAKE_DIR/argv" | grep -q "AK_MINT_HOURS=4" || { echo "aws mint is not 4 hours" >&2; exit 1; }
+    echo cmd-123 ;;
+  *"ssm get-command-invocation"*)
+    out="some warning from ak"; [ "${FAKE_NO_MARKER:-0}" = 1 ] || out="$out
+MINTED_TOKEN_KEY=$FAKE_KEY"
+    python3 -c 'import json,sys; print(json.dumps({"Status": sys.argv[1], "StandardOutputContent": sys.argv[2], "StandardErrorContent": "boom"}))' "${FAKE_SSM_STATUS:-Success}" "$out" ;;
+  *) echo "unexpected aws: $*" >&2; exit 1 ;;
 esac
 SH
 
@@ -70,16 +104,23 @@ cfg="$(cat)"
 case "$cfg" in *"Bearer $FAKE_KEY"*) ;; *) echo "token missing from curl config" >&2; exit 1 ;; esac
 printf '%s' "${FAKE_HTTP:-200}"
 SH
-chmod +x "$W/bin/ssh" "$W/bin/vault" "$W/bin/curl"
+chmod +x "$W/bin/ssh" "$W/bin/vault" "$W/bin/curl" "$W/bin/aws"
+# The sleep between SSM polls is real time in the script; a stub keeps the test fast.
+cat > "$W/bin/sleep" <<'SH'
+#!/bin/sh
+exit 0
+SH
+chmod +x "$W/bin/sleep"
 
 pass=0 fail=0 n=0
-run() {  # <want: pass|stop> <label> [VAR=value ...]
+ARGS="--lab"
+run() {  # <want: pass|stop> <label> [VAR=value ...]; ARGS holds the script's arguments
   want="$1"; label="$2"; shift 2
   n=$((n + 1))
   rm -f "$W/stored" "$W/argv" "$W/args.log"; : > "$W/args.log"
   got=stop
   if out="$(env "$@" PATH="$W/bin:$PATH" FAKE_DIR="$W" FAKE_KEY="$KEY" FAKE_ARGS_LOG="$W/args.log" \
-      VAULT_TOKEN=fake PVE_SSH_KEY="$W/sshkey" "${TEST_BASH:-bash}" "$SCRIPT" 2>&1)"; then
+      VAULT_TOKEN=fake PVE_SSH_KEY="$W/sshkey" "${TEST_BASH:-bash}" "$SCRIPT" $ARGS 2>&1)"; then
     got=pass
   fi
   problem=""
@@ -87,8 +128,7 @@ run() {  # <want: pass|stop> <label> [VAR=value ...]
   if grep -q "$KEY" "$W/args.log"; then problem="$problem; token key found in a command's arguments"; fi
   case "$out" in *"$KEY"*) problem="$problem; token key printed" ;; esac
   if [ "$want" = pass ] && [ "$(cat "$W/stored" 2>/dev/null)" != "$KEY" ]; then problem="$problem; Vault did not receive the key on stdin"; fi
-  if [ "$want" = stop ] && [ -s "$W/stored" ] && [ "$label" != "http 401" ] && [ "$label" != "http 403" ] \
-     && [ "$label" != "http 000" ] && [ "$label" != "http 500" ]; then problem="$problem; Vault was written on a failed mint"; fi
+  case "$label" in *"http "*) : ;; *) if [ "$want" = stop ] && [ -s "$W/stored" ]; then problem="$problem; Vault was written on a failed mint"; fi ;; esac
   if [ -n "$problem" ]; then fail=$((fail + 1)); echo "FAIL: $label: $problem"; echo "$out" | sed 's/^/    /'; else pass=$((pass + 1)); fi
 }
 
@@ -101,6 +141,21 @@ run stop "http 403" FAKE_HTTP=403
 run stop "http 000" FAKE_HTTP=000
 run stop "http 500" FAKE_HTTP=500
 run stop "bad user name" AUTHENTIK_USER="ak;rm"
+
+# The AWS copy serves auth.pdlab.dev, so it is the default mode.
+ARGS="--profile fake"
+run pass "aws: happy path"
+run stop "aws: wrong account" FAKE_ACCT=111111111111
+run stop "aws: no instance" FAKE_INSTANCES=0
+run stop "aws: two instances" FAKE_INSTANCES=2
+run stop "aws: ssm send refused" FAKE_SSM_SEND_FAIL=1
+run stop "aws: ssm command failed" FAKE_SSM_STATUS=Failed
+run stop "aws: no marker line" FAKE_NO_MARKER=1
+run stop "aws: http 401" FAKE_HTTP=401
+ARGS=""
+run stop "no mode: neither --profile nor --lab"
+ARGS="--lab --profile fake"
+run stop "--lab with --profile"
 
 echo "test-seed-authentik-api-token: $pass of $n cases passed"
 [ "$fail" = 0 ] && [ "$n" -gt 0 ]
