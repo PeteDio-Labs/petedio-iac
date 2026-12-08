@@ -47,6 +47,7 @@ case "$cmd" in
     if [ -s "$LAB/served" ]; then echo "served_at=$(cat "$LAB/served")"; fi ;;
   *"systemctl start --no-block authentik-standby.service"*) ;;
   *"compose ps --status running --services"*) printf 'postgresql\nredis\n'; [ "$(cat "$LAB/state")" = running ] && printf 'server\nworker\n'; exit 0 ;;
+  *"AUTHENTIK_HOST:"*"/opt/authentik/docker-compose.yml"*) echo "      AUTHENTIK_HOST: \"${OUTPOST_HOST:-https://auth.pdlab.dev}\"" ;;
   *"cat /opt/authentik/.env"*) printf 'AUTHENTIK_SECRET_KEY=fake\nPG_PASS=fake\n' ;;
   *'docker inspect $(docker compose ps -aq server)'*)
     if [ "${NO_MEDIA_MOUNT:-0}" = 1 ]; then echo '[{"Mounts":[{"Destination":"/templates","Source":"/opt/authentik/custom-templates"}]}]'
@@ -202,11 +203,15 @@ echo "case 17: the server on 119 has no /media mount"
 fresh; rc="$(run NO_MEDIA_MOUNT=1 bash "$SEED" --profile p --final)"
 [ "$rc" = 1 ] && says "no /media mount" && ! uploaded && [ "$(state)" = running ] && ok "exit 1, nothing uploaded, 119 started again" || bad "rc=$rc state=$(state); $(tail -n 3 "$LAB/out")"
 
+echo "case 18: the LDAP outpost on 119 asks the local server"
+fresh; rc="$(run OUTPOST_HOST=http://server:9000 bash "$SEED" --profile p --final)"
+[ "$rc" = 1 ] && says "LDAP would fail" && [ "$(state)" = running ] && ! grep -q 'compose stop' "$LAB/log" && ! uploaded && ok "--final refuses before any stop, and 119 keeps serving" || bad "rc=$rc state=$(state); $(tail -n 3 "$LAB/out")"
+
 echo "case 16: flags that belong to another mode"
 fresh; rc="$(run bash "$SEED" --profile p --drill)"
 [ "$rc" = 2 ] && [ ! -s "$LAB/aws.log" ] && [ ! -s "$LAB/log" ] && ok "--drill without --start-lab exits 2 before any call" || bad "rc=$rc; $(tail -n 3 "$LAB/out")"
 fresh; rc="$(run bash "$SEED" --profile p --rearm --final)"
 [ "$rc" = 2 ] && [ ! -s "$LAB/aws.log" ] && [ ! -s "$LAB/log" ] && ok "--rearm with --final exits 2 before any call" || bad "rc=$rc; $(tail -n 3 "$LAB/out")"
 
-echo "test-seed-authentik-aws: $PASS passed, $FAIL failed, across 17 cases."
-[ "$FAIL" -eq 0 ] && [ "$PASS" -eq 27 ] || { echo "FAIL: expected 27 checks to pass."; exit 1; }
+echo "test-seed-authentik-aws: $PASS passed, $FAIL failed, across 18 cases."
+[ "$FAIL" -eq 0 ] && [ "$PASS" -eq 28 ] || { echo "FAIL: expected 28 checks to pass."; exit 1; }

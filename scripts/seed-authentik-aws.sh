@@ -33,7 +33,8 @@
 #
 #   AWS:   a profile for account 847547470418 that can write SSM parameters and the bucket.
 #   Vault: $VAULT_TOKEN, else the macOS Keychain item $VAULT_TOKEN_KEYCHAIN_ITEM. Reads kv/iac/cloudflare.
-#   pve03: ssh as root (default root@192.168.50.10), which runs `pct exec 119`.
+#   pve03: ssh as root (default root@192.168.50.10), which runs `pct exec 119`. The key is
+#          $PVE_SSH_KEY (default ~/.ssh/id_ed25519_proxmox_pedro).
 #
 # Usage:
 #   ./scripts/seed-authentik-aws.sh --profile <profile>                   # secrets only
@@ -86,7 +87,11 @@ step(){ printf '\n\033[1;36m== %s ==\033[0m\n' "$*"; }
 die(){ printf '\033[1;31mABORT: %s\033[0m\n' "$*" >&2; exit 1; }
 
 # LXC 119's server and worker. `docker compose ps` names what runs, so each check prints what it read.
-lab(){ ssh -o BatchMode=yes "$PVE" "pct exec $VMID -- $1"; }
+# root@pve03 accepts the Proxmox key, which is not an ssh default identity. When the key file is
+# absent, ssh falls back to its own identities and agent.
+PVE_SSH_KEY="${PVE_SSH_KEY:-$HOME/.ssh/id_ed25519_proxmox_pedro}"
+pve_ssh(){ if [ -f "$PVE_SSH_KEY" ]; then ssh -o BatchMode=yes -o IdentitiesOnly=yes -i "$PVE_SSH_KEY" "$@"; else ssh -o BatchMode=yes "$@"; fi; }
+lab(){ pve_ssh "$PVE" "pct exec $VMID -- $1"; }
 # Prints which of server and worker run. A failed read returns 1, so it never reads as "none".
 lab_running(){ local o; o="$(lab "sh -c 'cd /opt/authentik && docker compose ps --status running --services'")" || return 1; printf '%s\n' "$o" | grep -E '^(server|worker)$' | tr '\n' ' ' || true; }
 # Every command that stops or starts 119 runs under the standby's lock inside the guest, so it
@@ -227,7 +232,7 @@ cf "cfd_tunnel/$TID/token" | jq -r '.result // empty' > "$TMP/tunnel-token" || d
 put_param tunnel_token "$TMP/tunnel-token"
 
 step "Authentik .env from LXC $VMID on $PVE"
-ssh -o BatchMode=yes "$PVE" "pct exec $VMID -- cat /opt/authentik/.env" > "$TMP/env" || die "could not read /opt/authentik/.env from LXC $VMID."
+pve_ssh "$PVE" "pct exec $VMID -- cat /opt/authentik/.env" > "$TMP/env" || die "could not read /opt/authentik/.env from LXC $VMID."
 grep -q '^AUTHENTIK_SECRET_KEY=.' "$TMP/env" || die "the .env holds no AUTHENTIK_SECRET_KEY."
 grep -q '^PG_PASS=.' "$TMP/env" || die "the .env holds no PG_PASS."
 echo "  read $(grep -c '=' "$TMP/env") settings (names only: $(sed -n 's/=.*//p' "$TMP/env" | tr '\n' ' '))"
@@ -253,12 +258,20 @@ if [ "$COPY" -eq 1 ]; then
   if printf '%s\n' "$ST" | grep -Eq '^armed=[0-9]'; then die "LXC $VMID is the armed standby of a cutover ($(printf '%s\n' "$ST" | grep '^armed=')), so the AWS copy is the newer one. Nothing was copied."; fi
   echo "  LXC $VMID serves (read: $UP) and is not armed"
   step "Data copy from LXC $VMID (it keeps serving)"
-  PG="$(ssh -o BatchMode=yes "$PVE" "pct exec $VMID -- docker ps --format '{{.Names}}'" | grep -E 'postgres' | head -n 1 || true)"
+  PG="$(pve_ssh "$PVE" "pct exec $VMID -- docker ps --format '{{.Names}}'" | grep -E 'postgres' | head -n 1 || true)"
   [ -n "$PG" ] || die "no running Postgres container on LXC $VMID."
-  VER="$(ssh -o BatchMode=yes "$PVE" "pct exec $VMID -- docker exec $PG sh -c 'psql -U \"\$POSTGRES_USER\" -d \"\$POSTGRES_DB\" -tAc \"show server_version_num\"'" | tr -d '[:space:]')"
+  VER="$(pve_ssh "$PVE" "pct exec $VMID -- docker exec $PG sh -c 'psql -U \"\$POSTGRES_USER\" -d \"\$POSTGRES_DB\" -tAc \"show server_version_num\"'" | tr -d '[:space:]')"
   case "$VER" in ''|*[!0-9]*) die "could not read the Postgres version from $PG." ;; esac
   [ "$VER" -lt 170000 ] || die "LXC $VMID runs Postgres $VER. The AWS host runs 16, which cannot restore a newer dump. Raise the image in environments/authentik first."
   if [ "$FINAL" -eq 1 ]; then
+    step "Where does the LDAP outpost on LXC $VMID ask"
+    # The outpost stays on 119 after the cutover. One that asks the local server (http://server:9000)
+    # loses it when the server stops, and every LDAP bind fails (2026-12-07). It must ask the public
+    # name, which follows the copy that serves. The standby role sets it.
+    OUTPOST="$(lab "grep -E '^[[:space:]]*AUTHENTIK_HOST:' /opt/authentik/docker-compose.yml" | tr -d ' "\r' || true)"
+    [ "$(printf '%s\n' "$OUTPOST" | grep -c .)" -eq 1 ] || die "read $(printf '%s\n' "$OUTPOST" | grep -c .) AUTHENTIK_HOST lines in LXC $VMID's compose file, and expected 1 (the ldap outpost). Nothing was stopped."
+    [ "$OUTPOST" = "AUTHENTIK_HOST:https://auth.pdlab.dev" ] || die "the LDAP outpost on LXC $VMID asks '${OUTPOST#AUTHENTIK_HOST:}', not https://auth.pdlab.dev, so LDAP would fail once 119's server stops. Apply services/configure-authentik-standby.yml first. Nothing was stopped."
+    echo "  the outpost asks https://auth.pdlab.dev"
     step "Final copy: stop the server and worker on LXC $VMID (sign-in pauses here)"
     LAB_STOPPED=1
     # 119 is not armed yet, so a standby timer run during the copy restores nothing.
@@ -267,10 +280,10 @@ if [ "$COPY" -eq 1 ]; then
     [ -z "$UP" ] || die "after the stop, LXC $VMID still runs: $UP. Nothing was copied."
     echo "  stopped; read 0 of server and worker running"
   fi
-  SRC_COUNTS="$(printf '%s\n' "$COUNT_SQL" | ssh -o BatchMode=yes "$PVE" "pct exec $VMID -- docker exec -i $PG sh -c 'psql -U \"\$POSTGRES_USER\" -d \"\$POSTGRES_DB\" -tA'" | tr -d '\r\n')" || die "could not read the row counts on LXC $VMID."
+  SRC_COUNTS="$(printf '%s\n' "$COUNT_SQL" | pve_ssh "$PVE" "pct exec $VMID -- docker exec -i $PG sh -c 'psql -U \"\$POSTGRES_USER\" -d \"\$POSTGRES_DB\" -tA'" | tr -d '\r\n')" || die "could not read the row counts on LXC $VMID."
   printf '%s' "$SRC_COUNTS" | grep -Eq '^users=[0-9]+ groups=[0-9]+ apps=[0-9]+ providers=[0-9]+ events=[0-9]+$' || die "the row counts on LXC $VMID read as '$(printf '%s' "$SRC_COUNTS" | cut -c1-80)'."
   echo "  LXC $VMID holds: $SRC_COUNTS"
-  ssh -o BatchMode=yes "$PVE" "pct exec $VMID -- docker exec $PG sh -c 'pg_dump -Fc -U \"\$POSTGRES_USER\" \"\$POSTGRES_DB\"'" > "$TMP/authentik.dump" \
+  pve_ssh "$PVE" "pct exec $VMID -- docker exec $PG sh -c 'pg_dump -Fc -U \"\$POSTGRES_USER\" \"\$POSTGRES_DB\"'" > "$TMP/authentik.dump" \
     || die "pg_dump on LXC $VMID failed."
   DS="$(wc -c < "$TMP/authentik.dump" | tr -d ' ')"
   [ "$DS" -gt 100000 ] || die "the dump is $DS bytes, too small for an Authentik database."
@@ -278,7 +291,7 @@ if [ "$COPY" -eq 1 ]; then
   # mount at /opt/authentik/media is the other layout, so read the server's own /media mount.
   MEDIA_SRC="$(lab "sh -c 'cd /opt/authentik && docker inspect \$(docker compose ps -aq server)'" | jq -r '.[0].Mounts[] | select(.Destination == "/media") | .Source')" || die "could not read where LXC $VMID keeps its media."
   case "$MEDIA_SRC" in /*) ;; *) die "LXC $VMID's server has no /media mount (read '$MEDIA_SRC')." ;; esac
-  ssh -o BatchMode=yes "$PVE" "pct exec $VMID -- tar -czf - -C $MEDIA_SRC ." > "$TMP/media.tar.gz" || die "could not read $MEDIA_SRC on LXC $VMID."
+  pve_ssh "$PVE" "pct exec $VMID -- tar -czf - -C $MEDIA_SRC ." > "$TMP/media.tar.gz" || die "could not read $MEDIA_SRC on LXC $VMID."
   STAMP="$(date -u +%Y%m%dT%H%M%SZ)"
   aws_ s3 cp "$TMP/authentik.dump" "s3://$BUCKET/migrate/authentik.dump" --only-show-errors
   aws_ s3 cp "$TMP/media.tar.gz" "s3://$BUCKET/migrate/media.tar.gz" --only-show-errors

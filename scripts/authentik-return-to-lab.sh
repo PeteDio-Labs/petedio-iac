@@ -29,7 +29,8 @@
 # It places no credential. It runs commands on the AWS host through SSM Run Command.
 #
 #   AWS:   a profile for account 847547470418 that can use SSM Run Command and read the bucket.
-#   pve03: ssh as root (default root@192.168.50.10), which runs `pct exec 119`.
+#   pve03: ssh as root (default root@192.168.50.10), which runs `pct exec 119`. The key is
+#          $PVE_SSH_KEY (default ~/.ssh/id_ed25519_proxmox_pedro).
 #
 # Usage:
 #   ./scripts/authentik-return-to-lab.sh --profile <profile>
@@ -54,7 +55,11 @@ step(){ printf '\n\033[1;36m== %s ==\033[0m\n' "$*"; }
 die(){ printf '\033[1;31mABORT: %s\033[0m\n' "$*" >&2; exit 1; }
 for t in aws jq ssh; do command -v "$t" >/dev/null || die "$t not in PATH."; done
 aws_(){ aws --profile "$PROFILE" --region "$REGION" --no-cli-pager "$@"; }
-lab(){ ssh -o BatchMode=yes "$PVE" "pct exec $VMID -- $1"; }
+# root@pve03 accepts the Proxmox key, which is not an ssh default identity. When the key file is
+# absent, ssh falls back to its own identities and agent.
+PVE_SSH_KEY="${PVE_SSH_KEY:-$HOME/.ssh/id_ed25519_proxmox_pedro}"
+pve_ssh(){ if [ -f "$PVE_SSH_KEY" ]; then ssh -o BatchMode=yes -o IdentitiesOnly=yes -i "$PVE_SSH_KEY" "$@"; else ssh -o BatchMode=yes "$@"; fi; }
+lab(){ pve_ssh "$PVE" "pct exec $VMID -- $1"; }
 # Prints which of server and worker run. A failed read returns 1, so it never reads as "none".
 lab_running(){ local o; o="$(lab "sh -c 'cd /opt/authentik && docker compose ps --status running --services'")" || return 1; printf '%s\n' "$o" | grep -E '^(server|worker)$' | tr '\n' ' ' || true; }
 locked(){ lab "flock -w 900 /run/authentik-standby.lock sh -c '$1'"; }
@@ -187,7 +192,7 @@ PG="$(lab "docker ps --format '{{.Names}}'" | grep -E 'postgres' | head -n 1 || 
 [ -n "$PG" ] || die "no running Postgres container on LXC $VMID."
 # Must equal COUNT_SQL in environments/authentik/files/authentik-sync.sh.
 COUNT_SQL="select 'users=' || (select count(*) from authentik_core_user) || ' groups=' || (select count(*) from authentik_core_group) || ' apps=' || (select count(*) from authentik_core_application) || ' providers=' || (select count(*) from authentik_core_provider) || ' events=' || (select count(*) from authentik_events_event);"
-LAB_COUNTS="$(printf '%s\n' "$COUNT_SQL" | ssh -o BatchMode=yes "$PVE" "pct exec $VMID -- docker exec -i $PG sh -c 'psql -U \"\$POSTGRES_USER\" -d \"\$POSTGRES_DB\" -tA'" | tr -d '\r\n')" || die "could not read the row counts on LXC $VMID."
+LAB_COUNTS="$(printf '%s\n' "$COUNT_SQL" | pve_ssh "$PVE" "pct exec $VMID -- docker exec -i $PG sh -c 'psql -U \"\$POSTGRES_USER\" -d \"\$POSTGRES_DB\" -tA'" | tr -d '\r\n')" || die "could not read the row counts on LXC $VMID."
 echo "  LXC $VMID holds: $LAB_COUNTS"
 [ "$LAB_COUNTS" = "$AWS_COUNTS" ] || die "the counts differ. AWS: $AWS_COUNTS. LXC $VMID: $LAB_COUNTS. The return stops here."
 

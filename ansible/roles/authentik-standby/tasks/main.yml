@@ -145,6 +145,68 @@
     - authentik_standby_differs
     - not ansible_check_mode
 
+# The compose file in the guest is not templated from this repo, so the role edits the one line.
+- name: Read where the LDAP outpost asks
+  ansible.builtin.command:
+    argv:
+      - pct
+      - exec
+      - "{{ authentik_standby_vmid }}"
+      - --
+      - grep
+      - -E
+      - "^[[:space:]]*AUTHENTIK_HOST:"
+      - /opt/authentik/docker-compose.yml
+  register: authentik_standby_outpost
+  changed_when: false
+  failed_when: false
+  check_mode: false  # lab-action: read-only
+
+- name: Require one outpost line
+  ansible.builtin.assert:
+    that: authentik_standby_outpost.stdout_lines | length == 1
+    fail_msg: >-
+      Read {{ authentik_standby_outpost.stdout_lines | length }} AUTHENTIK_HOST lines in guest
+      {{ authentik_standby_vmid }}'s compose file, and expected 1, on the ldap service. Nothing was changed.
+
+- name: Decide whether the outpost line differs
+  ansible.builtin.set_fact:
+    authentik_standby_outpost_differs: >-
+      {{ (authentik_standby_outpost.stdout | trim) != 'AUTHENTIK_HOST: "' ~ authentik_standby_outpost_host ~ '"' }}
+
+- name: Report the outpost line
+  ansible.builtin.debug:
+    msg: >-
+      Read 1 AUTHENTIK_HOST line: {{ authentik_standby_outpost.stdout | trim }}.
+      {{ 'It differs: this run sets ' ~ authentik_standby_outpost_host ~ ' and recreates the ldap service.'
+         if authentik_standby_outpost_differs else 'It matches: nothing to change.' }}
+
+# Under the standby's lock, so a restore never runs against a half-written compose file. The copy
+# is the way back, and `config -q` refuses a file the edit broke before any container changes.
+- name: Point the LDAP outpost at the public name
+  ansible.builtin.command:
+    argv:
+      - pct
+      - exec
+      - "{{ authentik_standby_vmid }}"
+      - --
+      - flock
+      - -w
+      - "900"
+      - /run/authentik-standby.lock
+      - sh
+      - -c
+      - >-
+        cd /opt/authentik &&
+        cp -p docker-compose.yml "docker-compose.yml.pre-outpost-$(date -u +%Y%m%dT%H%M%SZ)" &&
+        sed -i -E 's|^([[:space:]]*AUTHENTIK_HOST:[[:space:]]*).*$|\1"{{ authentik_standby_outpost_host }}"|' docker-compose.yml &&
+        docker compose config -q &&
+        docker compose up -d --no-deps ldap
+  changed_when: true
+  when:
+    - authentik_standby_outpost_differs
+    - not ansible_check_mode
+
 # `status` only prints the state file. It exits 1 when a restore is half done, and the assert
 # below fails the play on that.
 # The last two lines are for the reader: a service whose restart policy is not unless-stopped
