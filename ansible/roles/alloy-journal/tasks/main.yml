@@ -41,6 +41,18 @@
     append: true
   notify: Restart alloy
 
+# A log file the alloy user cannot read ships nothing and says nothing, so read each one as alloy first.
+- name: Read every media log file as the alloy user
+  ansible.builtin.command:
+    argv: [runuser, -u, alloy, --, test, -r, "{{ item.path }}"]
+  loop: "{{ alloy_journal_media_files }}"
+  loop_control:
+    label: "{{ item.app }}: {{ item.path }}"
+  changed_when: false
+  failed_when: media_log_read.rc != 0
+  register: media_log_read
+  when: alloy_journal_media_files | length > 0
+
 - name: Land the Alloy config
   ansible.builtin.template:
     src: config.alloy.j2
@@ -99,8 +111,26 @@
   delegate_to: localhost
   become: false
 
+# Alloy counts the files it tails. A quiet app may write nothing for an hour, so count files, not lines.
+- name: Ask Alloy how many media log files it tails
+  ansible.builtin.uri:
+    url: "http://{{ alloy_journal_listen }}/metrics"
+    return_content: true
+  register: alloy_media_metrics
+  until: >-
+    (alloy_media_metrics.content
+    | regex_findall('loki_source_file_files_active_total\\{[^}]*loki.source.file.media[^}]*\\} ([0-9]+)')
+    | first | default('0') | int)
+    >= (alloy_journal_media_files | length)
+  retries: 12
+  delay: 5
+  when: alloy_journal_media_files | length > 0
+
 - name: Say what was examined
   ansible.builtin.debug:
     msg: >-
       alloy is ready on {{ inventory_hostname }}, and Loki returned the canary warning written at
       {{ ansible_facts['date_time']['epoch'] }}.
+      {{ ('Alloy tails ' ~ (alloy_journal_media_files | length) ~ ' media log file(s): '
+      ~ (alloy_journal_media_files | map(attribute='app') | join(', ')) ~ '.')
+      if alloy_journal_media_files | length > 0 else 'No media log files on this host.' }}
