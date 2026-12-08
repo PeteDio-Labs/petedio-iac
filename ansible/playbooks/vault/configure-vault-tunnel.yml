@@ -1,0 +1,92 @@
+---
+# vault/configure-vault-tunnel.yml — the cloudflared connector's host settings on LXC 223 (PET-947).
+#
+# Installs a pinned cloudflared, its service user, a public copy of Vault's certificate and the
+# systemd unit. It starts nothing and holds no credential: the unit reads TUNNEL_TOKEN from
+# /etc/cloudflared/vault.env, which scripts/deploy-vault-tunnel.sh places and starts. Until that
+# file exists the unit cannot run, so this play never brings secrets.pdlab.dev online.
+#
+# The package comes from a pinned GitHub release asset, checked against a SHA-256 below, rather
+# than from Cloudflare's apt repository, whose signing key and package version would both float.
+# To update: set cloudflared_version and cloudflared_sha256 together from the release's
+# `cloudflared-linux-amd64.deb`, in a reviewed PR.
+#
+# Run from the Mac (scripts/deploy-vault-tunnel.sh does it). It is not on the lab-action allowlist:
+# the lab runner reaches the Proxmox nodes, not LXC 223.
+
+- name: Configure the cloudflared connector for secrets.pdlab.dev (LXC 223)
+  hosts: vault
+  become: true
+
+  vars:
+    cloudflared_version: "2026.12.0"
+    cloudflared_sha256: "463f9762f77350d19cccfa2e8a518f7d69465af9532ef68427c6d1f740c5417d"
+    cloudflared_deb_url: "https://github.com/cloudflare/cloudflared/releases/download/{{ cloudflared_version }}/cloudflared-linux-amd64.deb"
+
+  tasks:
+    - name: Download the pinned cloudflared package
+      ansible.builtin.get_url:
+        url: "{{ cloudflared_deb_url }}"
+        dest: "/var/cache/cloudflared-{{ cloudflared_version }}.deb"
+        checksum: "sha256:{{ cloudflared_sha256 }}"
+        mode: "0644"
+
+    - name: Install the pinned cloudflared package
+      ansible.builtin.apt:
+        deb: "/var/cache/cloudflared-{{ cloudflared_version }}.deb"
+        state: present
+
+    - name: Create the connector's service user
+      ansible.builtin.user:
+        name: cloudflared-vault
+        system: true
+        create_home: false
+        shell: /usr/sbin/nologin
+
+    - name: Create the connector's configuration directory
+      ansible.builtin.file:
+        path: /etc/cloudflared
+        state: directory
+        owner: root
+        group: root
+        mode: "0755"
+
+    # Vault's key directory is vault-only, so the connector reads a copy of the public certificate.
+    - name: Copy Vault's public certificate for the tunnel's ca_pool
+      ansible.builtin.copy:
+        src: /opt/vault/tls/vault.crt
+        dest: /etc/cloudflared/vault-ca.crt
+        remote_src: true
+        owner: root
+        group: root
+        mode: "0644"
+
+    - name: Install the connector's systemd unit
+      ansible.builtin.copy:
+        dest: /etc/systemd/system/cloudflared-vault.service
+        owner: root
+        group: root
+        mode: "0644"
+        content: |
+          [Unit]
+          Description=cloudflared for secrets.pdlab.dev (PET-947)
+          After=network-online.target vault.service
+          Wants=network-online.target
+          ConditionPathExists=/etc/cloudflared/vault.env
+
+          [Service]
+          EnvironmentFile=/etc/cloudflared/vault.env
+          ExecStart=/usr/bin/cloudflared --no-autoupdate tunnel run
+          User=cloudflared-vault
+          NoNewPrivileges=yes
+          Restart=on-failure
+          RestartSec=5
+
+          [Install]
+          WantedBy=multi-user.target
+      notify: Reload systemd
+
+  handlers:
+    - name: Reload systemd
+      ansible.builtin.systemd:
+        daemon_reload: true

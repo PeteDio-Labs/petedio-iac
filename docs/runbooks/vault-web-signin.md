@@ -31,7 +31,7 @@ Run these in order. The name stays offline until the last step.
 2. Run `scripts/apply-vault-config.sh` on the Mac. It moves the OIDC role's redirect URI to `secrets.pdlab.dev` and creates the two quotas.
 3. Run `scripts/seed-authentik-api-token.sh`, then `scripts/seed-vault-oidc.sh`. The second adds the `secrets.pdlab.dev` callback to the Authentik `vault` provider when it is missing, and changes nothing else.
 4. Run `scripts/deploy-vault-seal.sh --key-id <id>`. It renders the listener's forwarded-address settings and restarts Vault, which unseals itself through KMS. Pass the key id: a render without it drops the seal, and the playbook refuses to run.
-5. Run `scripts/deploy-vault-tunnel.sh`. It places the tunnel token on LXC 223, starts the connector, and proves three requests through the public name: the seal status answers 200, and `sys/init` and the userpass login answer 404.
+5. Run `scripts/deploy-vault-tunnel.sh`. It runs `configure-vault-tunnel.yml` for the host settings, places the tunnel token on LXC 223, starts the connector, and proves three requests through the public name: the seal status answers 200, and `sys/init` and the userpass login answer 404.
 
 ### Take it offline
 
@@ -39,9 +39,8 @@ Run `scripts/deploy-vault-tunnel.sh --stop`. The name stops answering and the La
 
 ### Rotate the tunnel token
 
-Run `scripts/deploy-vault-tunnel.sh` again. It reads the token from Cloudflare and rewrites the file.
+Run `scripts/deploy-vault-tunnel.sh --rotate`. Reading a token does not change it, so a plain run keeps the old token valid. `--rotate` sets a new tunnel secret through Cloudflare's update-tunnel call, which ends the old token's right to open connections. It then clears the tunnel's existing connections, writes the new token and restarts the connector. Rotate after any suspicion that `/etc/cloudflared/vault.env` leaked.
 
-## If it breaks
+### Update cloudflared
 
-- A sealed Vault shows no sign-in. It unseals itself through AWS KMS: see `vault-kms-seal.md`.
-- If Authentik is down, use the root token, which stays valid.
+The connector's package is pinned in `ansible/playbooks/vault/configure-vault-tunnel.yml` by version and SHA-256 of the release's `cloudflared-linux-amd64.deb`. To update, change both values together in a reviewed PR, then run `scripts/deploy-vault-tunnel.sh`.

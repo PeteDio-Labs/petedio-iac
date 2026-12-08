@@ -6,9 +6,9 @@
 # This reads it from the Cloudflare API with the key in kv/iac/cloudflare, and sends it on stdin
 # into a 0600 file inside LXC 223. It never reaches argv, the repo or the screen.
 #
-# The connector is a systemd unit under its own user, so it cannot read Vault's key directory.
-# It reads a public copy of Vault's certificate at /etc/cloudflared/vault-ca.crt and verifies the
-# origin against it (the rule in environments/homelab/cloudflare-vault.tf). The script refreshes that copy on every run.
+# Host settings (a pinned, checksummed cloudflared, its user, the certificate copy, the unit) are
+# Ansible's: ansible/playbooks/vault/configure-vault-tunnel.yml. This script runs that play, then
+# does only what is a credential: place the token and start the unit.
 #
 # This script is what makes the name public: until the connector runs, secrets.pdlab.dev answers
 # with Cloudflare's error page. --stop takes the name offline again and keeps the unit installed.
@@ -22,15 +22,17 @@
 #
 # Usage:
 #   ./scripts/deploy-vault-tunnel.sh          # install or refresh the connector, then prove it
+#   ./scripts/deploy-vault-tunnel.sh --rotate # new tunnel secret, then redeploy: the old token stops working
 #   ./scripts/deploy-vault-tunnel.sh --stop   # stop the connector: the name goes offline
 set -euo pipefail
 umask 077
 
-STOP=0
+STOP=0; ROTATE=0
 while [ $# -gt 0 ]; do
   case "$1" in
     --stop) STOP=1; shift ;;
-    -h|--help) sed -n '2,24p' "$0"; exit 0 ;;
+    --rotate) ROTATE=1; shift ;;
+    -h|--help) sed -n '2,26p' "$0"; exit 0 ;;
     *) printf 'unknown argument: %s\n' "$1" >&2; exit 2 ;;
   esac
 done
@@ -80,38 +82,33 @@ cf "cfd_tunnel?name=$TUNNEL_NAME&is_deleted=false" > "$TMP/tunnels.json" || die 
 N="$(jq '.result | length' "$TMP/tunnels.json")"
 [ "$N" = "1" ] || die "expected exactly one tunnel named $TUNNEL_NAME, read $N. Has the Terraform apply for PET-947 run?"
 TID="$(jq -r '.result[0].id' "$TMP/tunnels.json")"
+if [ "$ROTATE" -eq 1 ]; then
+  # Reading a token does not change it. Rotating sets a new tunnel secret (Cloudflare's
+  # "update a tunnel" call), which ends the old token's right to open new connections.
+  NEWSECRET="$(head -c 32 /dev/urandom | base64)"
+  printf '{"tunnel_secret":"%s"}' "$NEWSECRET" > "$TMP/rotate.json"; unset NEWSECRET
+  curl -fsS -X PATCH -K "$TMP/cf-header" -H "Content-Type: application/json" --data-binary "@$TMP/rotate.json" "https://api.cloudflare.com/client/v4/accounts/$CF_ACCT/cfd_tunnel/$TID" >/dev/null || die "the tunnel secret rotation failed."
+  echo "rotated the tunnel secret"
+fi
 cf "cfd_tunnel/$TID/token" | jq -r '.result // empty' > "$TMP/tunnel-token" || die "the tunnel token read failed."
 [ -s "$TMP/tunnel-token" ] || die "Cloudflare returned an empty tunnel token."
 echo "read the token for tunnel $TUNNEL_NAME (not printed)"
 
-step "Install cloudflared on LXC $VMID"
-# Cloudflare publishes no trixie list, and 223 is Debian 13, so the bookworm list is the pin.
-ct "sh -c 'set -e; mkdir -p /usr/share/keyrings /etc/cloudflared; curl -fsSL https://pkg.cloudflare.com/cloudflare-main.gpg -o /usr/share/keyrings/cloudflare-main.gpg; echo \"deb [signed-by=/usr/share/keyrings/cloudflare-main.gpg] https://pkg.cloudflare.com/cloudflared bookworm main\" > /etc/apt/sources.list.d/cloudflared.list; apt-get update -qq; DEBIAN_FRONTEND=noninteractive apt-get install -y -qq cloudflared'" >/dev/null \
-  || die "the cloudflared install on LXC $VMID failed."
-V="$(ct "cloudflared --version" | head -1)" || die "cloudflared does not run on LXC $VMID."
-echo "installed: $V"
+step "Converge the connector's host settings with Ansible"
+# The package (pinned, checksummed), the user, the certificate copy and the unit are declared in
+# ansible/playbooks/vault/configure-vault-tunnel.yml. It starts nothing and holds no token.
+command -v ansible-playbook >/dev/null || die "ansible-playbook not in PATH."
+( cd "$REPO_ROOT/ansible" && ansible-playbook playbooks/vault/configure-vault-tunnel.yml ) || die "the Ansible play failed; nothing was started."
 
-step "Place the connector's files"
-ct "sh -c 'install -m 0644 /opt/vault/tls/vault.crt /etc/cloudflared/vault-ca.crt'" || die "could not copy Vault's public certificate."
-ct "sh -c 'id cloudflared-vault >/dev/null 2>&1 || useradd --system --no-create-home --shell /usr/sbin/nologin cloudflared-vault'" || die "could not create the service user."
+step "Place the token and start the connector"
 # The token travels on stdin into a 0600 root file that systemd reads, never as an argument.
 { printf 'TUNNEL_TOKEN='; cat "$TMP/tunnel-token"; echo; } | pve_ssh "$PVE" "pct exec $VMID -- sh -c 'umask 077; cat > /etc/cloudflared/vault.env'" || die "could not write the token file."
-UNIT='[Unit]
-Description=cloudflared for secrets.pdlab.dev (PET-947)
-After=network-online.target vault.service
-Wants=network-online.target
-
-[Service]
-EnvironmentFile=/etc/cloudflared/vault.env
-ExecStart=/usr/bin/cloudflared --no-autoupdate tunnel run
-User=cloudflared-vault
-NoNewPrivileges=yes
-Restart=on-failure
-RestartSec=5
-
-[Install]
-WantedBy=multi-user.target'
-printf '%s\n' "$UNIT" | pve_ssh "$PVE" "pct exec $VMID -- sh -c 'cat > /etc/systemd/system/cloudflared-vault.service'" || die "could not write the unit."
+if [ "$ROTATE" -eq 1 ]; then
+  # Drop every connection made with the old token before the restart, so the old token holds
+  # no live connector. Our restart then reconnects with the new token.
+  curl -fsS -X DELETE -K "$TMP/cf-header" "https://api.cloudflare.com/client/v4/accounts/$CF_ACCT/cfd_tunnel/$TID/connections" >/dev/null || die "could not clear the tunnel's old connections."
+  echo "cleared the old connections"
+fi
 ct "systemctl daemon-reload" || die "daemon-reload failed."
 ct "systemctl enable cloudflared-vault" >/dev/null 2>&1 || die "could not enable the unit."
 ct "systemctl restart cloudflared-vault" || die "could not start cloudflared-vault."
