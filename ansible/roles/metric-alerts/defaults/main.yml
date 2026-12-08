@@ -9,21 +9,27 @@
 # Discord bot API. It shares fate with the metrics host, which lab-watchdog does not watch: the
 # script posts when the store itself stops answering.
 
+# severity (default digest): page = its own DM now; digest = one DM per run, held in the quiet window
+# (02:30-03:30 ET, the backup window); log = the Loki event only. A series that resolved under six
+# hours ago does not notify again when it fires. See the "Alert digest" mock, option B (PET digest).
 metric_alerts_interval: "5min"
 
 # Each rule: name, summary, expr (PromQL that returns a series per offender and nothing when all is
 # well), and for_runs (consecutive runs before the first post, at one run per five minutes).
 metric_alerts_rules:
   - name: coverage
+    severity: page
     summary: "Fewer than 15 node exporters answer, so the other rules may be reading an empty store"
     # `or vector(0)` matters: with no node targets, count() returns nothing and the rule would read green.
     expr: '(count(up{job="node"} == 1) or vector(0)) < 15'
     for_runs: 2
   - name: host-down
+    severity: page
     summary: "A node exporter does not answer"
     expr: 'up{job="node"} == 0'
     for_runs: 3
   - name: disk-full
+    severity: page
     summary: "The root filesystem is more than 85 percent full"
     expr: '1 - node_filesystem_avail_bytes{mountpoint="/",fstype!~"tmpfs|overlay"} / node_filesystem_size_bytes{mountpoint="/",fstype!~"tmpfs|overlay"} > 0.85'
     for_runs: 3
@@ -40,6 +46,7 @@ metric_alerts_rules:
   # PET-914. A pool on pve02's USB enclosure that is not ONLINE. zpool-autoclear clears a
   # suspension within a minute or two, so this rule fires only when the clear has not worked.
   - name: zpool-not-online
+    severity: page
     summary: "A ZFS pool is not ONLINE. Runbook: vault/Incidents/2026-11-08-media-pools-suspended.md"
     expr: 'node_zfs_zpool_state{state!="online"} == 1'
     for_runs: 1
@@ -49,11 +56,13 @@ metric_alerts_rules:
     expr: 'time() - zpool_autoclear_last_clear_timestamp_seconds < 3600'
     for_runs: 1
   - name: zpool-autoclear-held
+    severity: page
     summary: "zpool-autoclear hit its hourly limit and stopped clearing. Reboot pve02"
     expr: 'zpool_autoclear_held == 1'
     for_runs: 1
   # The timer runs every minute. A run older than 10 minutes means the recovery is not running.
   - name: zpool-autoclear-stale
+    severity: page
     summary: "zpool-autoclear has not finished a run in 10 minutes, so no suspended pool gets cleared"
     expr: 'time() - zpool_autoclear_last_run_timestamp_seconds > 600'
     for_runs: 2

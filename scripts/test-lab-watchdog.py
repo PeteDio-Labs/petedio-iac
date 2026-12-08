@@ -36,10 +36,10 @@ def check(name, ok, detail=""):
         failures.append(name)
 
 
-def render(targets, daily_hour=24):
+def render(targets, quiet=""):
     defaults = yaml.safe_load(open(os.path.join(ROLE, "defaults", "main.yml")))
     defaults["lab_watchdog_targets"] = targets
-    defaults["lab_watchdog_daily_hour"] = daily_hour
+    defaults["lab_watchdog_quiet_start"] = quiet
     env = jinja2.Environment()
     env.filters["quote"] = shlex.quote
     return env.from_string(open(os.path.join(ROLE, "templates", "lab-watchdog.sh.j2")).read()).render(**defaults)
@@ -64,7 +64,7 @@ grep -F "$url=" "$LW_ANSWERS" | head -1 | cut -d= -f2- | tr -d '\n'
 
 
 class Rig:
-    def __init__(self, targets, daily_hour=24):
+    def __init__(self, targets, quiet=""):
         self.tmp = tempfile.mkdtemp()
         t = self.tmp
         os.makedirs(os.path.join(t, "bin"))
@@ -72,7 +72,7 @@ class Rig:
         shim = os.path.join(t, "bin", "curl")
         open(shim, "w").write(SHIM)
         os.chmod(shim, 0o755)
-        script = render(targets, daily_hour)
+        script = render(targets, quiet)
         script = script.replace("STATE=/var/lib/lab-watchdog", "STATE=%s/state" % t)
         script = script.replace("DISCORD_CURL=/etc/lab-watchdog/discord.curl", "DISCORD_CURL=%s/hook" % t)
         script = script.replace("BEAT_FILE=/etc/lab-watchdog/heartbeat", "BEAT_FILE=%s/heartbeat" % t)
@@ -88,7 +88,7 @@ class Rig:
                 f.write("%s=%s\n" % (url, code))
         env = dict(os.environ, PATH=os.path.join(t, "bin") + ":" + os.environ["PATH"],
                    LW_ANSWERS=os.path.join(t, "answers"), LW_ARGV=os.path.join(t, "argv"), LW_CFG=os.path.join(t, "cfg"),
-                   LW_FAIL_MSG=fail_msg, LW_FAIL_BEAT="1" if fail_beat else "")
+                   LAB_WATCHDOG_NOW=getattr(self, 'now', ''), LW_FAIL_MSG=fail_msg, LW_FAIL_BEAT="1" if fail_beat else "")
         r = subprocess.run(["bash", self.path, *args], env=env, capture_output=True, text=True, stdin=subprocess.DEVNULL)
         return r
 
@@ -152,14 +152,22 @@ r.run(DOWN, "", "--check")
 r.run(DOWN, "", "--check")
 check("--check posts nothing and writes no marker", len(r.posts()) == 0 and not r.marker("alpha"))
 
-# 6. The daily line posts once a day and its marker follows its own post's result.
-r = Rig(TARGETS, daily_hour=0)
+# 6. No daily DM: an all-up run posts nothing, and prints what it examined.
+r = Rig(TARGETS)
+res = r.run(UP)
 r.run(UP)
-r.run(UP)
-check("the daily line posts once a day", len(r.posts()) == 1)
-r = Rig(TARGETS, daily_hour=0)
-res = r.run(UP, fail_msg="alive")
-check("a failed daily post exits non-zero and retries", res.returncode != 0 and r.run(UP).returncode == 0)
+check("an all-up run posts nothing", len(r.posts()) == 0)
+check("an all-up run prints how many targets it examined", "examined" in res.stdout and "answering" in res.stdout, res.stdout)
+
+# 6b. A DOWN post waits inside the quiet window and goes out after it.
+r = Rig(TARGETS, quiet="0230")
+r.now = "0245"
+for _ in range(4):
+    r.run(DOWN)
+check("a DOWN post is held in the quiet window", len(r.posts()) == 0)
+r.now = "0335"
+r.run(DOWN)
+check("the held DOWN post goes out after the window", len(r.posts()) >= 1, str(r.posts()))
 
 # 7. The off-site heartbeat (PET-722): sent each run when configured, never by --check, and a
 # failed beat exits non-zero without blocking alerts.
