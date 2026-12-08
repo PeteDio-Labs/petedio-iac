@@ -354,9 +354,46 @@ if [ "$cur" != "$AUTHENTIK_VERSION" ]; then
   fi
 fi
 
+# What a person would read on this host before an upgrade, written to the bucket. The host has no
+# inbound path, and SSM can be closed to the operator (2026-12-08), so the host reports on itself.
+# The reads are fixed and read-only. No value from .env is printed. A read that fails prints its
+# error as the value, and the report never fails the run.
+report() {
+  local out="$S/report.txt" net
+  q() { dc exec -T postgresql sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -tA' <<<"$1" 2>&1 | tr '\n' ';' | cut -c1-300; }
+  {
+    echo "checked_at=$(date -u +%FT%TZ)"
+    echo "version=$cur"
+    echo "target_version=$AUTHENTIK_VERSION"
+    echo "upgrade_path=$UPGRADE_PATH"
+    echo "upgrade_blocked=$(cat "$S/upgrade-blocked" 2>/dev/null || echo no)"
+    echo "duplicate_group_names=$(q "select name || ' x' || count(*) from authentik_core_group group by name having count(*) > 1")"
+    echo "tenant_schemas=$(q "select schema_name from authentik_tenants_tenant")"
+    echo "rac_providers=$(q "select count(*) from authentik_providers_rac_racprovider")"
+    echo "ak_groups_in_expression_policies=$(q "select count(*) from authentik_policies_expression_expressionpolicy where expression like '%ak_groups%'")"
+    echo "ak_groups_in_property_mappings=$(q "select count(*) from authentik_core_propertymapping where expression like '%ak_groups%'")"
+    echo "postgres_max_connections=$(q "show max_connections")"
+    echo "postgres_connections=$(q "select count(*) from pg_stat_activity")"
+    net="$(docker inspect -f '{{range $k, $v := .NetworkSettings.Networks}}{{$k}} {{end}}' authentik-server-1 2>&1 | tr -d '\n')"
+    echo "server_networks=$net"
+    for n in $net; do echo "network_subnets_$n=$(docker network inspect -f '{{range .IPAM.Config}}{{.Subnet}} {{end}}' "$n" 2>&1 | tr -d '\n')"; done
+    echo "trusted_proxy_cidrs_in_env_file=$(grep -c '^AUTHENTIK_LISTEN__TRUSTED_PROXY_CIDRS=' "$D/.env" 2>/dev/null || true)"
+    echo "trusted_proxy_cidrs_in_compose=$(grep -c 'AUTHENTIK_LISTEN__TRUSTED_PROXY_CIDRS' "$D/docker-compose.yml" 2>/dev/null || true)"
+    echo "disk_root=$(df -Pk / 2>&1 | tail -n 1 | awk '{print "size_kb=" $2 " used_kb=" $3 " free_kb=" $4}')"
+    echo "disk_docker=$(docker system df --format '{{.Type}}:{{.Size}}/reclaimable:{{.Reclaimable}}' 2>&1 | tr '\n' ' ')"
+    echo "size_kb_media=$(du -sk "$D/media" 2>/dev/null | cut -f1)"
+    echo "size_kb_database=$(du -sk "$D/database" 2>/dev/null | cut -f1)"
+    echo "memory_mb=$(free -m 2>&1 | awk 'NR==2{print "total=" $2 " used=" $3 " available=" $7}')"
+    echo "tailscale_joined=$([ -f "$S/tailscale-joined" ] && echo yes || echo no)"
+    echo "last_backup=$(cat "$S/last-backup" 2>/dev/null || echo none)"
+  } > "$out" 2>&1
+  aws s3 cp "$out" "s3://$BUCKET/backups/report.txt" --only-show-errors
+}
+
 # ── 6. Converge the stack ──────────────────────────────────────────────────────────────────────
 converge \
   || { log "docker compose up did not reach healthy within 300 s"; status error "stack not healthy"; exit 1; }
+report || log "could not write or publish the host report. The run goes on."
 if [ "$cur" != "$AUTHENTIK_VERSION" ]; then
   status upgrading "runs $cur, going to $AUTHENTIK_VERSION, copy $have"
   log "ok: runs $cur, healthy. The next run takes the next hop toward $AUTHENTIK_VERSION."

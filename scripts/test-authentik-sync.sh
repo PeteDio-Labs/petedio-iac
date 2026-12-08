@@ -232,5 +232,11 @@ live; printf '#!/bin/bash\necho "authentik-sync: the new script ran"\n' > "$FAKE
 rc="$(run)"
 [ "$rc" = 0 ] && says "the new script ran" && ! started && ok "the new script replaces this run before it acts" || bad "rc=$rc; $(tail -n 3 "$CASE/out")"
 
-echo "test-authentik-sync: $PASS passed, $FAIL failed, across 15 cases."
-[ "$FAIL" -eq 0 ] && [ "$PASS" -eq 33 ] || { echo "FAIL: expected 33 checks to pass."; exit 1; }
+echo "case 16: the host reports on itself"
+live; rc="$(run)"
+R="$FAKE_S3/backups/report.txt"
+[ "$rc" = 0 ] && grep -q '^version=2024.12.5$' "$R" && grep -q '^target_version=2024.12.5$' "$R" && grep -q '^duplicate_group_names=' "$R" && grep -q '^tailscale_joined=no$' "$R" && [ "$(grep -c . "$R")" -ge 20 ] && ok "backups/report.txt holds $(grep -c . "$R") lines, with the version that runs" || bad "rc=$rc; $(head -n 5 "$R" 2>/dev/null)"
+! grep -q 'fake' "$R" && ok "no value from .env or the tunnel token is in the report" || bad "the report holds a secret value"
+
+echo "test-authentik-sync: $PASS passed, $FAIL failed, across 16 cases."
+[ "$FAIL" -eq 0 ] && [ "$PASS" -eq 35 ] || { echo "FAIL: expected 35 checks to pass."; exit 1; }
