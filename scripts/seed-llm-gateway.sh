@@ -9,8 +9,9 @@
 # WHY ITS OWN TOKEN. The script refuses a value equal to pete-bot's alert or notify bearer
 # or to lab-agent's ask token, and the play refuses the same.
 #
-# WHY A WHOLE-PATH WRITE. kv/services/llm-gateway holds this one field, so `vault kv put`
-# is the whole story, and the read-back checks it.
+# WHY PATCH ON A ROTATION. The path also holds vault_role_id and vault_secret_id once
+# seed-llm-gateway-anthropic.sh has run, so a rotation patches ask_token and keeps them. A first seed
+# finds no path and writes it whole. The read-back checks the write.
 #
 # THE ORDER, on a first seed and on a rotation:
 #   1. vault-config applied from the Mac (apply-vault-config.sh), which lets pete-bot-cd read the path
@@ -107,8 +108,12 @@ NEW="$(python3 -c 'import secrets; print(secrets.token_urlsafe(32))')"
 [ "$NEW" != "$ALERT" ] && [ "$NEW" != "$NOTIFY" ] && [ "$NEW" != "$LAB" ] && [ "$NEW" != "$CURRENT" ] \
   || die "the minted token repeats a stored one. Run this again."
 # key=- reads the value from stdin, so it never reaches argv.
-printf '%s' "$NEW" | vault kv put "$PATH_KV" ask_token=- >/dev/null \
-  || die "vault kv put failed for $PATH_KV."
+if [ -z "$SNAPSHOT" ]; then
+  printf '%s' "$NEW" | vault kv put "$PATH_KV" ask_token=- >/dev/null || die "vault kv put failed for $PATH_KV."
+else
+  # The path exists and may hold vault_role_id and vault_secret_id, so patch keeps them.
+  printf '%s' "$NEW" | vault kv patch "$PATH_KV" ask_token=- >/dev/null || die "vault kv patch failed for $PATH_KV."
+fi
 
 step "Verify, by reading it back"
 SNAPSHOT="$(vault kv get -format=json "$PATH_KV")"

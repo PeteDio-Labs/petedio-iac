@@ -774,3 +774,17 @@ resource "vault_policy" "deploy_media_plan" {
     }
   EOT
 }
+
+# llm-gateway's own login (llm-gateway#5). With LLM_ANTHROPIC_ENABLED on, the gateway on 237 reads the
+# hosted Anthropic key itself, at runtime, so a Vault seal at 02:45 or a key rotation needs no redeploy.
+# EXACTLY ONE PATH, read only. The key lives at kv/services/anthropic (api_key), which no other policy reads.
+# Applies from the Mac with the other privileged policies: the gated apply refuses a policy of this name.
+resource "vault_policy" "llm_gateway" {
+  name = "llm-gateway"
+
+  policy = <<-EOT
+    path "kv/data/services/anthropic" {
+      capabilities = ["read"]
+    }
+  EOT
+}
