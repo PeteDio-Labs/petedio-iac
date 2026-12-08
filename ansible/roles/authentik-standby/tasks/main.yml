@@ -229,7 +229,9 @@
         grep -E "^[[:space:]]*image:[[:space:]]*ghcr\.io/goauthentik/(server|ldap):" /opt/authentik/docker-compose.yml | tr -d "[:blank:]";
         echo;
         grep -cE "^[[:space:]]*-[[:space:]]*[^:[:space:]]+:/media[[:space:]]*$" /opt/authentik/docker-compose.yml | sed "s/^/media-mounts=/";
-        grep -cE "^[[:space:]]*-[[:space:]]*[^:[:space:]]+:/data/media[[:space:]]*$" /opt/authentik/docker-compose.yml | sed "s/^/data-media-mounts=/"
+        grep -cE "^[[:space:]]*-[[:space:]]*[^:[:space:]]+:/data/media[[:space:]]*$" /opt/authentik/docker-compose.yml | sed "s/^/data-media-mounts=/";
+        cd /opt/authentik && docker compose ps ldap 2>/dev/null
+        | grep -cF "ghcr.io/goauthentik/ldap:{{ authentik_standby_version }} " | sed "s/^/ldap-running-wanted=/"
   register: authentik_standby_images
   changed_when: false
   failed_when: false
@@ -243,6 +245,9 @@
       - "image:ghcr.io/goauthentik/ldap:{{ authentik_standby_version }}"
     authentik_standby_media_mounts: >-
       {{ authentik_standby_images.stdout_lines | select('search', '^media-mounts=') | map('replace', 'media-mounts=', '') | first | default('unread') }}
+    authentik_standby_ldap_running_wanted: >-
+      {{ authentik_standby_images.stdout_lines | select('search', '^ldap-running-wanted=')
+         | map('replace', 'ldap-running-wanted=', '') | first | default('unread') }}
     authentik_standby_data_media_mounts: >-
       {{ authentik_standby_images.stdout_lines | select('search', '^data-media-mounts=')
          | map('replace', 'data-media-mounts=', '') | first | default('unread') }}
@@ -261,17 +266,21 @@
       compose file and expected 3 (server, worker, ldap). Read {{ authentik_standby_media_mounts }} /media mounts and
       expected 2, and {{ authentik_standby_data_media_mounts }} /data/media mounts and expected 0 or 2. Nothing was changed.
 
+# The compose file alone does not prove the outpost moved: a pull that fails after the edit leaves
+# new tags in the file and the old ldap container running. So the running container counts too.
 - name: Decide whether the version differs
   ansible.builtin.set_fact:
     authentik_standby_version_differs: >-
       {{ (authentik_standby_image_lines | difference(authentik_standby_image_wanted) | length) > 0
-         or authentik_standby_data_media_mounts != '2' }}
+         or authentik_standby_data_media_mounts != '2'
+         or authentik_standby_ldap_running_wanted != '1' }}
 
 - name: Report the version
   ansible.builtin.debug:
     msg: >-
       Read 3 image lines: {{ authentik_standby_image_lines | unique | join(', ') }}, and
       {{ authentik_standby_data_media_mounts }} /data/media mounts.
+      Running ldap containers on {{ authentik_standby_version }}: {{ authentik_standby_ldap_running_wanted }}.
       {{ 'It differs: this run sets ' ~ authentik_standby_version ~ ', adds the /data/media mount, pulls both images and recreates only the ldap service.'
          if authentik_standby_version_differs else 'It matches ' ~ authentik_standby_version ~ ': nothing to change.' }}
 
