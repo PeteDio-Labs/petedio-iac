@@ -164,7 +164,7 @@ _, _, st = ma.evaluate([rule], {}, query_fn=lambda e: [first], post_fn=lambda t:
 _, _, st = ma.evaluate([rule], st, query_fn=lambda e: [first], post_fn=lambda t: sent.append(t) or True, event_fn=lambda *a: True)
 check("the same release set posts once", len(sent) == 1, sent)
 _, _, st = ma.evaluate([rule], st, query_fn=lambda e: [second], post_fn=lambda t: sent.append(t) or True, event_fn=lambda *a: True)
-check("a new security patch on an older line posts again", sum(1 for t in sent if t.startswith("FIRING")) == 2, sent)
+check("a new security patch on an older line posts again", any("security=3" in t and "FIRING" in t for t in sent[1:]), sent)
 
 # installed_version: sealed and enterprise-suffixed answers still read; no version raises.
 ok_fetch = lambda url, ctx=None: json.dumps({"version": "2.0.1+ent", "sealed": True})
