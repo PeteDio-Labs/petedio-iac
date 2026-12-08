@@ -60,16 +60,18 @@ case "$SOURCE" in
     : > "$WORK/keys"
     TOKEN=""
     while :; do
-      URL="$MINIO_URL/$MINIO_BUCKET/?list-type=2&max-keys=1000"
+      URL="$MINIO_URL/$MINIO_BUCKET/?list-type=2&encoding-type=url&max-keys=1000"
       [ -z "$TOKEN" ] || URL="$URL&continuation-token=$(printf '%s' "$TOKEN" | jq -sRr @uri)"
       mget "$URL" > "$WORK/page.xml" || die "listing $MINIO_BUCKET failed."
       grep -q '<ListBucketResult' "$WORK/page.xml" || die "listing $MINIO_BUCKET returned no ListBucketResult."
-      grep -o '<Key>[^<]*</Key>' "$WORK/page.xml" | sed 's/<Key>//;s/<\/Key>//;s/&amp;/\&/g' >> "$WORK/keys" || true
-      TOKEN="$(grep -o '<NextContinuationToken>[^<]*' "$WORK/page.xml" | sed 's/<NextContinuationToken>//' || true)"
+      grep -o '<Key>[^<]*</Key>' "$WORK/page.xml" | sed 's/<Key>//;s/<\/Key>//' >> "$WORK/keys" || true
+      TOKEN="$(grep -o '<NextContinuationToken>[^<]*' "$WORK/page.xml" | sed 's/<NextContinuationToken>//;s/&amp;/\&/g' || true)"
       [ -n "$TOKEN" ] || break
     done
     COUNT=0
-    while IFS= read -r k; do
+    while IFS= read -r enc; do
+      # encoding-type=url makes S3 percent-encode each key, so XML entities never appear. Decode it.
+      k="$(printf '%b' "$(printf '%s' "$enc" | sed 's/+/ /g;s/%\([0-9A-Fa-f][0-9A-Fa-f]\)/\\x\1/g')")"
       case "$k" in */) continue ;; esac   # a folder marker holds no data
       # Refuse, never skip, a key that would write outside the tree: a leading slash or a path
       # component that is exactly "." or "..". A dot inside a name ("report..pdf") is fine.
