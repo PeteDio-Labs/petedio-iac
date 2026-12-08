@@ -1,0 +1,10 @@
+[Unit]
+Description=Check for new Vault releases
+
+[Timer]
+OnCalendar={{ vault_release_watch_on_calendar }}
+Persistent=true
+RandomizedDelaySec=300
+
+[Install]
+WantedBy=timers.target
