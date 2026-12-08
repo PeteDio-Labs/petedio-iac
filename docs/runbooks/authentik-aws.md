@@ -15,7 +15,7 @@ The diagram is at <https://claude.ai/artifact/KCPSDfd1ncRj67j5R1tb9X>.
 | Switch | `var.authentik_side` in `environments/homelab/cloudflare-authentik-aws.tf` | Points `auth.pdlab.dev` at the `lab` or the `aws` tunnel. A merge moves it. |
 | Standby | `ansible/roles/authentik-standby`, inside LXC 119 | Restores what `LATEST` names four times a day, while 119 is armed and its server and worker are stopped. |
 | Standby key | `scripts/seed-authentik-standby.sh` | A read-only AWS key for `backups/`, in Vault and in 119. |
-| LDAP outpost | LXC 119, service `ldap` | Stays in the lab and asks `https://auth.pdlab.dev`. |
+| LDAP outpost | LXC 119, service `ldap` | Stays in the lab. The standby role sets its `AUTHENTIK_HOST` to `https://auth.pdlab.dev`, so it follows the copy that serves. `--final` refuses while it asks the local server. |
 | Alerts | `ansible/roles/metric-alerts`, rules `authentik-standby-*` | Fire when the standby is unread, not valid, stale, idle (stopped and not armed), running while armed, or not running. |
 
 Every OIDC client names `auth.pdlab.dev`, and both copies hold the same database contents and the same secret key.

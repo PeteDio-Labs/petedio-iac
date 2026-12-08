@@ -23,7 +23,8 @@
 #
 #   AWS:   a profile for account 847547470418 that can manage IAM users.
 #   Vault: $VAULT_TOKEN, else the macOS Keychain item $VAULT_TOKEN_KEYCHAIN_ITEM.
-#   pve03: ssh as root (default root@192.168.50.10), which runs `pct exec 119`.
+#   pve03: ssh as root (default root@192.168.50.10), which runs `pct exec 119`. The key is
+#          $PVE_SSH_KEY (default ~/.ssh/id_ed25519_proxmox_pedro).
 #
 # Usage:
 #   ./scripts/seed-authentik-standby.sh --profile <profile>
@@ -55,6 +56,10 @@ export VAULT_CACERT="${VAULT_CACERT:-$REPO_ROOT/environments/homelab/vault-ca.cr
 
 step(){ printf '\n\033[1;36m== %s ==\033[0m\n' "$*"; }
 die(){ printf '\033[1;31mABORT: %s\033[0m\n' "$*" >&2; exit 1; }
+# root@pve03 accepts the Proxmox key, which is not an ssh default identity. When the key file is
+# absent, ssh falls back to its own identities and agent.
+PVE_SSH_KEY="${PVE_SSH_KEY:-$HOME/.ssh/id_ed25519_proxmox_pedro}"
+pve_ssh(){ if [ -f "$PVE_SSH_KEY" ]; then ssh -o BatchMode=yes -o IdentitiesOnly=yes -i "$PVE_SSH_KEY" "$@"; else ssh -o BatchMode=yes "$@"; fi; }
 for t in aws vault jq ssh shasum; do command -v "$t" >/dev/null || die "$t not in PATH."; done
 aws_(){ aws --profile "$PROFILE" --region "$REGION" --no-cli-pager "$@"; }
 TMP="$(mktemp -d)"; trap 'rm -rf "$TMP"' EXIT
@@ -162,10 +167,10 @@ echo "  $VPATH version $(jq -r '.data.metadata.version' "$TMP/back.json"): aws_a
 rm -f "$TMP/back.json" "$TMP/vault.json"
 
 step "Place the key inside LXC $VMID"
-ssh -o BatchMode=yes "$PVE" "pct exec $VMID -- sh -c 'umask 077; install -d -m 0700 /etc/authentik-standby; cat > /etc/authentik-standby/aws.env.new; mv /etc/authentik-standby/aws.env.new /etc/authentik-standby/aws.env'" < "$TMP/aws.env" \
+pve_ssh "$PVE" "pct exec $VMID -- sh -c 'umask 077; install -d -m 0700 /etc/authentik-standby; cat > /etc/authentik-standby/aws.env.new; mv /etc/authentik-standby/aws.env.new /etc/authentik-standby/aws.env'" < "$TMP/aws.env" \
   || die "could not write /etc/authentik-standby/aws.env in LXC $VMID. Vault holds the new key $NEW_ID, and 119 does not. Fix the ssh, delete any older key of $USER_NAME in IAM so that one key remains, then run again with --rotate."
 WANT="$(shasum -a 256 "$TMP/aws.env" | cut -d' ' -f1)"
-HAVE="$(ssh -o BatchMode=yes "$PVE" "pct exec $VMID -- sh -c 'sha256sum /etc/authentik-standby/aws.env; stat -c %a /etc/authentik-standby/aws.env'" | tr '\n' ' ')"
+HAVE="$(pve_ssh "$PVE" "pct exec $VMID -- sh -c 'sha256sum /etc/authentik-standby/aws.env; stat -c %a /etc/authentik-standby/aws.env'" | tr '\n' ' ')"
 case "$HAVE" in "$WANT "*" 600 ") echo "  /etc/authentik-standby/aws.env written, digest matches, mode 600" ;; *) die "the file in LXC $VMID does not match what was written (digest or mode)." ;; esac
 
 if [ "$OLD_N" -gt 0 ]; then
