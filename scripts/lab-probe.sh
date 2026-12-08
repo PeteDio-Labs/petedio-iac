@@ -7,7 +7,7 @@
 #   scripts/lab-probe.sh mtrace   <args>   # title=<text>   -> tracerr trace_request, as caller lab-agent
 #   scripts/lab-probe.sh media_ask <args> # question=<text> -> lab-agent POST /v1/media/ask
 #   scripts/lab-probe.sh guests           # {"data":{"guests":[{vmid,node,status}]}} for scripts/check-staleness.py
-#   scripts/lab-probe.sh vzdump_log node=pve02   # why a node's newest vzdump run left a guest out: task status and failure lines
+#   scripts/lab-probe.sh vzdump_log node=pve02 [task=0|1|2]   # why a node's newest vzdump run left a guest out: task status and failure lines
 #   scripts/lab-probe.sh backup_jobs      # the cluster's vzdump jobs: id, schedule, storage, mode, enabled (PET-884)
 #   scripts/lab-probe.sh guest_unit vmid=119   # one fixed unit in one fixed guest: state, port, journal tail (node-exporter on Authentik)
 #   scripts/lab-probe.sh prometheus       # alert rules on metrics-240: metric-alerts rules, Prometheus rules, alerts, targets
@@ -81,11 +81,14 @@ fi
 # vzdump_log reads why a node's last backup run left a guest out (MED backups-pve02, 2026-12-08). It asks the node that
 # the caller names (node=pve01|pve02|pve03, nothing else) for its three newest vzdump tasks and prints, per task, the
 # start time, status and exit code. For the newest task it prints only log lines that name a failure or a skip
-# (ERROR, WARN, failed, skipping, unable, timeout, lock), cut to 300 characters, at most 40, and the task's last
-# line. It prints no guest name and no path outside what those lines carry. The last line says how many tasks and
+# (ERROR, WARN, failed, skipping, unable, timeout, lock, each as a whole word), cut to 300 characters, at most 40, and the task's last
+# line. Those lines are remote text, so they may carry a guest name ("Backup of VM 236 ... failed"), and this run
+# log is public. The last line says how many tasks and
 # log lines were read, so an empty answer reads as "0 lines", never as a pass.
 if [ "$PROBE" = vzdump_log ]; then
-  only node
+  only node task
+  TASK_IDX="${KV[task]:-0}"
+  [[ "$TASK_IDX" =~ ^[0-2]$ ]] || die "task must be 0, 1 or 2 (0 is the newest)"
   NODE_NAME="${KV[node]:-pve02}"
   case "$NODE_NAME" in pve01) NIP=192.168.50.12 ;; pve02) NIP=192.168.50.11 ;; pve03) NIP=192.168.50.10 ;; *) die "node must be pve01, pve02 or pve03" ;; esac
   TASKS="$(ssh -n -o ConnectTimeout=8 -o BatchMode=yes "$NIP" "pvesh get /nodes/$NODE_NAME/tasks --typefilter vzdump --limit 3 --output-format json" 2>/dev/null)" \
@@ -95,7 +98,7 @@ import json, sys, time
 for x in json.load(sys.stdin):
     print("task start=%sZ status=%s" % (time.strftime("%Y-%m-%d %H:%M:%S", time.gmtime(x.get("starttime", 0))), x.get("status", "running")))
 '
-  UPID="$(printf '%s' "$TASKS" | python3 -c 'import json,sys; t=json.load(sys.stdin); print(t[0]["upid"] if t else "")')"
+  UPID="$(printf '%s' "$TASKS" | python3 -c 'import json,sys; t=json.load(sys.stdin); i=int(sys.argv[1]); print(t[i]["upid"] if len(t) > i else "")' "$TASK_IDX")"
   NTASKS="$(printf '%s' "$TASKS" | python3 -c 'import json,sys; print(len(json.load(sys.stdin)))')"
   [ -n "$UPID" ] || { echo "probe vzdump_log: read 0 vzdump tasks on $NODE_NAME, so no run was examined"; exit 1; }
   [[ "$UPID" =~ ^UPID:[A-Za-z0-9:@._-]+$ ]] || die "the task id from $NODE_NAME has an unexpected shape"
@@ -104,7 +107,7 @@ for x in json.load(sys.stdin):
   printf '%s' "$LOG" | python3 -c '
 import json, re, sys
 lines = [x.get("t", "") for x in json.load(sys.stdin)]
-pat = re.compile(r"ERROR|WARN|failed|skipping|unable|timeout|lock", re.I)
+pat = re.compile(r"\b(ERROR|WARN|WARNING|failed|skipping|unable|timeout|locked|lock)\b", re.I)
 hits = [l[:300] for l in lines if pat.search(l)]
 for l in hits[:40]:
     print("log: " + l)

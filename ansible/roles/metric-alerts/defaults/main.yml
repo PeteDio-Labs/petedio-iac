@@ -99,11 +99,15 @@ metric_alerts_rules:
         mountpoint=~".*/(media|downloads)"} < 0.35
     for_runs: 12
   - name: media-space-unread
-    summary: "No media or downloads volume on pve02 reports free space, so the three space rules read nothing"
+    summary: "A media or downloads volume on pve02 reports no free space, so its space rules read nothing"
+    # One count per volume: the pair of mounts must both report. absent() over both at once stayed green
+    # when only one of them went missing.
     expr: >-
-      absent(node_filesystem_avail_bytes{instance=~"192.168.50.11:.*",
-        fstype="zfs",
-        mountpoint=~".*/(media|downloads)"})
+      (count(node_filesystem_avail_bytes{instance=~"192.168.50.11:.*",
+        fstype="zfs", mountpoint=~".*/media"}) or vector(0)) < 1
+      or
+      (count(node_filesystem_avail_bytes{instance=~"192.168.50.11:.*",
+        fstype="zfs", mountpoint=~".*/downloads"}) or vector(0)) < 1
     for_runs: 3
   # The timer runs every minute. A run older than 10 minutes means the recovery is not running.
   - name: zpool-autoclear-stale

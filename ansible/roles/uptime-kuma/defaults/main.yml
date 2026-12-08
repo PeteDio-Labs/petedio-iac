@@ -121,8 +121,9 @@ uptime_kuma_retired_monitors:
 # 403 to a non-browser client, which would read as a permanent DOWN and poison
 # the baseline before the study started.
 uptime_kuma_monitors:
-  # The zot-registry and nfs-pve02 pair left this list: registry-106 died with pve01 and
-  # pve02 serves no NFS export. They are in uptime_kuma_retired_monitors above. If a registry
+  # The zot-registry and nfs-pve02 pair left this list: registry-106 died with pve01, and its
+  # NFS blob store went with it. pve02 still exports the media pools to pve03; nfs-media-pve02
+  # below watches that. The retired pair is in uptime_kuma_retired_monitors above. If a registry
   # returns on a different node than its blob store, declare both again, never one alone.
   # /v2/_catalog reads the storage layer; /v2/ answers from memory and hides an NFS fault.
 
