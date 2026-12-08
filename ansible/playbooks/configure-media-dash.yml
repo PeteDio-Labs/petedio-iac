@@ -177,19 +177,20 @@
     # every write tool: it has no mtrace_write_scopes entry.
     mtrace_write_callers: ["bobbert", "batsy", "lab-agent", "claude-mac"]
     # A caller named here may use only these write tools; tracerr answers 403 on the rest.
-    # A write caller absent here may use all of them. lab-agent cannot blocklist a queue item
-    # or update a service. It can run a search, request_replace_movie, which deletes one
+    # A write caller absent here may use all of them. lab-agent cannot update a service. It can run a search, request_replace_movie, which deletes one
     # movie's file, request_plex_refresh, which scans one library section and deletes nothing, and
     # request_grab_release, which grabs the one release Radarr rejected only for the seeder minimum.
-    # The Discord Confirm tap gates all five. request_replace_movie joined on Pedro's word
+    # The Discord Confirm tap gates all of them. request_replace_movie joined on Pedro's word
     # (2026-12-04) after The Runner and Fear Street downloaded as the wrong films. request_plex_refresh
     # joined on Pedro's word (2026-12-06, MED-38) for a title imported but not shown in Plex.
     # request_grab_release joined on Pedro's word (2026-12-06, MED-35): it overrides one seeder rejection
     # and nothing else; tracerr refuses any other rejection, a movie with a file, and a changed release.
+    # request_blocklist joined on Pedro's word (2026-12-08, "do them all"): it removes one title's failing queue items and
+    # blocklists their releases, and a live call is bound to the queue ids its dry run named (petedio-media-control#56).
     # request_seerr_sync joined on Pedro's word (2026-12-06, PET-976): it starts seerr's availability-sync job
     # and no other job; it takes no argument but dry_run and refuses while the job runs.
     mtrace_write_scopes:
-      lab-agent: ["search_missing", "request_replace_movie", "request_plex_refresh", "request_grab_release", "request_seerr_sync"]
+      lab-agent: ["search_missing", "request_replace_movie", "request_plex_refresh", "request_grab_release", "request_seerr_sync", "request_blocklist"]
 
   pre_tasks:
     - name: Assert the LAN bind and allowlist are sane
