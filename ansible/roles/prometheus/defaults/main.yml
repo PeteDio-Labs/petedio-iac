@@ -7,11 +7,19 @@
 # package is signed by apt, runs the same exporters and PromQL, and fits 30 hosts in 1 GB.
 # Swapping the store later changes this role and nothing that scrapes it.
 #
-# The API listens on loopback. Grafana and the alert timer run on the same host, so nothing
-# needs an unauthenticated query endpoint on the LAN.
+# The API has no authentication. It binds every interface so the bot host can query it, and an
+# nftables table (prometheus-allowlist) admits only loopback, this host's own address and
+# prometheus_query_sources. Pedro chose "bot host only" on 2026-12-06 for lab-agent's read-only
+# query_metrics tool. Add a source here only on his word.
 
 prometheus_retention: 90d
-prometheus_listen: "127.0.0.1:9090"
+prometheus_listen: "0.0.0.0:9090"
+# Where this host reaches its own API: readiness, the target read-back and the self-scrape.
+prometheus_local_addr: "127.0.0.1:9090"
+prometheus_port: 9090
+# Addresses that may query the API from the LAN: pete-bot and lab-agent on 237.
+prometheus_query_sources:
+  - 192.168.50.237
 prometheus_scrape_interval: 30s
 
 # Every host that runs roles/node-exporter, by the address the metrics host reaches. Addresses
