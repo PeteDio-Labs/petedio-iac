@@ -85,7 +85,16 @@ jobs:
       # not real. They are NOT in the ignore file, deliberately: if this step ever silently
       # fails, the lint step goes red rather than quietly skipping those files.
       - name: Install the collections this repo declares
-        run: ansible-galaxy collection install -r requirements.yml
+        # Galaxy resets a download now and then. Three tries, then the step fails: a refusal
+        # that repeats is a real failure, so the loop never turns a failed install into a pass.
+        run: |
+          for attempt in 1 2 3; do
+            if ansible-galaxy collection install -r requirements.yml; then exit 0; fi
+            echo "::warning::collection install failed (attempt $attempt of 3)"
+            sleep $((attempt * 10))
+          done
+          echo "::error::collection install failed 3 times"
+          exit 1
 
       # PET-613: `inject_facts_as_vars = False` makes a legacy fact read fail only when its task
       # runs, and `--syntax-check` runs nothing. This step fails on any top-level injected fact
