@@ -2,7 +2,7 @@
 # authentik-sync.sh — converge the Authentik host from its bucket (PET-932).
 #
 # A systemd timer runs this every two minutes. Terraform owns everything it reads:
-#   s3://$BUCKET/config/        compose file, settings.env, this script, the backup script
+#   s3://$BUCKET/config/        compose template, settings.env, this script, the backup script
 #   SSM $PARAM_PREFIX/env       Authentik's .env, copied from LXC 119 (SecureString)
 #   SSM $PARAM_PREFIX/tunnel_token          the authentik-aws tunnel token (SecureString)
 #   SSM $PARAM_PREFIX/tailscale_authkey     optional; joins the tailnet once
@@ -15,6 +15,9 @@
 #   - It restores a newer copy only while settings.env says ACCEPT_RESTORE=true. Terraform sets
 #     that false in the change that moves auth.pdlab.dev here.
 #   - It leaves the stack alone while state/HOLD exists (a planned return to the lab).
+#   - It moves between Authentik versions one release line per run, along UPGRADE_PATH, because
+#     Authentik refuses to skip a line and cannot downgrade. Each hop dumps the database first,
+#     and a hop that does not come up healthy is put back from that dump (PET-932).
 #   - Waiting is exit 0 with a "waiting:" line; any failed read or command is exit 1, so
 #     `systemctl status authentik-sync` and the journal show it.
 # Every run writes state/status.json with what it examined. It carries the row counts of the
@@ -45,8 +48,9 @@ status() { # $1 phase, $2 detail
   health="$(docker inspect -f '{{.State.Health.Status}}' authentik-server-1 2>/dev/null)" || health=""
   health="$(printf '%s' "$health" | tr -d '[:space:]')"
   [ -n "$health" ] || health=absent
-  printf '{"checked_at":"%s","phase":"%s","detail":"%s","server_health":"%s","restored_stamp":"%s","restored_counts":"%s","accept_restore":"%s"}\n' \
+  printf '{"checked_at":"%s","phase":"%s","detail":"%s","server_health":"%s","restored_stamp":"%s","restored_counts":"%s","accept_restore":"%s","version":"%s","target_version":"%s"}\n' \
     "$(date -u +%FT%TZ)" "$1" "$2" "$health" "$(cat "$S/restored-stamp" 2>/dev/null || true)" "$(cat "$S/restored-counts" 2>/dev/null || true)" "${ACCEPT_RESTORE:-unknown}" \
+    "$(cat "$S/version" 2>/dev/null || true)" "${AUTHENTIK_VERSION:-unknown}" \
     > "$S/status.json"
   # Publish it, so scripts/seed-authentik-aws.sh can wait for this exact copy. The host role may
   # write only backups/. A failed upload must not hide the phase, so it only warns.
@@ -56,7 +60,7 @@ status() { # $1 phase, $2 detail
 
 # ── 1. Config from the bucket ──────────────────────────────────────────────────────────────────
 aws s3 sync "s3://$BUCKET/config/" "$D/config/" --only-show-errors
-for f in docker-compose.yml settings.env authentik-sync.sh authentik-backup.sh; do
+for f in compose.yml.tmpl settings.env authentik-sync.sh authentik-backup.sh; do
   [ -s "$D/config/$f" ] || { log "config/$f is missing or empty in s3://$BUCKET. Run the aws-apply for environments/authentik."; status error "config/$f missing"; exit 1; }
 done
 # shellcheck disable=SC1091
@@ -64,7 +68,43 @@ done
 : "${PARAM_PREFIX:?settings.env sets no PARAM_PREFIX}" "${ACCEPT_RESTORE:?settings.env sets no ACCEPT_RESTORE}"
 install -m 0700 "$D/config/authentik-sync.sh" "$D/bin/authentik-sync.sh"   # takes effect next run
 install -m 0700 "$D/config/authentik-backup.sh" "$D/bin/authentik-backup.sh"
-install -m 0600 "$D/config/docker-compose.yml" "$D/docker-compose.yml"
+
+# ── 1b. Which Authentik version runs ───────────────────────────────────────────────────────────
+# config/compose.yml.tmpl carries a placeholder, not a tag. This script writes the tag of the
+# version that runs here, so a hand-run `docker compose` never jumps the database ahead.
+# state/version is that version. AUTHENTIK_VERSION in settings.env is where the host is going.
+: "${AUTHENTIK_VERSION:?settings.env sets no AUTHENTIK_VERSION}"
+UPGRADE_PATH="${UPGRADE_PATH:-}"
+VER_RE='^20[0-9]{2}\.[0-9]{1,2}\.[0-9]+$'
+[[ "$AUTHENTIK_VERSION" =~ $VER_RE ]] || { log "AUTHENTIK_VERSION '$AUTHENTIK_VERSION' is not a release tag."; status error "bad AUTHENTIK_VERSION"; exit 1; }
+cur="$(cat "$S/version" 2>/dev/null || true)"
+if [ -z "$cur" ]; then
+  # A host from before this script kept the version: read the tag of the server that exists.
+  img="$(docker inspect -f '{{.Config.Image}}' authentik-server-1 2>/dev/null)" || img=""
+  img="$(printf '%s' "$img" | tr -d '[:space:]')"
+  if [[ "${img##*:}" =~ $VER_RE ]]; then
+    cur="${img##*:}"
+  elif [ ! -s "$S/restored-stamp" ]; then
+    cur="$AUTHENTIK_VERSION"   # no database yet: the first copy arrives at this version
+  else
+    log "state/version is missing and no server container names a tag, so the version that wrote this database is unknown. Write it to $S/version."
+    status error "running version unknown"; exit 1
+  fi
+  echo "$cur" > "$S/version"
+  log "recorded the running version: $cur"
+fi
+[[ "$cur" =~ $VER_RE ]] || { log "state/version holds '$cur', which is not a release tag."; status error "bad state/version"; exit 1; }
+grep -q '__AUTHENTIK_TAG__' "$D/config/compose.yml.tmpl" \
+  || { log "config/compose.yml.tmpl carries no __AUTHENTIK_TAG__ placeholder. Run the aws-apply for environments/authentik."; status error "compose file has no tag placeholder"; exit 1; }
+render_compose() { # $1 version
+  sed "s/__AUTHENTIK_TAG__/$1/g" "$D/config/compose.yml.tmpl" > "$D/docker-compose.yml.new"
+  chmod 0600 "$D/docker-compose.yml.new"
+  mv "$D/docker-compose.yml.new" "$D/docker-compose.yml"
+}
+render_compose "$cur"
+# The server and worker run as UID 1000. From 2025.12 they keep files under /data. Docker makes
+# a missing bind source as root, so this sets the owner each run and does not only create it.
+install -d -m 0755 -o "$APP_UID" -g "$APP_UID" "$D/data"
 
 if [ ! -f "$UNIT_DIR/authentik-backup.timer" ]; then
   printf '[Unit]\nDescription=Nightly Authentik dump to S3 (PET-932)\nAfter=docker.service\n\n[Service]\nType=oneshot\nEnvironmentFile=/opt/authentik/bootstrap.env\nExecStart=/opt/authentik/bin/authentik-backup.sh\n' \
@@ -142,6 +182,8 @@ stamp="$(awk '{print $1}' <<<"$ready")"
 if [ -n "$stamp" ] && [ "$stamp" != "$have" ]; then
   if [ "$ACCEPT_RESTORE" != "true" ]; then
     log "refused: migrate/READY offers copy $stamp, but ACCEPT_RESTORE=$ACCEPT_RESTORE. This host is the live Authentik."
+  elif [ "$cur" != "$AUTHENTIK_VERSION" ]; then
+    log "refused: migrate/READY offers copy $stamp, but this host is between versions ($cur, going to $AUTHENTIK_VERSION)."
   else
     log "restoring copy $stamp from the lab (had: ${have:-none})"
     status restoring "$stamp"
@@ -201,8 +243,85 @@ if [ -e "$S/HOLD" ]; then
   exit 0
 fi
 
-# ── 5. Converge the stack ──────────────────────────────────────────────────────────────────────
-dc up -d --remove-orphans --wait --wait-timeout 300 \
+# ── 5. Move one release line toward AUTHENTIK_VERSION ──────────────────────────────────────────
+# One hop per run, so each run is short, the status names each step, and a reboot resumes it.
+ver_gt() { [ "$1" != "$2" ] && [ "$(printf '%s\n%s\n' "$1" "$2" | sort -V | tail -n 1)" = "$1" ]; }
+converge() { dc up -d --remove-orphans --wait --wait-timeout 300; }
+
+if [ "$cur" != "$AUTHENTIK_VERSION" ]; then
+  ver_gt "$AUTHENTIK_VERSION" "$cur" \
+    || { log "refused: AUTHENTIK_VERSION is $AUTHENTIK_VERSION, older than the $cur that runs. Authentik cannot downgrade."; converge || true; status error "downgrade refused, runs $cur"; exit 1; }
+  next=""
+  for v in $UPGRADE_PATH; do
+    [[ "$v" =~ $VER_RE ]] || { log "UPGRADE_PATH holds '$v', which is not a release tag."; converge || true; status error "bad UPGRADE_PATH"; exit 1; }
+    if [ -z "$next" ] && ver_gt "$v" "$cur"; then next="$v"; fi
+    last="$v"
+  done
+  [ -n "$next" ] && [ "${last:-}" = "$AUTHENTIK_VERSION" ] \
+    || { log "refused: UPGRADE_PATH ('$UPGRADE_PATH') does not lead from $cur to $AUTHENTIK_VERSION. Authentik refuses to skip a release line, so the path names each one."; converge || true; status error "no upgrade path from $cur"; exit 1; }
+  if [ "$(cat "$S/upgrade-blocked" 2>/dev/null || true)" = "$next" ]; then
+    log "the hop to $next failed earlier and was put back. Read the journal, then remove $S/upgrade-blocked to try again."
+    converge || { status error "stack not healthy at $cur"; exit 1; }
+    status error "upgrade to $next failed earlier, runs $cur"
+    exit 1
+  fi
+
+  log "upgrade: $cur -> $next (going to $AUTHENTIK_VERSION)"
+  status upgrading "$cur -> $next"
+  # Pull while the old version still serves, so a failed pull costs no downtime.
+  render_compose "$next"
+  if ! dc pull -q server; then
+    render_compose "$cur"
+    log "could not pull the $next image. Nothing was stopped."
+    converge || true
+    status error "pull of $next failed, runs $cur"; exit 1
+  fi
+  render_compose "$cur"
+  dc stop server worker
+  dc up -d --wait postgresql
+  # The way back for this hop: an exact dump, taken while nothing writes.
+  rm -f "$S"/upgrade-pre-*.dump
+  dump="$S/upgrade-pre-$next.dump"
+  dc exec -T postgresql sh -c 'pg_dump -Fc -U "$POSTGRES_USER" "$POSTGRES_DB"' > "$dump"
+  size="$(stat -c %s "$dump")"
+  if [ "$size" -le 100000 ] || ! aws s3 cp "$dump" "s3://$BUCKET/backups/upgrade/from-$cur-to-$next.dump" --only-show-errors; then
+    log "the dump before $next is $size bytes or did not upload, so the hop does not start."
+    converge || true
+    status error "dump before $next failed, runs $cur"; exit 1
+  fi
+  log "dumped the $cur database before the hop: $size bytes, also at backups/upgrade/from-$cur-to-$next.dump"
+
+  render_compose "$next"
+  # The server migrates the database when it starts. 900 s, because a hop can carry many migrations.
+  if dc up -d --wait --wait-timeout 900 server worker; then
+    echo "$next" > "$S/version"
+    docker image rm "ghcr.io/goauthentik/server:$cur" >/dev/null 2>&1 || true
+    log "upgraded: $cur -> $next, server and worker healthy"
+    cur="$next"
+  else
+    log "the $next server or worker did not come up healthy. Putting the $cur database back. Last server lines:"
+    dc logs --no-color --tail 30 server 2>&1 | sed 's/^/  | /' || true
+    echo "$next" > "$S/upgrade-blocked"
+    dc stop server worker || true
+    render_compose "$cur"
+    dc exec -T postgresql sh -c 'dropdb -U "$POSTGRES_USER" --if-exists --force "$POSTGRES_DB" && createdb -U "$POSTGRES_USER" -O "$POSTGRES_USER" "$POSTGRES_DB"' \
+      && dc exec -T postgresql sh -c 'pg_restore -U "$POSTGRES_USER" -d "$POSTGRES_DB" --no-owner --role="$POSTGRES_USER" --exit-on-error' < "$dump" \
+      || { log "the restore of the $cur dump FAILED. The stack stays down. The dump is at $dump and in the bucket."; status error "upgrade to $next failed and the restore failed"; exit 1; }
+    converge || { log "the $cur stack did not come back healthy after the restore."; status error "upgrade to $next failed, $cur not healthy after restore"; exit 1; }
+    log "put back: the $cur database from before the hop serves again."
+    status error "upgrade to $next failed, put back to $cur"
+    exit 1
+  fi
+fi
+
+# ── 6. Converge the stack ──────────────────────────────────────────────────────────────────────
+converge \
   || { log "docker compose up did not reach healthy within 300 s"; status error "stack not healthy"; exit 1; }
-status ok "stack healthy, copy $have"
-log "ok: config synced, copy $have, stack healthy"
+if [ "$cur" != "$AUTHENTIK_VERSION" ]; then
+  status upgrading "runs $cur, going to $AUTHENTIK_VERSION, copy $have"
+  log "ok: runs $cur, healthy. The next run takes the next hop toward $AUTHENTIK_VERSION."
+  exit 0
+fi
+rm -f "$S"/upgrade-blocked
+status ok "stack healthy, copy $have, version $cur"
+log "ok: config synced, copy $have, version $cur, stack healthy"

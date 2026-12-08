@@ -20,6 +20,8 @@ services:
       POSTGRES_USER: $${PG_USER:-authentik}
       POSTGRES_DB: $${PG_DB:-authentik}
 
+  # Authentik stops using Redis at 2025.10. The service stays until the host has passed that
+  # release line, because the versions before it do not start without it.
   redis:
     image: docker.io/library/redis:7-alpine
     restart: unless-stopped
@@ -46,6 +48,10 @@ services:
     env_file: [.env]
     volumes:
       - ./media:/media
+      # From 2025.12 Authentik keeps files under /data, and media under /data/media. The same
+      # folder is mounted at both paths, so one file serves every version on the upgrade path.
+      - ./data:/data
+      - ./media:/data/media
       - ./custom-templates:/templates
     depends_on:
       postgresql: { condition: service_healthy }
@@ -59,6 +65,8 @@ services:
     env_file: [.env]
     volumes:
       - ./media:/media
+      - ./data:/data
+      - ./media:/data/media
       - ./certs:/certs
       - ./custom-templates:/templates
     depends_on:
