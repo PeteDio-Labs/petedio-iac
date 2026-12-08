@@ -340,6 +340,16 @@ jobs:
           fi
           python3 -I scripts/tf-plan-gh.py upsert "$PR" comment.md
 
+      # PET-1013: a plan that removes resources fails the check until the PR body says why
+      # (`Destroy-ok: <reason>`). The comment above already named every removal. This step reads
+      # only comment.md and the PR body; it holds no extra credential.
+      - name: Gate a plan that removes resources
+        if: always() && hashFiles('comment.md') != '' && steps.plan.outcome == 'success'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 -I scripts/tf-plan-gh.py destroy-gate "$PR" comment.md
+
       # The runner persists between jobs. Delete the checkout, the plan and its JSON, which holds
       # sensitive inputs, on success, failure and cancellation.
       - name: Remove plan files

@@ -346,6 +346,25 @@ def workflow_artifact_case():
     return not bad and "mktemp -d" in step and "chmod 700" in step
 
 
+def destroy_gate_case():
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("g", os.path.join(HERE, "tf-plan-gh.py"))
+    g = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(g)
+    with tempfile.NamedTemporaryFile("w", suffix=".md", delete=False) as f:
+        f.write("### ⚠ This plan removes 1 resource(s)\n")
+    with tempfile.NamedTemporaryFile("w", suffix=".md", delete=False) as q:
+        q.write("**1 to add.**\n")
+    out = []
+    for body in ("", "Destroy-ok: replacing the dead node"):
+        g.api = lambda m, p, b=None, body=body: {"body": body}
+        out.append(g.destroy_gate(1, f.name))
+    out.append(g.destroy_gate(1, q.name))
+    os.unlink(f.name); os.unlink(q.name)
+    return out == [1, 0, 0]
+
+
+results.append(check("a plan that removes resources needs a Destroy-ok line", destroy_gate_case(), True))
 results.append(check("plan files go to a private directory outside the PR tree", workflow_artifact_case(), True))
 results.append(check("find-pr picks the triggering PR at this head", find_pr_case(), True))
 results.append(check("another user's marked comment is not edited", gh_case(), "POST"))

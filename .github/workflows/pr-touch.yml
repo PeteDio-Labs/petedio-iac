@@ -1,0 +1,73 @@
+# pr-touch — post what a pull request touches, and fail on a flag with no reason.
+#
+# A thread that codes without reading what the change reaches ships plans that delete, monitors
+# that point at a stopped host and calls in the wrong AWS region. This job reads the diff as
+# text and comments the Terraform roots, Ansible playbooks, inventory groups, monitors and
+# workflows it names. A flag (a delete, a stop, a non-us-east-2 region) fails the check until the
+# PR body has a `Touch-ok: <reason>` line. The plan's own destroys are gated in terraform-plan-pr.yml.
+#
+# SAFETY. GitHub-hosted, no id-token, no secrets, and it runs main's copy of the script: the PR
+# is checked out as data under pr/ and nothing in it executes. Same-repo pull requests only,
+# because a fork's token cannot comment. It reaches no lab host: the live read is the
+# full-send skill's before-read step.
+name: pr-touch
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, edited]
+
+permissions:
+  contents: read
+
+jobs:
+  touch:
+    if: github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      pull-requests: write
+    concurrency:
+      group: pr-touch-${{ github.event.pull_request.number }}
+      cancel-in-progress: true
+    env:
+      GH_REPO: ${{ github.repository }}
+      GH_TOKEN: ${{ github.token }}
+      PR: ${{ github.event.pull_request.number }}
+      BASE_SHA: ${{ github.event.pull_request.base.sha }}
+      HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+      PR_BODY: ${{ github.event.pull_request.body }}
+    steps:
+      - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
+        with:
+          ref: ${{ github.event.pull_request.base.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Fetch the PR head as data
+        run: git fetch --no-tags origin "$HEAD_SHA"
+
+      - name: Report
+        id: report
+        shell: bash
+        run: |
+          set +e
+          printf '%s' "$PR_BODY" > body.txt
+          python3 -I scripts/pr-touch.py . --base "$BASE_SHA" --head "$HEAD_SHA" --body-file body.txt > comment.md
+          RC=$?
+          echo "rc=$RC" >> "$GITHUB_OUTPUT"
+          [ "$RC" -le 1 ] || { echo "::error::pr-touch could not read the diff"; exit 1; }
+
+      - name: Post the comment
+        if: always() && hashFiles('comment.md') != ''
+        shell: bash
+        run: |
+          set -euo pipefail
+          CUR=$(python3 -I scripts/tf-plan-gh.py head-sha "$PR")
+          [ "$CUR" = "$HEAD_SHA" ] || { echo "PR head moved to $CUR; no comment for $HEAD_SHA."; exit 0; }
+          python3 -I scripts/tf-plan-gh.py upsert "$PR" comment.md --mark pr-touch
+
+      - name: Fail on a flag with no reason
+        if: steps.report.outputs.rc == '1'
+        run: |
+          echo "::error::This pull request has flags and no 'Touch-ok: <reason>' line in its body. See the comment."
+          exit 1

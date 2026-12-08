@@ -7,15 +7,21 @@ already required by lab-action.yml. Reads GH_TOKEN and GH_REPO from the environm
   find-pr    HEAD_SHA PAYLOAD_PR   writes number=, skip= to $GITHUB_OUTPUT
   base-ok    BASE_SHA              exit 0 when main contains BASE_SHA
   head-sha   PR_NUMBER             prints the PR head SHA
-  upsert     PR_NUMBER FILE [--update-only]
-                                   creates or updates the bot's marked plan comment
+  upsert     PR_NUMBER FILE [--update-only] [--mark NAME]
+                                   creates or updates the bot's marked comment (default mark:
+                                   terraform-plan-comment; pr-touch.yml uses --mark pr-touch)
+  destroy-gate PR_NUMBER PLAN_COMMENT_FILE
+                                   exit 1 when the plan removes resources and the PR body has no
+                                   `Destroy-ok: <reason>` line
 """
 import json
 import os
+import re
 import sys
 import urllib.request
 
 MARK = "<!-- terraform-plan-comment -->"
+DESTROY_OK = re.compile(r"^\s*Destroy-ok:\s*(\S.*)$", re.M | re.I)
 LIMIT = 60000  # GitHub rejects a comment body over 65,536 characters.
 
 
@@ -67,13 +73,13 @@ def all_comments(n):
         page += 1
 
 
-def upsert(n, path, update_only=False):
+def upsert(n, path, update_only=False, mark=MARK):
     body = open(path).read()
     if len(body) > LIMIT:
         body = body[:LIMIT] + "\n\n_Comment cut at the GitHub size limit. Run the plan locally for the rest._"
-    body = f"{MARK}\n{body}"
+    body = f"{mark}\n{body}"
     mine = [c for c in all_comments(n)
-            if c["user"]["login"] == "github-actions[bot]" and c["body"].startswith(MARK)]
+            if c["user"]["login"] == "github-actions[bot]" and c["body"].startswith(mark)]
     if mine:
         api("PATCH", f"issues/comments/{mine[0]['id']}", {"body": body})
     elif update_only:
@@ -83,6 +89,20 @@ def upsert(n, path, update_only=False):
         api("POST", f"issues/{n}/comments", {"body": body})
     print(f"Commented on PR {n}.")
     return 0
+
+
+def destroy_gate(n, path):
+    """Fail a plan that removes resources unless the PR body gives a reason."""
+    text = open(path).read()
+    if "This plan removes" not in text:
+        print("The plan removes nothing, so the destroy gate has nothing to check.")
+        return 0
+    m = DESTROY_OK.search(api("GET", f"pulls/{n}").get("body") or "")
+    if m:
+        print(f"The plan removes resources; the PR body gives a reason: {m.group(1)[:200]}")
+        return 0
+    print("::error::This plan removes resources and the PR body has no 'Destroy-ok: <reason>' line.")
+    return 1
 
 
 def main():
@@ -98,7 +118,10 @@ def main():
         print(api("GET", f"pulls/{args[0]}")["head"]["sha"])
         return 0
     if cmd == "upsert":
-        return upsert(args[0], args[1], "--update-only" in args)
+        mark = f"<!-- {args[args.index('--mark') + 1]} -->" if "--mark" in args else MARK
+        return upsert(args[0], args[1], "--update-only" in args, mark)
+    if cmd == "destroy-gate":
+        return destroy_gate(args[0], args[1])
     print(__doc__)
     return 2
 
