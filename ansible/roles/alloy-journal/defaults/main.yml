@@ -29,3 +29,15 @@ alloy_journal_media_units: []        # [{ unit: seerr.service, app: seerr }]
 # A log file here is tailed. format picks the level parser: arr, qbittorrent, bazarr or plex.
 # Debug, trace and verbose lines are dropped, and credential-shaped values are redacted before a line leaves.
 alloy_journal_media_files: []        # [{ path: /var/lib/sonarr/logs/sonarr.txt, app: sonarr, format: arr }]
+
+# Where this play asks Loki whether the canary arrived. It differs from the push URL on a host that
+# pushes through a relay, because that host has no route to Loki.
+alloy_journal_query_url: "http://192.168.50.240:3100/loki/api/v1/query_range"
+
+# A relay for one isolated guest (plex-remote, PET-982). Set the bridge address and Alloy listens there
+# for Loki pushes, scrubs the labels, and forwards to Loki. The guest has no route to the lab: it reaches only this
+# address and port, through one nftables accept in petedio-media-iac. Empty means no relay.
+alloy_journal_relay_address: ""
+alloy_journal_relay_port: 3500
+# The identity every relayed line carries, whatever the sender claims.
+alloy_journal_relay_host: ""

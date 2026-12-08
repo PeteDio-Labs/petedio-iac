@@ -96,7 +96,7 @@
 
 - name: Ask Loki for the canary
   ansible.builtin.uri:
-    url: "{{ alloy_journal_loki_url | regex_replace('/push$', '/query_range') }}"
+    url: "{{ alloy_journal_query_url }}"
     method: POST
     body_format: form-urlencoded
     body:

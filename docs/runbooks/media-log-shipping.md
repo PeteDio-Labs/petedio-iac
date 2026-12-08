@@ -25,3 +25,15 @@ The lab runs two Plex servers. Name each by its role, in labels, monitors, dashb
 ## Query
 
 The lab MCP tool `query_logs` takes `stack`, `app` and `event`. In Grafana, use `{stack="media"}`.
+
+## Logs from plex-remote
+
+`plex-remote` (CT 244) has no route to the lab, on purpose: its firewall drops every new connection from the guest to a private address. Its logs leave by a relay:
+
+1. Alloy on the guest pushes to `10.244.0.1:3500`, which is pve03's own address on the isolated bridge `vmbr244`.
+2. One nftables accept in `petedio-media-iac` (`roles/plex-remote-net`, the `input` chain) admits exactly that source, address and port. The `forward` chain does not change, so the guest still cannot reach the lab.
+3. Alloy on pve03 listens only on that address. It redacts keys and tokens, keeps only a short list of labels, forces `host="plex-remote"` and `stack="media"`, and forwards to Loki.
+
+Apply order: the firewall rule (`configure-plex-remote-net.yml`), then log shipping with `--limit pve03`, then `--limit plex-remote`.
+
+A compromised guest can send lines to the relay and nothing else. Loki accepts pushes without authentication, so a flood of lines is the remaining risk. Watch the `plex-remote` line count.
