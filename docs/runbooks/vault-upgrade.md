@@ -27,8 +27,9 @@ A downgrade is never the rollback, because a newer Vault may have migrated stora
 
 1. On 223, stop Vault: `systemctl stop vault`.
 2. Install the old version: `apt-get install --allow-downgrades vault=<old>-1`.
-3. Move `/opt/vault/data` aside (`mv /opt/vault/data /opt/vault/data.upgrade-<date>`), create an empty `/opt/vault/data` owned by `vault`, and start Vault. It comes up uninitialized and sealed.
-4. Initialize is not needed: restore with `vault operator raft snapshot restore -force <snapshot>` using a root token, or follow "Restore from a snapshot" in `vault-resilience.md` for a rebuilt host.
-5. Check `vault status` and sign in.
+3. Move the data aside: `mv /opt/vault/data /opt/vault/data.upgrade-<date>`. Create an empty `/opt/vault/data` owned by `vault`, then start Vault. It comes up uninitialized, and the KMS seal opens it once you initialize it.
+4. Run `vault operator init -recovery-shares=1 -recovery-threshold=1` and keep the output for the next step only.
+5. Restore: `VAULT_TOKEN=<the new root token> vault operator raft snapshot restore -force <snapshot>`. The restore replaces the new, empty data with the snapshot's, so the root token and recovery key from before the upgrade (the Keychain items `vault-root-token` and `vault-unseal-key`) work again, and the new ones stop working.
+6. Check `vault status`, sign in, and read `docs/runbooks/vault-resilience.md`, "Restore from a snapshot", for the caution about a rebuilt host.
 
 Keep the aside copy until you have signed in.
