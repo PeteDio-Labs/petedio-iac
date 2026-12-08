@@ -1,0 +1,77 @@
+# offsite-backup — install the script, its config and the timer. The AWS key is not placed here:
+# scripts/seed-offsite-backup.sh writes /etc/offsite-backup/aws.env (PET-511). Until it exists the
+# service fails with a message that says so, and this role warns.
+---
+- name: Check the source is one the script knows
+  ansible.builtin.assert:
+    that:
+      - offsite_backup_source in ['pgdump', 'minio']
+      - offsite_backup_name | length > 0
+      - offsite_backup_source != 'minio' or offsite_backup_minio_bucket | length > 0
+    fail_msg: "Set offsite_backup_source (pgdump or minio), offsite_backup_name and, for minio, offsite_backup_minio_bucket in host_vars."
+    quiet: true
+
+- name: Install curl, jq and zstd
+  ansible.builtin.apt:
+    name: [curl, jq, zstd]
+    state: present
+    update_cache: true
+    cache_valid_time: 3600
+
+- name: Create the config and staging directories
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: directory
+    owner: root
+    group: root
+    mode: "0700"
+  loop:
+    - "{{ offsite_backup_dir }}"
+    - "{{ offsite_backup_stage_dir }}"
+
+- name: Render the config
+  ansible.builtin.template:
+    src: config.env.j2
+    dest: "{{ offsite_backup_dir }}/config.env"
+    owner: root
+    group: root
+    mode: "0600"
+
+- name: Install the script
+  ansible.builtin.copy:
+    src: offsite-backup.sh
+    dest: "{{ offsite_backup_script }}"
+    owner: root
+    group: root
+    mode: "0750"
+
+- name: Install the service and timer
+  ansible.builtin.template:
+    src: "{{ item }}.j2"
+    dest: "/etc/systemd/system/{{ item }}"
+    owner: root
+    group: root
+    mode: "0644"
+  loop:
+    - offsite-backup.service
+    - offsite-backup.timer
+  notify: Reload systemd (offsite-backup)
+
+- name: Reload systemd now, so the timer starts on this run
+  ansible.builtin.meta: flush_handlers
+
+- name: Enable the timer
+  ansible.builtin.systemd:
+    name: offsite-backup.timer
+    enabled: true
+    state: started
+
+- name: Check whether the AWS key is placed
+  ansible.builtin.stat:
+    path: "{{ offsite_backup_dir }}/aws.env"
+  register: offsite_backup_key
+
+- name: Warn when the AWS key is missing
+  ansible.builtin.debug:
+    msg: "{{ offsite_backup_dir }}/aws.env is missing. Pedro runs scripts/seed-offsite-backup.sh; until then the timer fails on purpose."
+  when: not offsite_backup_key.stat.exists
