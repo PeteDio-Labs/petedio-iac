@@ -340,7 +340,7 @@ jobs:
           fi
           python3 -I scripts/tf-plan-gh.py upsert "$PR" comment.md
 
-      # PET-1013: a plan that removes resources fails the check until the PR body says why
+      # A plan that removes resources fails the check until the PR body says why
       # (`Destroy-ok: <reason>`). The comment above already named every removal. This step reads
       # only comment.md and the PR body; it holds no extra credential.
       - name: Gate a plan that removes resources
