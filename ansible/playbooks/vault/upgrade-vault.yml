@@ -1,0 +1,148 @@
+---
+# vault/upgrade-vault.yml — move Vault on LXC 223 to one named version (PET-947).
+#
+# Run it through scripts/upgrade-vault.sh, which takes a raft snapshot first and checks policies,
+# auth methods and mounts afterwards. The play does not render vault.hcl, so the awskms seal
+# stays as it is (configure-vault.yml is the play that can drop it, and it asserts against that).
+#
+#   ansible-playbook playbooks/vault/upgrade-vault.yml -e vault_target_version=2.2.2
+#
+# What it does: refresh the HashiCorp apt key, refuse unless the apt repository offers exactly
+# that version, install it, restart Vault, and wait until Vault reports that version unsealed.
+# A restart needs the KMS key and the internet, because Vault unseals itself on start. The play
+# reads the seal type first and refuses to restart a Vault that would stay sealed.
+#
+# Rollback is a restore, never a plain downgrade: a newer Vault may have migrated storage. The
+# runbook (docs/runbooks/vault-upgrade.md) has the steps.
+
+- name: Upgrade Vault (LXC 223)
+  hosts: vault
+  become: true
+
+  vars:
+    vault_upgrade_health_url: "https://192.168.50.223:8200/v1/sys/health?standbyok=true&sealedcode=200&uninitcode=200"
+
+  tasks:
+    - name: Refuse a target that is not a plain version number
+      ansible.builtin.assert:
+        that:
+          - vault_target_version is defined
+          - vault_target_version is match('^[0-9]+\.[0-9]+\.[0-9]+$')
+        fail_msg: "Pass -e vault_target_version=<major.minor.patch>, for example 2.2.2."
+        success_msg: "Target version {{ vault_target_version }}."
+
+    # The seal is read from the running server. awskms means a restart unseals itself. Shamir would
+    # leave Vault sealed after the restart with no key on this host.
+    # The certificate names 192.168.50.223, vault-223 and vault.local, so every call here uses the LAN
+    # address and keeps verification on. 127.0.0.1 is not in it.
+    - name: Read the running Vault
+      ansible.builtin.uri:
+        url: "{{ vault_upgrade_health_url }}"
+        ca_path: /opt/vault/tls/vault.crt
+        return_content: true
+        status_code: 200
+      register: vault_upgrade_before
+      check_mode: false  # lab-action: read-only
+
+    - name: Read the seal type
+      ansible.builtin.command: vault status -format=json
+      environment:
+        VAULT_ADDR: https://192.168.50.223:8200
+        VAULT_CACERT: /opt/vault/tls/vault.crt
+      register: vault_upgrade_status
+      changed_when: false
+      failed_when: false
+      check_mode: false  # lab-action: read-only
+
+    - name: Refuse to restart a Vault that would stay sealed
+      ansible.builtin.assert:
+        that:
+          - not (vault_upgrade_before.json.sealed | bool)
+          - (vault_upgrade_status.stdout | from_json).type == 'awskms'
+        fail_msg: >-
+          Vault reports sealed={{ vault_upgrade_before.json.sealed }} and seal type
+          {{ (vault_upgrade_status.stdout | from_json).type | default('unread') }}. The upgrade restarts Vault,
+          and only the awskms seal opens it again with no key on this host. Nothing was changed.
+        success_msg: >-
+          Vault {{ vault_upgrade_before.json.version }} is unsealed with the awskms seal, so a restart opens it again.
+
+    - name: Stop when Vault already runs the target
+      ansible.builtin.meta: end_host
+      when: vault_upgrade_before.json.version is match('^' ~ (vault_target_version | regex_escape) ~ '(\+.*)?$')
+
+    # Key and source come from one role so the hosts cannot drift apart (PET-829).
+    - name: Declare the HashiCorp apt key and source
+      ansible.builtin.include_role:
+        name: hashicorp-apt
+
+    - name: Refresh the apt index
+      ansible.builtin.apt:
+        update_cache: true
+      changed_when: false
+
+    - name: Read the versions apt offers
+      ansible.builtin.command: apt-cache madison vault
+      register: vault_upgrade_madison
+      changed_when: false
+      check_mode: false  # lab-action: read-only
+
+    - name: Refuse a version the repository does not offer
+      ansible.builtin.assert:
+        that: (vault_upgrade_madison.stdout_lines | select('search', '[| ] ' ~ (vault_target_version | regex_escape) ~ '-[0-9]+ ') | list | length) > 0
+        fail_msg: >-
+          apt-cache madison vault does not list {{ vault_target_version }}. It lists:
+          {{ vault_upgrade_madison.stdout_lines | map('regex_replace', '^\s*vault \|\s*([^ ]+) .*$', '\1') | list | join(', ') }}.
+          Nothing was installed.
+        success_msg: "apt offers {{ vault_target_version }}."
+
+    - name: Install the target version
+      ansible.builtin.apt:
+        name: "vault={{ vault_target_version }}-1"
+        state: present
+        allow_downgrade: false
+      register: vault_upgrade_install
+      notify: Restart vault for the upgrade
+
+    - name: Restart Vault now, not at the end of the play
+      ansible.builtin.meta: flush_handlers
+
+    - name: Wait for the target version, unsealed
+      ansible.builtin.uri:
+        url: "{{ vault_upgrade_health_url }}"
+        ca_path: /opt/vault/tls/vault.crt
+        return_content: true
+        status_code: 200
+      register: vault_upgrade_after
+      # A refused connection while Vault restarts is an answer to wait out, not a failure.
+      failed_when: false
+      until:
+        - vault_upgrade_after.status | default(0) == 200
+        - not ((vault_upgrade_after.json | default({})).sealed | default(true) | bool)
+        - (vault_upgrade_after.json | default({})).version | default('') is match('^' ~ (vault_target_version | regex_escape))
+      retries: 30
+      delay: 5
+      check_mode: false
+
+    - name: Fail when Vault did not come back as the target, unsealed
+      ansible.builtin.assert:
+        that:
+          - vault_upgrade_after.status | default(0) == 200
+          - not ((vault_upgrade_after.json | default({})).sealed | default(true) | bool)
+          - (vault_upgrade_after.json | default({})).version | default('') is match('^' ~ (vault_target_version | regex_escape))
+        fail_msg: >-
+          Vault did not report {{ vault_target_version }} unsealed within 150 seconds (status
+          {{ vault_upgrade_after.status | default('none') }}). Read: journalctl -u vault -n 50. Restore the
+          snapshot the script took, as docs/runbooks/vault-upgrade.md says.
+
+    - name: Report the result
+      ansible.builtin.debug:
+        msg: >-
+          Vault went from {{ vault_upgrade_before.json.version }} to {{ vault_upgrade_after.json.version }},
+          sealed={{ vault_upgrade_after.json.sealed }}.
+
+  handlers:
+    - name: Restart vault for the upgrade
+      ansible.builtin.systemd:
+        name: vault
+        state: restarted
+        daemon_reload: true
