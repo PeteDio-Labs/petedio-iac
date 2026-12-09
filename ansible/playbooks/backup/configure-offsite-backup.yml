@@ -28,6 +28,9 @@
         offsite_backup_source: minio
         offsite_backup_name: plane-files
         offsite_backup_minio_bucket: plane
+        # Plane has stored no attachments yet, so the bucket is empty. The empty archive still
+        # proves the listing, the upload and the status object work, and it holds the count at 0.
+        offsite_backup_allow_empty: true
 
 - name: Offsite backup of the Terraform state
   hosts: minio-221
