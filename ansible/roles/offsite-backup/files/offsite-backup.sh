@@ -82,7 +82,12 @@ case "$SOURCE" in
       mget -o "$TREE/$k" "$MINIO_URL/$MINIO_BUCKET/$encoded" || die "could not read $k from $MINIO_BUCKET."
       COUNT=$((COUNT + 1))
     done < "$WORK/keys"
-    [ "$COUNT" -gt 0 ] || die "$MINIO_BUCKET lists no objects, so there is nothing to back up. A silent empty copy is worse than a failure."
+    if [ "$COUNT" -eq 0 ]; then
+      # An empty bucket is a failure unless the host opts in with ALLOW_EMPTY=1. The listing above
+      # already succeeded, so a wrong key or a missing bucket never reaches this line.
+      [ "${ALLOW_EMPTY:-0}" = 1 ] || die "$MINIO_BUCKET lists no objects, so there is nothing to back up. Set offsite_backup_allow_empty for a bucket that is empty on purpose."
+      log "note: $MINIO_BUCKET lists no objects; ALLOW_EMPTY=1, so an empty archive is sent as the record."
+    fi
     OBJ="$WORK/$NAME-$STAMP.tar.zst"
     tar -C "$TREE" -cf - . | zstd -q -3 -o "$OBJ" || die "tar or zstd failed."
     rm -rf "$TREE"

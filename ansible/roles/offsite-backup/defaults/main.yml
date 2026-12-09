@@ -19,3 +19,5 @@ offsite_backup_pg_database: plane
 offsite_backup_minio_bucket: ""
 offsite_backup_minio_url: "http://127.0.0.1:9000"
 offsite_backup_minio_env: /etc/default/minio
+# true: a bucket that lists no objects sends an empty archive (count 0) instead of failing.
+offsite_backup_allow_empty: false
