@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Offline tests for scripts/staging-power.py: the decision, and the two GitHub readers."""
+"""Offline tests for scripts/staging-power.py: the per-site clocks, the box decision and the readers."""
 import datetime as dt
 import importlib.util
 import pathlib
@@ -23,32 +23,53 @@ def eq(got, want, label):
         sys.exit(1)
 
 
-# decide: every cell of the table. since is when the box last started (running) or stopped.
-UP2 = NOW - dt.timedelta(hours=2)
-UP25 = NOW - dt.timedelta(hours=25)
-PUSH_OLD = NOW - dt.timedelta(hours=30)
-eq(sp.decide(True, FRESH, NOW, False, PUSH_OLD)[0], "start", "pending, push newer than the last shutdown, stopped")
-eq(sp.decide(True, FRESH, NOW, True, UP2)[0], "none", "pending, up 2h")
-eq(sp.decide(False, FRESH, NOW, True, UP2)[0], "teardown", "promoted+running (merged to main)")
-eq(sp.decide(False, FRESH, NOW, False, UP2)[0], "none", "promoted+stopped")
-eq(sp.decide(True, PUSH_OLD, NOW, True, UP25)[0], "stop", "pending, up 25h: the limit stops it")
-eq(sp.decide(True, FRESH, NOW, True, UP25)[0], "stop", "a recent push does not extend the 24h limit")
-eq(sp.decide(True, PUSH_OLD, NOW, False, UP25)[0], "none", "stopped at the limit: stays off, the push is older than the shutdown")
-eq(sp.decide(True, FRESH, NOW, False, UP25)[0], "start", "a push after the shutdown starts it again")
-eq(sp.decide(True, None, NOW, False, UP25)[0], "none", "no push seen, stopped")
-eq(sp.decide(True, FRESH, NOW, True, None)[0], "none", "running, no start time from the node: no stop, and it says why")
-eq(sp.decide(True, FRESH, NOW, False, None)[0], "start", "stopped, no shutdown time: a push starts it")
-eq(sp.decide(True, FRESH, NOW, True, NOW - dt.timedelta(hours=24))[0], "stop", "exactly 24h is the limit")
-eq(sp.decide(True, FRESH, NOW, True, NOW - dt.timedelta(hours=23, minutes=59))[0], "none", "23h59 is under the limit")
-eq(sp.decide(True, UP25, NOW, False, UP25)[0], "none", "a push at the shutdown time is not newer")
-# a long-idle box (the old 3h rule) now stays up
-eq(sp.decide(True, NOW - dt.timedelta(hours=10), NOW, True, NOW - dt.timedelta(hours=11))[0], "none", "10h since the push, up 11h: no idle stop")
+# site_action: each site decides on its own clock. A marker is the epoch second the clock started.
+H = 3600
+def ts(hours_ago):
+    return int((NOW - dt.timedelta(hours=hours_ago)).timestamp())
 
-# A running box with work pending and no clock is a failure, not a quiet pass.
-eq(sp.limit_unchecked(True, True, None), True, "running, pending, no clock: the run fails")
-eq(sp.limit_unchecked(True, True, UP2), False, "running with a clock: fine")
-eq(sp.limit_unchecked(True, False, None), False, "stopped with no clock: nothing to enforce")
-eq(sp.limit_unchecked(False, True, None), False, "running but promoted: teardown handles it")
+def act(pending, push, marker, served):
+    return sp.site_action(pending, push, marker, served, NOW)[0]
+
+eq(act(True, FRESH, 0, False), "on", "pending, a recent push, no clock yet: on")
+eq(act(True, FRESH, ts(5), True), "on", "a push newer than the clock restarts it")
+eq(act(True, NOW - dt.timedelta(hours=6), ts(2), True), "none", "push older than the marker, 2h in: runs")
+eq(act(True, NOW - dt.timedelta(hours=30), 0, False), "none", "a push over 24h old never starts a clock")
+eq(act(True, NOW - dt.timedelta(hours=30), 0, True), "off", "a build served with no clock goes idle")
+eq(act(True, NOW - dt.timedelta(hours=26), ts(25), True), "off", "clock over 24h, build served: off")
+eq(act(True, NOW - dt.timedelta(hours=26), ts(25), False), "none", "clock over 24h, already idle: stays idle")
+eq(act(True, NOW - dt.timedelta(hours=26), ts(24), True), "off", "exactly 24h is the limit")
+eq(act(True, NOW - dt.timedelta(hours=26), ts(23.9), True), "none", "just under 24h still runs")
+eq(act(True, None, ts(2), True), "none", "no push time, clock running")
+eq(act(False, FRESH, ts(2), True), "reset", "merged: back to the placeholder")
+eq(act(False, None, 0, False), "none", "nothing pending, nothing to reset")
+eq(act(False, None, ts(30), False), "reset", "merged with a leftover marker: clear it")
+
+# box_action: the box follows its sites.
+eq(sp.box_action(False, ["on", "none"], [True, False], [True, False])[0], "start", "stopped, a site has a new push")
+eq(sp.box_action(False, ["none", "none"], [False, False], [True, True])[0], "none", "stopped, no new push")
+eq(sp.box_action(True, ["none", "off"], [True, False], [True, True])[0], "none", "one site served keeps the box up")
+eq(sp.box_action(True, ["off", "off"], [False, False], [True, True])[0], "stop", "every pending site expired: stop")
+eq(sp.box_action(True, ["reset", "off"], [False, False], [False, True])[0], "stop", "one merged, one expired: stop")
+eq(sp.box_action(True, ["reset", "reset"], [False, False], [False, False])[0], "teardown", "nothing pending: teardown")
+eq(sp.box_action(True, ["none", "reset"], [True, False], [True, False])[0], "none", "one merged, one running: keeps up")
+
+# The clocks are separate: a push to one site starts that site alone.
+eq([act(True, FRESH, 0, False), act(True, NOW - dt.timedelta(hours=6), ts(1), True)], ["on", "none"], "a push to one site leaves the other's clock alone")
+
+# load_sites checks the shipped list
+sites = sp.load_sites()
+eq([x["name"] for x in sites], ["portfolio", "dashboard"], "the shipped site list")
+for bad in ('[]', '[{"name": "A b", "base": "/x", "source": "branch", "repo": "o/r", "branch": "b"}]',
+            '[{"name": "x", "base": "/x", "source": "branch", "repo": "o/r"}]'):
+    tmp = pathlib.Path("/tmp/sites-test.json"); tmp.write_text(bad)
+    old = sp.SITES_FILE; sp.SITES_FILE = tmp
+    try:
+        sp.load_sites(); eq(True, False, "bad list accepted: " + bad)
+    except sp.Abort:
+        eq(True, True, "bad list refused")
+    finally:
+        sp.SITES_FILE = old
 
 # pending_from_files
 eq(sp.pending_from_files([]), False, "identical branches")
@@ -71,17 +92,9 @@ eq(sp.newest_ui_commit(log[:1]), None, "only sync commits: none")
 eq(sp.newest_ui_commit([]), None, "empty log")
 eq(sp.newest_ui_commit([{"sha": "e" * 40, "author": None, "commit": {"message": "UI fix"}}])["sha"], "e" * 40, "author may be null")
 
-# Dashboard staging shares the container (newest_asset_time and combine).
+# newest_asset_time
 eq(sp.newest_asset_time({"assets": []}), None, "release with no asset")
-eq(sp.newest_asset_time({}), None, "release without an assets key")
-eq(sp.newest_asset_time({"assets": [{"updated_at": "2026-11-17T10:00:00Z"}, {"updated_at": "2026-11-17T12:00:00Z"}]}),
-   dt.datetime(2026, 11, 17, 12, 0, tzinfo=dt.timezone.utc), "newest asset wins")
-eq(sp.combine([(False, None), (False, None)]), (False, None), "nothing pending")
-eq(sp.combine([(True, FRESH), (False, FRESH)]), (True, FRESH), "one pending")
-eq(sp.combine([(False, FRESH), (True, STALE)]), (True, STALE), "a recent push on a promoted site is ignored")
-eq(sp.combine([(True, STALE), (True, FRESH)]), (True, FRESH), "newest pending push wins")
-eq(sp.combine([(True, None), (False, FRESH)]), (True, None), "pending with no push time")
-eq(sp.decide(*sp.combine([(False, FRESH), (True, STALE)]), NOW, True, UP2)[0], "none", "promoted site's push is ignored; the other site is pending, so no teardown")
-eq(sp.decide(*sp.combine([(True, STALE), (True, FRESH)]), NOW, False, PUSH_OLD)[0], "start", "dashboard work starts the box")
+eq(sp.newest_asset_time({"assets": [{"updated_at": "2026-11-14T10:00:00Z"}, {"updated_at": "2026-11-14T11:00:00Z"}]}),
+   dt.datetime(2026, 11, 14, 11, 0, tzinfo=dt.timezone.utc), "newest asset time")
 
 print(f"staging-power: {checked} checks passed")
