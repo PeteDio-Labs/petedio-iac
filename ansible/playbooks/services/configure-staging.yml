@@ -175,16 +175,16 @@
           {{ site.name }}	{{ site.base }}
           {% endfor %}
 
-    - name: Write the placeholder page that serves until the first build
-      ansible.builtin.copy:
+    - name: Write the placeholder page that serves while nothing is staged
+      ansible.builtin.template:
+        src: "{{ playbook_dir | dirname }}/files/staging-placeholder.html.j2"
         dest: "{{ staging_base }}/releases/placeholder/index.html"
-        force: true
         owner: root
         group: root
         mode: "0644"
-        content: |
-          <!doctype html><title>staging</title><p>Nothing is staged here. Push to the staging branch of pdlabs-portfolio.
-          See /__staging.json.
+      vars:
+        staging_site_label: Portfolio
+        staging_site_hint: Push to the staging branch of pdlabs-portfolio to stage a build.
 
     # state: link repoints an existing link, so create it only when absent. A converge after a
     # publish must leave the published release in place.
@@ -416,15 +416,16 @@
         - "{{ dashboard_staging_base }}/releases"
         - "{{ dashboard_staging_base }}/releases/placeholder"
 
-    - name: Write the placeholder page that serves until the first publish
-      ansible.builtin.copy:
+    - name: Write the placeholder page that serves while nothing is staged on the dashboard
+      ansible.builtin.template:
+        src: "{{ playbook_dir | dirname }}/files/staging-placeholder.html.j2"
         dest: "{{ dashboard_staging_base }}/releases/placeholder/index.html"
-        force: true
         owner: root
         group: root
         mode: "0644"
-        content: |
-          <!doctype html><title>dashboard staging</title><p>Nothing is staged here. See /__staging.json.
+      vars:
+        staging_site_label: Dashboard
+        staging_site_hint: Publish the dashboard-staging release in pete-bot to stage a build.
 
     - name: Look for the dashboard current link
       ansible.builtin.stat:
