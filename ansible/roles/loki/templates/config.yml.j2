@@ -40,6 +40,12 @@ limits_config:
   reject_old_samples: true
   reject_old_samples_max_age: 168h
 
+# The query frontend advertises an address that the querier dials over gRPC. By default it picks
+# the LAN address, but gRPC listens on loopback only (server above), so every query timed out
+# with "dial tcp 192.168.50.240:9095: connection refused" (PET-982).
+frontend:
+  address: 127.0.0.1
+
 compactor:
   working_directory: /var/lib/loki/compactor
   retention_enabled: true
