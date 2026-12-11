@@ -184,6 +184,26 @@ metric_alerts_rules:
     summary: "The Vault release check reports no metrics, so a security release would go unseen"
     expr: 'absent(vault_release_last_ok_run_timestamp_seconds)'
     for_runs: 3
+  # Service probes (PET-958), from roles/prometheus. probe_success is 0 when a target's probe fails.
+  # core pages: Vault, Authentik on AWS and this host's own stores, none of which the pve03 backup
+  # stops. minor goes to the digest, which the quiet window holds, because that job stops guests
+  # from 02:40 to 03:20 ET. `probe_from` names the side that ran the check; a second side adds its own series.
+  - name: service-down
+    severity: page
+    summary: "A core service fails its probe"
+    expr: 'probe_success{job="blackbox",tier="core"} == 0'
+    for_runs: 2
+  - name: service-down-minor
+    summary: "A service fails its probe"
+    expr: 'probe_success{job="blackbox",tier="minor"} == 0'
+    for_runs: 3
+  # Without this, a stopped exporter or an empty config reads green: no probe series, no offenders.
+  # `up == 0` is the exporter failing to answer a scrape. `absent` is no probe series at all.
+  - name: probes-unread
+    severity: page
+    summary: "The service probes report nothing, so every service rule reads green over an empty store"
+    expr: 'up{job="blackbox"} == 0 or absent(probe_success{job="blackbox"})'
+    for_runs: 2
 
 # Absent by default. The deploy script passes them from kv/services/lab-watchdog, fields
 # discord_bot_token and discord_dm_channel_id. A run without both leaves the file on the host as
