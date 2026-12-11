@@ -37,11 +37,13 @@ locals {
       sign = "deploy-minio-data"
     }
     metrics = {
-      kv   = ["services/lab-watchdog"]
+      # services/hub-notify holds only the Discord hub's token (scripts/seed-hub-notify-vault.sh),
+      # not kv/services/pete-bot, which also holds the bot token and the merge desk's App key.
+      kv   = ["services/lab-watchdog", "services/hub-notify"]
       sign = "deploy-metrics"
     }
     "lab-watchdog" = {
-      kv   = ["services/lab-watchdog", "services/aws-watchdog"]
+      kv   = ["services/lab-watchdog", "services/aws-watchdog", "services/hub-notify"]
       sign = "deploy-lab-watchdog"
     }
     "codex-248" = {
