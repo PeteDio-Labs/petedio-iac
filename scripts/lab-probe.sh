@@ -12,6 +12,7 @@
 #   scripts/lab-probe.sh guest_unit vmid=119   # one fixed unit in one fixed guest: state, port, journal tail (node-exporter on Authentik)
 #   scripts/lab-probe.sh prometheus       # alert rules on metrics-240: metric-alerts rules, Prometheus rules, alerts, targets
 #   scripts/lab-probe.sh vault_audit [hours=1..24]   # Vault audit lines in Loki on metrics-240: counts by caller, operation, path prefix and address, and the watch's findings
+#   scripts/lab-probe.sh loki_hosts [hours=1..24]   # which hosts and apps pushed lines to Loki on metrics-240 in the window, with line counts (PET-982)
 #   scripts/lab-probe.sh ollama_ps        # models loaded in Ollama on CT 246: name, size, VRAM share, expiry
 #   scripts/lab-probe.sh schedule         # tracerr's scheduled search (MED-12): is it on, and what did its runs read and search
 #   scripts/lab-probe.sh health [service=pete-bot|lab-agent|llm-gateway]   # GET /health on 237; all three when none is named
@@ -317,6 +318,36 @@ if [ "$PROBE" = vault_audit ]; then
   exit 0
 fi
 
+# loki_hosts asks Loki on metrics-240 which hosts pushed lines in the window, by job, with a count each. A host
+# that is missing from the list shipped nothing. The last line says how many series were read, so an empty
+# answer reads as "0 series" and exits 1, never as a pass. Label values print with control characters replaced.
+REMOTE_LOKI_HOSTS='import json, sys, time, urllib.parse, urllib.request
+H = int(sys.argv[1])
+q = "sum by (host, job) (count_over_time({host=~\".+\"}[%dh]))" % H
+u = "http://127.0.0.1:3100/loki/api/v1/query?" + urllib.parse.urlencode({"query": q, "time": int(time.time())})
+r = json.load(urllib.request.urlopen(u, timeout=60))
+rows = r["data"]["result"]
+clean = lambda x: "".join(c if c.isprintable() and c != ":" else "_" for c in str(x))[:60]
+out = sorted((clean(m["metric"].get("host", "?")), clean(m["metric"].get("job", "?")), int(float(m["value"][1]))) for m in rows)
+for h, j, n in out:
+    print("%-22s %-14s %d" % (h, j, n))
+hosts = sorted(set(h for h, _, _ in out))
+print("probe loki_hosts: read %d series from %d hosts in the last %d hours" % (len(out), len(hosts), H))
+sys.exit(0 if out else 1)'
+if [ "$PROBE" = loki_hosts ]; then
+  only hours
+  HOURS="${KV[hours]:-1}"
+  [[ "$HOURS" =~ ^([1-9]|1[0-9]|2[0-4])$ ]] || die "hours must be 1 to 24"
+  PN=""
+  for n in 192.168.50.10 192.168.50.11 192.168.50.12; do
+    if ssh -n -o ConnectTimeout=8 -o BatchMode=yes "$n" 'pct status 240' 2>/dev/null | grep -q 'status: running'; then PN="$n"; break; fi
+  done
+  [ -n "$PN" ] || { echo "FAILED: no node reports LXC 240 running, so nothing was examined." >&2; exit 1; }
+  ssh -o ConnectTimeout=8 -o BatchMode=yes "$PN" "pct exec 240 -- python3 -c \"\$(cat)\" $HOURS" <<<"$REMOTE_LOKI_HOSTS" \
+    || { echo "FAILED: the Loki read on 240 failed or returned no series, so no host was confirmed." >&2; exit 1; }
+  exit 0
+fi
+
 # guest_unit reads one fixed systemd unit inside one fixed guest, through the node's `pct exec` (PET-914
 # follow-up: Prometheus could not scrape node-exporter on Authentik, CT 119, while login worked). The caller
 # names a VMID from the table below and nothing else: the unit, the port and every command are fixed. It
@@ -518,5 +549,5 @@ case "$PROBE" in
     echo "probe schedule: env on=$ON, $RUNS run record(s) shown"
     [ "$ON" = 1 ] || exit 1 ;;
 
-  *) die "'$PROBE' is not a probe (journal, mtrace, media_ask, guests, health, backup_jobs, vzdump_log, ollama_ps, prometheus, guest_unit, schedule, gateway, vault_audit)" ;;
+  *) die "'$PROBE' is not a probe (journal, mtrace, media_ask, guests, health, backup_jobs, vzdump_log, ollama_ps, prometheus, guest_unit, schedule, gateway, vault_audit, loki_hosts)" ;;
 esac
