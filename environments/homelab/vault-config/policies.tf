@@ -402,6 +402,14 @@ resource "vault_policy" "pete_bot_cd" {
       capabilities = ["read"]
     }
 
+    # The same bearer as the key manager mints it (PET-986): keys.yml writes and rotates
+    # kv/callers/internal/llm-gateway-shared, field token. deploy.yml reads this path first and keeps
+    # kv/services/llm-gateway ask_token as the fallback. One exact name, read only: the guard's
+    # INTERNAL_READS table allows pete-bot-cd this key and no other under kv/callers.
+    path "kv/data/callers/internal/llm-gateway-shared" {
+      capabilities = ["read"]
+    }
+
     # The read-only petedio-workspace-mirror App, for lab-agent's petedio-vault fetches.
     # Deploy keys are disabled org-wide; petedio-search reads the vault the same way (PET-542).
     path "kv/data/services/claude-workspace-mirror" {

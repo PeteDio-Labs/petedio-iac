@@ -14,7 +14,7 @@
 #   scripts/lab-probe.sh ollama_ps        # models loaded in Ollama on CT 246: name, size, VRAM share, expiry
 #   scripts/lab-probe.sh schedule         # tracerr's scheduled search (MED-12): is it on, and what did its runs read and search
 #   scripts/lab-probe.sh health [service=pete-bot|lab-agent|llm-gateway]   # GET /health on 237; all three when none is named
-#   scripts/lab-probe.sh gateway [hours=1..72]   # llm-gateway on 237: unit state and its llm_call audit lines by caller, provider and result (PET-964)
+#   scripts/lab-probe.sh gateway [hours=1..72]   # llm-gateway on 237: unit state and its llm_call audit lines by caller, provider, result and error text (PET-964)
 #
 # WHAT RUNS. Each probe is a fixed command. The caller supplies values, never commands: every value
 # must match a strict pattern below, and the remote text carries only base64 or an allowlisted
@@ -382,11 +382,12 @@ case "$PROBE" in
     HRS="${KV[hours]:-24}"
     [[ "$HRS" =~ ^[0-9]{1,2}$ ]] && [ "$HRS" -ge 1 ] && [ "$HRS" -le 72 ] || die "hours must be 1 to 72"
     # Fixed command. It prints the unit's state, then counts the gateway's own llm_call audit lines in the
-    # window by caller, provider and result. The audit holds hashes and counts, never prompt or response
-    # text, and this probe prints only those three short fields. A window with 0 calls is a valid answer
+    # window by caller, provider and result, then by caller and result together, then the 12 most common
+    # error texts cut to 80 plain characters. The audit holds hashes and counts, never prompt or response
+    # text. An error text is the gateway's own words (an HTTP status, a timeout, a refused socket). A window with 0 calls is a valid answer
     # and says so; a unit that is not active fails.
     # No single quote may appear in the command: in237 wraps it in single quotes.
-    OUT="$(in237 "echo unit=\$(systemctl is-active llm-gateway 2>&1 | head -1); J=\$(journalctl -u llm-gateway --since \"$HRS hours ago\" --utc --no-pager -o cat 2>/dev/null | grep -F llm_call); printf \"%s\\n\" \"\$J\" | grep -oE \"(caller|provider|result).{3}[a-z0-9_-]{1,40}\" | sort | uniq -c | sort -rn; echo lines=\$(printf \"%s\\n\" \"\$J\" | grep -cF llm_call)")" \
+    OUT="$(in237 "echo unit=\$(systemctl is-active llm-gateway 2>&1 | head -1); J=\$(journalctl -u llm-gateway --since \"$HRS hours ago\" --utc --no-pager -o cat 2>/dev/null | grep -F llm_call); printf \"%s\\n\" \"\$J\" | grep -oE \"(caller|provider|result).{3}[a-z0-9_-]{1,40}\" | sort | uniq -c | sort -rn; printf \"%s\\n\" \"\$J\" | sed -nE \"s/.*\\\"caller\\\":\\\"([a-z0-9-]{1,40})\\\".*\\\"result\\\":\\\"([a-z_]{1,20})\\\".*/pair caller=\\1 result=\\2/p\" | sort | uniq -c | sort -rn; printf \"%s\\n\" \"\$J\" | grep -oE \"\\\"error\\\":\\\"[A-Za-z0-9 ._:/-]{1,80}\" | sort | uniq -c | sort -rn | head -12; echo lines=\$(printf \"%s\\n\" \"\$J\" | grep -cF llm_call)")" \
       || { echo "FAILED: reading llm-gateway on 237 failed, so nothing was examined." >&2; exit 1; }
     printf '%s\n' "$OUT"
     UNIT="$(printf '%s\n' "$OUT" | sed -n 's/^unit=//p' | head -1)"
