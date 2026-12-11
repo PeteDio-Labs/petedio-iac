@@ -109,8 +109,11 @@
     # The scheduled reports (PET-701). They read GitHub as the desk's App and Plane with
     # pete_bot_plane_api_key (scripts/seed-pete-bot-plane-key.sh). Without both, the reports
     # stay off, so a deploy before the seed changes nothing.
+    # `skills` left this list on 2026-12-11: it has no open PR and no push since 2026-11-05, and the
+    # desk App's installation does not read it, so every report said INCOMPLETE. To bring it back, add
+    # the repository to the desk App's installation first, then list it here.
     pete_bot_reports_repos: "petedio-iac,petedio-workspace,petedio-vault,petedio-pm,pete-bot,\
-      petedio-media-control,petedio-media-iac,skills"
+      petedio-media-control,petedio-media-iac"
     # Written by observability/collect-cve-inventory.yml. The directory is root:pete-bot 0750, so the unit's
     # Group= reads it, and ProtectSystem=strict leaves it readable.
     pete_bot_cve_snapshot: /var/lib/cve-inventory/cve-inventory.json
