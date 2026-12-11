@@ -43,6 +43,8 @@ flowchart TD
 | Digest | The apply job refuses unless its plan equals the one you read |
 | Mask | Each new value is registered with the log masker before any other line prints |
 | Deploy order | A deploy starts only after the one before it finished green, so a consumer never gets a value its server does not hold yet |
+| One at a time | The workflow holds one lock from its plan to its last deploy. A second dispatch waits, so two rotations never deploy across each other |
+| Its own run | The dispatch call returns the id of the run it started, and the job follows that run only |
 
 ## If it fails
 

@@ -36,14 +36,18 @@ wf="$(printf '%s' "$url" | sed -n 's#.*/workflows/\([^/]*\)/.*#\1#p')"
 case "$method $url" in
   POST*dispatches)
     case " $FAIL_DISPATCH " in *" $wf "*) exit 22 ;; esac
-    exit 0 ;;
-  GET*/runs\?*)
-    case " $NO_RUN " in *" $wf "*) echo '{"workflow_runs":[]}'; exit 0 ;; esac
+    case " $NO_RUN " in *" $wf "*) exit 0 ;; esac
+    # The run this dispatch started. OTHER_RUN adds an unrelated run of the same workflow, which
+    # a search by time would find first; it ends as $OTHER_VERDICT.
     n="$(printf '%s' "$wf" | cksum | cut -c1-6)"
     echo "$wf" > "$STATE/$n"
-    echo "{\"workflow_runs\":[{\"id\":$n}]}" ;;
+    case " $OTHER_RUN " in *" $wf "*) echo other > "$STATE/999" ;; esac
+    echo "{\"workflow_run_id\":$n,\"run_url\":\"u\",\"html_url\":\"h\"}" ;;
+  GET*/runs\?*)
+    echo "{\"workflow_runs\":[{\"id\":999}]}" ;;
   GET*/runs/*)
     wf="$(cat "$STATE/${url##*/}")"
+    [ "$wf" = other ] && { echo "{\"status\":\"completed\",\"conclusion\":\"$OTHER_VERDICT\"}"; exit 0; }
     verdict=success
     case " $FAIL_RUN " in *" $wf "*) verdict=failure ;; esac
     case " $REJECT_RUN " in *" $wf "*) verdict=cancelled ;; esac
@@ -57,7 +61,7 @@ run() { # run <deploys> [VAR=value ...]; sets $code, $out, $calls
   : > "$WORK/log"; rm -rf "$WORK/state"; mkdir -p "$WORK/state"; : > "$WORK/summary"
   local deploys="$1"; shift
   out="$(env PATH="$WORK/bin:$PATH" LOG="$WORK/log" STATE="$WORK/state" GITHUB_REPOSITORY=o/r GH_TOKEN=t NAME=demo \
-    GITHUB_STEP_SUMMARY="$WORK/summary" FAIL_DISPATCH="" NO_RUN="" FAIL_RUN="" REJECT_RUN="" HANG_RUN="" DEPLOYS="$deploys" "$@" \
+    GITHUB_STEP_SUMMARY="$WORK/summary" FAIL_DISPATCH="" NO_RUN="" OTHER_RUN="" OTHER_VERDICT=success FAIL_RUN="" REJECT_RUN="" HANG_RUN="" DEPLOYS="$deploys" "$@" \
     bash "$WORK/step.sh" 2>&1)"
   code=$?
   calls="$(cat "$WORK/log")"
@@ -92,7 +96,15 @@ run "$TWO" FAIL_DISPATCH="deploy-a.yml"
 check "a refused dispatch stops the second deploy" '[ "$code" = 1 ] && [ "$(dispatched deploy-b.yml)" = 0 ]'
 
 run "$TWO" NO_RUN="deploy-a.yml"
-check "a dispatch with no run to follow stops the second deploy" '[ "$code" = 1 ] && [ "$(dispatched deploy-b.yml)" = 0 ]'
+check "a dispatch that returns no run id stops the second deploy" '[ "$code" = 1 ] && [ "$(dispatched deploy-b.yml)" = 0 ]'
+check "the job never searches for a run by time" '! printf "%s\n" "$calls" | grep -q "runs?"'
+
+# Another dispatch of the same workflow is in flight. The job follows only the run its own call returned.
+run "$TWO" OTHER_RUN="deploy-a.yml" OTHER_VERDICT=success FAIL_RUN="deploy-a.yml"
+check "another run's success does not stand in for this run's failure" '[ "$code" = 1 ] && [ "$(dispatched deploy-b.yml)" = 0 ]'
+run "$TWO" OTHER_RUN="deploy-a.yml" OTHER_VERDICT=failure
+check "another run's failure does not stop this rotation" '[ "$code" = 0 ] && [ "$(dispatched deploy-b.yml)" = 1 ]'
+check "the dispatch asks for the run it started" 'grep -q "return_run_details" "$WORK/step.sh"'
 
 run "$TWO" FAIL_RUN="deploy-b.yml"
 check "a failed last deploy fails the job and names it" '[ "$code" = 1 ] && printf "%s" "$out" | grep -q "in this order: deploy-b.yml:no-tap"'
@@ -102,5 +114,16 @@ for bad in "" "deploy-a.yml" "deploy-a.yml:maybe" "keys.yml:tap" "deploy-a.yml:t
   check "a deploy list of '$bad' is refused before any call" '[ "$code" = 1 ] && [ -z "$calls" ]'
 done
 
+# One rotation at a time, from plan to last deploy: the lock is on the workflow, not on one job.
+python3 - "$ROOT/.github/workflows/rotate-secret.yml" <<'PY'
+import sys, yaml
+w = yaml.safe_load(open(sys.argv[1]))
+ok = w.get("concurrency") == {"group": "rotate-secret", "cancel-in-progress": False} and not any("concurrency" in j for j in w["jobs"].values())
+sys.exit(0 if ok else 1)
+PY
+lock=$?
+out="" calls=""
+check "the workflow holds one lock for the whole run, so a second rotation waits for the first one's deploys" '[ "$lock" = 0 ]'
+
 echo "rotate-secret deploy tests: ran $ran checks, $failed failed"
-[ "$failed" = 0 ] && [ "$ran" -ge 19 ]
+[ "$failed" = 0 ] && [ "$ran" -ge 24 ]
