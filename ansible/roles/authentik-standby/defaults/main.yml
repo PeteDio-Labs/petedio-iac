@@ -29,3 +29,6 @@ authentik_standby_outpost_host: https://auth.pdlab.dev
 # server it asks. Raise it only after the AWS host reports that version. The stopped server and
 # worker never run a migration here: the restore puts in a database that AWS already migrated.
 authentik_standby_version: "2026.11.0"
+
+# The metrics host that scrapes the guest's node exporter on :9100. The guest's ufw drops everything else.
+authentik_standby_scraper_ip: 192.168.50.240
