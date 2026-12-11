@@ -283,22 +283,25 @@ try:
             bad += 1
             continue
         c[(w.caller(r), r["op"], pre(r["path"]), r["addr"], "refused" if r["error"] else "ok")] += 1
-except OverflowError as err:
+except (OverflowError, w.Crowd) as err:
     over = "; STOPPED EARLY: %s" % err
 for (who, op, path, addr, res), n in c.most_common(60):
     print("audit %5d  %-34s %-7s %-44s %-16s %s" % (n, clean(who, 34), clean(op, 7), clean(path, 44), clean(addr, 16), res))
 ev = 0
 q = "{job=\"events\", kind=\"vault-audit\"}"
-for _, line in w.loki_range(q, start, end):
-    ev += 1
-    if ev <= 40:
-        try:
-            f = json.loads(line)
-            if f.get("op"):
-                f["path"] = pre(str(f.get("path")))
-            print("finding " + clean(w.text_of(f), 300))
-        except Exception:
-            print("finding (unparseable event)")
+try:
+    for _, line in w.loki_range(q, start, end):
+        ev += 1
+        if ev <= 40:
+            try:
+                f = json.loads(line)
+                if f.get("op"):
+                    f["path"] = pre(str(f.get("path")))
+                print("finding " + clean(w.text_of(f), 300))
+            except Exception:
+                print("finding (unparseable event)")
+except Exception as err:
+    over += "; FINDINGS STOPPED EARLY: %s" % clean(err, 120)
 print("probe vault_audit: read %d audit lines in the last %d hours, %d distinct, %d unparsed, %d distinct rows (60 shown at most), %d findings recorded (40 shown at most), watch mode %s%s" % (lines, H, len(seen), bad, len(c), ev, rules.get("mode"), over))'
 if [ "$PROBE" = vault_audit ]; then
   only hours

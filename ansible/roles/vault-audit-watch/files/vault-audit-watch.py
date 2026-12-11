@@ -97,7 +97,7 @@ def parse(line):
         return None
     try:
         e = json.loads(line[start:])
-    except ValueError:
+    except (ValueError, RecursionError):  # a deeply nested line raises RecursionError
         return None
     if not isinstance(e, dict) or e.get("type") != "response":
         return None
@@ -122,8 +122,17 @@ def parse(line):
     out = {k: "" if v is None else v for k, v in out.items()}
     if not all(isinstance(v, str) for v in out.values()):
         return None
+    # Printable ASCII only from here on. A lone surrogate cannot be written to a log, to Loki or
+    # to Discord, and Discord counts an emoji as two characters. Vault's own paths, roles and
+    # policy names are ASCII; anything else shows as "?".
+    out = {k: plain(v) for k, v in out.items()}
+    pols = [plain(p) for p in pols]
     out.update(error=bool(e.get("error")), policies=sorted(set(pols)), authenticated=bool(pols or out["name"]))
     return out
+
+
+def plain(text, limit=300):
+    return "".join(ch if 32 <= ord(ch) < 127 else "?" for ch in text[:limit])
 
 
 def caller(r):
@@ -242,8 +251,18 @@ def load(path, default):
         return default
 
 
+def sound(state):
+    """The state as read, or a marked empty one when a field has the wrong type."""
+    num = lambda v: isinstance(v, (int, float)) and not isinstance(v, bool)  # noqa: E731
+    seen = state.get("seen") if isinstance(state, dict) else None
+    ok = (isinstance(state, dict)
+          and all(state.get(k) is None or num(state[k]) for k in ("cursor_ns", "last_line", "read_failures"))
+          and (seen is None or (isinstance(seen, dict) and all(num(v) for v in seen.values()))))
+    return state if ok else {"state_lost": True}
+
+
 def line_key(ts, line):
-    return hashlib.sha256(("%d %s" % (ts, line)).encode()).hexdigest()[:20]
+    return hashlib.sha256(("%d %s" % (ts, line)).encode("utf-8", "surrogatepass")).hexdigest()[:20]
 
 
 def run(rules, state, now, mode, read=loki_range, post_fn=post, event_fn=push_events, commit=True):
@@ -259,6 +278,7 @@ def run(rules, state, now, mode, read=loki_range, post_fn=post, event_fn=push_ev
     # The look-back is as long as the silence limit: a shipper stall it cannot cover is then long
     # enough for `silence` to report.
     overlap_ns = int(int(rules.get("silence_seconds") or 3600) * 1e9)
+    state = sound(state)
     first_run = not state.get("cursor_ns")
     cursor = int(state.get("cursor_ns") or (now - LAG - FIRST_WINDOW) * 1e9)
     old = state.get("seen") or {}
@@ -277,7 +297,10 @@ def run(rules, state, now, mode, read=loki_range, post_fn=post, event_fn=push_ev
         if key in old:
             return
         fresh += 1
-        r = parse(line)
+        try:
+            r = parse(line)
+        except Exception:  # noqa: BLE001 - one hostile line must not stop the lines behind it
+            r = None
         if r is None:
             unparsed += 1
         else:
@@ -357,7 +380,7 @@ def run(rules, state, now, mode, read=loki_range, post_fn=post, event_fn=push_ev
         # Keep the cursor and the seen set, so the same lines are judged and reported again.
         # Pin the cursor on a first run too, or the first window would slide past these lines.
         # Exit code 3 fails the unit: a pinned cursor behind a green unit would hide every later write.
-        return 3, summary + "; delivery FAILED, the window stays unread", findings, dict(state, read_failures=0, cursor_ns=cursor)
+        return 3, summary + "; delivery FAILED, the window stays unread", findings, dict(state, read_failures=0, read_paged=False, cursor_ns=cursor)
     return (1 if findings else 0), summary, findings, new
 
 

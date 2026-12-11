@@ -347,5 +347,25 @@ check("the cannot-read page is retried until one lands, then stops", pages == [0
 code, _, findings, new, _, _ = go([], state={"state_lost": True})
 check("an unreadable state file is a finding, once", any("state file" in f["path"] for f in findings) and "state_lost" not in new, findings)
 
+# Hostile lines: Loki takes a push from any host, so no line may stop the watch.
+deep = 'x {"type":"response","request":' + "[" * 100000
+sur = json.dumps(dict(good, request=dict(good["request"], path="sys/policies/acl/\ud800")))
+emoji = [json.dumps(dict(good, request=dict(good["request"], id="e%d" % i, path="sys/policies/acl/" + "\U0001F600" * 150 + str(i))))
+         for i in range(12)]
+code, _, findings, new, posts, _ = go([deep, sur] + emoji + [line("update", "sys/audit/after", apply)])
+check("a deeply nested line, a lone surrogate and emoji paths do not stop the run",
+      code == 1 and any(f.get("path") == "sys/audit/after" for f in findings) and any(f["rule"] == "unparsed" for f in findings), findings)
+check("every reported field is printable ASCII, so the DM's length is the same however it is counted",
+      len(posts) == 1 and posts[0].isascii() and len(posts[0]) <= 2000 and w.text_of(findings[0]).encode("ascii"), posts)
+for name, bad_state in (("a text cursor", {"cursor_ns": "abc"}), ("a list for seen", {"cursor_ns": 5, "seen": [1]}),
+                        ("a text time in seen", {"cursor_ns": 5, "seen": {"k": "x"}}), ("a list", [1])):
+    code, _, findings, new = w.run(RULES, bad_state, 1_800_000_000.0, "observe", read=reader([]),
+                                   post_fn=lambda t: True, event_fn=lambda f, t: True)
+    check("a state file with %s is a finding and a fresh start, not a crash" % name,
+          any("state file" in f["path"] for f in findings) and isinstance(new.get("cursor_ns"), int), findings)
+st = {"cursor_ns": 5, "read_failures": 3, "read_paged": True}
+st = go([line("update", "sys/audit/x", apply)], state=st, post_ok=False)[3]
+check("a failed delivery clears the cannot-read page marker, so a later outage pages again", not st.get("read_paged"), st)
+
 print("vault-audit-watch tests: ran %d checks, %d failed" % (ran, len(failures)))
-sys.exit(1 if failures or ran < 59 else 0)
+sys.exit(1 if failures or ran < 66 else 0)
