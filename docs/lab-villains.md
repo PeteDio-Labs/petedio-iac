@@ -17,17 +17,21 @@ port `10<vmid>` to a decoy's sshd, and it lets a decoy start no connection. A de
 no route to any LAN host, Authentik and Vault included. Kuma monitors the forwarded ports. The gateway
 is on the denylist and never a target.
 
-Bring it up in this order:
+Bring it up in this order. Only the last three steps need a host session, because the runner
+reaches the Proxmox nodes and nothing else.
 
-1. Run `ansible/playbooks/proxmox/configure-decoy-net.yml` on pve03 **before** the merge that creates the
-   containers. A merge applies Terraform and does not run Ansible, and the containers attach to `vmbr66`.
-2. Run `ansible/playbooks/backup/configure-backup-store.yml` from this branch **before** the merge too,
-   so pve03's nightly stop-mode job already excludes 210 to 218. A host session runs it, because
-   lab-action runs only `main`. If it slips, dispatch `playbook_apply` for it right after the merge
-   and before 02:45 Eastern.
-3. Merge the pull request. Terraform creates the gateway and the eight decoys.
-4. Run `ansible/playbooks/services/configure-decoy-gw.yml`, then the lxc-features play for pve03.
-5. Run `scripts/deploy-uptime-kuma.sh` to add the monitors.
+1. Merge the pull request that brings the decoys. They land switched off: `villain_decoys_live` in
+   `environments/homelab/villain-decoys.tf` is `false`, so the apply creates nothing.
+2. In lab-action, run `playbook_check` and then `playbook_apply` for
+   `proxmox/configure-decoy-net.yml` (the bridge) and `backup/configure-backup-store.yml` (the backup
+   exclude for 210 to 218). Each apply waits on Pedro's tap on the `lab-write` environment.
+3. Merge a pull request that sets `villain_decoys_live = true`. Terraform creates the gateway and the
+   eight decoys. Turned on before the bridge exists, the container creates fail.
+4. A host session runs `ansible/playbooks/services/configure-decoy-gw.yml`. The gateway is a guest,
+   so the runner cannot reach it.
+5. A host session runs the lxc-features play for pve03. It is not on the lab-action allowlist.
+6. A host session runs `scripts/deploy-uptime-kuma.sh` to add the monitors. Kuma runs on pete-pi-1,
+   which the runner skips.
 
 ## Safety rules
 
@@ -43,9 +47,12 @@ Bring it up in this order:
   denylisted VMID, a tier other than `decoy`, an empty list, and a `--group` other than `dc` or `marvel`.
 - Each play checks two things a typo cannot fake before it acts: the container's hostname is
   `decoy-<group>-<vmid>`, and every NIC in its config sits on `vmbr66`. `villain-undo` checks both too.
-- **Live state.** A strike refuses while any decoy in the villain's universe is stopped or has sshd
-  inactive, or while any dead-man timer is armed on the node. So two runs never stack, and Thanos'
-  cap of half holds across runs, not only within one.
+- **One strike per node.** A strike takes `/run/lab-villains.lock` on the node with an atomic
+  `mkdir` before its live-state reads, and holds it through the undo. A second run refuses. A run
+  killed outright leaves the lock; the undo run clears it.
+- **Live state.** Under the lock, a strike refuses while any decoy in the villain's universe is
+  stopped or has sshd inactive, or while any dead-man timer is armed on the node. So Thanos' cap of
+  half holds across runs, not only within one.
 - A strike arms a systemd timer on the node first (`systemd-run --collect`, so a finished unit never
   blocks the next arm). The timer runs `villain-undo` after `villain_deadman_minutes` (15), even if
   the runner dies. `villain-undo` retries sshd for a minute while a container boots.
@@ -63,8 +70,8 @@ Bring it up in this order:
 1. `ansible-playbook playbooks/villain/joker.yml --check` prints the preflight verdict and the pick,
    and touches nothing.
 2. Pedro sets `VILLAINS_ENABLED` to `true`.
-3. Run the play with `-e villain_enabled=true`. It strikes, holds, undoes, and prints the strike and
-   undo times.
+3. Run the play with `-e villain_enabled=true`. It strikes, holds, undoes, and prints the strike time
+   and the time the undo started, taken before any victim recovers.
 4. Run `scripts/villain/scorecard.py --since <struck at> --victims <vmids> --undo-at <undone at>`. It
    reads Kuma and exits non-zero when a victim was never seen down or never came back.
 5. Pedro sets `VILLAINS_ENABLED` back to `false`.

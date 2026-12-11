@@ -17,8 +17,9 @@
 # sshd, so a down monitor proves detection.
 #
 # ORDER. The bridge exists only after `ansible/playbooks/proxmox/configure-decoy-net.yml` runs on
-# pve03, and a merge applies Terraform without running Ansible. Run that play BEFORE the merge, or
-# the container creates fail on the missing bridge. After the apply, run
+# pve03, and a merge applies Terraform without running Ansible. So the decoys land switched off
+# (`villain_decoys_live` below), lab-action applies the bridge play from main, and a second PR turns
+# them on. Turned on before the bridge exists, the container creates fail. After the apply, run
 # `ansible/playbooks/services/configure-decoy-gw.yml` and the lxc-features play for pve03.
 #
 # WHY THESE NUMBERS. VMID = last address octet, as everywhere here, on the private /24 for the
@@ -29,8 +30,13 @@
 # The three fields that have each broken a container here, as staging.tf lists: datastore_id
 # "local", the bridge, and a template present on the node.
 
+# THE SWITCH. `villain_decoys_live` creates nothing while it is false. It lands false so the merge
+# that brings the Ansible can run before the bridge exists. Turn it true in a separate PR after
+# lab-action has applied configure-decoy-net.yml and configure-backup-store.yml from main.
 locals {
-  villain_decoys = {
+  villain_decoys_live = false
+
+  villain_decoys_all = {
     "215" = { group = "dc" }
     "216" = { group = "dc" }
     "217" = { group = "dc" }
@@ -40,10 +46,12 @@ locals {
     "212" = { group = "marvel" }
     "213" = { group = "marvel" }
   }
+  villain_decoys = local.villain_decoys_live ? local.villain_decoys_all : {}
 }
 
 module "decoy_gw" {
   source = "../../modules/proxmox-lxc"
+  count  = local.villain_decoys_live ? 1 : 0
 
   vm_id        = 214
   hostname     = "decoy-gw-214"
@@ -93,7 +101,7 @@ module "decoy" {
 output "villain_decoy_ids" {
   description = "VMID by group for the Lab Villains decoys, and the gateway's VMID."
   value = {
-    gateway = module.decoy_gw.vm_id
+    gateway = one(module.decoy_gw[*].vm_id)
     decoys  = { for k, m in module.decoy : k => { vm_id = m.vm_id, group = local.villain_decoys[k].group } }
   }
 }

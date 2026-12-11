@@ -3,7 +3,7 @@
   ansible.builtin.slurp:
     src: /etc/network/interfaces
   register: decoy_bridge_interfaces
-  check_mode: false
+  check_mode: false  # lab-action: read-only
 
 - name: Decoy bridge — assert it sources interfaces.d
   ansible.builtin.assert:
@@ -81,7 +81,7 @@
   register: decoy_bridge_link
   changed_when: false
   failed_when: false
-  check_mode: false
+  check_mode: false  # lab-action: read-only
 
 # ifup only this bridge. `ifreload -a` would re-apply every interface on the node.
 - name: Decoy bridge — bring the bridge up

@@ -110,55 +110,10 @@
   changed_when: false
   check_mode: false  # lab-action: read-only
 
-- name: Live state, every decoy in the universe is up with sshd active
-  ansible.builtin.command:
-    argv:
-      - sh
-      - -c
-      - >-
-        pct status {{ item.vmid | int }} | grep -q 'status: running' &&
-        pct exec {{ item.vmid | int }} -- systemctl is-active --quiet ssh
-  delegate_to: "{{ item.node }}"
-  # An undo run skips the universe read, so default the list; a skipped register has no stdout.
-  loop: "{{ (villain_universe_list.stdout | default('{\"victims\": []}') | from_json).victims }}"
-  loop_control: {label: "{{ item.vmid }} {{ item.name }}"}
-  changed_when: false
-  check_mode: false  # lab-action: read-only
-  register: villain_live
-  failed_when: false
-  when: not villain_undo | bool
-
-- name: Refuse a strike while a decoy in the universe is down
-  ansible.builtin.assert:
-    that: villain_down | length == 0
-    fail_msg: >-
-      REFUSED: decoy(s) {{ villain_down | join(', ') }} are not up with sshd active. Run the undo
-      (-e villain_undo=true) and wait for Kuma to show them UP.
-  vars:
-    # Up only when rc is 0: a result with no rc (a module error under failed_when: false) is down.
-    villain_down: "{{ villain_live.results | rejectattr('rc', 'defined') | map(attribute='item.vmid') | list
-                      + villain_live.results | selectattr('rc', 'defined') | rejectattr('rc', 'equalto', 0) | map(attribute='item.vmid') | list }}"
+- name: Name this run
+  ansible.builtin.set_fact:
+    villain_run_id: "{{ villain_name }}-{{ villain_seed_used }}-{{ now(utc=true).strftime('%Y%m%dT%H%M%SZ') }}"
   run_once: true
-  when: not villain_undo | bool and not ansible_check_mode
-
-- name: Read the dead-man timers on each node
-  ansible.builtin.command:
-    argv: [systemctl, list-units, --all, --plain, --no-legend, "villain-deadman-*.timer"]
-  delegate_to: "{{ item }}"
-  loop: "{{ villain_victims | map(attribute='node') | unique | list }}"
-  changed_when: false
-  check_mode: false  # lab-action: read-only
-  register: villain_timers
-  when: not villain_undo | bool
-
-- name: Refuse a strike while a dead-man timer is armed
-  ansible.builtin.assert:
-    that: villain_armed | length == 0
-    fail_msg: "REFUSED: a strike is already in flight, dead-man timer(s) armed: {{ villain_armed | join('; ') }}"
-  vars:
-    villain_armed: "{{ villain_timers.results | map(attribute='stdout_lines') | flatten | select('search', ' active ') | list }}"
-  run_once: true
-  when: not villain_undo | bool and not ansible_check_mode
 
 - name: Print the plan
   ansible.builtin.debug:
@@ -169,104 +124,192 @@
       {{ '' if villain_undo | bool else 'Hold ' ~ villain_hold_minutes ~ ' min, then the undo runs. Turn VILLAINS_ENABLED off to end the hold early.' }}
   run_once: true
 
-- name: Strike, hold, and always undo
+- name: Take the node's strike lock
+  # mkdir is atomic: of two runs that race here, exactly one succeeds. The lock is held through the
+  # undo, so the live-state reads below see every other strike, finished or not.
+  ansible.builtin.command:
+    argv:
+      - sh
+      - -c
+      - >-
+        mkdir {{ villain_lock }} 2>/dev/null || { echo "REFUSED: another strike holds {{ villain_lock }}:
+        $(cat {{ villain_lock }}/owner 2>/dev/null). If no strike is running, a killed run left it:
+        run the undo (-e villain_undo=true), which clears it." >&2; exit 1; } &&
+        echo '{{ villain_run_id }}' > {{ villain_lock }}/owner
+  delegate_to: "{{ item }}"
+  loop: "{{ villain_victims | map(attribute='node') | unique | list }}"
+  register: villain_lock_taken
+  changed_when: true
   when: not villain_undo | bool and not ansible_check_mode
-  block:
-    - name: Clear a dead-man unit left from an earlier run
-      ansible.builtin.command:
-        argv: [systemctl, reset-failed, "villain-deadman-{{ item.vmid | int }}.service", "villain-deadman-{{ item.vmid | int }}.timer"]
-      delegate_to: "{{ item.node }}"
-      loop: "{{ villain_victims }}"
-      loop_control: {label: "{{ item.vmid }}"}
-      changed_when: false
-      failed_when: false
 
-    - name: Arm the dead-man timer before the strike
+- name: Hold the lock from the live-state reads through the undo
+  block:
+    - name: Live state, every decoy in the universe is up with sshd active
       ansible.builtin.command:
         argv:
-          - systemd-run
-          - --collect
-          - "--unit=villain-deadman-{{ item.vmid | int }}"
-          - "--on-active={{ villain_deadman_minutes | int }}m"
-          - "--description=Lab Villains dead-man: undo decoy {{ item.vmid | int }}"
-          - "{{ villain_undo_script }}"
-          - "{{ item.vmid | int }}"
+          - sh
+          - -c
+          - >-
+            pct status {{ item.vmid | int }} | grep -q 'status: running' &&
+            pct exec {{ item.vmid | int }} -- systemctl is-active --quiet ssh
       delegate_to: "{{ item.node }}"
-      loop: "{{ villain_victims }}"
-      loop_control: {label: "{{ item.vmid }}"}
-      changed_when: true
-
-    - name: Note the strike time
-      ansible.builtin.set_fact:
-        villain_strike_at: "{{ now(utc=true).strftime('%Y-%m-%dT%H:%M:%SZ') }}"
-      run_once: true
-
-    - name: Strike
-      ansible.builtin.command:
-        argv: >-
-          {{ ['pct', 'stop', item.vmid | int | string] if item.fault == 'stop'
-             else ['pct', 'reboot', item.vmid | int | string] if item.fault == 'restart'
-             else ['pct', 'exec', item.vmid | int | string, '--', 'systemctl', 'stop', 'ssh'] }}
-      delegate_to: "{{ item.node }}"
-      loop: "{{ villain_victims }}"
-      loop_control: {label: "{{ item.vmid }} {{ item.fault | default('') }}"}
-      changed_when: true
-
-    - name: Log the strike on the node
-      ansible.builtin.lineinfile:
-        path: "{{ villain_log }}"
-        line: "{{ villain_strike_at }} {{ villain_name }} seed={{ villain_seed_used | int }} {{ item.vmid | int }} {{ item.fault }}"
-        create: true
-        owner: root
-        group: root
-        mode: "0640"
-      delegate_to: "{{ item.node }}"
-      loop: "{{ villain_victims }}"
-      loop_control: {label: "{{ item.vmid }}"}
-
-    - name: Hold, and end early when the kill switch reads off
-      ansible.builtin.command:
-        argv: ["python3", "{{ villain_guard }}", "switch"]
-      delegate_to: localhost
-      run_once: true
-      register: villain_hold
+      # An undo run skips the universe read, so default the list; a skipped register has no stdout.
+      loop: "{{ (villain_universe_list.stdout | default('{\"victims\": []}') | from_json).victims }}"
+      loop_control: {label: "{{ item.vmid }} {{ item.name }}"}
       changed_when: false
-      until: villain_hold.rc != 0
-      retries: "{{ villain_hold_minutes | int * 2 }}"
-      delay: 30
-      # Running out of retries is the normal end of the hold, not a failure.
+      check_mode: false  # lab-action: read-only
+      register: villain_live
       failed_when: false
+      when: not villain_undo | bool
+
+    - name: Refuse a strike while a decoy in the universe is down
+      ansible.builtin.assert:
+        that: villain_down | length == 0
+        fail_msg: >-
+          REFUSED: decoy(s) {{ villain_down | join(', ') }} are not up with sshd active. Run the undo
+          (-e villain_undo=true) and wait for Kuma to show them UP.
+      vars:
+        # Up only when rc is 0: a result with no rc (a module error under failed_when: false) is down.
+        villain_down: "{{ villain_live.results | rejectattr('rc', 'defined') | map(attribute='item.vmid') | list
+                          + villain_live.results | selectattr('rc', 'defined') | rejectattr('rc', 'equalto', 0) | map(attribute='item.vmid') | list }}"
+      run_once: true
+      when: not villain_undo | bool and not ansible_check_mode
+
+    - name: Read the dead-man timers on each node
+      ansible.builtin.command:
+        argv: [systemctl, list-units, --all, --plain, --no-legend, "villain-deadman-*.timer"]
+      delegate_to: "{{ item }}"
+      loop: "{{ villain_victims | map(attribute='node') | unique | list }}"
+      changed_when: false
+      check_mode: false  # lab-action: read-only
+      register: villain_timers
+      when: not villain_undo | bool
+
+    - name: Refuse a strike while a dead-man timer is armed
+      ansible.builtin.assert:
+        that: villain_armed | length == 0
+        fail_msg: "REFUSED: a strike is already in flight, dead-man timer(s) armed: {{ villain_armed | join('; ') }}"
+      vars:
+        villain_armed: "{{ villain_timers.results | map(attribute='stdout_lines') | flatten | select('search', ' active ') | list }}"
+      run_once: true
+      when: not villain_undo | bool and not ansible_check_mode
+
+    - name: Strike, hold, and always undo
+      when: not villain_undo | bool and not ansible_check_mode
+      block:
+        - name: Clear a dead-man unit left from an earlier run
+          ansible.builtin.command:
+            argv: [systemctl, reset-failed, "villain-deadman-{{ item.vmid | int }}.service", "villain-deadman-{{ item.vmid | int }}.timer"]
+          delegate_to: "{{ item.node }}"
+          loop: "{{ villain_victims }}"
+          loop_control: {label: "{{ item.vmid }}"}
+          changed_when: false
+          failed_when: false
+
+        - name: Arm the dead-man timer before the strike
+          ansible.builtin.command:
+            argv:
+              - systemd-run
+              - --collect
+              - "--unit=villain-deadman-{{ item.vmid | int }}"
+              - "--on-active={{ villain_deadman_minutes | int }}m"
+              - "--description=Lab Villains dead-man: undo decoy {{ item.vmid | int }}"
+              - "{{ villain_undo_script }}"
+              - "{{ item.vmid | int }}"
+          delegate_to: "{{ item.node }}"
+          loop: "{{ villain_victims }}"
+          loop_control: {label: "{{ item.vmid }}"}
+          changed_when: true
+
+        - name: Note the strike time
+          ansible.builtin.set_fact:
+            villain_strike_at: "{{ now(utc=true).strftime('%Y-%m-%dT%H:%M:%SZ') }}"
+          run_once: true
+
+        - name: Strike
+          ansible.builtin.command:
+            argv: >-
+              {{ ['pct', 'stop', item.vmid | int | string] if item.fault == 'stop'
+                 else ['pct', 'reboot', item.vmid | int | string] if item.fault == 'restart'
+                 else ['pct', 'exec', item.vmid | int | string, '--', 'systemctl', 'stop', 'ssh'] }}
+          delegate_to: "{{ item.node }}"
+          loop: "{{ villain_victims }}"
+          loop_control: {label: "{{ item.vmid }} {{ item.fault | default('') }}"}
+          changed_when: true
+
+        - name: Log the strike on the node
+          ansible.builtin.lineinfile:
+            path: "{{ villain_log }}"
+            line: "{{ villain_strike_at }} {{ villain_name }} seed={{ villain_seed_used | int }} {{ item.vmid | int }} {{ item.fault }}"
+            create: true
+            owner: root
+            group: root
+            mode: "0640"
+          delegate_to: "{{ item.node }}"
+          loop: "{{ villain_victims }}"
+          loop_control: {label: "{{ item.vmid }}"}
+
+        - name: Hold, and end early when the kill switch reads off
+          ansible.builtin.command:
+            argv: ["python3", "{{ villain_guard }}", "switch"]
+          delegate_to: localhost
+          run_once: true
+          register: villain_hold
+          changed_when: false
+          until: villain_hold.rc != 0
+          retries: "{{ villain_hold_minutes | int * 2 }}"
+          delay: 30
+          # Running out of retries is the normal end of the hold, not a failure.
+          failed_when: false
+
+      always:
+        - name: Note the undo time, before any victim recovers
+          ansible.builtin.set_fact:
+            villain_undo_at: "{{ now(utc=true).strftime('%Y-%m-%dT%H:%M:%SZ') }}"
+          run_once: true
+
+        - name: Undo the victims
+          ansible.builtin.command:
+            argv: ["{{ villain_undo_script }}", "{{ item.vmid | int | string }}"]
+          delegate_to: "{{ item.node }}"
+          loop: "{{ villain_victims }}"
+          loop_control: {label: "{{ item.vmid }}"}
+          changed_when: true
+
+        - name: Cancel the dead-man timers
+          ansible.builtin.command:
+            argv: [systemctl, stop, "villain-deadman-{{ item.vmid | int }}.timer"]
+          delegate_to: "{{ item.node }}"
+          loop: "{{ villain_victims }}"
+          loop_control: {label: "{{ item.vmid }}"}
+          changed_when: false
+          failed_when: false
+
+        - name: Print the times the scorecard needs
+          ansible.builtin.debug:
+            msg: >-
+              Struck at {{ villain_strike_at | default('never') }}, undo started at {{ villain_undo_at }}.
+              Hold ended by {{ villain_hold_end }}. Score it:
+              scripts/villain/scorecard.py --since {{ villain_strike_at | default('<never struck>') }}
+              --victims {{ villain_victims | map(attribute='vmid') | join(',') }} --undo-at {{ villain_undo_at }}
+          vars:
+            villain_hold_end: >-
+              {{ 'the kill switch (or a failed switch read)' if (villain_hold.rc | default(0)) != 0
+                 else 'the clock or a failed step' }}
+          run_once: true
 
   always:
-    - name: Undo the victims
+    - name: Release the node's strike lock, only if this run holds it
       ansible.builtin.command:
-        argv: ["{{ villain_undo_script }}", "{{ item.vmid | int | string }}"]
-      delegate_to: "{{ item.node }}"
-      loop: "{{ villain_victims }}"
-      loop_control: {label: "{{ item.vmid }}"}
+        argv:
+          - sh
+          - -c
+          - "[ \"$(cat {{ villain_lock }}/owner 2>/dev/null)\" = '{{ villain_run_id }}' ] && rm -rf {{ villain_lock }}"
+      delegate_to: "{{ item }}"
+      loop: "{{ villain_victims | map(attribute='node') | unique | list }}"
       changed_when: true
-
-    - name: Cancel the dead-man timers
-      ansible.builtin.command:
-        argv: [systemctl, stop, "villain-deadman-{{ item.vmid | int }}.timer"]
-      delegate_to: "{{ item.node }}"
-      loop: "{{ villain_victims }}"
-      loop_control: {label: "{{ item.vmid }}"}
-      changed_when: false
       failed_when: false
-
-    - name: Print the times the scorecard needs
-      ansible.builtin.debug:
-        msg: >-
-          Struck at {{ villain_strike_at | default('never') }}, undone at
-          {{ now(utc=true).strftime('%Y-%m-%dT%H:%M:%SZ') }}. Hold ended by
-          {{ villain_hold_end }}. Score it: scripts/villain/scorecard.py --since <struck at>
-          --victims {{ villain_victims | map(attribute='vmid') | join(',') }} --undo-at <undone at>
-      vars:
-        villain_hold_end: >-
-          {{ 'the kill switch (or a failed switch read)' if (villain_hold.rc | default(0)) != 0
-             else 'the clock or a failed step' }}
-      run_once: true
+      when: not villain_undo | bool and not ansible_check_mode
 
 - name: Undo now
   ansible.builtin.command:
@@ -286,3 +329,14 @@
   when: villain_undo | bool and not ansible_check_mode
   changed_when: false
   failed_when: false
+
+# After every decoy is back, no strike is in flight on these nodes, so a lock left by a killed run
+# goes too. An undo during a live strike ends that strike: its victims are back and its own release
+# finds another owner and does nothing.
+- name: Clear the strike lock after an undo
+  ansible.builtin.file:
+    path: "{{ villain_lock }}"
+    state: absent
+  delegate_to: "{{ item }}"
+  loop: "{{ villain_victims | map(attribute='node') | unique | list }}"
+  when: villain_undo | bool and not ansible_check_mode
