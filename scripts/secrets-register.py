@@ -74,6 +74,9 @@ ALERT_MAX = 900
 # Vault answers 429 under its rate limit quota, and the nightly run reads about 100 paths.
 RETRY_CODES = (429, 500, 502, 503, 504)
 RETRY_WAITS = (2, 5, 10, 20)
+# A host picks a re-issued token up at its daily timer run. Two days without a renewal of the
+# successor means the pickup failed.
+PICKUP_DAYS = 2
 READ_GAP = 0.15
 MIN_FILES = 40
 MIN_ENTRIES = 10
@@ -229,6 +232,9 @@ def check(entries: list[dict], refs: dict[str, set[str]], today: dt.date,
         seen.add(p)
         if "*" in p and e.get("kind") != "external":
             problems.append(f"{p}: a wildcard path checks no concrete secret, so list each path")
+        heir = e.get("superseded_by")
+        if heir is not None and not any(o.get("path") == heir and o is not e for o in entries):
+            problems.append(f"{p}: `superseded_by` names {heir!r}, which is not another entry's path")
         bad = expiry_error(e) if "expiry" in e else None
         if bad:
             problems.append(f"{p}: {bad}")
@@ -265,6 +271,28 @@ def check(entries: list[dict], refs: dict[str, set[str]], today: dt.date,
                 if (e.get("expiry") or {}).get("rule") == "metadata_expires_at" and expires is None:
                     problems.append(f"{p}: no valid expires_at in its custom metadata, so its expiry is unknown")
         when, why = expiry_of(e, updated, expires)
+        # `superseded_by` names a path that holds this entry's successor token. Its recorded
+        # expiry replaces this entry's typed date only once Vault shows the successor in use: a
+        # token in the path proves a re-issue ran, not that the host installed it. Until then the
+        # typed date keeps counting, and a successor nobody picked up in two days is a problem.
+        # Live only: offline cannot see Vault, and offline only warns.
+        heir = e.get("superseded_by")
+        heir_meta = metadata.get(heir) if heir and metadata is not None else None
+        if heir_meta is not None:
+            if heir_meta.get("adopted") is True:
+                when = None
+            else:
+                # A later re-issue waits for pickup. When Vault shows an earlier re-issued token
+                # in use, that token's recorded expiry is the one that counts. With no token
+                # confirmed in use, the typed date counts: nothing here guesses.
+                if heir_meta.get("installed_expires"):
+                    when, why = heir_meta["installed_expires"], f"the token in use, from an earlier re-issue than the one waiting in {heir}"
+                # The wait runs from the oldest re-issue nobody picked up, so a retry does not reset it.
+                waited = (today - (heir_meta.get("waiting_since") or heir_meta["updated"].date())).days
+                if waited >= PICKUP_DAYS:
+                    problems.append(f"{p}: {heir} has held a re-issued token for {waited} days, and Vault shows "
+                                    f"no renewal of it ({heir_meta.get('adopted_why') or 'no reason recorded'}). "
+                                    "The host has not picked it up, so the old expiry still counts")
         if when is not None:
             left = (when - today).days
             if left <= WARN_DAYS:
@@ -315,6 +343,68 @@ def vault_get(req: urllib.request.Request, ctx: ssl.SSLContext, sleep=time.sleep
     raise RuntimeError("unreachable")
 
 
+def token_in_use(addr: str, token: str, ctx: ssl.SSLContext, accessor: str, get=None) -> tuple[bool, str]:
+    """Whether Vault shows a renewal of the token behind an accessor, and why not.
+
+    The re-issue run never renews the token it mints. Only the host's renew script does, right
+    after it installs the token, so a renewal time is proof of the install. Any failed lookup is
+    "not in use": the caller then keeps the old expiry counting, which is the safe direction.
+    """
+    req = urllib.request.Request(f"{addr}/v1/auth/token/lookup-accessor", method="POST",
+                                 data=json.dumps({"accessor": accessor}).encode(),
+                                 headers={"X-Vault-Token": token, "Content-Type": "application/json"})
+    try:
+        data = (get or vault_get)(req, ctx)["data"]
+    except urllib.error.HTTPError as err:
+        return False, f"the accessor lookup answered {err.code}"
+    except (urllib.error.URLError, TimeoutError, KeyError, ValueError) as err:
+        return False, f"the accessor lookup failed: {err}"
+    if data.get("last_renewal_time"):
+        return True, ""
+    return False, "the token was never renewed"
+
+
+def vault_time(text: str) -> dt.datetime:
+    """A Vault RFC 3339 time, with nanoseconds and with Z or a numeric offset."""
+    m = re.match(r"(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d)(\.\d+)?(Z|[+-]\d\d:\d\d)$", str(text))
+    if not m:
+        raise ValueError(f"unparseable time {text!r}")
+    return dt.datetime.fromisoformat(m.group(1) + (m.group(2) or "")[:7] + ("+00:00" if m.group(3) == "Z" else m.group(3)))
+
+
+def handoff_state(custom: dict, in_use) -> dict:
+    """Which re-issued token a host holds, from a handoff path's custom metadata.
+
+    The re-issue run records the current token as token_accessor, expires_at and minted_at, and
+    the two before it as prior_1 and prior_2 ("accessor expires_at minted_at"). `in_use` asks
+    Vault about one accessor. The newest token with a renewal is the installed one. Returns
+    adopted (the current token is installed), installed_expires (an earlier one is, and when it
+    expires) and waiting_since (when the oldest token newer than the installed one was minted).
+    """
+    chain = [(custom.get("token_accessor") or "", custom.get("expires_at") or "", custom.get("minted_at") or "")]
+    chain += [tuple((custom.get(k) or "").split() + ["", "", ""])[:3] for k in ("prior_1", "prior_2") if custom.get(k)]
+
+    def day(text: str) -> dt.date | None:
+        try:
+            return vault_time(text).date()
+        except ValueError:
+            return None
+
+    state = {"adopted": False, "adopted_why": "", "installed_expires": None, "waiting_since": None}
+    for i, (accessor, expires, minted) in enumerate(chain):
+        used, why_not = in_use(accessor) if accessor else (False, "no accessor was recorded")
+        if used:
+            if i == 0:
+                state["adopted"] = True
+            else:
+                state["installed_expires"] = day(expires)
+            break
+        if i == 0:
+            state["adopted_why"] = why_not
+        state["waiting_since"] = day(minted) or state["waiting_since"]
+    return state
+
+
 def vault_metadata(entries: list[dict]) -> tuple[dict[str, dict | None], int]:
     addr = os.environ.get("VAULT_ADDR", "").rstrip("/")
     token = os.environ.get("VAULT_TOKEN", "")
@@ -348,6 +438,10 @@ def vault_metadata(entries: list[dict]) -> tuple[dict[str, dict | None], int]:
                 exp = None
             out[p] = {"updated": dt.datetime.fromisoformat(ts), "version": data["current_version"],
                       "expires": exp}
+            accessor = (data.get("custom_metadata") or {}).get("token_accessor") or ""
+            if accessor:
+                out[p].update(handoff_state(data.get("custom_metadata") or {},
+                                            lambda acc: token_in_use(addr, token, ctx, acc)))
         except urllib.error.HTTPError as err:
             if err.code == 404:
                 reads += 1
@@ -522,7 +616,53 @@ def self_test() -> int:
         lines = run.stdout.splitlines()
         exits[name] = (run.returncode, sum(ln.startswith("WARN") for ln in lines),
                        sum(ln.startswith("FAIL") for ln in lines), sum(ln.startswith("ALERT") for ln in lines))
-    main_ok = exits == {"none due": (0, 0, 0, 0), "two due": (0, 2, 0, 0), "malformed and one due": (1, 1, 1, 0)}
+    # superseded_by: live, the typed date stops counting once the named path exists in Vault.
+    ext = dict(at(5), path="token:probe", kind="external", superseded_by="kv/services/probe")
+    heir_entry = dict(base, expiry={"rule": "metadata_expires_at"}, optional=True)
+    def far(adopted, age):
+        return {"kv/services/probe": {"updated": dt.datetime.combine(today - dt.timedelta(days=age), dt.time(), dt.timezone.utc),
+                                      "version": 1, "expires": today + dt.timedelta(days=80),
+                                      "adopted": adopted, "adopted_why": "" if adopted else "the token was never renewed"}}
+    sup_absent = [d["path"] for d in dues([ext, heir_entry], refs, today, {"kv/services/probe": None})]
+    sup_present = [d["path"] for d in dues([ext, heir_entry], refs, today, far(True, 3))]
+    # Written but not picked up: the old expiry still counts, and after two days it is a problem.
+    sup_fresh = (dues([ext, heir_entry], refs, today, far(False, 0)), probs([ext, heir_entry], refs, today, far(False, 0)))
+    sup_stuck = (dues([ext, heir_entry], refs, today, far(False, 2)), probs([ext, heir_entry], refs, today, far(False, 2)))
+    sup_wait_ok = ([d["path"] for d in sup_fresh[0]] == ["token:probe"] and not sup_fresh[1]
+                   and [d["path"] for d in sup_stuck[0]] == ["token:probe"]
+                   and any("has not picked it up" in p for p in sup_stuck[1]))
+    used = token_in_use("http://v", "t", None, "acc", get=lambda r, c: {"data": {"last_renewal_time": 1797005988}})
+    unused = token_in_use("http://v", "t", None, "acc", get=lambda r, c: {"data": {"last_renewal_time": None}})
+    def refuse(r, c):
+        raise urllib.error.HTTPError("u", 403, "denied", {}, None)
+    denied = token_in_use("http://v", "t", None, "acc", get=refuse)
+    # Re-issues A, B and C, newest C. The host holds A; B and C were never picked up. A's expiry
+    # counts (not B's), and the wait runs from B, so re-issuing C does not reset it.
+    custom = {"token_accessor": "C", "expires_at": "2027-03-10T10:00:00Z", "minted_at": "2026-12-10T10:00:00Z",
+              "prior_1": "B 2027-03-08T10:00:00Z 2026-12-08T10:00:00-05:00",
+              "prior_2": "A 2026-12-12T10:00:00Z 2026-09-13T10:00:00Z"}
+    def only(*names):
+        return lambda acc: (True, "") if acc in names else (False, "the token was never renewed")
+    st_a = handoff_state(custom, only("A"))
+    st_none = handoff_state(custom, only())
+    st_c = handoff_state(custom, only("C", "A"))
+    chain_ok = (st_a == {"adopted": False, "adopted_why": "the token was never renewed",
+                         "installed_expires": dt.date(2026, 12, 12), "waiting_since": dt.date(2026, 12, 8)}
+                and st_none["installed_expires"] is None and st_none["waiting_since"] == dt.date(2026, 9, 13)
+                and st_c["adopted"] is True and st_c["installed_expires"] is None)
+    day0 = dt.date(2026, 12, 11)
+    two = {"kv/services/probe": {"updated": dt.datetime(2026, 12, 10, 10, tzinfo=dt.timezone.utc), "version": 3,
+                                 "expires": dt.date(2027, 3, 10), **st_a}}
+    sup_second = [(d["path"], d["left"]) for d in dues([dict(ext, expiry={"rule": "none"}), heir_entry], refs, day0, two)]
+    sup_second_bad = probs([dict(ext, expiry={"rule": "none"}), heir_entry], refs, day0, two)
+    sup_wait_ok = (sup_wait_ok and chain_ok and sup_second == [("token:probe", 1)]
+                   and any("for 3 days" in p for p in sup_second_bad))
+    sup_wait_ok = sup_wait_ok and used == (True, "") and unused[0] is False and denied[0] is False and "403" in denied[1]
+    sup_offline = [d["path"] for d in dues([ext, heir_entry], refs, today, None)]
+    sup_bad = probs([dict(ext, superseded_by="kv/services/nope"), heir_entry], refs, today, None)
+    sup_ok = (sup_wait_ok and sup_absent == ["token:probe"] and sup_present == [] and sup_offline == ["token:probe"]
+              and any("superseded_by" in p for p in sup_bad))
+    main_ok = sup_ok and exits == {"none due": (0, 0, 0, 0), "two due": (0, 2, 0, 0), "malformed and one due": (1, 1, 1, 0)}
     ok = (main_ok and len(soon_due) == 1 and soon_due[0]["left"] == 7 and not soon_bad
           and good == ([], []) and len(past) == 1 and past[0]["left"] == -2
           and bool(badfield) and "pol (read)" in report and "field `k`" in report
@@ -544,6 +684,7 @@ def self_test() -> int:
     print(f"self-test: alert days (days left -> sends) -> {sends}{'' if sends == want else ' WRONG, want %s' % want}")
     print(f"self-test: 429 twice then ok -> {retried}; 429 forever raises -> {gave_up}; waits {waits[:2]}")
     print(f"self-test: unowned path -> {orphan or 'NO PROBLEM (wrong)'}")
+    print(f"self-test: superseded_by -> path absent: due {sup_absent}; in use: due {sup_present}; written but unused: due {[d['path'] for d in sup_fresh[0]]}, after 2 days {sup_stuck[1]}; lookup refused -> {denied}; two re-issues waiting while the host holds a third: {st_a}, due {sup_second}; offline: due {sup_offline}; bad name fails {bool(sup_bad)}")
     print(f"self-test: offline main() (exit, WARN lines, FAIL lines, ALERT lines) -> {exits}{'' if main_ok else ' WRONG'}")
     print("self-test: " + ("passed" if ok else "FAILED"))
     return 0 if ok else 1
