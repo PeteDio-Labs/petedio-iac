@@ -173,11 +173,17 @@
     # token_<name> field in kv/services/media/dashboard: tracerr stops at startup on one
     # that is not. batsy joined on Pedro's word (2026-11-09, PET-904). lab-agent joined on
     # Pedro's word (2026-11-15, MED-22) with ONE tool: see mtrace_write_scopes.
-    # claude-mac, the Mac Claude session, joined on Pedro's word (2026-12-06, PET-977) with
-    # every write tool: it has no mtrace_write_scopes entry.
+    # claude-mac, the Mac Claude session, joined on Pedro's word (2026-12-06, PET-977) as the
+    # admin caller with every write tool: see mtrace_write_scopes, which names each one.
     mtrace_write_callers: ["bobbert", "batsy", "lab-agent", "claude-mac"]
     # A caller named here may use only these write tools; tracerr answers 403 on the rest.
-    # A write caller absent here may use all of them. lab-agent cannot update a service. It can run a search, request_replace_movie, which deletes one
+    # ⚠ A write caller absent here does NOT get every tool. tracerr keeps request_replace_movie,
+    # request_grab_release and request_seerr_sync for callers whose scope names them
+    # (EXPLICIT_SCOPE_ONLY in petedio-media-control src/auth.ts), so bobbert and batsy lack those three.
+    # claude-mac is the admin caller (Pedro, 2026-12-06: "mac key should be admin and have access to
+    # all"), so its scope names every tool in tracerr's WRITE_NAMES. tracerr has no wildcard: when
+    # it gains a write tool, add the name here, or claude-mac gets 403 on it.
+    # lab-agent cannot update a service. It can run a search, request_replace_movie, which deletes one
     # movie's file, request_plex_refresh, which scans one library section and deletes nothing, and
     # request_grab_release, which grabs the one release Radarr rejected only for the seeder minimum.
     # The Discord Confirm tap gates all of them. request_replace_movie joined on Pedro's word
@@ -191,6 +197,15 @@
     # and no other job; it takes no argument but dry_run and refuses while the job runs.
     mtrace_write_scopes:
       lab-agent: ["search_missing", "request_replace_movie", "request_plex_refresh", "request_grab_release", "request_seerr_sync", "request_blocklist"]
+      claude-mac:
+        - request_missing_search
+        - request_blocklist
+        - request_grab_release
+        - request_replace_movie
+        - request_plex_refresh
+        - request_seerr_sync
+        - request_update
+        - get_search_report
 
   pre_tasks:
     - name: Assert the LAN bind and allowlist are sane
