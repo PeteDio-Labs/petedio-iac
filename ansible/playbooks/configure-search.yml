@@ -288,6 +288,27 @@
       ansible.builtin.debug:
         msg: "{{ search_status.stdout_lines + ['The first refresh runs from the timer; follow it with: journalctl -u petedio-search-refresh -f'] }}"
 
+    # The Recall eval (PET-1023): Recall@5 per ranking mode over the binary's built-in question
+    # set, against the live index and the real embedding lane. It needs no caller token. The
+    # deploy reports it and does not fail on it: an empty index after a first deploy exits 1,
+    # and a deploy must not roll back for a measurement. The rc and the summary line show it.
+    - name: Measure recall against the live index
+      ansible.builtin.command:
+        cmd: "runuser -u {{ search_user }} -- {{ search_bin }} eval --k 5"
+      environment:
+        SEARCH_DATA_DIR: "{{ search_data }}"
+        OLLAMA_URL: "{{ search_ollama_url }}"
+        EMBED_MODEL: "{{ search_embed_model }}"
+      register: search_eval
+      changed_when: false
+      failed_when: false
+      when: not ansible_check_mode and (search_run_eval | default(true) | bool)
+
+    - name: Show the recall eval
+      when: not ansible_check_mode and (search_run_eval | default(true) | bool)
+      ansible.builtin.debug:
+        msg: "{{ ['eval rc=' ~ search_eval.rc] + search_eval.stdout_lines + search_eval.stderr_lines }}"
+
   handlers:
     - name: Reload systemd
       ansible.builtin.systemd:
