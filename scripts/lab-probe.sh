@@ -11,6 +11,7 @@
 #   scripts/lab-probe.sh backup_jobs      # the cluster's vzdump jobs: id, schedule, storage, mode, enabled (PET-884)
 #   scripts/lab-probe.sh guest_unit vmid=119   # one fixed unit in one fixed guest: state, port, journal tail (node-exporter on Authentik)
 #   scripts/lab-probe.sh prometheus       # alert rules on metrics-240: metric-alerts rules, Prometheus rules, alerts, targets
+#   scripts/lab-probe.sh vault_audit [hours=1..24]   # Vault audit lines in Loki on metrics-240: counts by caller, operation, path prefix and address, and the watch's findings
 #   scripts/lab-probe.sh ollama_ps        # models loaded in Ollama on CT 246: name, size, VRAM share, expiry
 #   scripts/lab-probe.sh schedule         # tracerr's scheduled search (MED-12): is it on, and what did its runs read and search
 #   scripts/lab-probe.sh health [service=pete-bot|lab-agent|llm-gateway]   # GET /health on 237; all three when none is named
@@ -245,6 +246,56 @@ if [ "$PROBE" = prometheus ]; then
   exit 0
 fi
 
+# vault_audit reads Vault's audit lines from Loki on metrics-240 (the vault-audit-watch role). It prints what
+# Vault was asked in the window: one line per caller, operation, path prefix and address, with a count, largest
+# first, at most 60. A path is cut to its first three segments, so no secret's full name prints. It then prints
+# the findings vault-audit-watch recorded in the same window. A caller is an auth role or a policy set; a token
+# and an accessor never print, and the audit device stores both as HMACs. The last line says how many lines
+# and requests were read, so an empty window reads as "0 lines", never as a pass. It runs the installed watch
+# as a module, so the probe and the timer parse a line the same way.
+REMOTE_VAULT_AUDIT='import collections, importlib.machinery, importlib.util, json, sys, time
+H = int(sys.argv[1])
+ld = importlib.machinery.SourceFileLoader("watch", "/usr/local/sbin/vault-audit-watch")
+spec = importlib.util.spec_from_loader("watch", ld); w = importlib.util.module_from_spec(spec); ld.exec_module(w)
+rules = json.load(open("/etc/vault-audit-watch/rules.json"))
+now = time.time(); start = int((now - H * 3600) * 1e9); end = int(now * 1e9)
+lines = 0; seen = set(); c = collections.Counter(); over = ""
+try:
+    for _, line in w.loki_range(rules["query"], start, end):
+        lines += 1
+        r = w.parse(line)
+        if not r or r["id"] in seen:
+            continue
+        seen.add(r["id"])
+        c[(w.caller(r), r["op"], "/".join(r["path"].split("/")[:3]), r["addr"], "refused" if r["error"] else "ok")] += 1
+except OverflowError as err:
+    over = "; STOPPED EARLY: %s" % err
+for (who, op, path, addr, res), n in c.most_common(60):
+    print("audit %5d  %-34s %-7s %-44s %-16s %s" % (n, who[:34], op, path[:44], addr, res))
+ev = 0
+q = "{job=\"events\", kind=\"vault-audit\"}"
+for _, line in w.loki_range(q, start, end):
+    ev += 1
+    if ev <= 40:
+        try:
+            print("finding " + w.text_of(json.loads(line))[:300])
+        except Exception:
+            print("finding (unparseable event)")
+print("probe vault_audit: read %d audit lines and %d requests in the last %d hours, %d distinct rows (60 shown at most), %d findings recorded (40 shown at most), watch mode %s%s" % (lines, len(seen), H, len(c), ev, rules.get("mode"), over))'
+if [ "$PROBE" = vault_audit ]; then
+  only hours
+  HOURS="${KV[hours]:-1}"
+  [[ "$HOURS" =~ ^([1-9]|1[0-9]|2[0-4])$ ]] || die "hours must be 1 to 24"
+  PN=""
+  for n in 192.168.50.10 192.168.50.11 192.168.50.12; do
+    if ssh -n -o ConnectTimeout=8 -o BatchMode=yes "$n" 'pct status 240' 2>/dev/null | grep -q 'status: running'; then PN="$n"; break; fi
+  done
+  [ -n "$PN" ] || { echo "FAILED: no node reports LXC 240 running, so nothing was examined." >&2; exit 1; }
+  ssh -o ConnectTimeout=8 -o BatchMode=yes "$PN" "pct exec 240 -- python3 -c \"\$(cat)\" $HOURS" <<<"$REMOTE_VAULT_AUDIT" \
+    || { echo "FAILED: the audit read on 240 failed, so nothing was examined. Is the vault-audit-watch role deployed?" >&2; exit 1; }
+  exit 0
+fi
+
 # guest_unit reads one fixed systemd unit inside one fixed guest, through the node's `pct exec` (PET-914
 # follow-up: Prometheus could not scrape node-exporter on Authentik, CT 119, while login worked). The caller
 # names a VMID from the table below and nothing else: the unit, the port and every command are fixed. It
@@ -446,5 +497,5 @@ case "$PROBE" in
     echo "probe schedule: env on=$ON, $RUNS run record(s) shown"
     [ "$ON" = 1 ] || exit 1 ;;
 
-  *) die "'$PROBE' is not a probe (journal, mtrace, media_ask, guests, health, backup_jobs, vzdump_log, ollama_ps, prometheus, guest_unit, schedule, gateway)" ;;
+  *) die "'$PROBE' is not a probe (journal, mtrace, media_ask, guests, health, backup_jobs, vzdump_log, ollama_ps, prometheus, guest_unit, schedule, gateway, vault_audit)" ;;
 esac

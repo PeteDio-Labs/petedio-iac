@@ -18,3 +18,22 @@ resource "vault_audit" "file" {
     file_path = "/opt/vault/logs/vault_audit.log"
   }
 }
+
+# A second device, to syslog (the vault-audit-watch role). journald attributes the lines to
+# vault.service, and the journal shipper on 223 already sends that unit to Loki in full. So
+# each audit line leaves the Vault host within seconds, and a timer on the metrics host reads
+# them for privileged writes nobody tapped. Nothing on 223 changes: no file mode, no reader.
+#
+# Vault serves a request when at least one audit device records it. The file device above stays
+# the record of last resort, and a syslog failure alone does not stop Vault.
+#
+# The lines carry what the file device carries: values are HMAC-hashed, never plaintext.
+resource "vault_audit" "syslog" {
+  type = "syslog"
+  path = "syslog"
+
+  options = {
+    tag      = "vault-audit"
+    facility = "AUTH"
+  }
+}

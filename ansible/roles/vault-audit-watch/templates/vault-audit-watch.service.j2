@@ -1,0 +1,13 @@
+[Unit]
+Description=Read Vault's audit lines from Loki and report unexpected privileged writes
+Wants=network-online.target
+After=network-online.target loki.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/vault-audit-watch
+StateDirectory=vault-audit-watch
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true

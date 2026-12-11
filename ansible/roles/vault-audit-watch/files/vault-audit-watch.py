@@ -1,0 +1,274 @@
+#!/usr/bin/env python3
+"""Read Vault's audit lines from Loki and report the writes nobody is expected to make.
+
+  vault-audit-watch           read the lines since the last run, report findings
+  vault-audit-watch --check   read the same window, print findings, post nothing, keep the cursor
+
+Vault on 223 sends every request to a syslog audit device. The journal shipper there pushes the
+lines to Loki within seconds, so the record leaves the Vault host before anyone on it can edit it.
+A timer on the metrics host runs this script. It never talks to Vault and holds no Vault token.
+
+WHAT IT REPORTS. The rules file lists the privileged paths (policies, auth roles, mounts, audit
+devices, token creation) and, per caller, the writes that caller may make. The gate is deny by
+default: a privileged write by a caller with no matching row is a finding. So is any use of a
+root token, a request from an address the rules do not list, and a window with no audit lines
+at all. A finding is one line: the rule, the caller, the operation, the path and the address.
+
+MODES. `observe` pushes each finding to Loki as an event and prints it. `page` also sends one
+Discord DM per run. Start in observe, read a day of findings, add the rows the lab needs, then page.
+
+WHAT IT CANNOT SEE. A request Vault refused before authentication carries no caller. Loki takes
+pushes with no authentication, so another host could add fake lines, which can raise a finding
+and cannot hide one. A stopped shipper shows as the `silence` finding, not as a clean run.
+
+THE LAST LINE SAYS WHAT WAS EXAMINED: the window, the lines read, the requests parsed, the
+privileged writes among them and the findings. Zero findings over zero lines is a finding.
+"""
+import fnmatch
+import hashlib
+import json
+import os
+import subprocess
+import sys
+import time
+import urllib.parse
+import urllib.request
+
+LOKI = os.environ.get("VAULT_AUDIT_WATCH_LOKI", "http://127.0.0.1:3100")
+RULES = os.environ.get("VAULT_AUDIT_WATCH_RULES", "/etc/vault-audit-watch/rules.json")
+STATE = os.environ.get("VAULT_AUDIT_WATCH_STATE", "/var/lib/vault-audit-watch/state.json")
+DISCORD_CURL = os.environ.get("VAULT_AUDIT_WATCH_DISCORD", "/etc/metric-alerts/discord.curl")
+PAGE_SIZE = 2000
+MAX_PAGES = 25          # 50,000 lines a run. More than that is its own finding.
+FIRST_WINDOW = 900      # seconds read on the first run, when there is no cursor
+MAX_DM = 1800
+WRITES = {"create", "update", "delete", "patch"}
+
+
+def loki_range(query, start_ns, end_ns, opener=urllib.request.urlopen):
+    """Yield (timestamp_ns, line) oldest first. Raises when Loki does not answer."""
+    pages = 0
+    while start_ns < end_ns:
+        url = "%s/loki/api/v1/query_range?%s" % (LOKI, urllib.parse.urlencode({
+            "query": query, "start": str(start_ns), "end": str(end_ns),
+            "limit": str(PAGE_SIZE), "direction": "forward"}))
+        with opener(url, timeout=20) as resp:
+            body = json.load(resp)
+        if body.get("status") != "success":
+            raise RuntimeError("Loki query failed: %s" % str(body)[:200])
+        rows = sorted((int(ts), line) for s in body["data"]["result"] for ts, line in s["values"])
+        for row in rows:
+            yield row
+        pages += 1
+        if len(rows) < PAGE_SIZE:
+            return
+        if pages >= MAX_PAGES:
+            raise OverflowError("more than %d lines in one window" % (PAGE_SIZE * MAX_PAGES))
+        start_ns = rows[-1][0] + 1
+
+
+def parse(line):
+    """One audit response as a flat dict, or None for a line that is not one."""
+    start = line.find("{")
+    if start < 0:
+        return None
+    try:
+        e = json.loads(line[start:])
+    except ValueError:
+        return None
+    if not isinstance(e, dict) or e.get("type") != "response":
+        return None
+    req, auth = e.get("request") or {}, e.get("auth") or {}
+    meta = auth.get("metadata") or {}
+    return {
+        "id": req.get("id") or "",
+        "op": req.get("operation") or "",
+        "path": req.get("path") or "",
+        "addr": req.get("remote_address") or "",
+        "error": bool(e.get("error")),
+        "policies": sorted(set((auth.get("policies") or []) + (auth.get("token_policies") or []))),
+        "role": meta.get("role") or meta.get("role_name") or "",
+        "name": auth.get("display_name") or "",
+        "authenticated": bool(auth.get("policies") or auth.get("token_policies") or auth.get("display_name")),
+    }
+
+
+def caller(r):
+    """A stable name for who made the request: the auth role, else the policy set."""
+    if "root" in r["policies"]:
+        return "root"
+    if r["role"]:
+        return "role:" + r["role"]
+    if r["policies"]:
+        return "policies:" + ",".join(p for p in r["policies"] if p != "default")
+    return "unauthenticated"
+
+
+def matches(path, patterns):
+    return any(fnmatch.fnmatchcase(path, p) for p in patterns)
+
+
+def evaluate(requests, rules):
+    """Return (findings, privileged_count). A finding is a dict with rule, caller, op, path, addr."""
+    findings, privileged = [], 0
+    known = set(rules.get("known_addresses") or [])
+    allowed = rules.get("allowed") or {}
+    for r in requests:
+        if r["error"] or not r["authenticated"]:
+            continue  # a refused request changed nothing
+        who = caller(r)
+        base = {"caller": who, "op": r["op"], "path": r["path"], "addr": r["addr"]}
+        if who == "root":
+            findings.append(dict(base, rule="root-token"))
+        if known and r["addr"] and r["addr"] not in known:
+            findings.append(dict(base, rule="unknown-address"))
+        if r["op"] in WRITES and matches(r["path"], rules.get("privileged_paths") or []):
+            privileged += 1
+            if who != "root" and not matches(r["path"], allowed.get(who) or []):
+                findings.append(dict(base, rule="privileged-write"))
+    return findings, privileged
+
+
+def collapse(findings):
+    """Group identical findings, so one Terraform apply reads as a few lines with counts."""
+    seen = {}
+    for f in findings:
+        # A root session touches many paths. One line per address says it, and Loki has the rest.
+        if f["rule"] == "root-token":
+            key = (f["rule"], f["caller"], "requests", "any path", f["addr"])
+        else:
+            key = (f["rule"], f["caller"], f["op"], f["path"], f["addr"])
+        seen[key] = seen.get(key, 0) + 1
+    return [dict(rule=k[0], caller=k[1], op=k[2], path=k[3], addr=k[4], count=n) for k, n in sorted(seen.items())]
+
+
+def text_of(f):
+    times = "" if f.get("count", 1) == 1 else " (%d times)" % f["count"]
+    if f["rule"] in ("silence", "overflow", "unreadable"):
+        return "%s: %s" % (f["rule"], f["path"])
+    return "%s: %s did %s on %s from %s%s" % (f["rule"], f["caller"], f["op"], f["path"], f["addr"] or "no address", times)
+
+
+def push_events(findings, ts, env="lab"):
+    """Append findings to Loki as events. A failed push repeats on the next run that finds them."""
+    if not findings:
+        return True
+    values = []
+    for i, f in enumerate(findings):
+        line = json.dumps(dict(f, source="vault-audit-watch", env=env,
+                               event_id=hashlib.sha256(("%s@%d" % (text_of(f), int(ts))).encode()).hexdigest()[:16]),
+                          sort_keys=True)
+        values.append([str(int(ts * 1e9) + i), line])
+    body = {"streams": [{"stream": {"job": "events", "kind": "vault-audit", "source": "vault-audit-watch", "env": env},
+                         "values": values}]}
+    req = urllib.request.Request(LOKI + "/loki/api/v1/push", data=json.dumps(body).encode(),
+                                 headers={"Content-Type": "application/json"})
+    try:
+        with urllib.request.urlopen(req, timeout=10):
+            return True
+    except Exception:  # noqa: BLE001
+        return False
+
+
+def post(text):
+    """Post one DM through curl, which reads the channel URL and the bot token from a config file."""
+    cmd = ["curl", "-sS", "-f", "-m", "10", "-o", "/dev/null", "-K", DISCORD_CURL,
+           "-H", "Content-Type: application/json", "-d", json.dumps({"content": text})]
+    return subprocess.run(cmd, check=False).returncode == 0
+
+
+def dm_text(findings, summary):
+    lines = ["**Vault audit watch**: %d finding%s" % (len(findings), "" if len(findings) == 1 else "s")]
+    for f in findings:
+        lines.append("- " + text_of(f))
+    text = "\n".join(lines)
+    if len(text) > MAX_DM:
+        text = text[:MAX_DM].rsplit("\n", 1)[0] + "\n- ... (cut; the rest is in Loki, kind=vault-audit)"
+    return text + "\n" + summary
+
+
+def load(path, default):
+    try:
+        with open(path, encoding="utf-8") as fh:
+            return json.load(fh)
+    except (OSError, ValueError):
+        return default
+
+
+def run(rules, state, now, mode, read=loki_range, post_fn=post, event_fn=push_events, commit=True):
+    """One pass. Returns (exit_code, summary, findings, new_state)."""
+    end_ns = int(now * 1e9)
+    start_ns = int(state.get("cursor_ns") or (now - FIRST_WINDOW) * 1e9)
+    lines, requests, seen = 0, [], set()
+    findings = []
+    try:
+        for _, line in read(rules["query"], start_ns, end_ns):
+            lines += 1
+            r = parse(line)
+            if r and r["id"] not in seen:
+                seen.add(r["id"])
+                requests.append(r)
+    except OverflowError as err:
+        findings.append({"rule": "overflow", "path": "%s; the window was not read to its end" % err})
+    except Exception as err:  # noqa: BLE001 - an unread window must never look like a clean one
+        summary = "vault-audit-watch: could not read Loki (%s). Nothing was examined." % str(err)[:160]
+        fails = int(state.get("read_failures") or 0) + 1
+        new = dict(state, read_failures=fails)
+        if mode == "page" and fails == int(rules.get("read_failures_before_page") or 3) and commit:
+            post_fn("**Vault audit watch** cannot read Loki, so Vault writes are unwatched.\n" + summary)
+        return 2, summary, [{"rule": "unreadable", "path": str(err)[:160]}], new
+
+    found, privileged = evaluate(requests, rules)
+    findings += collapse(found)
+
+    # Silence. Vault answers requests all day (renewals, CI logins), so an empty stretch means the
+    # shipper, the journal or the audit device stopped. One finding when it starts, not one a run.
+    last_line = float(state.get("last_line") or now) if not lines else now
+    silent_for = now - last_line
+    limit = int(rules.get("silence_seconds") or 3600)
+    silent = silent_for >= limit
+    if silent and not state.get("silent"):
+        findings.append({"rule": "silence", "path": "no Vault audit line reached Loki for %d minutes" % (silent_for // 60)})
+
+    summary = ("vault-audit-watch: read %d lines from %s to %s UTC; parsed %d requests, %d privileged writes; %d findings; mode %s"
+               % (lines, time.strftime("%H:%M:%S", time.gmtime(start_ns / 1e9)),
+                  time.strftime("%H:%M:%S", time.gmtime(now)), len(requests), privileged, len(findings), mode))
+    new = {"cursor_ns": end_ns, "last_line": last_line, "silent": silent, "read_failures": 0}
+    if not commit:
+        return (1 if findings else 0), summary, findings, state
+    delivered = event_fn(findings, now)
+    if findings and mode == "page":
+        delivered = post_fn(dm_text(findings, summary)) and delivered
+    if findings and not delivered:
+        # Keep the cursor, so the same window is read and reported again on the next run.
+        return 1, summary + "; delivery FAILED, the window stays unread", findings, dict(state, read_failures=0)
+    return (1 if findings else 0), summary, findings, new
+
+
+def main(argv):
+    if argv[1:] not in ([], ["--check"]):
+        print("usage: vault-audit-watch [--check]", file=sys.stderr)
+        return 64
+    rules = load(RULES, None)
+    if not rules or not rules.get("query") or not rules.get("privileged_paths"):
+        print("vault-audit-watch: %s is missing, unreadable or has no query or privileged_paths. Nothing was examined." % RULES,
+              file=sys.stderr)
+        return 2
+    check = argv[1:] == ["--check"]
+    state = load(STATE, {})
+    code, summary, findings, new = run(rules, state, time.time(), rules.get("mode") or "observe", commit=not check)
+    for f in findings:
+        print("FINDING " + text_of(f))
+    print(summary)
+    if not check:
+        os.makedirs(os.path.dirname(STATE), exist_ok=True)
+        tmp = STATE + ".tmp"
+        with open(tmp, "w", encoding="utf-8") as fh:
+            json.dump(new, fh)
+        os.replace(tmp, STATE)
+    # Findings are the script working, not failing: only an unread window fails the unit.
+    return 2 if code == 2 else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv))

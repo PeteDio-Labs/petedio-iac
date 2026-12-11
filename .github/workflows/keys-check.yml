@@ -25,6 +25,8 @@ jobs:
         run: python3 scripts/keys.py check
       - name: Drive sync and rotate against fakes
         run: python3 scripts/test-keys.py
+      - name: Drive the Vault audit watch against fake audit lines
+        run: python3 scripts/test-vault-audit-watch.py
       - name: Drive the seed script's scope probes against fake answers
         run: bash scripts/test-seed-keys-probe.sh
       - name: Drive the Vault OIDC seed against a fake Vault

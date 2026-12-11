@@ -1,0 +1,72 @@
+# Vault audit watch
+
+The watch reports a privileged Vault write that nobody is expected to make. Vault on 223 writes
+each request to a syslog audit device, the journal shipper sends the line to Loki on metrics-240,
+and a timer there reads the lines every two minutes.
+
+```mermaid
+flowchart LR
+  V[Vault 223] -->|syslog audit device| J[journald, vault.service]
+  J -->|Alloy, within seconds| L[(Loki on 240)]
+  L --> W[vault-audit-watch timer on 240]
+  W -->|finding| E[Loki events, kind=vault-audit]
+  W -->|page mode| D[Discord DM]
+  T[A thread] -->|lab_probe vault_audit| L
+```
+
+The watch holds no Vault token and never calls Vault. The record leaves the Vault host before
+anyone on that host can edit it, and the file device on 223 stays as the record of last resort.
+
+## What it reports
+
+| Finding | Meaning |
+|---|---|
+| `privileged-write` | A write to a policy, an auth role, a mount, an audit device or a token-create path, by a caller with no row for it in `vault_audit_watch_allowed`. |
+| `root-token` | A root token made requests. One line per address, with a count. |
+| `unknown-address` | A request came from an address that `vault_audit_watch_known_addresses` does not list. Off while the list is empty. |
+| `silence` | No audit line reached Loki for an hour. The device, the journal or the shipper stopped. |
+| `overflow` | More than 50,000 lines in one window. The window was not read to its end. |
+
+A refused request is not a finding, because it changed nothing.
+
+## Read it
+
+To see what Vault was asked and what the watch found, dispatch `lab-action.yml` with
+`lab_probe`, target `vault_audit` and `hours=1` to `hours=24`. The run log lists counts by
+caller, operation, path prefix and address, then the findings. The last line says how many
+lines it read.
+
+In Grafana, the findings are `{job="events", kind="vault-audit"}` and the raw lines are
+`{host="vault-223", unit="vault.service"} |= "\"type\":\"response\""`.
+
+## Move from observe to page
+
+The role starts in `observe`: findings go to Loki and the journal, and no DM is sent.
+
+1. Read a day of findings with the probe.
+2. For each routine write, add the narrowest row to `vault_audit_watch_allowed` in
+   `ansible/roles/vault-audit-watch/defaults/main.yml`. A row grants nothing in Vault.
+3. Fill `vault_audit_watch_known_addresses` from the addresses the probe lists.
+4. Set `vault_audit_watch_mode: page` and dispatch `deploy-metrics.yml`.
+
+Do not add a row for a root token. A root session is always worth a line.
+
+## Deploy
+
+| Change | How it lands |
+|---|---|
+| The syslog audit device (`vault-config/audit.tf`) | `scripts/apply-vault-config.sh` on the Mac. The gated apply refuses an audit device. |
+| The watch, its rules and its timer | Dispatch `deploy-metrics.yml` on `main`. No Mac step. |
+
+Land the watch first or second: with no device, the watch reads zero lines and reports
+`silence` after an hour.
+
+## Limits
+
+- Loki takes pushes with no authentication. Another host can add a fake audit line, which can
+  raise a finding and cannot hide one.
+- journald drops lines above its rate limit. A burst larger than the limit loses lines from the
+  syslog copy, and the file device on 223 still holds them.
+- The watch shares metrics-240 with Loki. When that host is down, nothing watches. The
+  `metric-alerts` coverage rule and `lab-watchdog` report the host.
+- A response does not exist for a request Vault dropped before it answered.

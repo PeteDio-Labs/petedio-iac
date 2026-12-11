@@ -1,0 +1,196 @@
+#!/usr/bin/env python3
+"""Test roles/vault-audit-watch's script without a Loki, a Vault or a Discord.
+
+The failures this guards against are silent ones: a window that was not read and looks clean, a
+privileged write that no row covers and no finding names, a finding lost because its delivery
+failed, and a stopped shipper that reads as a quiet Vault. The audit lines below have the shape
+Vault 2.0.1 writes.
+
+Run:  python3 scripts/test-vault-audit-watch.py
+"""
+import importlib.util
+import json
+import os
+import sys
+
+import yaml
+
+ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..")
+ROLE = os.path.join(ROOT, "ansible", "roles", "vault-audit-watch")
+spec = importlib.util.spec_from_file_location("watch", os.path.join(ROLE, "files", "vault-audit-watch.py"))
+w = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(w)
+with open(os.path.join(ROLE, "defaults", "main.yml"), encoding="utf-8") as fh:
+    D = yaml.safe_load(fh)
+
+RULES = {"query": D["vault_audit_watch_query"], "privileged_paths": D["vault_audit_watch_privileged_paths"],
+         "allowed": D["vault_audit_watch_allowed"], "known_addresses": ["192.168.50.250", "192.168.50.232"],
+         "silence_seconds": 3600, "read_failures_before_page": 3}
+failures = []
+ran = 0
+
+
+def check(name, ok, detail=""):
+    global ran
+    ran += 1
+    if not ok:
+        failures.append(name)
+    print("%s %s%s" % ("ok  " if ok else "FAIL", name, (": " + str(detail)) if detail and not ok else ""))
+
+
+N = [0]
+
+
+def line(op, path, role="", policies=("default",), addr="192.168.50.250", error=None, kind="response", prefix="vault-audit: "):
+    N[0] += 1
+    auth = {"display_name": "jwt-github-someone" if role else "token", "policies": list(policies),
+            "token_policies": list(policies), "client_token": "hmac-sha256:abc", "accessor": "hmac-sha256:def"}
+    if role:
+        auth["metadata"] = {"role": role}
+    e = {"type": kind, "time": "2026-12-11T16:00:00.1Z", "auth": auth,
+         "request": {"id": "req-%d" % N[0], "operation": op, "path": path, "remote_address": addr}}
+    if error:
+        e["error"] = error
+    return prefix + json.dumps(e)
+
+
+def reader(lines):
+    def read(query, start_ns, end_ns):
+        for i, text in enumerate(lines):
+            yield start_ns + i, text
+    return read
+
+
+def go(lines, state=None, mode="page", now=1_800_000_000.0, read=None, post_ok=True, event_ok=True, commit=True):
+    posts, events = [], []
+
+    def post(text):
+        posts.append(text)
+        return post_ok
+
+    def event(findings, ts):
+        events.extend(findings)
+        return event_ok
+    code, summary, findings, new = w.run(RULES, dict(state or {}), now, mode, read=read or reader(lines),
+                                         post_fn=post, event_fn=event, commit=commit)
+    return code, summary, findings, new, posts, events
+
+
+apply = "vault-config-apply"
+routine = [line("update", "sys/policies/acl/deploy-metrics", apply), line("update", "auth/jwt-github/role/deploy-metrics", apply),
+           line("read", "kv/data/services/x", "deploy-metrics"), line("update", "auth/token/create/claude-ops", "claude-ops-reissue"),
+           line("update", "auth/jwt-github/login", ""), line("read", "sys/policies/acl/breakglass", apply)]
+code, summary, findings, new, posts, events = go(routine)
+check("routine traffic raises nothing and posts nothing", code == 0 and not findings and not posts, findings)
+check("the summary says what was read", "read 6 lines" in summary and "3 privileged writes" in summary, summary)
+check("the cursor moves to now after a clean run", new["cursor_ns"] == int(1_800_000_000.0 * 1e9))
+
+for name, text in (
+    ("the apply role writing a policy outside its names", line("update", "sys/policies/acl/breakglass", apply)),
+    ("the apply role writing a token role", line("update", "auth/token/roles/claude-ops", apply)),
+    ("a deploy role minting a token", line("update", "auth/token/create", "deploy-metrics")),
+    ("a role-less token writing a policy", line("update", "sys/policies/acl/deploy-x", "", ("default", "claude-ops"))),
+    ("the re-issue role minting on another token role", line("update", "auth/token/create/other", "claude-ops-reissue")),
+    ("anyone disabling an audit device", line("delete", "sys/audit/syslog", apply)),
+    ("anyone enabling an auth mount", line("update", "sys/auth/userpass", apply)),
+):
+    code, _, findings, _, posts, events = go([text])
+    check(name + " is a privileged-write finding", code == 1 and [f["rule"] for f in findings] == ["privileged-write"]
+          and len(posts) == 1 and len(events) == 1, findings)
+
+code, _, findings, _, posts, _ = go([line("update", "sys/policies/acl/a", "", ("root",)), line("read", "kv/data/x", "", ("root",)),
+                                    line("update", "auth/token/create", "", ("root",))])
+check("a root session is one finding with a count, not one per path",
+      [(f["rule"], f["count"]) for f in findings] == [("root-token", 3)], findings)
+code, _, findings, _, _, _ = go([line("read", "kv/data/x", "deploy-metrics", addr="192.168.50.99")])
+check("a request from an unlisted address is a finding", [f["rule"] for f in findings] == ["unknown-address"], findings)
+code, _, findings, _, _, _ = go([line("update", "sys/policies/acl/breakglass", apply, error="permission denied")])
+check("a refused write is not a finding", code == 0 and not findings, findings)
+code, _, findings, _, _, _ = go([line("update", "sys/policies/acl/breakglass", apply, kind="request"), "not json at all", "{broken"])
+check("request entries and junk lines are skipped, and the run still reads them", code == 0 and not findings)
+dup = line("update", "sys/policies/acl/breakglass", apply)
+code, _, findings, _, _, _ = go([dup, dup])
+check("the same request id counts once", [f["count"] for f in findings] == [1], findings)
+
+# Modes and delivery.
+code, _, findings, new, posts, events = go([line("update", "sys/audit/x", apply)], mode="observe")
+check("observe mode records the event and sends no DM", len(findings) == 1 and not posts and len(events) == 1)
+code, summary, _, new, posts, _ = go([line("update", "sys/audit/x", apply)], state={"cursor_ns": 5}, post_ok=False)
+check("a failed DM keeps the cursor so the window is read again", new.get("cursor_ns") == 5 and "FAILED" in summary, new)
+code, _, _, new, _, _ = go([line("update", "sys/audit/x", apply)], state={"cursor_ns": 5}, mode="observe", event_ok=False)
+check("a failed Loki event keeps the cursor too", new.get("cursor_ns") == 5, new)
+code, _, findings, new, posts, events = go([line("update", "sys/audit/x", apply)], state={"cursor_ns": 5}, commit=False)
+check("--check reports and changes nothing", len(findings) == 1 and not posts and not events and new == {"cursor_ns": 5})
+
+
+# An unread window.
+def broken(query, start_ns, end_ns):
+    raise RuntimeError("connection refused")
+    yield  # pragma: no cover
+
+
+code, summary, findings, new, posts, _ = go([], read=broken, state={"cursor_ns": 5})
+check("an unreadable Loki exits 2 and says nothing was examined", code == 2 and "Nothing was examined" in summary and new["cursor_ns"] == 5)
+check("the first unreadable runs do not page", not posts)
+code, _, _, new, posts, _ = go([], read=broken, state={"cursor_ns": 5, "read_failures": 2})
+check("the third unreadable run pages once", len(posts) == 1 and new["read_failures"] == 3)
+code, _, _, new, posts, _ = go([], read=broken, state={"cursor_ns": 5, "read_failures": 3})
+check("the fourth does not page again", not posts)
+
+
+def flood(query, start_ns, end_ns):
+    raise OverflowError("more than 50000 lines in one window")
+    yield  # pragma: no cover
+
+
+code, _, findings, _, posts, _ = go([], read=flood)
+check("a window too large to read is a finding", [f["rule"] for f in findings] == ["overflow"] and len(posts) == 1)
+
+# Silence.
+now = 1_800_000_000.0
+code, _, findings, new, posts, _ = go([], state={"cursor_ns": 5, "last_line": now - 600})
+check("ten quiet minutes is not a finding", not findings and new["last_line"] == now - 600)
+code, _, findings, new, posts, _ = go([], state={"cursor_ns": 5, "last_line": now - 3700})
+check("an hour with no audit line is a silence finding", [f["rule"] for f in findings] == ["silence"] and new["silent"] and len(posts) == 1)
+code, _, findings, new, posts, _ = go([], state={"cursor_ns": 5, "last_line": now - 3900, "silent": True})
+check("silence is reported once, not every run", not findings and not posts and new["silent"])
+code, _, findings, new, _, _ = go(routine, state={"cursor_ns": 5, "last_line": now - 3900, "silent": True})
+check("a line ends the silence", new["silent"] is False and new["last_line"] == now)
+
+# Paging through Loki, with a fake HTTP opener.
+class Resp:
+    def __init__(self, rows):
+        self.rows = rows
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *a):
+        return False
+
+    def read(self, *a):
+        return json.dumps({"status": "success", "data": {"result": [{"values": self.rows}]}}).encode()
+
+
+calls = []
+
+
+def opener(url, timeout=None):
+    calls.append(url)
+    size = w.PAGE_SIZE if len(calls) == 1 else 3
+    return Resp([[str(1000 + len(calls) * 10_000 + i), "x"] for i in range(size)])
+
+
+rows = list(w.loki_range("{q}", 1, 10**12, opener=opener))
+check("a full page is followed by the next page", len(rows) == w.PAGE_SIZE + 3 and len(calls) == 2, (len(rows), len(calls)))
+
+# The defaults themselves.
+check("the default mode is observe", D["vault_audit_watch_mode"] == "observe")
+check("no row allows a root token or a wildcard-only path",
+      "root" not in D["vault_audit_watch_allowed"] and all(p.strip("*") for v in D["vault_audit_watch_allowed"].values() for p in v))
+long = w.dm_text([{"rule": "privileged-write", "caller": "role:x", "op": "update", "path": "sys/policies/acl/%d" % i,
+                   "addr": "192.168.50.250", "count": 1} for i in range(80)], "summary line")
+check("a long DM is cut under Discord's limit and says so", len(long) < 2000 and "(cut;" in long and long.endswith("summary line"))
+
+print("vault-audit-watch tests: ran %d checks, %d failed" % (ran, len(failures)))
+sys.exit(1 if failures or ran < 30 else 0)
