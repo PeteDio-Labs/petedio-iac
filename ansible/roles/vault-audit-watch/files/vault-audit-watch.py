@@ -33,6 +33,7 @@ import fnmatch
 import hashlib
 import json
 import os
+import re
 import subprocess
 import sys
 import time
@@ -57,7 +58,9 @@ class Crowd(Exception):
         Exception.__init__(self, "more than %d lines share one timestamp" % PAGE_SIZE)
         self.ts = ts
 MAX_DM = 1900
-EVENT_CHUNK = 200  # findings per Loki push; a finding is under 1 KB
+EVENT_CHUNK = 200  # findings per Loki push
+EVENT_BYTES = 512 * 1024  # and bytes per push; Loki refuses a push over 4 MB
+EVENT_FIELD = 400  # characters kept of one field of a finding
 MAX_FINDINGS = 2000  # findings recorded from one run; the rest are counted
 WRITES = {"create", "update", "delete", "patch"}
 
@@ -101,7 +104,7 @@ def parse(line):
     try:
         e = json.loads(line[start:])
     except (ValueError, RecursionError):  # a deeply nested line raises RecursionError
-        return None
+        return damaged(line[start:])
     if not isinstance(e, dict) or e.get("type") != "response":
         return None
     # Anyone on the LAN can push a line to Loki. A field of the wrong type must make the line
@@ -134,6 +137,27 @@ def parse(line):
     return out
 
 
+OP_RE = re.compile(r'"operation"\s*:\s*"([a-z]{1,12})"')
+PATH_RE = re.compile(r'"path"\s*:\s*"([^"\\]{1,300})"')
+ADDR_RE = re.compile(r'"remote_address"\s*:\s*"([^"\\]{1,60})"')
+
+
+def damaged(text):
+    """A write pulled out of a line that is not JSON any more, or None.
+
+    The shipper on 223 rewrites credential-shaped text, and a caller can put such text in a
+    request to break their own line. The caller of a broken line cannot be trusted, so it gets
+    a name no allowed row can match, and the line still counts as unparsed.
+    """
+    if '"type":"response"' not in text.replace(" ", "")[:400]:
+        return None
+    op, path, addr = OP_RE.search(text), PATH_RE.search(text), ADDR_RE.search(text)
+    if not op or not path or op.group(1) not in WRITES:
+        return None
+    return {"id": "", "op": op.group(1), "path": plain(path.group(1)), "addr": plain(addr.group(1)) if addr else "",
+            "role": "", "role_name": "", "name": "", "error": False, "policies": [], "authenticated": False, "damaged": True}
+
+
 def plain(text, limit=300):
     return "".join(ch if 32 <= ord(ch) < 127 else "?" for ch in text[:limit])
 
@@ -147,6 +171,8 @@ def caller(r):
     beside the display name its own mount writes: "jwt-github-<actor>" or "approle". Mounting
     another method under such a name takes a sys/auth write, which is itself a finding.
     """
+    if r.get("damaged"):
+        return "unreadable-line"
     if "root" in r["policies"]:
         return "root"
     if r["role"] and r["name"].startswith(JWT_NAME):
@@ -154,7 +180,8 @@ def caller(r):
     if r["role_name"] and r["name"] == "approle":
         return "role:" + r["role_name"]
     if r["policies"]:
-        return "policies:" + ",".join(p for p in r["policies"] if p != "default")
+        # Capped: a fake line can carry thousands of policy names, and this text goes in a finding.
+        return ("policies:" + ",".join(p for p in r["policies"] if p != "default"))[:300]
     return "unauthenticated"
 
 
@@ -214,20 +241,26 @@ def push_events(findings, ts, env="lab", opener=urllib.request.urlopen):
     """
     values = []
     for i, f in enumerate(findings):
+        f = {k: (v[:EVENT_FIELD] if isinstance(v, str) else v) for k, v in f.items()}
         line = json.dumps(dict(f, source="vault-audit-watch", env=env,
                                event_id=hashlib.sha256(("%s@%d" % (text_of(f), int(ts))).encode()).hexdigest()[:16]),
                           sort_keys=True)
         values.append([str(int(ts * 1e9) + i), line])
-    for at in range(0, len(values), EVENT_CHUNK):
-        body = {"streams": [{"stream": {"job": "events", "kind": "vault-audit", "source": "vault-audit-watch", "env": env},
-                             "values": values[at:at + EVENT_CHUNK]}]}
-        req = urllib.request.Request(LOKI + "/loki/api/v1/push", data=json.dumps(body).encode(),
-                                     headers={"Content-Type": "application/json"})
-        try:
-            with opener(req, timeout=10):
-                pass
-        except Exception:  # noqa: BLE001
-            return False
+    stream = {"job": "events", "kind": "vault-audit", "source": "vault-audit-watch", "env": env}
+    chunk, size = [], 0
+    for value in values + [None]:
+        if chunk and (value is None or len(chunk) >= EVENT_CHUNK or size + len(value[1]) > EVENT_BYTES):
+            req = urllib.request.Request(LOKI + "/loki/api/v1/push", data=json.dumps({"streams": [{"stream": stream, "values": chunk}]}).encode(),
+                                         headers={"Content-Type": "application/json"})
+            try:
+                with opener(req, timeout=10):
+                    pass
+            except Exception:  # noqa: BLE001
+                return False
+            chunk, size = [], 0
+        if value is not None:
+            chunk.append(value)
+            size += len(value[1])
     return True
 
 
@@ -308,9 +341,9 @@ def run(rules, state, now, mode, read=loki_range, post_fn=post, event_fn=push_ev
             r = parse(line)
         except Exception:  # noqa: BLE001 - one hostile line must not stop the lines behind it
             r = None
-        if r is None:
+        if r is None or r.get("damaged"):
             unparsed += 1
-        else:
+        if r is not None:
             requests.append(r)
 
     try:
@@ -382,6 +415,9 @@ def run(rules, state, now, mode, read=loki_range, post_fn=post, event_fn=push_ev
     new = {"cursor_ns": reached, "last_line": last_line, "silent": silent, "read_failures": 0, "seen": kept, "overlap_blind": overlap_blind}
     if not commit:
         return (1 if findings else 0), summary, findings, state
+    # The watch's own notices go first, so a burst of findings cannot push them past the cut.
+    own = ("overflow", "unparsed", "silence", "unreadable")
+    findings = [f for f in findings if f["rule"] in own] + [f for f in findings if f["rule"] not in own]
     if len(findings) > MAX_FINDINGS:
         # Record the first ones and say how many were not. The cursor still moves: a burst this
         # large is its own alarm, and the audit lines stay in Loki to read.

@@ -112,8 +112,12 @@ check("a request from an unlisted address is a finding", [f["rule"] for f in fin
 code, _, findings, _, _, _ = go([line("update", "sys/policies/acl/breakglass", apply, error="permission denied")])
 check("a refused write is not a finding", code == 0 and not findings, findings)
 code, summary, findings, _, _, _ = go([line("update", "sys/policies/acl/x", apply).replace('"path"', '"api_key":<redacted>,"path"'), "{broken"])
-check("a line the shipper broke is an unparsed finding, not a clean run",
-      [f["rule"] for f in findings] == ["unparsed"] and "2 audit lines" in findings[0]["path"] and "2 of those unparsed" in summary, findings)
+check("a line the shipper broke is an unparsed finding, and a privileged write in it is still reported with no trusted caller",
+      sorted((f["rule"], f.get("caller")) for f in findings) == [("privileged-write", "unreadable-line"), ("unparsed", None)]
+      and "2 of those unparsed" in summary, findings)
+code, _, findings, _, _, _ = go([line("read", "sys/policies/acl/x", apply).replace('"path"', '"api_key":<redacted>,"path"'),
+                                 line("update", "kv" + "/data/x", apply).replace('"path"', '"api_key":<redacted>,"path"')])
+check("a broken read or a broken ordinary write is only counted as unparsed", [f["rule"] for f in findings] == ["unparsed"], findings)
 code, _, findings, _, _, _ = go([line("update", "sys/generate-root/attempt", anonymous=True), line("update", "sys/rekey/init", anonymous=True)])
 check("an unauthenticated root generation or rekey is a finding",
       [(f["rule"], f["caller"]) for f in findings] == [("privileged-write", "unauthenticated")] * 2, findings)
@@ -403,5 +407,21 @@ for name, bad_state in (("an infinite cursor", {"cursor_ns": float("inf")}), ("a
                                    post_fn=lambda t: True, event_fn=lambda f, t: True)
     check("a state file with %s is a finding and a fresh start" % name, any("state file" in f["path"] for f in findings), findings)
 
+# Size: a fake line cannot make a finding large enough for Loki to refuse the push.
+fat = [json.dumps(dict(good, auth=dict(good["auth"], display_name="token", metadata={}, policies=["p%d-%s" % (n, "x" * 280) for n in range(800)]),
+                       request=dict(good["request"], id="fat%d" % i, path="sys/policies/acl/fat%d" % i))) for i in range(20)]
+sent.clear()
+code, _, findings, new, _, _ = w.run(RULES, {}, 1_800_000_000.0, "observe", read=reader(fat), post_fn=lambda t: True,
+                                     event_fn=lambda f, t: w.push_events(f, t, opener=loki)) + (None, None)
+check("20 fake lines of 240 KB each give findings that fit one small push, and the cursor moves",
+      len(findings) == 20 and sent and max(sent) < 64 * 1024 and all(len(w.text_of(f)) < 800 for f in findings)
+      and new["cursor_ns"] == int((1_800_000_000.0 - w.LAG) * 1e9), (len(findings), sent))
+sent.clear()
+big = [dict(m, path="sys/policies/acl/" + "q" * 5000 + str(i)) for i, m in enumerate(many[:300])]
+check("a push is cut by bytes as well as by count", w.push_events(big, 1.8e9, opener=loki) and max(sent) < 700 * 1024, sent)
+code, _, findings, _, _, events = go(burst + ["{broken"], state={"state_lost": True})
+check("the watch's own notices come before a burst, so the cap cannot cut them",
+      any(f["rule"] == "unparsed" for f in events[:5]) and any("state file" in f["path"] for f in events[:5]), [f["rule"] for f in events[:5]])
+
 print("vault-audit-watch tests: ran %d checks, %d failed" % (ran, len(failures)))
-sys.exit(1 if failures or ran < 72 else 0)
+sys.exit(1 if failures or ran < 76 else 0)

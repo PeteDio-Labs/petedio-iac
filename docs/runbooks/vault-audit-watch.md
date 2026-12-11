@@ -96,5 +96,10 @@ Land the watch first or second: with no device, the watch reads zero lines and r
 - A finding that Discord or Loki refuses keeps the cursor in place and fails the unit, so the
   same lines are judged again on the next run. A unit that stays failed means nothing new is
   being paged: read `journalctl -u vault-audit-watch` on metrics-240.
+- A line the shipper's redaction broke is not JSON. The watch still pulls the operation and
+  the path out of it, and reports a privileged write by caller `unreadable-line`, which no
+  allowed row matches.
+- Nobody has checked on 223 that Vault audits `sys/generate-root`, `sys/rekey`, `sys/seal` and
+  `sys/step-down`. Those rows cost nothing if it does not. The day of `observe` reads answers it.
 - A line with a field of the wrong type counts as `unparsed`. The watch reports the count and
   judges the lines around it.
