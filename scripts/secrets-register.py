@@ -495,7 +495,24 @@ def self_test() -> int:
         gave_up = False
     except urllib.error.HTTPError:
         gave_up = True
-    ok = (len(soon_due) == 1 and soon_due[0]["left"] == 7 and not soon_bad
+    # main(): offline, a due entry exits 0 and a malformed one exits 1. The register is this
+    # repository's own, with one entry's date moved, so the floor and the code scan are real.
+    import subprocess
+    import tempfile
+    exits = {}
+    with open(REGISTER, encoding="utf-8") as fh:
+        doc = yaml.safe_load(fh)
+    for name, expiry in (("due", {"rule": "date", "date": dt.date.today() + dt.timedelta(days=5)}),
+                         ("malformed", {"rule": "weekly"})):
+        doc["secrets"][0]["expiry"] = expiry
+        with tempfile.NamedTemporaryFile("w", suffix=".yml", delete=False) as tmp:
+            yaml.safe_dump(doc, tmp)
+        run = subprocess.run([sys.executable, os.path.abspath(__file__)], capture_output=True, text=True,
+                             env={**os.environ, "SECRETS_REGISTER": tmp.name, "GITHUB_ACTIONS": ""})
+        os.unlink(tmp.name)
+        exits[name] = (run.returncode, "WARN" in run.stdout, "FAIL" in run.stdout, "ALERT" in run.stdout)
+    main_ok = exits == {"due": (0, True, False, False), "malformed": (1, False, True, False)}
+    ok = (main_ok and len(soon_due) == 1 and soon_due[0]["left"] == 7 and not soon_bad
           and good == ([], []) and len(past) == 1 and past[0]["left"] == -2
           and bool(badfield) and "pol (read)" in report and "field `k`" in report
           and any("no owner" in p for p in orphan)
@@ -516,6 +533,7 @@ def self_test() -> int:
     print(f"self-test: alert days (days left -> sends) -> {sends}{'' if sends == want else ' WRONG, want %s' % want}")
     print(f"self-test: 429 twice then ok -> {retried}; 429 forever raises -> {gave_up}; waits {waits[:2]}")
     print(f"self-test: unowned path -> {orphan or 'NO PROBLEM (wrong)'}")
+    print(f"self-test: offline main() (exit, WARN, FAIL, ALERT) -> {exits}{'' if main_ok else ' WRONG'}")
     print("self-test: " + ("passed" if ok else "FAILED"))
     return 0 if ok else 1
 
@@ -545,10 +563,9 @@ def main() -> int:
         # a credential, so it must not go red on one.
         print(f"{'DUE ' if args.live else 'WARN'} {due_text(d)}", file=out)
         if not args.live and os.environ.get("GITHUB_ACTIONS") and not args.report:
-            print(f"::warning title=secrets-register::{due_text(d)}. This does not fail the pull request. "
+            safe = due_text(d).replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A")
+            print(f"::warning title=secrets-register::{safe}. This does not fail the pull request. "
                   "The nightly job alerts on it.")
-    if args.live and not args.report:
-        print(alert_line(problems, due))
     grants, npol = scan_policies()
     if args.report:
         if npol < 5:
@@ -573,6 +590,10 @@ def main() -> int:
         print(f"secrets-register: below the floor ({MIN_ENTRIES} entries, {MIN_FILES} files), "
               "so this run examined too little to pass.", file=sys.stderr)
         return 2
+    # After the floor: a run that examined too little prints no ALERT-NONE, so the workflow
+    # reports it as a run that could not finish.
+    if args.live and not args.report:
+        print(alert_line(problems, due))
     return 1 if problems or (args.live and due) else 0
 
 
