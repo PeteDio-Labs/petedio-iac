@@ -402,6 +402,14 @@ resource "vault_policy" "pete_bot_cd" {
       capabilities = ["read"]
     }
 
+    # The same bearer as the key manager mints it (PET-986): keys.yml writes and rotates
+    # kv/callers/internal/llm-gateway-shared, field token. deploy.yml reads this path first and keeps
+    # kv/services/llm-gateway ask_token as the fallback. One exact name, read only: the guard's
+    # INTERNAL_READS table allows pete-bot-cd this key and no other under kv/callers.
+    path "kv/data/callers/internal/llm-gateway-shared" {
+      capabilities = ["read"]
+    }
+
     # The read-only petedio-workspace-mirror App, for lab-agent's petedio-vault fetches.
     # Deploy keys are disabled org-wide; petedio-search reads the vault the same way (PET-542).
     path "kv/data/services/claude-workspace-mirror" {
@@ -770,6 +778,20 @@ resource "vault_policy" "deploy_media_plan" {
     }
 
     path "kv/data/iac/proxmox" {
+      capabilities = ["read"]
+    }
+  EOT
+}
+
+# llm-gateway's own login (llm-gateway#5). With LLM_ANTHROPIC_ENABLED on, the gateway on 237 reads the
+# hosted Anthropic key itself, at runtime, so a Vault seal at 02:45 or a key rotation needs no redeploy.
+# EXACTLY ONE PATH, read only. The key lives at kv/services/anthropic (api_key), which no other policy reads.
+# Applies from the Mac with the other privileged policies: the gated apply refuses a policy of this name.
+resource "vault_policy" "llm_gateway" {
+  name = "llm-gateway"
+
+  policy = <<-EOT
+    path "kv/data/services/anthropic" {
       capabilities = ["read"]
     }
   EOT

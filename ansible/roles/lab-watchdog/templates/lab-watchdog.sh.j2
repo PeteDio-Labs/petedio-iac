@@ -2,8 +2,10 @@
 # lab-watchdog — probe the lab and post to the Lab-Agent DM on Discord. Managed by Ansible: roles/lab-watchdog (PET-707).
 #
 # It posts when a target has failed {{ lab_watchdog_fail_threshold }} runs in a row, once, and posts again when
-# the target answers. It posts nothing while everything is up, except one line a day
-# that proves this timer runs. A failed post exits non-zero, so the unit shows it.
+# the target answers. It posts nothing while everything is up. The run prints how many targets
+# it examined and how many answered, and the journal keeps that line, so no daily DM proves the timer runs.
+# A DOWN post waits inside the quiet window ({{ lab_watchdog_quiet_start }}-{{ lab_watchdog_quiet_end }} {{ lab_watchdog_quiet_tz }}, the backup window).
+# A failed post exits non-zero, so the unit shows it.
 #
 #   lab-watchdog            probe, post on a state change
 #   lab-watchdog --check    probe and print, post nothing, change no state
@@ -13,7 +15,10 @@ set -uo pipefail
 STATE=/var/lib/lab-watchdog
 DISCORD_CURL=/etc/lab-watchdog/discord.curl
 THRESHOLD={{ lab_watchdog_fail_threshold }}
-DAILY_HOUR={{ lab_watchdog_daily_hour }}
+QUIET_START={{ lab_watchdog_quiet_start | quote }}
+QUIET_END={{ lab_watchdog_quiet_end | quote }}
+NOW_HHMM="${LAB_WATCHDOG_NOW:-$(TZ={{ lab_watchdog_quiet_tz | quote }} date +%H%M)}"
+in_quiet() { [ -n "$QUIET_START" ] && [ "$((10#$NOW_HHMM))" -ge "$((10#$QUIET_START))" ] && [ "$((10#$NOW_HHMM))" -lt "$((10#$QUIET_END))" ]; }
 MODE=run
 case "${1:-}" in
   --check) MODE=check ;;
@@ -74,7 +79,9 @@ if [ "$MODE" = run ]; then
   else
     fails=$((fails + 1))
     echo "$fails" > "$STATE/$name.fails"
-    if [ "$fails" -ge "$THRESHOLD" ] && [ "$posted" = 0 ]; then
+    if [ "$fails" -ge "$THRESHOLD" ] && [ "$posted" = 0 ] && in_quiet; then
+      echo "$name: DOWN post held, inside the quiet window"
+    elif [ "$fails" -ge "$THRESHOLD" ] && [ "$posted" = 0 ]; then
       post "DOWN: $name (status $code) failed $fails runs in a row. Probe host: $HOST." \
         && : > "$STATE/$name.posted"
     fi
@@ -82,13 +89,7 @@ if [ "$MODE" = run ]; then
 fi
 {% endfor %}
 
-if [ "$MODE" = run ]; then
-  today="$(date +%F)"
-  if [ "$(date +%-H)" -ge "$DAILY_HOUR" ] && [ "$(cat "$STATE/daily" 2>/dev/null)" != "$today" ]; then
-    post "lab-watchdog alive on $HOST: $answering of $examined targets answering." \
-      && echo "$today" > "$STATE/daily"
-  fi
-fi
+echo "examined $examined targets, $answering answering"
 # The off-site heartbeat (PET-722): tell the AWS watchdog this host is alive. The config file
 # holds the URL and the secret header, so neither reaches argv. A failed beat exits non-zero.
 BEAT_FILE=/etc/lab-watchdog/heartbeat

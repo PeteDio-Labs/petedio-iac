@@ -1,29 +1,31 @@
 #!/usr/bin/env python3
-"""staging-power: start or stop the portfolio staging container (CT 249) on demand.
+"""staging-power: start or stop the staging container (CT 249) and its sites on demand.
 
     scripts/staging-power.py auto|start|stop|status
 
 Run by .github/workflows/staging-power.yml on the LAN runner, every 5 minutes (auto) or on a
-dispatch with a forced mode. The container serves the portfolio's `staging` branch, so it should run
-only while UI work is pending on that branch.
+dispatch with a forced mode.
 
-The container also serves the lab dashboard's fixtures-only site (:8081). AUTO treats pete-bot's
-`dashboard-staging` release, read without a token because the repository is public: the site is
-pending while the release holds an asset, and its push time is the asset's update time. The box
-runs while ANY site is pending (combine()).
+SITES. The sites are the entries of ansible/playbooks/files/staging-sites.json, the one list the
+node side reads too. Adding a staging site means adding one entry there. Each site has its own
+clock: a push newer than the site's start marker starts a MAX_UP_HOURS clock for that site, and
+the site is served only while it has pending work and time on its clock. Any other site shows its
+placeholder page. The box runs while at least one site is served, and stops when none is.
 
-AUTO decides the portfolio from GitHub, with the read-only staging App (kv/services/staging-app):
-  pending  the `staging` branch differs from `main` outside .github. A squash-merge of staging into
-           main ("send it") makes the content equal, so pending turns false and the box stops.
-  push     the newest commit on `staging` that the sync bot did not write, and for the dashboard the
+  pending  portfolio: the `staging` branch differs from `main` outside .github (a squash-merge of
+           staging into main, "send it", makes the content equal). dashboard: pete-bot's
+           `dashboard-staging` release holds an asset, read without a token.
+  push     portfolio: the newest commit on `staging` the sync bot did not write. dashboard: the
            release asset's update time.
-  run      while pending, for MAX_UP_HOURS from the moment the box started. Then it shuts down and
-           stays off until a push newer than that shutdown starts it again. Only a change of state
-           is sent to the node.
+  expired  the clock reached MAX_UP_HOURS. The site goes back to its placeholder, and the box stops
+           when no other site is served. It stays idle until a newer push.
+  merged   nothing is pending. The site resets to its placeholder, and the box stops when no site
+           is pending.
 
 THE NODE SIDE. The job signs a 30-minute SSH certificate for the `staging-power` principal. That
 role fixes the command to /usr/local/sbin/staging-power on pve03 (vault-config/staging-power.tf),
-which accepts only `status`, `clock`, `start`, `stop` and `teardown`, and acts only on CT 249.
+which accepts only `status`, `clock`, `start`, `stop`, `teardown`, `sites`, `site-on`, `site-off` and
+`site-reset`, and acts only on CT 249.
 
 THE LAST LINE SAYS WHAT WAS EXAMINED. A run that could not read GitHub or the node fails, and
 stops nothing. A green run over a read that never happened is the bug this repo keeps shipping.
@@ -50,15 +52,13 @@ CA = os.environ.get("VAULT_CACERT", str(ROOT / "environments/homelab/vault-ca.cr
 NODE = "192.168.50.10"  # pve03
 NODE_KNOWN_HOSTS = os.environ.get("LAB_KNOWN_HOSTS", "/etc/ssh/lab-node-known-hosts")
 SSH_ROLE = "staging-power"
-REPO = "PeteDio-Labs/pdlabs-portfolio"
-# The box stays up for this long after it starts, whatever the push times say, then shuts down.
-# Alerts at 3, 9 and 20 hours of uptime come from the dashboard, which reads the same uptime from
-# Proxmox. A new push after a shutdown starts the box again with a fresh clock.
+SITES_FILE = ROOT / "ansible/playbooks/files/staging-sites.json"
+# A site is served for this long after its clock starts, whatever the push times say. Alerts at
+# 3, 9 and 20 hours of box uptime come from the dashboard, which reads Proxmox. A push newer than
+# the site's marker starts a fresh clock.
 MAX_UP_HOURS = 24.0
-# The dashboard staging site shares the container. pete-bot is a public repository, so its release
-# is read without a token (60 requests an hour per address; a 5-minute schedule makes 12).
-DASH_REPO = "petedio-labs/pete-bot"
-DASH_TAG = "dashboard-staging"
+# A release site reads a public repository without a token (60 requests an hour per address; a
+# 5-minute schedule makes 12 per release site).
 SYNC_BOT = "github-actions[bot]"
 SYNC_SUBJECT = "Merge main into staging"
 
@@ -94,46 +94,64 @@ def newest_ui_commit(commits: list[dict]) -> dict | None:
     return None
 
 
-def combine(states: list[tuple[bool, dt.datetime | None]]) -> tuple[bool, dt.datetime | None]:
-    """Fold per-site (pending, newest push) pairs into the one pair decide() takes.
+def load_sites() -> list[dict]:
+    """The site list, checked: every entry names its base, source and where to read pending work."""
+    sites = json.loads(SITES_FILE.read_text())
+    seen = set()
+    for site in sites:
+        name = site.get("name", "")
+        if not name or not all(c.islower() or c.isdigit() or c == "-" for c in name) or name in seen:
+            raise Abort(f"{SITES_FILE.name}: bad or repeated site name {name!r}")
+        seen.add(name)
+        need = ("repo", "branch") if site.get("source") == "branch" else ("repo", "tag") if site.get("source") == "release" else None
+        if need is None or not site.get("base") or any(not site.get(k) for k in need):
+            raise Abort(f"{SITES_FILE.name}: site {name!r} needs base, source (branch or release) and {need or ('repo',)}")
+    if not sites:
+        raise Abort(f"{SITES_FILE.name} lists no site")
+    return sites
 
-    The container should run when ANY site has pending work and a recent push. So the pair is
-    pending when any site is, and its time is the newest push among the pending sites only: a
-    push on a promoted site must not start the box."""
-    pend = [t for p, t in states if p]
-    if not pend:
-        return False, None
-    times = [t for t in pend if t is not None]
-    return True, (max(times) if times else None)
+
+def is_live(marker: int, now: dt.datetime) -> bool:
+    """True while the site's clock, started at the epoch `marker`, has time left."""
+    return marker > 0 and (now.timestamp() - marker) < MAX_UP_HOURS * 3600
 
 
-def decide(pending: bool, last_ui_at: dt.datetime | None, now: dt.datetime, running: bool,
-           since: dt.datetime | None = None) -> tuple[str, str]:
-    """(action, reason). action is start, stop, teardown or none.
+def site_action(pending: bool, push: dt.datetime | None, marker: int, served: bool, now: dt.datetime) -> tuple[str, str]:
+    """(action, reason) for one site: on, off, reset or none.
 
-    since is when the container last started (running) or last stopped (stopped), from the node's
-    `clock`, or None when the node could not say.
-
-    teardown is a stop for a promoted site: nothing is pending, so the work was merged into main
-    (or the release is gone). The node resets both sites to their placeholder before it shuts the
-    box down. stop is the uptime limit: the work is still unmerged, so its content stays, and the
-    box stays off until a push newer than the shutdown arrives."""
-    if running:
-        if not pending:
-            return "teardown", "nothing is pending on staging, so the work is merged"
-        if since is None:
-            return "none", "container running; the node gave no start time, so the %gh limit cannot be checked" % MAX_UP_HOURS
-        up_h = (now - since).total_seconds() / 3600
-        if up_h >= MAX_UP_HOURS:
-            return "stop", "up %.1fh, over the %gh limit" % (up_h, MAX_UP_HOURS)
-        return "none", "container running, up %.1fh of %gh" % (up_h, MAX_UP_HOURS)
+    on     a pending site has a push newer than its marker, and the push is under MAX_UP_HOURS old.
+           The node writes a new marker, which starts a fresh clock. A stale push never starts one:
+           the clock would expire at once, and the box would start for nothing.
+    reset  nothing is pending, so the work is merged. The site goes to its placeholder and its
+           marker is removed.
+    off    the clock ran out (or never started) while the site shows a build. The marker stays, so
+           only a newer push starts the site again.
+    none   nothing to change."""
     if not pending:
-        return "none", "container stopped, nothing pending"
-    if last_ui_at is None:
-        return "none", "container stopped; no push was seen to start it"
-    if since is not None and last_ui_at <= since:
-        return "none", "container stopped; the newest push is not newer than the last shutdown"
-    return "start", "UI work is pending and the newest push is newer than the last shutdown"
+        if marker > 0 or served:
+            return "reset", "nothing is pending, so the work is merged"
+        return "none", "nothing pending"
+    if push is not None and push.timestamp() > marker and (now - push).total_seconds() < MAX_UP_HOURS * 3600:
+        return "on", "a push newer than the site's clock started a fresh %gh clock" % MAX_UP_HOURS
+    if is_live(marker, now):
+        return "none", "clock running, %.1fh of %gh used" % ((now.timestamp() - marker) / 3600, MAX_UP_HOURS)
+    if served:
+        return "off", "the %gh clock ran out or never started; the site returns to its placeholder" % MAX_UP_HOURS
+    return "none", "idle; waiting for a push newer than its clock"
+
+
+def box_action(running: bool, actions: list[str], lives: list[bool], pending: list[bool]) -> tuple[str, str]:
+    """(action, reason) for the box after the site actions. `lives` is each site's state once its
+    action is applied: pending, with time on its clock. action is start, stop, teardown or none."""
+    if not running:
+        if "on" in actions:
+            return "start", "a site has a push newer than its clock"
+        return "none", "container stopped; no site has a new push"
+    if any(lives):
+        return "none", "%d site(s) are served" % sum(lives)
+    if not any(pending):
+        return "teardown", "no site has pending work, so the work is merged"
+    return "stop", "every pending site ran out its clock"
 
 
 # ── Vault and the node ────────────────────────────────────────────────────────────────────────
@@ -161,8 +179,9 @@ def vault(method: str, path: str, body: dict | None = None) -> dict | None:
 
 
 def node(word: str, workdir: pathlib.Path) -> str:
-    """Run status, start, stop or teardown on the node. Returns the script's one-line answer."""
-    assert word in ("status", "clock", "start", "stop", "teardown")
+    """Run one word on the node: status, clock, start, stop, teardown, sites, or site-on, site-off
+    and site-reset with a site name. Returns the script's one-line answer."""
+    assert word.split(" ")[0] in ("status", "clock", "start", "stop", "teardown", "sites", "site-on", "site-off", "site-reset")
     key = workdir / "key"
     if not key.exists():
         subprocess.run(["ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-C", SSH_ROLE, "-f", str(key)], check=True)
@@ -184,21 +203,22 @@ def node(word: str, workdir: pathlib.Path) -> str:
     return out
 
 
-def limit_unchecked(pending: bool, running: bool, since: dt.datetime | None) -> bool:
-    """True when the box is running with work pending and the node gave no start time, so the
-    24 h limit is not enforced. The run then fails, so a missing clock shows red, not green."""
-    return pending and running and since is None
-
-
-def read_clock(workdir: pathlib.Path) -> dt.datetime | None:
-    """When the container last started (running) or stopped (stopped), from the node's `clock`.
-    None when the node reports 0, which means systemd had no timestamp to give."""
-    out = node("clock", workdir)
+def read_sites(workdir: pathlib.Path) -> dict[str, tuple[int, bool]]:
+    """Each site's start marker (epoch seconds, 0 for none) and whether it shows a build, from the
+    node's `sites` word: `staging-249: sites portfolio=1700000000:served dashboard=0:idle`.
+    A stopped box reports every site idle."""
+    out = node("sites", workdir)
     parts = out.split()
-    if len(parts) != 3 or not parts[2].isdigit():
-        raise Abort(f"the node answered 'clock' with an unexpected line: {out[:200]!r}")
-    epoch = int(parts[2])
-    return dt.datetime.fromtimestamp(epoch, dt.timezone.utc) if epoch > 0 else None
+    if len(parts) < 2 or parts[1] != "sites":
+        raise Abort(f"the node answered 'sites' with an unexpected line: {out[:200]!r}")
+    found = {}
+    for item in parts[2:]:
+        name, _, rest = item.partition("=")
+        epoch, _, shown = rest.partition(":")
+        if not epoch.isdigit() or shown not in ("served", "idle"):
+            raise Abort(f"the node answered 'sites' with an unexpected entry: {item[:80]!r}")
+        found[name] = (int(epoch), shown == "served")
+    return found
 
 
 # ── GitHub ────────────────────────────────────────────────────────────────────────────────────
@@ -248,17 +268,17 @@ def github(method: str, path: str, token: str | None, scheme: str = "token", bod
         raise Abort(f"cannot reach GitHub for {method} {path}: {err}")
 
 
-def read_branch_state(token: str) -> tuple[bool, dt.datetime | None, str]:
-    cmp_ = github("GET", f"/repos/{REPO}/compare/main...staging?per_page={PAGE}", token)
+def read_branch_state(token: str, repo: str, branch: str) -> tuple[bool, dt.datetime | None, str]:
+    cmp_ = github("GET", f"/repos/{repo}/compare/main...{branch}?per_page={PAGE}", token)
     pending = pending_from_files(cmp_.get("files", []))
-    commits = github("GET", f"/repos/{REPO}/commits?sha=staging&per_page=30", token)
+    commits = github("GET", f"/repos/{repo}/commits?sha={branch}&per_page=30", token)
     ui = newest_ui_commit(commits)
     when = None
     sha = "none in the last 30"
     if ui:
         when = dt.datetime.fromisoformat(ui["commit"]["committer"]["date"].replace("Z", "+00:00"))
         sha = ui["sha"][:7]
-    detail = f"compare main...staging: status {cmp_.get('status')}, {len(cmp_.get('files', []))} file(s); newest UI commit {sha}"
+    detail = f"compare main...{branch}: status {cmp_.get('status')}, {len(cmp_.get('files', []))} file(s); newest UI commit {sha}"
     return pending, when, detail
 
 
@@ -269,17 +289,17 @@ def newest_asset_time(release: dict) -> dt.datetime | None:
     return max(times) if times else None
 
 
-def read_dashboard_state() -> tuple[bool, dt.datetime | None, str]:
-    """Read pete-bot's `dashboard-staging` release, with no token. The site is pending while the
-    release holds an asset, and its push time is that asset's update time, so each publish starts
-    the box once the last shutdown is older than it. A missing release or one with no asset is not
-    pending: there is nothing to serve. Any other failure aborts the run."""
-    rel = github("GET", f"/repos/{DASH_REPO}/releases/tags/{DASH_TAG}", None, missing_ok=True)
+def read_release_state(repo: str, tag: str) -> tuple[bool, dt.datetime | None, str]:
+    """Read a public release, with no token. The site is pending while the release holds an asset,
+    and its push time is that asset's update time, so each publish starts a fresh clock. A missing
+    release or one with no asset is not pending: there is nothing to serve. Any other failure
+    aborts the run."""
+    rel = github("GET", f"/repos/{repo}/releases/tags/{tag}", None, missing_ok=True)
     if rel is None:
-        return False, None, f"{DASH_REPO} has no {DASH_TAG} release"
+        return False, None, f"{repo} has no {tag} release"
     when = newest_asset_time(rel)
     n = len(rel.get("assets", []))
-    return when is not None, when, f"release {DASH_TAG} in {DASH_REPO}: {n} asset(s), newest updated {when.isoformat() if when else 'never'}"
+    return when is not None, when, f"release {tag} in {repo}: {n} asset(s), newest updated {when.isoformat() if when else 'never'}"
 
 
 # ── Main ──────────────────────────────────────────────────────────────────────────────────────
@@ -309,33 +329,48 @@ def main(argv: list[str]) -> int:
             print(f"staging-power {mode}: forced. before: {state}; after: {after}")
             return 0
 
-        app = vault("GET", "kv/data/services/staging-app")
-        if app is None:
-            raise Abort("kv/services/staging-app is not seeded, so the staging branch cannot be read. The container was left as it is: " + state)
-        data = app["data"]["data"]
-        for k in ("app_id", "installation_id", "app_pem"):
-            if not str(data.get(k, "")).strip():
-                raise Abort(f"kv/services/staging-app lacks {k}.")
-        token = app_token(str(data["app_id"]), str(data["installation_id"]), str(data["app_pem"]), workdir)
-        p_pending, p_last, p_detail = read_branch_state(token)
-        d_pending, d_last, d_detail = read_dashboard_state()
-        pending, last_ui = combine([(p_pending, p_last), (d_pending, d_last)])
-        detail = f"portfolio: {p_detail} (pending={p_pending}); dashboard: {d_detail} (pending={d_pending})"
+        sites = load_sites()
+        token = None
+        if any(site["source"] == "branch" for site in sites):
+            app = vault("GET", "kv/data/services/staging-app")
+            if app is None:
+                raise Abort("kv/services/staging-app is not seeded, so the staging branch cannot be read. The container was left as it is: " + state)
+            data = app["data"]["data"]
+            for k in ("app_id", "installation_id", "app_pem"):
+                if not str(data.get(k, "")).strip():
+                    raise Abort(f"kv/services/staging-app lacks {k}.")
+            token = app_token(str(data["app_id"]), str(data["installation_id"]), str(data["app_pem"]), workdir)
         now = dt.datetime.now(dt.timezone.utc)
-        since = read_clock(workdir)
-        action, reason = decide(pending, last_ui, now, running, since)
-        if action != "none":
-            after = node(action, workdir)
-        else:
-            after = state
-        print(f"staging-power auto: examined {detail}; pending={pending}; node before: {state}"
-              f" (clock {since.isoformat() if since else 'unknown'}). "
-              f"Decision: {action} ({reason}). Node after: {after}")
-        if limit_unchecked(pending, running, since):
-            print(f"::error title=staging-power::the node gave no start time for CT 249, so the {MAX_UP_HOURS:g} h "
-                  "limit is not enforced. Check that configure-staging-power.yml is applied and that "
-                  "pve-container@249 reports ActiveEnterTimestamp.")
-            return 1
+        marks = read_sites(workdir)
+        examined, plan = [], []
+        for site in sites:
+            if site["source"] == "branch":
+                pending, push, detail = read_branch_state(token, site["repo"], site["branch"])
+            else:
+                pending, push, detail = read_release_state(site["repo"], site["tag"])
+            marker, served = marks.get(site["name"], (0, False))
+            act, why = site_action(pending, push, marker, served, now)
+            examined.append(f"{site['name']}: {detail} (pending={pending}; marker {marker or 'none'}; served={served}) -> {act} ({why})")
+            plan.append((site["name"], pending, act, marker, served))
+        lives = []
+        for name, pending, act, marker, served in plan:
+            lives.append(pending and (act == "on" or (act == "none" and is_live(marker, now))))
+        box, box_why = box_action(running, [a[2] for a in plan], lives, [a[1] for a in plan])
+        done = []
+        if box == "start":
+            node("start", workdir)
+            running = True
+        for name, pending, act, marker, served in plan:
+            if act == "on":
+                node(f"site-on {name}", workdir)
+                done.append(f"{name}: on")
+            elif act == "reset" or (act == "off" and running):
+                node(f"site-{act} {name}", workdir)
+                done.append(f"{name}: {act}")
+        after = node(box, workdir) if box in ("stop", "teardown") else node("status", workdir)
+        print(f"staging-power auto: examined {len(sites)} site(s). " + " | ".join(examined) +
+              f". Node before: {state}. Site changes: {', '.join(done) or 'none'}. "
+              f"Box decision: {box} ({box_why}). Node after: {after}")
         return 0
     except Abort as err:
         print(f"::error title=staging-power::{err}")

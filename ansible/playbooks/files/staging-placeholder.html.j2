@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex, nofollow">
+<title>Nothing is staged · {{ staging_site_label }} · PD Labs</title>
+<style>
+  /* Toonish tokens, inlined: this page loads nothing from outside, so it renders on the LAN. */
+  :root { --ground: #0c1240; --ink: #0a0a1f; --paper: #eceff3; --accent: #ff94c8; --muted: #4a4d78; }
+  * { box-sizing: border-box; }
+  body { margin: 0; min-height: 100vh; display: grid; place-items: center; padding: 20px;
+         background: var(--ground); color: var(--paper);
+         font: 1rem/1.55 'IBM Plex Sans', system-ui, sans-serif; }
+  main { width: 100%; max-width: 30rem; background: var(--paper); color: var(--ink);
+         border: 3px solid var(--ink); border-radius: 16px; box-shadow: 6px 6px 0 var(--accent);
+         padding: 24px; }
+  .tag { display: inline-block; margin: 0 0 12px; padding: 2px 12px; background: var(--accent);
+         border: 2px solid var(--ink); border-radius: 999px; color: var(--ink);
+         font: 600 0.8125rem/1.6 'IBM Plex Mono', ui-monospace, monospace; }
+  h1 { margin: 0 0 8px; font-size: 1.75rem; line-height: 1.15; }
+  p { margin: 0 0 16px; }
+  .muted { color: var(--muted); }
+  a { display: inline-flex; align-items: center; min-height: 44px; padding: 0 16px;
+      background: var(--ink); color: var(--paper); border-radius: 10px; font-weight: 600; }
+  a:focus-visible { outline: 3px solid var(--accent); outline-offset: 3px; }
+  @media (prefers-reduced-motion: no-preference) { main { animation: rise 200ms ease-out; } }
+  @keyframes rise { from { transform: translateY(6px); opacity: 0; } }
+</style>
+</head>
+<body>
+<main>
+  <p class="tag">{{ staging_site_label }} staging</p>
+  <h1>Nothing is staged here.</h1>
+  <p>No build is on view. Either no work is waiting, or its 24-hour window ended.</p>
+  <p class="muted">{{ staging_site_hint }} A push starts a fresh window. The status page is at <code>/__staging.json</code>.</p>
+  <a href="https://pdlab.dev">Go to pdlab.dev</a>
+</main>
+</body>
+</html>

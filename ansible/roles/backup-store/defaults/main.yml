@@ -141,7 +141,12 @@ backup_store_jobs:
     #     gap for every job that reads Vault. Vault's own raft snapshots (roles/vault-snapshot)
     #     go to MinIO nightly and hold the secrets and the auth config. vault.tf and
     #     vault/configure-vault.yml rebuild the container.
-    exclude: [223, 244, 247]
+    #   249 staging-249 — rebuilt end to end by staging.tf and configure-staging.yml, with no
+    #     secret and no data of its own: every build comes from the staging branch or the
+    #     dashboard-staging release. Against that, the nightly stop restarted it each night at
+    #     about 07:50 UTC, which reset the uptime that staging-power measured, so the box never
+    #     shut down. A restore would also bring back a build that was already merged.
+    exclude: [223, 244, 247, 249]
     # The longest the job may run, in minutes. Uptime Kuma silences pve03's guests from
     # 02:40 to 03:15 (uptime_kuma_maintenances in roles/uptime-kuma, PET-635). The
     # 06:00 backup-health run fails when a run took longer than this, which leaves a

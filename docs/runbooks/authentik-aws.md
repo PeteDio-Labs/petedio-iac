@@ -181,18 +181,58 @@ Record the date and the result on the PET item. A drill that was never run is no
 
 ## Changing the Authentik version
 
-The standby restores only a backup written by its own version. So change both sides together:
+Authentik refuses to skip a release line and cannot downgrade. The AWS host walks the lines by
+itself, and 119 follows after the AWS side is proven.
 
-1. Raise `authentik_version` in `environments/authentik` and in `roles/authentik`, in one change.
-2. After the AWS host runs the new version, set the image tag in `/opt/authentik/docker-compose.yml`
-   inside 119 to the same version and run `docker compose pull server worker` there. Leave the
-   server and worker stopped. Every start from the Mac scripts is `docker compose up -d`, which
-   recreates the two containers from the new image, so a rollback opens the database with the
-   version that wrote it. `authentik-upgrade.sh` refuses a stopped stack, so this is a hand
-   step until the upgrade script has a standby mode.
+1. **Name the path.** In `environments/authentik`, set `authentik_version` to the target and
+   `authentik_upgrade_path` to the newest patch of each release line between the version that
+   runs and the target, ending in the target. Read the release notes of each line first. Apply it
+   through `aws-apply.yml`.
+2. **The host takes one hop per sync run.** Each hop pulls the image while the old version still
+   serves, stops the server and worker, dumps the database to `state/upgrade-pre-<version>.dump`
+   and to `backups/upgrade/` in the bucket, and starts the next version, which migrates the
+   database. Sign-in is down from the stop until the new version reports healthy.
+   `backups/status.json` shows `phase` `upgrading` and the `version` that runs.
+3. **A hop that fails or is cut off is put back.** The host restores the dump from before that
+   hop, starts the version that wrote it, and reports `error`. `state/upgrade-blocked` exists
+   from the stop until the hop succeeds, so no failure repeats the downtime: the host does not
+   try that hop again until someone removes the file. A reboot in the middle of a hop leaves
+   `state/upgrade-inflight`, and the next run puts the old database back before anything opens
+   it. The journal of `authentik-sync` holds the last server lines.
+4. **119 stays on the old version until the walk ends.** It is the way back: an emergency
+   rollback serves the copy from before the upgrade. Each standby run fails with `skew` during
+   that time, and `authentik-standby-not-running` fires after 13 hours. The LDAP outpost on 119
+   runs the old version against the new server until step 5.
+5. **Move 119.** After the AWS host reports the target in `backups/status.json`, set
+   `authentik_standby_version` in `roles/authentik-standby` and `authentik_version` in
+   `roles/authentik` to it, and apply `services/configure-authentik-standby.yml`. The role sets
+   the tag on the server, worker and ldap image lines in `/opt/authentik/docker-compose.yml`,
+   adds a `/data/media` mount beside each `/media` mount, pulls both images, and recreates only
+   `ldap`. The server and worker stay stopped. The role keeps a copy of the compose file as
+   `docker-compose.yml.pre-version-<time>`.
+6. **Wait for one restore.** From step 5 until the next standby run restores an AWS backup of
+   the target version, 119 holds new images over the old database, and the old way back is gone.
+   Do not start 119 in that time. The AWS host dumps at 07:30 UTC, and `authentik-standby.sh
+   status` reports `state=standby` with that day's backup when the two sides agree.
 
-Between the two steps each standby run fails with `skew`, and `authentik-standby-not-running`
-fires after 13 hours. 119 keeps the copy it holds.
+### What the lines from 2024.12 to 2026.11 change
+
+Read from the release notes in the Authentik repository on 2026-12-08, and checked against the
+host's own reads that day (no duplicate group name, one tenant, no RAC provider).
+
+| Line | What it changes here |
+|---|---|
+| 2025.4 | Sessions move from the cache to the database. Expect everyone to sign in again. |
+| 2025.8 | The worker gets a different task engine. A quiet instance upgrades while stopped. |
+| 2025.10 | Redis is no longer used. The compose file dropped the service and the `/media` mount after the walk ended on 2026-12-08, so it starts 2025.12 and later only. Postgres takes about half again as many connections (9 of 100 were in use). The default `email` scope now sends `email_verified: false`. Nothing in this repository reads that claim; an app that needs it true gets a custom scope mapping. |
+| 2025.12 | Group names must be unique, or the migration fails. Files move from `/media` to `/data/media`: the compose file mounts `./media` at both. |
+| 2026.5 | The server listens on `[::]` by default. |
+| 2026.8 | Forwarded headers count only from trusted proxy networks. The default covers `172.16.0.0/12`, which holds the compose network that `cloudflared` and the server share. |
+| 2026.11 | RAC endpoints become devices, and the upgrade stops on extra tenant schemas. Neither exists here. |
+
+The compose file on the AWS host is written by `authentik-sync.sh` from `config/compose.yml.tmpl`
+with the tag of the version that runs, so a hand-run `docker compose` there never jumps the
+database ahead.
 
 ## Planned return to the lab
 

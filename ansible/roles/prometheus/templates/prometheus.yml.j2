@@ -6,7 +6,7 @@ global:
 scrape_configs:
   - job_name: prometheus
     static_configs:
-      - targets: ["{{ prometheus_listen }}"]
+      - targets: ["{{ prometheus_local_addr }}"]
 
   - job_name: node
     static_configs:
@@ -23,3 +23,24 @@ scrape_configs:
     static_configs:
       - targets: {{ j.targets | to_json }}
 {% endfor %}
+
+  # Service probes (PET-958). The exporter on loopback does the probing; each target's url becomes
+  # the instance label, and the module and labels come from prometheus_blackbox_targets.
+  - job_name: blackbox
+    metrics_path: /probe
+    # The global interval, so the first scrape lands inside the play's 45 second wait.
+    scrape_timeout: 20s
+    static_configs:
+{% for t in prometheus_blackbox_targets %}
+      - targets: ["{{ t.url }}"]
+        labels: { service: "{{ t.service }}", tier: "{{ t.tier }}", module: "{{ t.module }}", probe_from: lab }
+{% endfor %}
+    relabel_configs:
+      - source_labels: [__address__]
+        target_label: __param_target
+      - source_labels: [module]
+        target_label: __param_module
+      - source_labels: [__param_target]
+        target_label: instance
+      - target_label: __address__
+        replacement: "{{ prometheus_blackbox_addr }}"

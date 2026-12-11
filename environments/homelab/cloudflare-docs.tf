@@ -6,18 +6,18 @@
 # The Access application exists before the proxied record, so the hostname never answers ungated.
 
 locals {
-  # Outputs of environments/docs (identifiers, not secrets). Empty until step 1 of the rollout has run.
-  docs_cloudfront_domain = ""
+  # Outputs of environments/docs (identifiers, not secrets). Filled from the environments/docs outputs of step 1 (PET-988).
+  docs_cloudfront_domain = "d20y873k9v2mz4.cloudfront.net"
   docs_acm_validation = {
-    name  = ""
-    value = ""
+    name  = "_b4b19e38322da0491052c02dc818c7df.docs.pdlab.dev"
+    value = "_3409298b80ce09f729b88245dba9cafb.wzccmgtwzk.acm-validations.aws"
   }
 }
 
 variable "docs_site_live" {
-  description = "Point docs.pdlab.dev at CloudFront. Keep false until environments/docs has attach_domain = true, because CloudFront answers 403 for a host it has no alias for."
+  description = "Point docs.pdlab.dev at CloudFront. Needs environments/docs applied with attach_domain = true, because CloudFront answers 403 for a host it has no alias for. The zone's SSL mode must be Full (strict)."
   type        = bool
-  default     = false
+  default     = true
 }
 
 # ACM proves ownership of docs.pdlab.dev by this CNAME. It stays unproxied, and it stays after issuance:

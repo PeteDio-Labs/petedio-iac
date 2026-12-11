@@ -11,6 +11,15 @@ set -euo pipefail
 umask 077
 # The OIDC token is already short-lived. The provider would otherwise mint a child token, which the policies do not allow.
 export TERRAFORM_VAULT_SKIP_CHILD_TOKEN=true
+# ⚠ VAULT RATE-LIMITS EVERY CLIENT (quotas.tf, PET-947): 50 requests a second, and a client that goes over is
+# refused with 429 for 30 seconds. A plan at Terraform's default of 10 parallel reads went over, and every gated
+# apply and watch run after the quota landed failed with "Code: 429" (runs 48176175673 to 48713059650). These
+# are the settings the Mac apply passed with on 2026-12-09 (PET-964): one read at a time, and enough retries
+# and client time to wait out a 30 second block.
+export VAULT_MAX_RETRIES=120
+export VAULT_CLIENT_TIMEOUT=300
+export TF_CLI_ARGS_plan="-parallelism=1"
+export TF_CLI_ARGS_apply="-parallelism=1"
 trap 'rm -f /tmp/vc-init.log /tmp/vc-plan.txt /tmp/vc-plan.json /tmp/vc-digest /tmp/vc-guard.txt /tmp/vc-verify.txt /tmp/vc-live.json "$PWD"/tfplan 2>/dev/null' EXIT
 MODE="${1:-}"
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"

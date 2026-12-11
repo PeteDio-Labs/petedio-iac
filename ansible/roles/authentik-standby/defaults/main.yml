@@ -23,3 +23,9 @@ authentik_standby_stage_dir: /usr/local/share/authentik-standby
 # public name, which follows the copy that serves. The compose default, http://server:9000, is
 # the local server that the cutover stops: every LDAP bind failed on 2026-12-07 until this changed.
 authentik_standby_outpost_host: https://auth.pdlab.dev
+# The Authentik version 119 holds: the image tags of its server, worker and ldap services. It
+# must equal authentik_version in environments/authentik once the AWS host has finished its walk,
+# because the standby refuses a backup that another version wrote and the outpost must match the
+# server it asks. Raise it only after the AWS host reports that version. The stopped server and
+# worker never run a migration here: the restore puts in a database that AWS already migrated.
+authentik_standby_version: "2026.11.0"

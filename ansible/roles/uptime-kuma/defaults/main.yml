@@ -121,8 +121,9 @@ uptime_kuma_retired_monitors:
 # 403 to a non-browser client, which would read as a permanent DOWN and poison
 # the baseline before the study started.
 uptime_kuma_monitors:
-  # The zot-registry and nfs-pve02 pair left this list: registry-106 died with pve01 and
-  # pve02 serves no NFS export. They are in uptime_kuma_retired_monitors above. If a registry
+  # The zot-registry and nfs-pve02 pair left this list: registry-106 died with pve01, and its
+  # NFS blob store went with it. pve02 still exports the media pools to pve03; nfs-media-pve02
+  # below watches that. The retired pair is in uptime_kuma_retired_monitors above. If a registry
   # returns on a different node than its blob store, declare both again, never one alone.
   # /v2/_catalog reads the storage layer; /v2/ answers from memory and hides an NFS fault.
 
@@ -176,6 +177,23 @@ uptime_kuma_monitors:
     max_retries: 3
     retry_interval: 60
     description: "ZFS pool downloads on pve02 is ONLINE. DOWN means suspended or faulted, and imports stop."
+
+  # -- the NFS export that pve03 reads (PET-910) -------------------------------
+  # pve02 exports /mnt/media and /mnt/downloads to pve03 over NFS4. The pools can be ONLINE
+  # while nfsd is stopped, and Sonarr, Radarr, Prowlarr and Bazarr (pve03) then read nothing. This
+  # port check proves only that nfsd answers on 2049, and it cannot hang. The mount listing itself,
+  # read from inside Sonarr and Radarr with a 5-second timeout, is part of the `media-stack` verdict
+  # (tracerr check_mounts, MED-37), so a mount that is present but unreadable reads DOWN there.
+  # pve02 is not in the pve03 backup window, so this monitor needs no maintenance entry.
+  # Not nfs-pve02: that name belonged to the registry's blob store and is retired above.
+  - name: nfs-media-pve02
+    type: port
+    hostname: "192.168.50.11"
+    port: 2049
+    interval: 60
+    max_retries: 3
+    retry_interval: 60
+    description: "NFS server on pve02 answers. DOWN means pve03's arr guests cannot read /mnt/media or /mnt/downloads, so imports and Plex scans stall."
 
   # ⚠ THE PROVISIONER ADDS AND EDITS, IT DOES NOT PRUNE. Deleting a monitor from
   # this list stops it being managed; it does NOT remove it from Uptime Kuma, so a
@@ -309,7 +327,18 @@ uptime_kuma_monitors:
   - name: search
     type: http
     url: "http://192.168.50.246:8526/healthz"
-    description: "petedio-search on ollama-246. Liveness only."
+    description: "petedio-search on ollama-246. Liveness only; search-freshness watches the index."
+
+  # The index is stale: no refresh has finished with every source ok in the last 3 hours, or one has failed
+  # since. A fresh deploy reads DOWN here until its first refresh ends, which is true: nothing is indexed yet.
+  - name: search-freshness
+    type: http
+    url: "http://192.168.50.246:8526/freshz"
+    max_retries: 2
+    retry_interval: 300
+    description: >-
+      DOWN means the petedio-search (Recall) index is older than SEARCH_STALE_MINUTES or a source keeps failing.
+      The body gives refreshed_at and age_minutes. Check the refresh timer on 246.
 
   # -- the one monitor that is ALLOWED to depend on the resolver ---------------
   # DNS is not self-hosted, so the router is a real single point of failure and

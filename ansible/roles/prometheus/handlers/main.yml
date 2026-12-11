@@ -3,3 +3,14 @@
   ansible.builtin.systemd:
     name: prometheus
     state: restarted
+
+- name: Reload prometheus allowlist
+  ansible.builtin.systemd:
+    name: prometheus-allowlist
+    state: restarted
+    daemon_reload: true
+
+- name: Restart blackbox exporter
+  ansible.builtin.systemd:
+    name: prometheus-blackbox-exporter
+    state: restarted

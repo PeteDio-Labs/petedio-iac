@@ -23,11 +23,13 @@ User data installs Docker and a timer, once. Every two minutes the timer runs `f
 2. Reads `.env` and the tunnel token from SSM. It waits, with exit 0, while either is missing.
 3. Restores the newest copy under `migrate/` when `settings.env` says `ACCEPT_RESTORE=true`. It checks each file against the digest in `migrate/READY`, refuses a database with no users, and records the copy's row counts.
 4. Leaves the stack as it is while `state/HOLD` exists.
-5. Starts the stack and waits for it to report healthy.
+5. Takes one hop along `UPGRADE_PATH` when the version that runs is not `AUTHENTIK_VERSION`.
+6. Starts the stack and waits for it to report healthy.
+7. Writes `backups/report.txt`: fixed, read-only facts about the host and its database (versions, duplicate group names, disk, memory, the compose network). It prints no value from `.env`. Read it with `aws s3 cp s3://<bucket>/backups/report.txt -` when SSM is closed to you.
 
 It never starts an empty Authentik. A fresh install serves its initial-setup flow to anyone, so the stack stays down until the first copy is restored. Each run writes `/opt/authentik/state/status.json` with what it examined.
 
-To change the Authentik version, change `authentik_version` here and in `ansible/roles/authentik/defaults/main.yml` together, then run the apply. The host pulls the image on its next sync. Bring LXC 119's image tag to the same version, or the standby stops restoring and its alert fires.
+To change the Authentik version, set `authentik_version` and `authentik_upgrade_path` here, then run the apply. The host walks the path one release line per sync run and dumps the database before each hop. `docs/runbooks/authentik-aws.md`, "Changing the Authentik version", has the steps, including when LXC 119 follows.
 
 ## Cost
 
