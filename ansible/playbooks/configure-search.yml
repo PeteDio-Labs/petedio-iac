@@ -51,6 +51,15 @@
     search_ollama_url: "http://127.0.0.1:11435"
     search_embed_model: "{{ ollama_embed_model | default('qwen3-embedding:0.6b') }}"
     search_vault_remote: "https://github.com/PeteDio-Labs/petedio-vault.git"
+    # The repo source (PET-745, PET-1023). The service clones each repository with the same
+    # petedio-workspace-mirror App token as the vault, so the App's installation must include
+    # every repository listed here, or the repo source fails each refresh and /freshz goes 503.
+    # The installation covers petedio-iac and petedio-workspace (vault Systems/github-apps.md).
+    # Add pete-bot, petedio-pm and docs here only after they join the installation.
+    # petedio-search's src/sources/repo.ts names the files it indexes per repository.
+    search_repo_remotes:
+      - "https://github.com/PeteDio-Labs/petedio-iac.git"
+      - "https://github.com/PeteDio-Labs/petedio-workspace.git"
     search_github_app_key_file: "{{ search_data }}/github-app.pem"
     search_plane_base_url: "http://192.168.50.235:8080"
     search_plane_workspace: petedio
