@@ -4,7 +4,7 @@
 # deb822_repository needs python3-debian on the target, and authentik-119 shipped without it (PET-982).
 - name: Install the apt prerequisites
   ansible.builtin.apt:
-    name: [ca-certificates, curl, gnupg, python3-debian]
+    name: [ca-certificates, curl, gnupg, python3-debian, acl]
     state: present
     update_cache: true
     cache_valid_time: 3600
@@ -40,6 +40,49 @@
     groups: systemd-journal
     append: true
   notify: Restart alloy
+
+# An app that runs as its own user, or as root in a container, can leave its log unreadable to alloy (qBittorrent
+# in Docker, PET-982). Read each file as alloy; when that fails, grant alloy read through an ACL on the file, a read
+# and default ACL on its directory so a rotated file stays readable, and search on any ancestor it cannot enter.
+# Ownership and mode do not change. The check below stays the proof: it fails the host when a file is still unreadable.
+- name: Find the media log files the alloy user cannot read
+  ansible.builtin.command:
+    argv: [runuser, -u, alloy, --, test, -r, "{{ item.path }}"]
+  loop: "{{ alloy_journal_media_files }}"
+  loop_control:
+    label: "{{ item.app }}: {{ item.path }}"
+  changed_when: false
+  failed_when: false
+  check_mode: false  # lab-action: read-only
+  register: media_log_probe
+  when: alloy_journal_media_files | length > 0
+
+- name: Give the alloy user read access to those files through an ACL
+  ansible.builtin.command:
+    argv:
+      - bash
+      - -c
+      - |
+        set -e
+        f="$1"
+        d=$(dirname "$f")
+        p=""
+        for part in $(echo "$d" | tr '/' ' '); do
+          p="$p/$part"
+          runuser -u alloy -- test -x "$p" || setfacl -m u:alloy:--x "$p"
+        done
+        setfacl -m u:alloy:rx "$d"
+        setfacl -d -m u:alloy:rx "$d"
+        setfacl -m u:alloy:r "$f"
+      - acl-grant
+      - "{{ item.item.path }}"
+  loop: "{{ media_log_probe.results | default([]) | selectattr('rc', 'defined') | rejectattr('rc', 'equalto', 0) | list }}"
+  loop_control:
+    label: "{{ item.item.app }}: {{ item.item.path }}"
+  changed_when: true
+  when:
+    - media_log_probe.results is defined
+    - not ansible_check_mode
 
 # A log file the alloy user cannot read ships nothing and says nothing, so read each one as alloy first.
 - name: Read every media log file as the alloy user
