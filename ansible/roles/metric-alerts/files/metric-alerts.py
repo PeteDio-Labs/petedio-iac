@@ -5,7 +5,7 @@ Lab-Agent DM. Managed by Ansible: roles/metric-alerts (PET-708).
 Each rule is a PromQL query that returns a series for every offender and nothing when all is well,
 for example `node_memory_MemAvailable_bytes / node_memory_MemTotal_bytes < 0.08`. A series that
 appears in `for_runs` runs in a row posts FIRING once. A series that disappears after a post
-posts RESOLVED once. Each state marker follows its own post's result, so a failed post retries on
+clears silently, as a Loki event only (Pedro, 2026-12-11: reach him only when something needs him). Each state marker follows its own post's result, so a failed post retries on
 the next run and a post that never arrived cannot read as sent.
 
 A store that answers nothing is not a quiet lab. The script checks each query's HTTP status, and a
@@ -50,8 +50,20 @@ def query(expr):
     return body["data"]["result"]
 
 
-def post(text):
-    """Post one message through curl, which reads the channel URL and the token from a config file."""
+HUB_CURL = os.environ.get("METRIC_ALERTS_HUB", "/etc/metric-alerts/hub.curl")
+
+
+def post(text, severity="page"):
+    """Send one message. With a hub config present it goes to the Discord hub, which decides whether
+    Pedro is needed and records the event under an ID (pete-bot POST /v1/post). Without one it goes
+    straight to Discord, as before, so a host that has no hub token behaves as it always did."""
+    if os.path.exists(HUB_CURL):
+        body = json.dumps({"from": "metric-alerts@" + HOST, "message": text[:1800], "severity": severity})
+        # -f makes an HTTP error a non-zero exit, so a refused token or a down hub fails the post
+        # and the marker is not written.
+        cmd = ["curl", "-sS", "-f", "-m", "10", "-o", "/dev/null", "-K", HUB_CURL,
+               "-H", "Content-Type: application/json", "-d", body]
+        return subprocess.run(cmd, check=False).returncode == 0
     cmd = ["curl", "-sS", "-f", "-m", "10", "-o", "/dev/null", "-K", DISCORD_CURL,
            "-H", "Content-Type: application/json", "-d", json.dumps({"content": text})]
     return subprocess.run(cmd, check=False).returncode == 0
@@ -112,7 +124,11 @@ def describe(rule, series):
     return "%s (%s) value %s" % (rule["summary"], labels or "no labels", series["value"][1][:8])
 
 
-def evaluate(rules, state, query_fn=query, post_fn=post, mode="run", event_fn=push_event, now=time.time, quiet_fn=in_quiet):
+def digest_post(text):
+    return post(text, "digest")
+
+
+def evaluate(rules, state, query_fn=query, post_fn=post, mode="run", event_fn=push_event, now=time.time, quiet_fn=in_quiet, digest_fn=None):
     """Run every rule once. Returns (exit_code, lines_printed)."""
     rc, lines = 0, []
     new_state = {}
@@ -187,12 +203,8 @@ def evaluate(rules, state, query_fn=query, post_fn=post, mode="run", event_fn=pu
             ok = True
             if prev.get("logged") and not event_fn("alert.resolved", rule, key, metric, prev.get("since", 0), resolved_at):
                 ok = False
-            sev = rule.get("severity", "digest")
-            if prev["posted"] and not prev.get("decoy") and not prev.get("held") and sev != "log":
-                res = notify(sev, "RESOLVED: %s (%s)." % (rule["summary"], key),
-                             lambda k=key, p=prev, r=resolved_at: new_state.__setitem__(k, dict(p, resolved_at=r)))
-                if res is None:
-                    new_state[key] = dict(prev, resolved_at=resolved_at)  # held by the quiet window
+            # A series that clears posts nothing: the alert.resolved event is the record, and the
+            # 6-hour flap hold below still applies. Pedro is reached only for a firing alert.
             if prev["posted"] and not prev.get("decoy"):
                 holds[key] = resolved_at
             if not ok:
@@ -209,8 +221,7 @@ def evaluate(rules, state, query_fn=query, post_fn=post, mode="run", event_fn=pu
                            lambda: new_state.__setitem__("store{}", {"runs": runs, "posted": False})))
         new_state["store{}"] = {"runs": runs, "posted": posted}
     elif prev["posted"] and mode == "run":
-        outbox.append(("page", "RESOLVED: the metrics store answers again.",
-                       lambda: new_state.__setitem__("store{}", prev)))
+        lines.append("the metrics store answers again")  # silent: a recovery needs no DM
     elif mode != "run" and "store{}" in state:
         new_state["store{}"] = prev
     if mode == "run":
@@ -222,7 +233,7 @@ def evaluate(rules, state, query_fn=query, post_fn=post, mode="run", event_fn=pu
         if digest:
             body = "Lab digest from %s, %d change%s (read %d rules):\n%s" % (
                 HOST, len(digest), "" if len(digest) == 1 else "s", len(rules), "\n".join("- " + t for t, _ in digest))
-            if not post_fn(body):
+            if not (digest_fn or post_fn)(body):
                 for _, revert in digest:
                     revert()
                 rc = 1
@@ -250,7 +261,7 @@ def main(argv):
         state = json.load(open(STATE))
     except (OSError, ValueError):
         state = {}
-    rc, lines, new_state = evaluate(rules, state, mode=mode)
+    rc, lines, new_state = evaluate(rules, state, mode=mode, digest_fn=digest_post)
     print("\n".join(lines))
     print("examined %d rules" % len(rules))
     if mode == "run":

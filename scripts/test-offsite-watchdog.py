@@ -91,11 +91,11 @@ run(s, T0 + 1600)
 check("a third stale run does not repeat", len(posts) == 1)
 s.put("heartbeat", ts=T0 + 1650)
 run(s, T0 + 1700)
-check("a fresh heartbeat posts RECOVERED once", len(posts) == 2 and posts[1].startswith("RECOVERED"))
+check("a fresh heartbeat posts no RECOVERED, and clears the DOWN marker", len(posts) == 1 and not s.get("state#lab-heartbeat")["posted"], str(posts))
 run(s, T0 + 2000)
-check("a healthy run posts nothing", len(posts) == 2)
+check("a healthy run posts nothing", len(posts) == 1)
 
-# 3b. A recovery beat that carries the lab's outage note puts the cause on RECOVERED, once (PET-907).
+# 3b. A recovery beat that carries the lab's outage note goes to the log, not Discord, and consumes the note once (PET-907).
 configure()
 s = Store()
 s.put("heartbeat", ts=T0)
@@ -106,16 +106,15 @@ ev = {"requestContext": {"http": {}}, "headers": {
     "x-heartbeat-secret": "s3cret", "x-outage-note": "first=%d;missed=30;err=curl_(28)_Resolving_timed_out" % (T0 + 100)}}
 h.handler(ev, None, store=s, now=T0 + 3900)
 run(s, T0 + 4200)  # the check runs 5 min after the recovery beat
-check("RECOVERED names the cause and the length",
-      posts[-1].startswith("RECOVERED") and "63 min" in posts[-1] and "30 missed" in posts[-1] and "Resolving timed out" in posts[-1],
-      posts[-1])
+check("a recovery after a noted outage posts nothing and consumes the note",
+      len(posts) == 1 and posts[0].startswith("DOWN") and int(s.get("outage-note")["missed"]) == 0, str(posts))
 bad = {"requestContext": {"http": {}}, "headers": {"x-heartbeat-secret": "s3cret", "x-outage-note": "garbage"}}
 check("a malformed note is dropped, not an error", h.handler(bad, None, store=Store(), now=T0)["statusCode"] == 200)
 s.put("heartbeat", ts=T0 + 9000)
 posts.clear()
 s.put("state#lab-heartbeat", fails=2, posted=True)
 run(s, T0 + 9010)
-check("a consumed note is not repeated", posts and "Lab says" not in posts[0], str(posts))
+check("a recovery posts nothing", posts == [], str(posts))
 
 # 3d. A note from a short interruption that never reached DOWN must not explain a later outage.
 s = Store()
@@ -131,7 +130,7 @@ run(s, T0 + 1800)  # power loss: DOWN
 s.put("heartbeat", ts=T0 + 2000)
 run(s, T0 + 2100)
 check("a stale note is not reused for a later outage",
-      posts and posts[-1].startswith("RECOVERED") and "Lab says" not in posts[-1], str(posts))
+      int(s.get("outage-note")["missed"]) == 0 and not any(p.startswith("RECOVERED") for p in posts), str(posts))
 
 # 3c. Every run prints one JSON line per check.
 import io, contextlib
@@ -172,7 +171,7 @@ run(s, T0 + 10, lambda c: (200, 5))
 run(s, T0 + 20, lambda c: (200, 5))
 check("a certificate under the limit posts DOWN", len(posts) == 1 and "certificate expires in 5 days" in posts[0])
 
-# 6. The daily line posts once a day, after the daily hour, and follows its own post.
+# 6. No daily "alive" line: a healthy day posts nothing.
 configure()
 s = Store()
 noon = T0 + 4 * 3600 + 60
@@ -180,18 +179,7 @@ s.put("heartbeat", ts=noon)
 posts.clear()
 run(s, noon)
 run(s, noon + 300)
-check("the daily line posts once", len([p for p in posts if "alive" in p]) == 1)
-s = Store()
-s.put("heartbeat", ts=noon)
-posts.clear()
-fail_on[:] = ["alive"]
-try:
-    run(s, noon)
-except RuntimeError:
-    pass
-fail_on.clear()
-run(s, noon + 300)
-check("a failed daily post is retried", len([p for p in posts if "alive" in p]) == 1)
+check("a healthy day past the old daily hour posts nothing", posts == [], str(posts))
 
 # 7. The heartbeat alert goes out before any probe starts, and probes run in parallel.
 configure([{"name": "slow%d" % i, "url": "https://s%d.test/" % i} for i in range(4)])

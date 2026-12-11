@@ -29,6 +29,7 @@
       - python3
       - ripgrep
       - tmux
+      - tzdata
       - unzip
     state: present
     update_cache: true

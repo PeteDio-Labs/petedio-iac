@@ -26,6 +26,25 @@
     - metric_alerts_discord_dm_channel_id | length > 0
   no_log: true
 
+# The hub's curl config, landed the same way: the bearer stays out of argv. Present means every
+# post goes to the hub instead of straight to Discord.
+- name: Land the hub config
+  ansible.builtin.copy:
+    content: |
+      url = "{{ metric_alerts_hub_url }}"
+      header = "Authorization: Bearer {{ metric_alerts_hub_token | trim }}"
+    dest: /etc/metric-alerts/hub.curl
+    owner: root
+    group: root
+    mode: "0600"
+  when: metric_alerts_hub_token | length > 0
+  no_log: true
+
+- name: Read back whether the hub config exists
+  ansible.builtin.stat:
+    path: /etc/metric-alerts/hub.curl
+  register: metric_alerts_hub
+
 - name: Read back whether the Discord config exists
   ansible.builtin.stat:
     path: /etc/metric-alerts/discord.curl
@@ -68,11 +87,11 @@
     name: metric-alerts.timer
     enabled: true
     state: started
-  when: metric_alerts_discord.stat.exists
+  when: metric_alerts_discord.stat.exists or metric_alerts_hub.stat.exists
 
 - name: Say when the timer is not running
   ansible.builtin.debug:
     msg: >-
       /etc/metric-alerts/discord.curl is absent, so metric-alerts.timer is not enabled.
       Run scripts/seed-watchdog-discord.sh, then scripts/deploy-metrics.sh.
-  when: not metric_alerts_discord.stat.exists
+  when: not (metric_alerts_discord.stat.exists or metric_alerts_hub.stat.exists)

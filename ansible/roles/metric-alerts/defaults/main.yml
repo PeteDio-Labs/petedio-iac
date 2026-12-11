@@ -210,3 +210,10 @@ metric_alerts_rules:
 # it is, and the timer stays off.
 metric_alerts_discord_bot_token: ""
 metric_alerts_discord_dm_channel_id: ""
+
+# The Discord hub (pete-bot POST /v1/post). With a token, every post goes to the hub, which gives it
+# an ID, records it, and posts only a page. The token is kv/services/pete-bot notify_bearer_token and
+# opens /v1/notify and /v1/post only. Absent by default: a run without it leaves hub.curl as it is,
+# and the evaluator posts straight to Discord when hub.curl does not exist.
+metric_alerts_hub_url: http://192.168.50.237:3015/v1/post
+metric_alerts_hub_token: ""

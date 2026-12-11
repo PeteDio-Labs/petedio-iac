@@ -145,6 +145,54 @@
     - authentik_standby_differs
     - not ansible_check_mode
 
+# The guest runs ufw with a default-deny input policy, so the metrics host's scrape of :9100 timed out while
+# the exporter listened (found 2026-12-11, PET-958). One word: NO-UFW, RULE-PRESENT or RULE-MISSING.
+- name: Read whether the guest lets the metrics host scrape the node exporter
+  ansible.builtin.command:
+    argv:
+      - pct
+      - exec
+      - "{{ authentik_standby_vmid }}"
+      - --
+      - sh
+      - -c
+      - >-
+        if ! command -v ufw >/dev/null 2>&1 || ! ufw status | grep -q '^Status: active'; then echo NO-UFW;
+        elif ufw status | grep -E '9100/tcp +ALLOW +{{ authentik_standby_scraper_ip | regex_replace("[.]", "[.]") }}( |$)' >/dev/null;
+        then echo RULE-PRESENT; else echo RULE-MISSING; fi
+  register: authentik_standby_scrape_rule
+  changed_when: false
+  check_mode: false  # lab-action: read-only
+
+- name: Require a known answer about the scrape rule
+  ansible.builtin.assert:
+    that: authentik_standby_scrape_rule.stdout | trim in ['NO-UFW', 'RULE-PRESENT', 'RULE-MISSING']
+    fail_msg: "Guest {{ authentik_standby_vmid }} gave no scrape-rule answer, so nothing was examined."
+
+- name: Allow the metrics host to scrape the node exporter
+  ansible.builtin.command:
+    argv:
+      - pct
+      - exec
+      - "{{ authentik_standby_vmid }}"
+      - --
+      - ufw
+      - allow
+      - from
+      - "{{ authentik_standby_scraper_ip }}"
+      - to
+      - any
+      - port
+      - "9100"
+      - proto
+      - tcp
+      - comment
+      - Prometheus node exporter scrape
+  changed_when: true
+  when:
+    - authentik_standby_scrape_rule.stdout | trim == 'RULE-MISSING'
+    - not ansible_check_mode
+
 # The compose file in the guest is not templated from this repo, so the role edits the one line.
 - name: Read where the LDAP outpost asks
   ansible.builtin.command:
