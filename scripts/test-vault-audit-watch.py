@@ -183,7 +183,7 @@ check("an unreadable Loki exits 2 and says nothing was examined", code == 2 and 
 check("the first unreadable runs do not page", not posts)
 code, _, _, new, posts, _ = go([], read=broken, state={"cursor_ns": 5, "read_failures": 2})
 check("the third unreadable run pages once", len(posts) == 1 and new["read_failures"] == 3)
-code, _, _, new, posts, _ = go([], read=broken, state={"cursor_ns": 5, "read_failures": 3})
+code, _, _, new, posts, _ = go([], read=broken, state=new)
 check("the fourth does not page again", not posts)
 
 
@@ -306,9 +306,46 @@ check("a full page of one timestamp raises, and never steps past in silence", cr
 check("the default mode is observe", D["vault_audit_watch_mode"] == "observe")
 check("no row allows a root token or a wildcard-only path",
       "root" not in D["vault_audit_watch_allowed"] and all(p.strip("*") for v in D["vault_audit_watch_allowed"].values() for p in v))
-long = w.dm_text([{"rule": "privileged-write", "caller": "role:x", "op": "update", "path": "sys/policies/acl/%d" % i,
-                   "addr": "192.168.50.250", "count": 1} for i in range(80)], "summary line")
-check("a long DM is cut under Discord's limit and says so", len(long) < 2000 and "(cut;" in long and long.endswith("summary line"))
+REAL = ("vault-audit-watch: read 99999 lines from 00:00:00 to 23:59:59 UTC (99999 not seen before, 99999 of those unparsed); "
+        "judged 99999 requests, 99999 privileged writes; 99999 findings; mode page")
+for width in (20, 60, 200):
+    long = w.dm_text([{"rule": "privileged-write", "caller": "role:x", "op": "update", "path": "sys/policies/acl/%s%d" % ("p" * width, i),
+                       "addr": "192.168.50.250", "count": 1} for i in range(80)], REAL)
+    check("a long DM with a real summary stays under Discord's limit and says it was cut (paths of %d)" % width,
+          len(long) <= 2000 and "(cut;" in long and long.endswith(REAL), len(long))
+
+# A line of the right shape with fields of the wrong type is unparsed, never a crash.
+good = json.loads(line("update", "sys/audit/x", apply, prefix=""))
+shapes = {"auth is a string": ("auth", "x"), "request is a string": ("request", "x"), "request is a list": ("request", [1])}
+nested = {"policies is a string": ("auth", "policies", "root"), "policies holds a number": ("auth", "policies", [1]),
+          "token_policies is a dict": ("auth", "token_policies", {"a": 1}), "metadata is a list": ("auth", "metadata", ["x"]),
+          "role is a number": ("auth", "metadata", {"role": 5}), "display_name is a number": ("auth", "display_name", 5),
+          "path is a number": ("request", "path", 5), "operation is a list": ("request", "operation", ["update"]),
+          "remote_address is a dict": ("request", "remote_address", {})}
+bad_lines = []
+for name, (k, v) in shapes.items():
+    bad_lines.append(json.dumps(dict(good, **{k: v})))
+for name, (k, k2, v) in nested.items():
+    e = json.loads(json.dumps(good)); e[k] = dict(e.get(k) or {}, **{k2: v}); bad_lines.append(json.dumps(e))
+check("every wrong-typed line parses to nothing", all(w.parse(b) is None for b in bad_lines), [b for b in bad_lines if w.parse(b) is not None])
+code, _, findings, new, _, _ = go(bad_lines + [line("update", "sys/audit/after", apply)])
+check("wrong-typed lines are an unparsed finding, the write after them is judged, and the cursor moves",
+      code == 1 and sorted(f["rule"] for f in findings) == ["privileged-write", "unparsed"] and new["cursor_ns"] == int((1_800_000_000.0 - w.LAG) * 1e9), findings)
+
+# Delivery and state.
+code, _, _, _, _, _ = go([line("update", "sys/audit/x", apply)], state={"cursor_ns": 5}, post_ok=False)
+check("a failed delivery is exit code 3, which fails the unit", code == 3, code)
+st = {"cursor_ns": 5}
+pages = []
+for i in range(5):
+    def boom(query, start_ns, end_ns):
+        raise OSError("down")
+        yield
+    c = go([], read=boom, state=st, post_ok=(i >= 3))
+    st = c[3]; pages.append(len(c[4]))
+check("the cannot-read page is retried until one lands, then stops", pages == [0, 0, 1, 1, 0], pages)
+code, _, findings, new, _, _ = go([], state={"state_lost": True})
+check("an unreadable state file is a finding, once", any("state file" in f["path"] for f in findings) and "state_lost" not in new, findings)
 
 print("vault-audit-watch tests: ran %d checks, %d failed" % (ran, len(failures)))
-sys.exit(1 if failures or ran < 52 else 0)
+sys.exit(1 if failures or ran < 59 else 0)

@@ -264,7 +264,11 @@ now = time.time(); start = int((now - H * 3600) * 1e9); end = int(now * 1e9)
 lines = 0; seen = set(); c = collections.Counter(); over = ""; bad = 0
 def pre(path):
     parts = path.split("/")
-    return "/".join(parts[:2]) + "/*" if parts[0] == "kv" and len(parts) > 2 else "/".join(parts[:3])
+    if parts[0] == "kv" and len(parts) > 2:
+        return "/".join(parts[:2]) + "/*"
+    if parts[0] in ("auth", "identity") and len(parts) > 3:
+        return "/".join(parts[:3]) + "/*"
+    return "/".join(parts[:3])
 def clean(v, n):
     return "".join(ch if 32 <= ord(ch) < 127 else "?" for ch in str(v))[:n].replace("::", ":?")
 try:
@@ -289,7 +293,10 @@ for _, line in w.loki_range(q, start, end):
     ev += 1
     if ev <= 40:
         try:
-            print("finding " + clean(w.text_of(json.loads(line)), 300))
+            f = json.loads(line)
+            if f.get("op"):
+                f["path"] = pre(str(f.get("path")))
+            print("finding " + clean(w.text_of(f), 300))
         except Exception:
             print("finding (unparseable event)")
 print("probe vault_audit: read %d audit lines in the last %d hours, %d distinct, %d unparsed, %d distinct rows (60 shown at most), %d findings recorded (40 shown at most), watch mode %s%s" % (lines, H, len(seen), bad, len(c), ev, rules.get("mode"), over))'

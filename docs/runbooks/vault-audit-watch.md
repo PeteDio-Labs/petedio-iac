@@ -84,3 +84,11 @@ Land the watch first or second: with no device, the watch reads zero lines and r
 - The watch shares metrics-240 with Loki. When that host is down, nothing watches. The
   `metric-alerts` coverage rule and `lab-watchdog` report the host.
 - A response does not exist for a request Vault dropped before it answered.
+- A syslog message has a size limit. An audit line larger than the socket accepts reaches only
+  the file device on 223, so the watch never judges it. Nobody has measured that size on 223.
+  The first host step measures it, and a watch that reads the file device is the follow-up.
+- A finding that Discord or Loki refuses keeps the cursor in place and fails the unit, so the
+  same lines are judged again on the next run. A unit that stays failed means nothing new is
+  being paged: read `journalctl -u vault-audit-watch` on metrics-240.
+- A line with a field of the wrong type counts as `unparsed`. The watch reports the count and
+  judges the lines around it.

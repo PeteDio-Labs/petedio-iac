@@ -55,7 +55,7 @@ class Crowd(Exception):
     def __init__(self, ts):
         Exception.__init__(self, "more than %d lines share one timestamp" % PAGE_SIZE)
         self.ts = ts
-MAX_DM = 1800
+MAX_DM = 1900
 WRITES = {"create", "update", "delete", "patch"}
 
 
@@ -101,20 +101,29 @@ def parse(line):
         return None
     if not isinstance(e, dict) or e.get("type") != "response":
         return None
+    # Anyone on the LAN can push a line to Loki. A field of the wrong type must make the line
+    # unparsed (which is a finding), never an exception that stops every later run at this line.
     req, auth = e.get("request") or {}, e.get("auth") or {}
+    if not isinstance(req, dict) or not isinstance(auth, dict):
+        return None
     meta = auth.get("metadata") or {}
-    return {
-        "id": req.get("id") or "",
-        "op": req.get("operation") or "",
-        "path": req.get("path") or "",
-        "addr": req.get("remote_address") or "",
-        "error": bool(e.get("error")),
-        "policies": sorted(set((auth.get("policies") or []) + (auth.get("token_policies") or []))),
-        "role": meta.get("role") or "",
-        "role_name": meta.get("role_name") or "",
-        "name": auth.get("display_name") or "",
-        "authenticated": bool(auth.get("policies") or auth.get("token_policies") or auth.get("display_name")),
+    if not isinstance(meta, dict):
+        return None
+    pols = []
+    for key in ("policies", "token_policies"):
+        got = auth.get(key) or []
+        if not isinstance(got, list) or not all(isinstance(p, str) for p in got):
+            return None
+        pols += got
+    out = {
+        "id": req.get("id"), "op": req.get("operation"), "path": req.get("path"), "addr": req.get("remote_address"),
+        "role": meta.get("role"), "role_name": meta.get("role_name"), "name": auth.get("display_name"),
     }
+    out = {k: "" if v is None else v for k, v in out.items()}
+    if not all(isinstance(v, str) for v in out.values()):
+        return None
+    out.update(error=bool(e.get("error")), policies=sorted(set(pols)), authenticated=bool(pols or out["name"]))
+    return out
 
 
 def caller(r):
@@ -217,9 +226,11 @@ def dm_text(findings, summary):
     lines = ["**Vault audit watch**: %d finding%s" % (len(findings), "" if len(findings) == 1 else "s")]
     for f in findings:
         lines.append("- " + text_of(f))
-    text = "\n".join(lines)
-    if len(text) > MAX_DM:
-        text = text[:MAX_DM].rsplit("\n", 1)[0] + "\n- ... (cut; the rest is in Loki, kind=vault-audit)"
+    text, cut = "\n".join(lines), "\n- ... (cut; the rest is in Loki, kind=vault-audit)"
+    summary = summary[:400]
+    room = MAX_DM - len(summary) - len(cut) - 1  # Discord refuses a message over 2,000 characters
+    if len(text) > room:
+        text = text[:room].rsplit("\n", 1)[0] + cut
     return text + "\n" + summary
 
 
@@ -305,12 +316,15 @@ def run(rules, state, now, mode, read=loki_range, post_fn=post, event_fn=push_ev
         summary = "vault-audit-watch: could not read Loki (%s). Nothing was examined." % str(err)[:160]
         fails = int(state.get("read_failures") or 0) + 1
         new = dict(state, read_failures=fails)
-        if mode == "page" and fails == int(rules.get("read_failures_before_page") or 3) and commit:
-            post_fn("**Vault audit watch** cannot read Loki, so Vault writes are unwatched.\n" + summary)
+        if mode == "page" and fails >= int(rules.get("read_failures_before_page") or 3) and commit and not state.get("read_paged"):
+            new["read_paged"] = post_fn("**Vault audit watch** cannot read Loki, so Vault writes are unwatched.\n" + summary[:1500])
         return 2, summary, [{"rule": "unreadable", "path": str(err)[:160]}], new
 
     found, privileged = evaluate(requests, rules)
     findings += collapse(found)
+    if state.get("state_lost"):
+        findings.append({"rule": "overflow", "path": "the watch's state file was unreadable, so it started again from the last "
+                                                     "%d minutes; anything older and unread is NOT checked" % (FIRST_WINDOW // 60)})
     if unparsed:
         # The shipper rewrites credential-shaped text before a line leaves 223, which can break
         # the JSON. A line nobody could read is not a line that was checked.
@@ -342,7 +356,8 @@ def run(rules, state, now, mode, read=loki_range, post_fn=post, event_fn=push_ev
     if findings and not delivered:
         # Keep the cursor and the seen set, so the same lines are judged and reported again.
         # Pin the cursor on a first run too, or the first window would slide past these lines.
-        return 1, summary + "; delivery FAILED, the window stays unread", findings, dict(state, read_failures=0, cursor_ns=cursor)
+        # Exit code 3 fails the unit: a pinned cursor behind a green unit would hide every later write.
+        return 3, summary + "; delivery FAILED, the window stays unread", findings, dict(state, read_failures=0, cursor_ns=cursor)
     return (1 if findings else 0), summary, findings, new
 
 
@@ -356,7 +371,10 @@ def main(argv):
               file=sys.stderr)
         return 2
     check = argv[1:] == ["--check"]
-    state = load(STATE, {})
+    state = load(STATE, None)
+    if state is None or not isinstance(state, dict):
+        # No file is a first run. A file that does not parse is a gap somebody should hear about.
+        state = {"state_lost": True} if os.path.exists(STATE) else {}
     code, summary, findings, new = run(rules, state, time.time(), rules.get("mode") or "observe", commit=not check)
     for f in findings:
         print("FINDING " + text_of(f))
@@ -367,8 +385,9 @@ def main(argv):
         with open(tmp, "w", encoding="utf-8") as fh:
             json.dump(new, fh)
         os.replace(tmp, STATE)
-    # Findings are the script working, not failing: only an unread window fails the unit.
-    return 2 if code == 2 else 0
+    # Findings are the script working, not failing. An unread window or an undelivered finding
+    # fails the unit.
+    return 2 if code in (2, 3) else 0
 
 
 if __name__ == "__main__":
