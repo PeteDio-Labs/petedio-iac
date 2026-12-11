@@ -50,6 +50,13 @@ VCDIR="$HOMELAB/vault-config"
 
 export VAULT_ADDR="${VAULT_ADDR:-https://192.168.50.223:8200}"
 export VAULT_CACERT="${VAULT_CACERT:-$HOMELAB/vault-ca.crt}"
+# Vault rate-limits every client (quotas.tf, PET-947): 50 requests a second, then 429 for 30 seconds. At
+# Terraform's default parallelism this script failed with 429 on 2026-12-09 and passed only with these values
+# (PET-964 host step result). scripts/vault-config-ci.sh sets the same ones.
+export VAULT_MAX_RETRIES="${VAULT_MAX_RETRIES:-120}"
+export VAULT_CLIENT_TIMEOUT="${VAULT_CLIENT_TIMEOUT:-300}"
+export TF_CLI_ARGS_plan="${TF_CLI_ARGS_plan:--parallelism=1}"
+export TF_CLI_ARGS_apply="${TF_CLI_ARGS_apply:--parallelism=1}"
 # The script runs `cd "$VCDIR"` below, so a relative path no longer resolves afterwards.
 case "$VAULT_CACERT" in
   /*) ;;
