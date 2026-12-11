@@ -159,7 +159,7 @@ check("a line that arrives late, stamped before the cursor, is still judged",
 c3 = go([], read=at(first + [late]), now=T0 + 240, state=c2[3])
 check("the overlap raises nothing twice", c3[0] == 0 and not c3[2], c3[2])
 check("the seen set forgets lines older than the overlap",
-      not go([], read=at(first + [late]), now=T0 + 5000, state=c3[3])[3]["seen"])
+      not go([], read=at(first + [late]), now=T0 + 9000, state=c3[3])[3]["seen"])
 
 # Modes and delivery.
 code, _, findings, new, posts, events = go([line("update", "sys/audit/x", apply)], mode="observe")
@@ -188,6 +188,8 @@ check("the fourth does not page again", not posts)
 
 
 def flood(query, start_ns, end_ns):
+    if start_ns < int(1.7e18):  # the look-back before the cursor is quiet
+        return
     yield start_ns + 7, line("update", "sys/audit/x", apply)
     raise OverflowError("more than 50000 lines in one window")
 
@@ -196,7 +198,57 @@ code, _, findings, new, posts, _ = go([], read=flood, state={"cursor_ns": int(1.
 check("a window too large to read is a finding, and what was read is still judged",
       sorted(f["rule"] for f in findings) == ["overflow", "privileged-write"] and len(posts) == 1, findings)
 check("after an overflow the cursor stops at the last line read, not at now",
-      new["cursor_ns"] == int(1.7e18) - int(w.OVERLAP * 1e9) + 7, new["cursor_ns"])
+      new["cursor_ns"] == int(1.7e18) + 7, new["cursor_ns"])
+
+# A flood inside the overlap must not pin the watch: each run has to get further than the last.
+BASE = int((T0 - 3000) * 1e9)
+FLOOD = [(BASE + i * 1000, "junk-%d" % i) for i in range(5000)] + [(BASE + 5000 * 1000 + 5, line("update", "sys/audit/hidden", apply))]
+
+
+def capped(limit):
+    def read(query, start_ns, end_ns):
+        n = 0
+        for ts, text in FLOOD:
+            if start_ns <= ts < end_ns:
+                n += 1
+                if n > limit:
+                    raise OverflowError("more than %d lines in one window" % limit)
+                yield ts, text
+    return read
+
+
+st, found_hidden, cursors = {"cursor_ns": BASE}, False, []
+for i in range(6):
+    c = go([], read=capped(2000), now=T0 + i * 120, state=st)
+    st = c[3]
+    cursors.append(st["cursor_ns"])
+    found_hidden = found_hidden or any(f.get("path") == "sys/audit/hidden" for f in c[2])
+check("a flood larger than one run's limit is worked through, and the write behind it is found",
+      found_hidden and cursors == sorted(cursors) and cursors[1] > cursors[0] and cursors[-1] == int((T0 + 5 * 120 - w.LAG) * 1e9), cursors)
+blind = [f for i in range(3) for f in go([], read=capped(2000), now=T0 + 720 + i * 120, state=st)[2]]
+check("a look-back too large to re-read is said once, not every run",
+      len([f for f in [x for x in go([], read=capped(2000), now=T0 + 720, state=dict(st, overlap_blind=False))[2]] if "look-back" in f["path"]]) == 1
+      and not [f for f in go([], read=capped(2000), now=T0 + 720, state=dict(st, overlap_blind=True))[2] if "look-back" in f["path"]], blind)
+
+
+def crowd(query, start_ns, end_ns):
+    if start_ns < int(1.7e18):  # the look-back before the cursor is quiet
+        return
+    yield start_ns + 1, line("update", "sys/audit/x", apply)
+    raise w.Crowd(start_ns + 9)
+
+
+code, _, findings, new, posts, _ = go([], read=crowd, state={"cursor_ns": int(1.7e18)})
+check("a page of one timestamp is reported as unchecked, and the cursor steps past it",
+      sorted(f["rule"] for f in findings) == ["overflow", "privileged-write"]
+      and any("NOT checked" in f["path"] for f in findings) and new["cursor_ns"] == int(1.7e18) + 10, findings)
+code, _, findings, _, _, _ = go([line("update", "auth/userpass/login/pedro", anonymous=True, addr="192.168.50.99", error="invalid username or password")])
+check("a refused login from an unlisted address is a finding", [f["rule"] for f in findings] == ["unknown-address"], findings)
+code, _, findings, _, _, _ = go([line("update", "sys/policies/acl/deploy-x", name="jwt-x-someone", meta={"role": apply})])
+check("a role under another mount's display name does not borrow the JWT mount's rows",
+      [f["rule"] for f in findings] == ["privileged-write"], findings)
+code, summary, _, new, _, _ = go([line("update", "sys/audit/x", apply)], post_ok=False)
+check("a failed delivery on the first run pins the cursor", new.get("cursor_ns") == int((1_800_000_000.0 - w.LAG - w.FIRST_WINDOW) * 1e9), new)
 
 # Silence.
 now = 1_800_000_000.0
@@ -227,7 +279,7 @@ class Resp:
 calls = []
 
 
-STORE = [[str(1000 + i // 2), "line-%d" % i] for i in range(w.PAGE_SIZE + 3)]  # two rows per timestamp
+STORE = [[str(1000 + (i + 1) // 2), "line-%d" % i] for i in range(w.PAGE_SIZE + 3)]  # a timestamp pair straddles the page end
 
 
 def opener(url, timeout=None):
@@ -239,8 +291,16 @@ def opener(url, timeout=None):
 
 rows = list(w.loki_range("{q}", 1, 10**12, opener=opener))
 check("the next page starts at the last timestamp, so rows that share it are not dropped",
-      len(calls) == 2 and calls[1] == int(STORE[w.PAGE_SIZE - 1][0]) and {r[1] for r in rows} == {r[1] for r in STORE},
-      (calls, len(rows)))
+      len(calls) == 2 and calls[1] == int(STORE[w.PAGE_SIZE - 1][0]) and STORE[w.PAGE_SIZE - 1][0] == STORE[w.PAGE_SIZE][0]
+      and {r[1] for r in rows} == {r[1] for r in STORE}, (calls, len(rows)))
+calls.clear()
+STORE[:] = [["5000", "same-%d" % i] for i in range(w.PAGE_SIZE + 50)]
+try:
+    list(w.loki_range("{q}", 1, 10**12, opener=opener))
+    crowded = None
+except w.Crowd as err:
+    crowded = err.ts
+check("a full page of one timestamp raises, and never steps past in silence", crowded == 5000, crowded)
 
 # The defaults themselves.
 check("the default mode is observe", D["vault_audit_watch_mode"] == "observe")
@@ -251,4 +311,4 @@ long = w.dm_text([{"rule": "privileged-write", "caller": "role:x", "op": "update
 check("a long DM is cut under Discord's limit and says so", len(long) < 2000 and "(cut;" in long and long.endswith("summary line"))
 
 print("vault-audit-watch tests: ran %d checks, %d failed" % (ran, len(failures)))
-sys.exit(1 if failures or ran < 44 else 0)
+sys.exit(1 if failures or ran < 52 else 0)

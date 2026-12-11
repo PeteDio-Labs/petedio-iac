@@ -34,8 +34,9 @@ address are findings even when Vault refused the request.
 A caller is `role:<name>` only when the token's display name comes from that auth method. Token
 metadata alone does not count, because whoever creates a token can set it.
 
-Each run ends one minute behind the clock and reads the previous 15 minutes again, so a line the
-shipper delivers late is still judged once.
+Each run ends one minute behind the clock and reads the previous hour again (the silence limit),
+so a line the shipper delivers late is still judged once. A stall longer than that hour is a
+`silence` finding.
 
 ## Read it
 
@@ -76,7 +77,10 @@ Land the watch first or second: with no device, the watch reads zero lines and r
 - The syslog copy is best effort. journald drops lines above its rate limit, and a caller can
   cause that with a flood. The file device on 223 still holds every line. Raising the limit for
   `vault.service` and reporting journald's "Suppressed" line are follow-ups.
-- A line that reaches Loki more than 15 minutes late is not read.
+- A line that reaches Loki more than an hour late is not read. The `silence` finding reports
+  a gap that long.
+- More than 2,000 lines with one timestamp cannot all be read. The watch reports that second as
+  an `overflow` and moves on, so a crowd of fake lines is loud and cannot pass unseen.
 - The watch shares metrics-240 with Loki. When that host is down, nothing watches. The
   `metric-alerts` coverage rule and `lab-watchdog` report the host.
 - A response does not exist for a request Vault dropped before it answered.

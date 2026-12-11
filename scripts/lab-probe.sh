@@ -248,7 +248,7 @@ fi
 
 # vault_audit reads Vault's audit lines from Loki on metrics-240 (the vault-audit-watch role). It prints what
 # Vault was asked in the window: one line per caller, operation, path prefix and address, with a count, largest
-# first, at most 60. A path is cut to its first three segments, so no secret's full name prints. It then prints
+# first, at most 60. A path is cut to its first three segments, and a kv path to its mount and kind, so no secret's name prints. It then prints
 # the findings vault-audit-watch recorded in the same window. A caller is an auth role or a policy set; a token
 # and an accessor never print, and the audit device stores both as HMACs. The last line says how many lines
 # were read, so an empty window reads as "0 lines", never as a pass. Remote text prints with control
@@ -262,6 +262,9 @@ spec = importlib.util.spec_from_loader("watch", ld); w = importlib.util.module_f
 rules = json.load(open("/etc/vault-audit-watch/rules.json"))
 now = time.time(); start = int((now - H * 3600) * 1e9); end = int(now * 1e9)
 lines = 0; seen = set(); c = collections.Counter(); over = ""; bad = 0
+def pre(path):
+    parts = path.split("/")
+    return "/".join(parts[:2]) + "/*" if parts[0] == "kv" and len(parts) > 2 else "/".join(parts[:3])
 def clean(v, n):
     return "".join(ch if 32 <= ord(ch) < 127 else "?" for ch in str(v))[:n].replace("::", ":?")
 try:
@@ -275,7 +278,7 @@ try:
         if not r:
             bad += 1
             continue
-        c[(w.caller(r), r["op"], "/".join(r["path"].split("/")[:3]), r["addr"], "refused" if r["error"] else "ok")] += 1
+        c[(w.caller(r), r["op"], pre(r["path"]), r["addr"], "refused" if r["error"] else "ok")] += 1
 except OverflowError as err:
     over = "; STOPPED EARLY: %s" % err
 for (who, op, path, addr, res), n in c.most_common(60):
