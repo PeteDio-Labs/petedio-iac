@@ -77,6 +77,8 @@
     # Kuma alert triage (PET-964). On since Pedro's go on 2026-12-08. It only adds a one-line hint to a DM after the
     # DM is sent, and it never decides whether an alert goes out. To turn it off, set this to false and re-run the play.
     pete_bot_triage_enabled: true
+    # haiku, or empty for local only. It works only while llm-gateway's hosted lanes are on.
+    pete_bot_triage_hosted_fallback: haiku
     # Loki on metrics-240. pete-bot reads it for the dashboard's model-call table (PET-1011). Empty leaves that table off.
     pete_bot_loki_url: http://192.168.50.240:3100
     # Repos a thread may ask Codex to review (request_codex_review) where the desk never decides or
