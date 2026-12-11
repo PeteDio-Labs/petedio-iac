@@ -6,7 +6,7 @@ and still page nobody:
 
 - a post that fails must exit non-zero, or the unit reads green over an alert never sent;
 - one failed post must not stop another target's marker from being written, or the next
-  cycle repeats a DOWN or drops a RECOVERED;
+  cycle repeats a DOWN;
 - the bot token must not reach curl's argv, where `ps` shows it.
 
 It renders the real template, points it at a fake Discord that fails for chosen messages,
@@ -123,11 +123,11 @@ check("second failed run posts once per target", len(r.posts()) == 2 and res.ret
 r.run(DOWN)
 check("a third failed run does not repeat", len(r.posts()) == 2)
 
-# 2. Recovery posts once and clears the marker.
+# 2. Recovery posts nothing (Pedro, 2026-12-11) and clears the marker.
 res = r.run(UP)
-check("recovery posts one line per recovered target", len(r.posts()) == 4 and not r.marker("alpha"))
+check("recovery posts nothing and clears the marker", len(r.posts()) == 2 and not r.marker("alpha"))
 r.run(UP)
-check("a healthy run posts nothing", len(r.posts()) == 4)
+check("a healthy run posts nothing", len(r.posts()) == 2)
 
 # 3. A failed post exits non-zero, writes no marker, and the next run retries it.
 r = Rig(TARGETS)

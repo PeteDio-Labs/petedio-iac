@@ -64,11 +64,11 @@ check("one post at for_runs", len(posts) == 1 and posts[0].startswith("FIRING: R
 rc, _, state = run(state, [series("a")])
 check("no second post while it keeps firing", len(posts) == 1)
 
-# 2. It posts RESOLVED once, and nothing for a series that never posted.
+# 2. A series that clears posts nothing (Pedro, 2026-12-11), and nor does one that never posted.
 rc, _, state = run(state, [])
-check("RESOLVED posts once", len(posts) == 2 and posts[1].startswith("RESOLVED"), str(posts))
+check("a cleared series posts no RESOLVED", len(posts) == 1, str(posts))
 rc, _, state = run(state, [])
-check("no second RESOLVED", len(posts) == 2)
+check("still no RESOLVED", len(posts) == 1)
 posts.clear()
 state = {}
 rc, _, state = run(state, [series("b")])
@@ -92,10 +92,10 @@ check("a failed post leaves the marker unposted", state["disk-full{host=a}"]["po
 rc, _, state = run(state, [series("a")], post_fn=flaky)
 check("the next run retries and succeeds", rc == 0 and state["disk-full{host=a}"]["posted"] is True)
 
-# 4. A failed RESOLVED post keeps the marker, so it retries.
+# 4. A clear needs no post, so a broken post path cannot keep its marker.
 state = {"disk-full{host=a}": {"runs": 5, "posted": True}}
 rc, _, state = run(state, [], post_fn=lambda t: False)
-check("a failed RESOLVED keeps the marker", rc == 1 and state.get("disk-full{host=a}", {}).get("posted") is True, str(state))
+check("a clear with a broken post path still clears", rc == 0 and "disk-full{host=a}" not in state, str(state))
 
 # 5. A failed query proves nothing: counters stay and nothing resolves.
 posts.clear()
@@ -114,7 +114,7 @@ check("two failed runs post the store alert once", len(posts) == 1 and "answers 
 rc, _, state = run(state, [], fail=True)
 check("no second store alert", len(posts) == 1)
 rc, _, state = run(state, [])
-check("the store alert resolves once it answers", len(posts) == 2 and posts[1].startswith("RESOLVED: the metrics store"), str(posts))
+check("the store alert resolves silently once it answers", len(posts) == 1, str(posts))
 
 # 7. --check posts nothing.
 posts.clear()
@@ -202,7 +202,7 @@ check("one run with two offenders is one digest DM listing both", len(posts) == 
 check("the digest says how many rules it read", "read 1 rules" in posts[0], posts[0])
 posts.clear()
 rc, lines, state = run(state, [], rules=DRULES[:1])
-check("RESOLVED lines also go in a digest", len(posts) == 1 and "- RESOLVED" in posts[0], str(posts))
+check("a clear sends no digest", posts == [], str(posts))
 posts.clear()
 rc, lines, state = run({}, [series("a")], rules=DRULES[:1], quiet_fn=lambda ts: True)
 check("the quiet window holds a digest and sets no marker", posts == [] and state["disk-full{host=a}"]["posted"] is False, str(state))

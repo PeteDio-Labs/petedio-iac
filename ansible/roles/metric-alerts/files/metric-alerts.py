@@ -5,7 +5,7 @@ Lab-Agent DM. Managed by Ansible: roles/metric-alerts (PET-708).
 Each rule is a PromQL query that returns a series for every offender and nothing when all is well,
 for example `node_memory_MemAvailable_bytes / node_memory_MemTotal_bytes < 0.08`. A series that
 appears in `for_runs` runs in a row posts FIRING once. A series that disappears after a post
-posts RESOLVED once. Each state marker follows its own post's result, so a failed post retries on
+clears silently, as a Loki event only (Pedro, 2026-12-11: reach him only when something needs him). Each state marker follows its own post's result, so a failed post retries on
 the next run and a post that never arrived cannot read as sent.
 
 A store that answers nothing is not a quiet lab. The script checks each query's HTTP status, and a
@@ -187,12 +187,8 @@ def evaluate(rules, state, query_fn=query, post_fn=post, mode="run", event_fn=pu
             ok = True
             if prev.get("logged") and not event_fn("alert.resolved", rule, key, metric, prev.get("since", 0), resolved_at):
                 ok = False
-            sev = rule.get("severity", "digest")
-            if prev["posted"] and not prev.get("decoy") and not prev.get("held") and sev != "log":
-                res = notify(sev, "RESOLVED: %s (%s)." % (rule["summary"], key),
-                             lambda k=key, p=prev, r=resolved_at: new_state.__setitem__(k, dict(p, resolved_at=r)))
-                if res is None:
-                    new_state[key] = dict(prev, resolved_at=resolved_at)  # held by the quiet window
+            # A series that clears posts nothing: the alert.resolved event is the record, and the
+            # 6-hour flap hold below still applies. Pedro is reached only for a firing alert.
             if prev["posted"] and not prev.get("decoy"):
                 holds[key] = resolved_at
             if not ok:
@@ -209,8 +205,7 @@ def evaluate(rules, state, query_fn=query, post_fn=post, mode="run", event_fn=pu
                            lambda: new_state.__setitem__("store{}", {"runs": runs, "posted": False})))
         new_state["store{}"] = {"runs": runs, "posted": posted}
     elif prev["posted"] and mode == "run":
-        outbox.append(("page", "RESOLVED: the metrics store answers again.",
-                       lambda: new_state.__setitem__("store{}", prev)))
+        lines.append("the metrics store answers again")  # silent: a recovery needs no DM
     elif mode != "run" and "store{}" in state:
         new_state["store{}"] = prev
     if mode == "run":

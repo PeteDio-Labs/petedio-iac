@@ -72,8 +72,9 @@ if [ "$MODE" = run ]; then
   posted="$([ -e "$STATE/$name.posted" ] && echo 1 || echo 0)"
   if [ "$up" = 1 ]; then
     if [ "$posted" = 1 ]; then
-      post "RECOVERED: $name answers again (status $code). Probe host: $HOST." \
-        && rm -f "$STATE/$name.posted"
+      # Silent by design (Pedro, 2026-12-11): a recovery needs no DM. The line below is the record.
+      echo "$name: recovered (status $code)"
+      rm -f "$STATE/$name.posted"
     fi
     echo 0 > "$STATE/$name.fails"
   else
