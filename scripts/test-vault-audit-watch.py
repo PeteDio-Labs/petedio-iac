@@ -456,6 +456,11 @@ code, _, findings, _, _, _ = go([decoy])
 check("a harmless path planted before the request does not hide the privileged one in a broken line",
       ("privileged-write", "sys/audit/syslog", "unreadable-line") in [(f["rule"], f.get("path"), f.get("caller")) for f in findings], findings)
 
+longp = decoy.replace("sys/audit/syslog", "sys/policies/acl/" + "n" * 400).replace('"note"', '"esc":"a\\\\b","note"')
+code, _, findings, _, _, _ = go([longp])
+check("a very long privileged path in a broken line is still judged on its first characters",
+      [f["rule"] for f in findings if f["rule"] == "privileged-write"] == ["privileged-write"], findings)
+
 # The last-good-run metric.
 import tempfile
 tmp = tempfile.mkdtemp()
@@ -485,4 +490,4 @@ check("a run that could not read exits 2 and writes no metric", rc == 2 and not 
 w.run = keep_run
 
 print("vault-audit-watch tests: ran %d checks, %d failed" % (ran, len(failures)))
-sys.exit(1 if failures or ran < 82 else 0)
+sys.exit(1 if failures or ran < 83 else 0)

@@ -47,7 +47,7 @@ STATE = os.environ.get("VAULT_AUDIT_WATCH_STATE", "/var/lib/vault-audit-watch/st
 DISCORD_CURL = os.environ.get("VAULT_AUDIT_WATCH_DISCORD", "/etc/metric-alerts/discord.curl")
 PAGE_SIZE = 2000
 MAX_LINES = 50000       # lines a run. More than that is its own finding.
-BODY_MAX = 48 << 20     # bytes read of one answer from Loki
+BODY_MAX = 24 << 20     # bytes read of one answer from Loki
 MIN_PAGE = 30           # lines a page shrinks to when the lines are very large
 FIRST_WINDOW = 900      # seconds read on the first run, when there is no cursor
 LAG = 60                # a window ends this far behind now, so a line in flight is not skipped
@@ -57,8 +57,8 @@ JWT_NAME = "jwt-github-"  # Vault names a JWT login "<mount path>-<user claim>"
 class Crowd(Exception):
     """A full page of lines shares one timestamp, so the rows past the page cannot be reached."""
 
-    def __init__(self, ts):
-        Exception.__init__(self, "more than %d lines share one timestamp" % PAGE_SIZE)
+    def __init__(self, ts, page=PAGE_SIZE):
+        Exception.__init__(self, "%d or more lines share one timestamp (a page holds fewer when the lines are very large)" % page)
         self.ts = ts
 MAX_DM = 1900
 EVENT_CHUNK = 200  # findings per Loki push
@@ -105,8 +105,9 @@ def loki_range(query, start_ns, end_ns, opener=urllib.request.urlopen):
         # page, the rest of its rows are out of reach, and the caller must say so: a silent step
         # would let a crowd of fake lines hide a real one.
         if rows[-1][0] == rows[0][0]:
-            raise Crowd(rows[-1][0])
+            raise Crowd(rows[-1][0], limit)
         start_ns = rows[-1][0]
+        limit = min(PAGE_SIZE, limit * 2)  # grow back after a page that fit
 
 
 def parse(line):
@@ -154,7 +155,9 @@ def parse(line):
 
 
 OP_RE = re.compile(r'"operation"\s*:\s*"([a-z]{1,12})"')
-PATH_RE = re.compile(r'"path"\s*:\s*"([^"\\]{1,300})"')
+# No closing quote and escapes allowed: a long or escaped path must still give its first 300
+# characters, which is what the privileged globs are matched against.
+PATH_RE = re.compile(r'"path"\s*:\s*"((?:[^"\\]|\\.){1,300})')
 ADDR_RE = re.compile(r'"remote_address"\s*:\s*"([^"\\]{1,60})"')
 
 

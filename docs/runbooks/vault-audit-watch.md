@@ -85,7 +85,12 @@ Land the watch first or second: with no device, the watch reads zero lines and r
   `vault.service` and reporting journald's "Suppressed" line are follow-ups.
 - A line that reaches Loki more than an hour late is not read. The `silence` finding reports
   a gap that long.
-- More than 2,000 lines with one timestamp cannot all be read. The watch reports that second as
+- When a flood keeps every run from finishing, `vault-audit-watch-stale` pages and the cursor
+  stays put. To move on: stop `vault-audit-watch.timer`, remove
+  `/var/lib/vault-audit-watch/state.json`, start the timer. The watch then reads the last
+  15 minutes. Read the skipped stretch in Grafana, or on 223 in the file audit log.
+- More than 2,000 lines with one timestamp cannot all be read (fewer while a page of very
+  large lines has made the watch read in small pages). The watch reports that second as
   an `overflow` and moves on, so a crowd of fake lines is loud and cannot pass unseen.
 - The watch shares metrics-240 with Loki. When that host is down, nothing watches. The
   `metric-alerts` coverage rule and `lab-watchdog` report the host.
@@ -104,7 +109,7 @@ Land the watch first or second: with no device, the watch reads zero lines and r
   `vault_audit_watch_last_ok_run_timestamp_seconds` after each run that read its window and
   delivered what it found. `metric-alerts` pages when that is 20 minutes old
   (`vault-audit-watch-stale`) or absent (`vault-audit-watch-unread`), in `observe` mode too.
-- One run holds 512 MB at most (`MemoryMax`), and reads one answer from Loki up to 48 MB. A
+- One run holds 512 MB at most (`MemoryMax`), and reads one answer from Loki up to 24 MB. A
   page of very large lines is read again in smaller pages.
 - Nobody has checked on 223 that Vault audits `sys/generate-root`, `sys/rekey`, `sys/seal` and
   `sys/step-down`. Those rows cost nothing if it does not. The day of `observe` reads answers it.
