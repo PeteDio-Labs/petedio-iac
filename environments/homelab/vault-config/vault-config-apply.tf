@@ -57,6 +57,12 @@ locals {
     path "identity/*" {
       capabilities = ["read", "list"]
     }
+    # The two rate-limit quotas in quotas.tf (PET-947). Without this read, every plan, apply and watch run
+    # stops with "error checking if Resource Rate Limit Quota public-global exists ... Code: 403"
+    # (run 48813851050). Read only: a quota changes through scripts/apply-vault-config.sh on the Mac.
+    path "sys/quotas/rate-limit/*" {
+      capabilities = ["read"]
+    }
   EOT
 }
 
