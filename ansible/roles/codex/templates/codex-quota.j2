@@ -7,7 +7,10 @@
 #
 #   codex-quota && codex exec ...
 #
-# Exit 0: both windows are under their limits.
+# It prints every window the answer holds (5-hour, weekly, any other bucket), with used percent
+# and reset time in ET, and a `BLOCKED BY:` line naming the window that refused the run.
+#
+# Exit 0: every window is under its limit.
 # Exit 1: a window reached its limit, or OpenAI reports the limit reached.
 # Exit 2: the allowance could not be read, so the run must not start either.
 #
@@ -18,7 +21,8 @@ import selectors
 import subprocess
 import sys
 import time
-from datetime import datetime, timezone
+from datetime import datetime
+from zoneinfo import ZoneInfo
 
 MAX_5H = {{ codex_quota_max_5h_percent }}
 MAX_WEEKLY = {{ codex_quota_max_weekly_percent }}
@@ -62,7 +66,37 @@ def read_limits():
 
 
 def when(epoch):
-    return datetime.fromtimestamp(epoch, timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
+    return datetime.fromtimestamp(epoch, ZoneInfo("America/New_York")).strftime("%Y-%m-%d %I:%M %p ET")
+
+
+def window_name(window, slot):
+    """Name a window by its length, not its slot: the slot does not say 5-hour or weekly."""
+    mins = window.get("windowDurationMins")
+    if not mins:
+        return slot
+    if mins == 300:
+        return "5-hour"
+    if mins == 10080:
+        return "weekly"
+    return f"{mins // 60}-hour" if mins % 60 == 0 and mins < 2880 else f"{mins} min"
+
+
+def collect(limits, by_id):
+    """Every window the answer holds, as (label, window, cap). Nothing the answer names is skipped."""
+    found = []
+    buckets = [("", limits)]
+    for limit_id, bucket in sorted((by_id or {}).items()):
+        if bucket is not limits and bucket != limits:
+            buckets.append((f"{bucket.get('limitName') or limit_id} ", bucket))
+    for prefix, bucket in buckets:
+        for slot in ("primary", "secondary"):
+            window = bucket.get(slot)
+            if not window:
+                continue
+            name = window_name(window, slot)
+            cap = MAX_5H if name == "5-hour" else MAX_WEEKLY
+            found.append((prefix + name, slot, window, cap))
+    return found
 
 
 def main():
@@ -73,33 +107,40 @@ def main():
         print(f"codex-quota: cannot read the allowance: {err}", file=sys.stderr)
         return 2
 
-    windows = [("5-hour", limits.get("primary"), MAX_5H),
-               ("weekly", limits.get("secondary"), MAX_WEEKLY)]
-    if not any(w for _, w, _ in windows):
-        print("codex-quota: the answer named neither window, so nothing was checked",
-              file=sys.stderr)
+    windows = collect(limits, result.get("rateLimitsByLimitId"))
+    if not windows:
+        print("codex-quota: the answer named no window, so nothing was checked", file=sys.stderr)
         return 2
 
-    over = False
     print(f"plan: {limits.get('planType', 'unknown')}")
-    for name, window, cap in windows:
-        if not window:
-            print(f"{name}: not reported")
-            continue
+    print(f"checked {len(windows)} window(s): " + ", ".join(n for n, _, _, _ in windows))
+    names = [n for n, _, _, _ in windows]
+    for want in ("5-hour", "weekly"):
+        if want not in names:
+            print(f"{want}: not in the answer")
+
+    over = []
+    for name, slot, window, cap in windows:
         used = window["usedPercent"]
         state = "over" if used >= cap else "ok"
-        over = over or used >= cap
-        print(f"{name}: {used}% used, limit {cap}%, resets {when(window['resetsAt'])} ({state})")
+        if used >= cap:
+            over.append(name)
+        print(f"{name}: {used}% used, limit {cap}%, resets {when(window['resetsAt'])} ({state}) [{slot}]")
 
-    if limits.get("rateLimitReachedType") or not result.get("ordinaryUsageAllowed", True):
-        print(f"OpenAI reports the limit reached: {limits.get('rateLimitReachedType')}")
-        over = True
+    reached = limits.get("rateLimitReachedType")
+    if reached or not result.get("ordinaryUsageAllowed", True):
+        print(f"OpenAI reports the limit reached: {reached}")
+        if not over:
+            print("BLOCKED BY: OpenAI named no window at its cap; read the reported type above")
+        over = over or ["OpenAI"]
 
     resets = (result.get("rateLimitResetCredits") or {}).get("availableCount", 0)
     if resets:
         print(f"free resets available: {resets} (Pedro's to spend, never a run's)")
 
     if over:
+        if over != ["OpenAI"]:
+            print("BLOCKED BY: " + ", ".join(over))
         print("codex-quota: refusing the run", file=sys.stderr)
         return 1
     return 0
