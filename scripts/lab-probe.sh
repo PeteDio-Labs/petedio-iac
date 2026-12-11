@@ -280,6 +280,20 @@ if [ "$PROBE" = guest_unit ]; then
     || { echo "FAILED: the node could not say whether a firewall file exists for CT $V." >&2; exit 1; }
   printf '%s\n' "$OUT" | cut -c1-200
   echo "FirewallFile=$FW"
+  # Where a scrape is dropped (PET-958 follow-up: Prometheus on 240 timed out on 119:9100 while the unit
+  # listened). Three fixed reads, each printing its own result so none reads as success when it fails:
+  # the guest's own filter policy, a TCP connect from the node that holds the guest, and one from CT 240.
+  # A failed read here is reported, not fatal: the unit read above already stands.
+  GIP="192.168.50.$V"
+  echo "--- reach"
+  echo "GuestFilter: $(ssh -n -o ConnectTimeout=8 -o BatchMode=yes "$GN" "pct exec $V -- sh -c 'iptables -S INPUT 2>&1 | head -5; nft list ruleset 2>&1 | head -5'" | tr '\n' ';' | cut -c1-300)"
+  echo "NodeConnect($GN->$GIP:$PT): $(ssh -n -o ConnectTimeout=8 -o BatchMode=yes "$GN" "timeout 4 bash -c 'exec 3<>/dev/tcp/$GIP/$PT' >/dev/null 2>&1 && echo open || echo blocked")"
+  for m in 192.168.50.10 192.168.50.11 192.168.50.12; do
+    if ssh -n -o ConnectTimeout=8 -o BatchMode=yes "$m" 'pct status 240' 2>/dev/null | grep -q 'status: running'; then
+      echo "Ct240Connect($m: 240->$GIP:$PT): $(ssh -n -o ConnectTimeout=8 -o BatchMode=yes "$m" "pct exec 240 -- timeout 4 bash -c 'exec 3<>/dev/tcp/$GIP/$PT' >/dev/null 2>&1 && echo open || echo blocked")"
+      break
+    fi
+  done
   for k in ShowExit SsExit JournalExit; do
     [ "$(sed -n "s/^$k=//p" <<<"$OUT" | head -1)" = 0 ] \
       || { echo "FAILED: $k was not 0 inside CT $V, so $U was only partly examined." >&2; exit 1; }
