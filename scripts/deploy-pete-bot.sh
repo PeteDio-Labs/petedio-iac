@@ -156,7 +156,13 @@ LLM_TOKEN="$(field ask_token 2>/dev/null || true)"
 # Optional (llm-gateway#5): the gateway's Vault login. Both present turns its hosted Anthropic lanes on.
 LLM_VAULT_ROLE_ID="$(field vault_role_id 2>/dev/null || true)"
 LLM_VAULT_SECRET_ID="$(field vault_secret_id 2>/dev/null || true)"
-unset SNAPSHOT
+# The same bearer from the key manager (PET-986), which wins when it exists. pete-bot's deploy.yml reads the two
+# paths in this order too, so a Mac deploy and a CI deploy hand the play the same value.
+SNAPSHOT="$(read_optional kv/callers/internal/llm-gateway-shared)"
+LLM_SHARED_TOKEN="$(field token 2>/dev/null || true)"
+LLM_TOKEN_SOURCE="kv/services/llm-gateway ask_token (fallback; the key manager path is not minted)"
+if [ -n "$LLM_SHARED_TOKEN" ]; then LLM_TOKEN="$LLM_SHARED_TOKEN"; LLM_TOKEN_SOURCE="kv/callers/internal/llm-gateway-shared (key manager)"; fi
+unset SNAPSHOT LLM_SHARED_TOKEN
 echo "  resolved the 5 required values"
 if [ -n "$PB_DESK_APP_ID" ] && [ -n "$PB_DESK_INSTALLATION_ID" ] && [ -n "$PB_DESK_APP_PEM" ]; then
   echo "  merge desk: App present"
@@ -194,7 +200,7 @@ else
   echo "  /update: no github_updates_token, so /update will say it is not configured"
 fi
 if [ -n "$LLM_TOKEN" ]; then
-  echo "  llm-gateway: token present, so the play installs it and points lab-agent at it"
+  echo "  llm-gateway: token present from $LLM_TOKEN_SOURCE, so the play installs it and points lab-agent and pete-bot at it"
 else
   echo "  llm-gateway: kv/services/llm-gateway is not seeded, so it stays off (run scripts/seed-llm-gateway.sh)"
 fi
