@@ -1,0 +1,117 @@
+# Plan and apply the protected part of environments/homelab/vault-config, after Pedro approves
+# the `vault-admin` environment (PET-1028).
+#
+# vault-config-apply.yml applies deploy-* policies and roles. Its guard refuses the rest, and the
+# rest was a Mac run of scripts/apply-vault-config.sh with the root token. This workflow applies
+# most of that: other policies, JWT, AppRole, token and SSH roles, a new audit device, quotas.
+#
+#   plan   runs on dispatch with no approval. It prints every change by address, the policy paths
+#          and bound claims that change, and a digest.
+#   apply  waits on `vault-admin`, plans again, and applies only when the guard's second gate
+#          passes and the digest equals the plan job's.
+#
+# READ THE PLAN JOB'S LOG BEFORE YOU APPROVE. The tap gives the job a 10-minute token that can
+# write any policy that is not Mac-only. What it will write is the list the plan job printed.
+#
+# Still a Mac step: this path's own policy and role, vault-config-*, break-glass, the sign-in
+# mounts, MFA, the SSH CA, secret mounts, and any delete. The guard says so by address.
+# Layers and limits: environments/homelab/vault-config/vault-protected-apply.tf and
+# docs/runbooks/vault-protected-apply.md. Logs are public: the guard prints addresses, attribute
+# names, policy paths and claim values, never a secret.
+name: vault-config-protected-apply
+
+on:
+  workflow_dispatch:
+    inputs:
+      pet:
+        description: "The PET item this run answers, for example PET-861"
+        required: false
+        type: string
+        default: ""
+
+permissions:
+  contents: read
+  id-token: write
+
+env:
+  VAULT_ADDR: https://192.168.50.223:8200
+  VAULT_CACERT: ${{ github.workspace }}/environments/homelab/vault-ca.crt
+
+jobs:
+  plan:
+    if: github.ref == 'refs/heads/main'
+    runs-on: [self-hosted, linux, x64, homelab]
+    timeout-minutes: 15
+    outputs:
+      digest: ${{ steps.plan.outputs.digest }}
+      changes: ${{ steps.plan.outputs.changes }}
+    steps:
+      - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
+      - uses: hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e # v4.0.1
+        with:
+          terraform_version: 1.16.3 # same pin as terraform.yml; bump together
+          terraform_wrapper: false
+      - name: Encode Vault CA
+        id: vault_ca
+        run: echo "b64=$(base64 -w0 environments/homelab/vault-ca.crt)" >> "$GITHUB_OUTPUT"
+      - name: Vault, mint vault-protected-plan via OIDC
+        uses: hashicorp/vault-action@892a26828f195e65540a40b4768ae4571f51ebfc # v4.0.0
+        with:
+          url: https://192.168.50.223:8200
+          method: jwt
+          path: jwt-github
+          role: vault-protected-plan
+          jwtGithubAudience: https://github.com/PeteDio-Labs
+          caCertificate: ${{ steps.vault_ca.outputs.b64 }}
+          exportToken: true
+          secrets: |
+            kv/data/iac/minio access_key | AWS_ACCESS_KEY_ID ;
+            kv/data/iac/minio secret_key | AWS_SECRET_ACCESS_KEY
+      - name: Plan and run the guard
+        id: plan
+        env:
+          VAULT_CONFIG_GATE: protected
+        run: scripts/vault-config-ci.sh plan
+
+  apply:
+    needs: plan
+    # Pedro approves here. A plan with no changes skips the job instead of asking for a tap.
+    if: github.ref == 'refs/heads/main' && needs.plan.outputs.changes != '0'
+    # A different environment from lab-write on purpose: approving a deploy never approves this.
+    environment: vault-admin
+    # The same group as the first gate, so the two never apply this root at once.
+    concurrency:
+      group: lab-write
+      cancel-in-progress: false
+    # runner-write-250 only. Its root-owned gate lists this file beside vault-config-apply.yml
+    # (ansible/playbooks/services/configure-runner-write.yml), so the approved token never shares
+    # a box with another repository's code or a branch's copy of a workflow.
+    runs-on: [self-hosted, linux, x64, lab-write]
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
+      - uses: hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e # v4.0.1
+        with:
+          terraform_version: 1.16.3
+          terraform_wrapper: false
+      - name: Encode Vault CA
+        id: vault_ca
+        run: echo "b64=$(base64 -w0 environments/homelab/vault-ca.crt)" >> "$GITHUB_OUTPUT"
+      - name: Vault, mint vault-protected-apply via OIDC
+        uses: hashicorp/vault-action@892a26828f195e65540a40b4768ae4571f51ebfc # v4.0.0
+        with:
+          url: https://192.168.50.223:8200
+          method: jwt
+          path: jwt-github
+          role: vault-protected-apply
+          jwtGithubAudience: https://github.com/PeteDio-Labs
+          caCertificate: ${{ steps.vault_ca.outputs.b64 }}
+          exportToken: true
+          secrets: |
+            kv/data/iac/minio access_key | AWS_ACCESS_KEY_ID ;
+            kv/data/iac/minio secret_key | AWS_SECRET_ACCESS_KEY
+      - name: Re-plan, check the digest and apply
+        env:
+          VAULT_CONFIG_GATE: protected
+          EXPECT_DIGEST: ${{ needs.plan.outputs.digest }}
+        run: scripts/vault-config-ci.sh apply

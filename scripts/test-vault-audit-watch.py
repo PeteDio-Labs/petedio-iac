@@ -489,5 +489,18 @@ rc = w.main(["x"])
 check("a run that could not read exits 2 and writes no metric", rc == 2 and not os.path.exists(w.OUT), rc)
 w.run = keep_run
 
+# The protected apply: allowed, and still said.
+padm = "vault-protected-apply"
+RULES_A = dict(RULES, announce=D["vault_audit_watch_announce"])
+got = w.evaluate([w.parse(line("update", "sys/policies/acl/terraform", padm)), w.parse(line("update", "auth/jwt-github/role/terraform", padm)),
+                  w.parse(line("read", "sys/policies/acl/terraform", padm)), w.parse(line("update", "sys/auth/userpass", padm)),
+                  w.parse(line("update", "sys/policies/acl/vault-config-apply", padm, error="permission denied")),
+                  w.parse(line("update", "sys/policies/acl/deploy-x", apply))], RULES_A)[0]
+check("each privileged write by the protected apply is an admin-apply finding, a write outside its rows is a privileged-write, "
+      "and the first gate's writes stay quiet",
+      sorted((f["rule"], f["path"]) for f in got) == [("admin-apply", "auth/jwt-github/role/terraform"), ("admin-apply", "sys/policies/acl/terraform"),
+                                                     ("privileged-write", "sys/auth/userpass")], got)
+check("the rules file carries the announce list", "announce:" in open(os.path.join(ROLE, "tasks", "main.yml")).read())
+
 print("vault-audit-watch tests: ran %d checks, %d failed" % (ran, len(failures)))
-sys.exit(1 if failures or ran < 83 else 0)
+sys.exit(1 if failures or ran < 85 else 0)

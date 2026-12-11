@@ -27,6 +27,9 @@ jobs:
       - name: Test the guard
         run: python3 scripts/test-vault-config-guard.py 2>&1 | tee guard.log
         shell: bash -eo pipefail {0}
+      # Prints its own count and exits non-zero under its floor of checks.
+      - name: Test the guard's protected gate
+        run: python3 scripts/test-vault-config-guard-protected.py
       - name: Test the watch
         run: python3 scripts/test-vault-config-watch.py 2>&1 | tee watch.log
         shell: bash -eo pipefail {0}

@@ -21,6 +21,7 @@
       silence_seconds: "{{ vault_audit_watch_silence_seconds | int }}"
       privileged_paths: "{{ vault_audit_watch_privileged_paths }}"
       allowed: "{{ vault_audit_watch_allowed }}"
+      announce: "{{ vault_audit_watch_announce }}"
       known_addresses: "{{ vault_audit_watch_known_addresses }}"
       read_failures_before_page: "{{ vault_audit_watch_read_failures_before_page | int }}"
 

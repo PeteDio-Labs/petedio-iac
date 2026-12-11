@@ -32,6 +32,14 @@ The gate is deny by default:
   * An SSH role pins source-address to the two runners, a ttl of 1800 seconds or less, and no
     caller override of critical options or extensions. It signs user certificates only.
 A refused change stays a Mac step (scripts/apply-vault-config.sh).
+
+  vault-config-guard.py plan.json --protected [--expect-digest HEX] [--digest-out FILE]
+
+--protected is the second gate, for vault-config-protected-apply.yml (PET-1028). That workflow
+applies what the first gate refuses, after Pedro approves the `vault-admin` environment. Its rules
+are in examine_protected(). In short: no delete and no replace; nothing that stays on the Mac (the
+two apply paths' own policies and roles, break-glass, the sign-in mounts, MFA, the SSH CA); and no
+change that would let a token made by this path change those things later.
 """
 import hashlib
 import json
@@ -483,6 +491,233 @@ def examine(plan):
     return allowed, refused, noop
 
 
+# ---- The protected gate (PET-1028) -------------------------------------------------------------
+# What vault-config-protected-apply.yml may write. Everything else in the root stays a Mac step.
+PROTECTED_TYPES = {"vault_policy", "vault_jwt_auth_backend_role", "vault_ssh_secret_backend_role",
+                   "vault_approle_auth_backend_role", "vault_token_auth_backend_role", "vault_audit",
+                   "vault_quota_rate_limit"}
+# Addresses no workflow changes: both apply paths' own policies and roles, and break-glass.
+MAC_ONLY_ADDR = re.compile(r"[a-z_]+\.(vault_config_\w+|vault_protected_\w+|breakglass\w*)(\[.*\])?\Z"
+                           r"|vault_ssh_secret_backend_role\.(lab_runner|pedro)(\[.*\])?\Z")
+# The same things by the name Vault knows them, so a second address cannot write over one.
+MAC_ONLY_NAME = re.compile(r"(root|vault-config-.*|vault-protected-.*|breakglass.*)\Z")
+MAC_ONLY_SSH = {"lab-runner", "pedro"}
+# A path under one of these changes who can do what in Vault. A policy that grants more than
+# read, list or deny on one is a policy that can make an admin, so each such grant is a row in
+# PROTECTED_GRANTS, which a reviewer reads. ("ssh-client-signer", "sign") is here for wildcards
+# only: a literal signing path is judged by name in protected_policy_problems().
+SYSTEM_PREFIXES = (("sys",), ("auth",), ("identity",), ("ssh-client-signer", "config"), ("ssh-client-signer", "roles"))
+SIGN_PREFIX = ("ssh-client-signer", "sign")
+READ_CAPS = {"read", "list", "deny"}
+# What any token may do to itself.
+SELF_GRANTS = {"auth/token/renew-self": {"update"}, "auth/token/revoke-self": {"update"},
+               "auth/token/lookup-self": {"read", "update"}, "sys/capabilities-self": {"update"},
+               "sys/leases/renew": {"update"}}
+# policy name -> {path: capabilities}. Each row is a grant on a system path that main already holds.
+PROTECTED_GRANTS = {
+    "claude-ops-reissue": {"auth/token/create/claude-ops": {"update"}},
+    "secrets-register": {"auth/token/lookup-accessor": {"update"}},
+}
+GITHUB_OWNERS = ("PeteDio-Labs/", "petedillo/")
+PROTECTED_MAX_TTL = 86400
+
+
+def overlaps(path, prefix):
+    """True when a policy path could match something at or under the prefix (a tuple of segments).
+
+    Vault reads `+` as any one segment and a trailing `*` as any ending. A `*` anywhere else is not
+    Vault syntax, and is treated as matching, which is the safe direction.
+    """
+    segs = path.split("/")
+    for i, want in enumerate(prefix):
+        if i >= len(segs):
+            return False
+        seg = segs[i]
+        if seg == "+":
+            continue
+        if "*" in seg:
+            head = seg.split("*", 1)[0]
+            return want.startswith(head) or head.startswith(want)
+        if seg != want:
+            return False
+    return True
+
+
+def read_policy(text):
+    """Read any policy Vault accepts in HCL form. Returns ({path: set(capabilities)}, "") or ({}, reason).
+
+    Looser than parse_policy(): a protected policy has wildcards and stanzas with more than one
+    attribute (allowed_parameters). It still refuses what it cannot follow: text outside a path
+    stanza, a stanza with no capabilities list, a path given twice, or JSON form.
+    """
+    if not isinstance(text, str):
+        return {}, "policy text is not known"
+    lines = []
+    for line in text.split("\n"):
+        if line.lstrip(" \t").startswith(("#", "//")):
+            continue
+        lines.append(line)
+    body = "\n".join(lines)
+    if "/*" in re.sub(r'"[^"\n]*"', '""', body) or "<<" in body:
+        return {}, "policy has a block comment or a heredoc, which the guard does not read"
+    out, pos = {}, 0
+    head = re.compile(r'\s*path\s+"([^"\\\n]*)"\s*\{')
+    while True:
+        if not body[pos:].strip():
+            return out, ""
+        m = head.match(body, pos)
+        if not m:
+            return {}, "policy has text outside a `path \"...\" { ... }` stanza near: %r" % body[pos:pos + 40].strip()
+        depth, i, in_str = 1, m.end(), False
+        while i < len(body) and depth:
+            ch = body[i]
+            if ch == '"':
+                in_str = not in_str
+            elif not in_str and ch == "{":
+                depth += 1
+            elif not in_str and ch == "}":
+                depth -= 1
+            i += 1
+        if depth or in_str:
+            return {}, 'policy path "%s": the stanza does not close' % m.group(1)
+        inner = body[m.end():i - 1]
+        caps = re.findall(r'(?<![A-Za-z_])capabilities\s*=\s*\[([^\]]*)\]', inner)
+        if len(caps) != 1:
+            return {}, 'policy path "%s": expected one capabilities list, found %d' % (m.group(1), len(caps))
+        names = re.findall(r'"([^"]*)"', caps[0])
+        if not names or set(names) - CAPABILITIES or re.sub(r'"[^"]*"|[\s,]', "", caps[0]):
+            return {}, 'policy path "%s": a capability Vault does not define, or none' % m.group(1)
+        path = m.group(1)
+        if not path or ".." in path or path in out:
+            return {}, 'policy path "%s" is empty, has "..", or appears twice' % path
+        out[path] = set(names)
+        pos = i
+
+
+def protected_policy_problems(text, name):
+    stanzas, refused = read_policy(text)
+    if refused:
+        return [refused]
+    p, rows = [], PROTECTED_GRANTS.get(str(name), {})
+    for path, caps in sorted(stanzas.items()):
+        wild = "*" in path or "+" in path.split("/")
+        if overlaps(path, SIGN_PREFIX):
+            signed = path.split("/")[2] if path.count("/") >= 2 else ""
+            if wild or signed in MAC_ONLY_SSH:
+                p.append(f'policy path "{path}": signs with a wildcard, or as {sorted(MAC_ONLY_SSH)}; that stays a Mac step')
+            continue
+        if not any(overlaps(path, pre) for pre in SYSTEM_PREFIXES):
+            continue
+        if not caps - READ_CAPS:
+            continue
+        if SELF_GRANTS.get(path) and caps <= SELF_GRANTS[path]:
+            continue
+        if rows.get(path) == caps:
+            continue
+        p.append(f'policy path "{path}" grants {sorted(caps - READ_CAPS)} on a path that decides who can do what in Vault, '
+                 f'and {name!r} has no such row in PROTECTED_GRANTS in the guard')
+    return p
+
+
+def _names(v):
+    return [str(x) for x in v] if isinstance(v, list) else ([] if v in (None, "") else [str(v)])
+
+
+def protected_role_problems(typ, after, unknown):
+    p = []
+    key = {"vault_jwt_auth_backend_role": "token_policies", "vault_approle_auth_backend_role": "token_policies",
+           "vault_token_auth_backend_role": "allowed_policies"}[typ]
+    for attr in (key, "role_name", "backend", "bound_claims", "bound_claims_type", "bound_audiences", "allowed_policies_glob",
+                 "token_max_ttl", "token_ttl", "token_period", "token_explicit_max_ttl"):
+        if has_unknown((unknown or {}).get(attr)):
+            p.append(f"{attr} is unknown until apply, so the guard cannot read it")
+    pols = _names(after.get(key))
+    bad = [n for n in pols if MAC_ONLY_NAME.match(n)]
+    if bad:
+        p.append(f"{key} names {bad}: a role made here may not carry a Mac-only policy")
+    if MAC_ONLY_NAME.match(str(after.get("role_name") or "")):
+        p.append(f"role name {after.get('role_name')!r} is Mac-only")
+    if typ == "vault_token_auth_backend_role":
+        if not pols:
+            p.append("a token role with no allowed_policies lets its caller ask for any policy the caller holds")
+        if not unset(after.get("allowed_policies_glob")):
+            p.append("allowed_policies_glob is set; list the policies by name")
+        return p
+    for attr in ("token_max_ttl", "token_ttl", "token_explicit_max_ttl"):
+        n = seconds(after.get(attr)) if not unset(after.get(attr)) else 0
+        if n is None or n > PROTECTED_MAX_TTL:
+            p.append(f"{attr} is {after.get(attr)!r}; a role made here gives a token of a day or less")
+    if typ == "vault_approle_auth_backend_role":
+        return p
+    if after.get("role_type") != "jwt":
+        p.append(f"role_type is {after.get('role_type')!r}, not jwt")
+    if after.get("bound_audiences") != AUDIENCES:
+        p.append(f"bound_audiences is {after.get('bound_audiences')!r}, not {AUDIENCES}")
+    if after.get("bound_claims_type") != "string":
+        p.append("bound_claims_type is not string, so a claim could match by pattern")
+    claims = after.get("bound_claims") if isinstance(after.get("bound_claims"), dict) else {}
+    pinned = 0
+    for ck in ("repository", "sub", "workflow_ref"):
+        if ck not in claims:
+            continue
+        pinned += 1
+        for v in values(claims[ck]):
+            if not v.removeprefix("repo:").startswith(GITHUB_OWNERS) or "*" in v:
+                p.append(f"bound_claims.{ck} value {v!r} is outside {list(GITHUB_OWNERS)}")
+    if not pinned:
+        p.append("bound_claims names no repository, sub or workflow_ref, so any GitHub repository could sign in")
+    return p
+
+
+def examine_protected(plan):
+    """The second gate. Returns (allowed, refused, noop) as examine() does."""
+    allowed, refused, noop = [], [], 0
+    dup = duplicate_names(plan)
+    for rc in plan.get("resource_changes", []):
+        acts = rc["change"]["actions"]
+        if acts in (["no-op"], ["read"]):
+            noop += 1
+            continue
+        addr, typ = rc["address"], rc["type"]
+        after = rc["change"].get("after") or {}
+        unknown = rc["change"].get("after_unknown") or {}
+        why = []
+        if acts not in (["create"], ["update"]):
+            why.append(f"actions {acts}: the protected apply takes a create or an update and nothing else")
+        if typ not in PROTECTED_TYPES:
+            why.append(f"type {typ} stays a Mac step (sign-in mounts, MFA, the SSH CA, secret mounts)")
+        if MAC_ONLY_ADDR.match(MODULE_PREFIX.sub("", addr)):
+            why.append("this address stays a Mac step")
+        if has_unknown(rc["change"].get("after_sensitive")):
+            why.append("a value is marked sensitive, so the approver would not see what changes")
+        name = after.get(NAME_ATTR.get(typ)) if typ in NAME_ATTR else after.get("role_name", after.get("name"))
+        if (typ, name) in dup:
+            why.append(f"{typ} name {name!r} is declared at more than one address")
+        if not unset(after.get("namespace")) or has_unknown(unknown.get("namespace")):
+            why.append("sets a namespace")
+        if not why and typ == "vault_policy":
+            if has_unknown(unknown.get("policy")) or has_unknown(unknown.get("name")):
+                why.append("the policy or its name is unknown until apply")
+            elif MAC_ONLY_NAME.match(str(name or "")):
+                why.append(f"policy name {name!r} is Mac-only")
+            else:
+                why += protected_policy_problems(after.get("policy"), name)
+        if not why and typ in ("vault_jwt_auth_backend_role", "vault_approle_auth_backend_role", "vault_token_auth_backend_role"):
+            why += protected_role_problems(typ, after, unknown)
+        if not why and typ == "vault_ssh_secret_backend_role":
+            users = ",".join(_names(after.get("allowed_users")) + _names(after.get("default_user")))
+            if has_unknown(unknown.get("name")) or has_unknown(unknown.get("allowed_users")) or has_unknown(unknown.get("default_user")):
+                why.append("the role's name or users are unknown until apply")
+            if str(name) in MAC_ONLY_SSH:
+                why.append(f"SSH role {name!r} is Mac-only")
+            if "root" in [u.strip() for u in users.split(",")] or "*" in users or "{{" in users:
+                why.append("the SSH role signs for root, for any user or from a template")
+        if not why and typ == "vault_audit" and acts != ["create"]:
+            why.append("an audit device is added here and never changed")
+        (refused if why else allowed).append((rc, why))
+    return allowed, refused, noop
+
+
 def config_problems(plan):
     """Refuse a configuration that can run code or reach beyond Vault while the job holds a token.
 
@@ -608,6 +843,9 @@ def _stanzas(text):
     if not text:
         return {}
     stanzas, refused = parse_policy(text)
+    if refused:
+        loose, refused = read_policy(text)
+        stanzas = sorted(loose.items())
     return None if refused else {path: ",".join(sorted(caps)) for path, caps in stanzas}
 
 
@@ -661,7 +899,8 @@ def main(argv):
         plan = json.load(fh)
     expect = argv[argv.index("--expect-digest") + 1] if "--expect-digest" in argv else None
     out = argv[argv.index("--digest-out") + 1] if "--digest-out" in argv else None
-    allowed, refused, noop = examine(plan)
+    protected = "--protected" in argv
+    allowed, refused, noop = (examine_protected if protected else examine)(plan)
     total = len(plan.get("resource_changes", []))
     conf_bad, conf_read = config_problems(plan)
     print(f"guard: examined {total} resource changes: {len(allowed)} to apply, {len(refused)} refused, {noop} unchanged")
@@ -680,7 +919,8 @@ def main(argv):
     if out:
         open(out, "w").write(d)
     if refused or conf_bad:
-        print("guard: refused. These changes need scripts/apply-vault-config.sh on a trusted machine.")
+        print("guard: refused. These changes need scripts/apply-vault-config.sh on a trusted machine."
+              + ("" if protected else " A change this gate refuses by type or name may pass vault-config-protected-apply.yml."))
         return 1
     if expect and expect != d:
         print(f"guard: the plan changed since it was approved (expected {expect}, got {d}). Nothing applied.")

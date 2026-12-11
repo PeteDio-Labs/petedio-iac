@@ -60,6 +60,9 @@
     # line widens what a tapped token shares a box with, so it is a reviewed change to this file.
     runner_gate_workflows:
       - "{{ runner_repo }}/.github/workflows/vault-config-apply.yml@refs/heads/main"
+      # PET-1028: the protected apply. Its token can write most policies, so it belongs on this
+      # box for the same reason the first one does.
+      - "{{ runner_repo }}/.github/workflows/vault-config-protected-apply.yml@refs/heads/main"
 
   tasks:
     - name: Check whether this box is already registered

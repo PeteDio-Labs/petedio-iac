@@ -216,6 +216,7 @@ def evaluate(requests, rules):
     findings, privileged = [], 0
     known = set(rules.get("known_addresses") or [])
     allowed = rules.get("allowed") or {}
+    announce = set(rules.get("announce") or [])
     for r in requests:
         if r.get("damaged"):
             hit = [p for p in r["paths"] if matches(p, rules.get("privileged_paths") or [])]
@@ -235,6 +236,10 @@ def evaluate(requests, rules):
             privileged += 1
             if who != "root" and not matches(r["path"], allowed.get(who) or []):
                 findings.append(dict(base, rule="privileged-write"))
+            elif who in announce:
+                # Expected, and still said: this caller's token can write most policies, so each
+                # use of it is reported from Vault's own record, whatever the runner did.
+                findings.append(dict(base, rule="admin-apply"))
     return findings, privileged
 
 
