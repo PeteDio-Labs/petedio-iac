@@ -163,6 +163,7 @@ jobs:
           scripts/test-seed-aws-portfolio-plan.sh
           python3 scripts/test-villain-guard.py
           python3 scripts/test-villain-scorecard.py
+          python3 scripts/test-villain-node.py
           scripts/test-authentik-sync.sh
           scripts/test-seed-authentik-aws.sh
           scripts/test-authentik-standby.sh

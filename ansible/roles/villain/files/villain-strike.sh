@@ -52,7 +52,10 @@ for v in $universe; do
 done
 IFS=$oldifs
 
-if systemctl list-units --all --plain --no-legend 'villain-deadman-*.timer' | grep -q ' active '; then
+# A failed read is a refusal, never "no timer armed".
+timers=$(systemctl list-units --all --plain --no-legend 'villain-deadman-*.timer') \
+  || refuse "could not read the dead-man timers"
+if printf '%s\n' "$timers" | grep -q ' active '; then
   refuse "a dead-man timer is armed, so a strike is in flight"
 fi
 
