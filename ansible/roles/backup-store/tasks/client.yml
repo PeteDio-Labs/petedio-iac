@@ -152,6 +152,7 @@
   ansible.builtin.command: pvesh get /storage/{{ backup_store_pve_storage_id }} --output-format json
   register: backup_storage_cfg
   changed_when: false
+  check_mode: false  # a read, so a --check run sees the real config and reports drift
 
 - name: Make Proxmox treat an unmounted store as offline
   when:
@@ -160,13 +161,30 @@
   ansible.builtin.command: pvesm set {{ backup_store_pve_storage_id }} --is_mountpoint yes
   changed_when: true
 
+# Retention drift. vzdump prunes a guest's old archives only AFTER it writes the new one, so a
+# full store keeps failing on a retention change alone. The prune below reclaims the space
+# under the same apply (Codex review of iac#893).
+- name: Work out the retention the role wants
+  ansible.builtin.set_fact:
+    backup_want_prune: "keep-daily={{ backup_store_keep_daily }},keep-weekly={{ backup_store_keep_weekly }}"
+    backup_have_prune: "{{ ((backup_storage_cfg.stdout | default('{}')) | from_json)['prune-backups'] | default('') }}"
+
+- name: Report retention drift
+  when: backup_have_prune != backup_want_prune
+  ansible.builtin.debug:
+    msg: >-
+      {{ inventory_hostname }}: retention is '{{ backup_have_prune }}' and the role wants
+      '{{ backup_want_prune }}'. {{ 'This run changes it.' if not ansible_check_mode else 'A real run would change it.' }}
+
 - name: Make the store's retention match the role
-  when:
-    - not (backup_storage_cfg.skipped | default(false))
-    - (backup_storage_cfg.stdout | from_json)['prune-backups'] | default('') != want_prune
-  vars:
-    want_prune: "keep-daily={{ backup_store_keep_daily }},keep-weekly={{ backup_store_keep_weekly }}"
-  ansible.builtin.command: pvesm set {{ backup_store_pve_storage_id }} --prune-backups {{ want_prune }}
+  when: backup_have_prune != backup_want_prune
+  ansible.builtin.command: pvesm set {{ backup_store_pve_storage_id }} --prune-backups {{ backup_want_prune }}
+  changed_when: true
+
+# Bounded to this one storage. It deletes archives beyond the retention just set, and nothing else.
+- name: Prune archives the new retention no longer keeps
+  when: backup_have_prune != backup_want_prune
+  ansible.builtin.command: pvesm prune-backups {{ backup_store_pve_storage_id }}
   changed_when: true
 
 # is_mountpoint must not take a mounted store offline. The NFS assert above proved the
