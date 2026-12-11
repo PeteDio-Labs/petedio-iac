@@ -116,6 +116,21 @@ check("no second store alert", len(posts) == 1)
 rc, _, state = run(state, [])
 check("the store alert resolves silently once it answers", len(posts) == 1, str(posts))
 
+# 6b. With a hub config the evaluator posts to the hub with the severity, and without one it posts to Discord.
+import subprocess, tempfile
+calls = []
+real_run = m.subprocess.run
+m.subprocess.run = lambda cmd, check=False: (calls.append(cmd), subprocess.CompletedProcess(cmd, 0))[1]
+hub_cfg = tempfile.NamedTemporaryFile(delete=False).name
+m.HUB_CURL = hub_cfg
+check("a digest goes to the hub as digest", m.digest_post("Lab digest") is True and hub_cfg in calls[-1] and '"severity": "digest"' in calls[-1][-1], str(calls[-1]))
+check("a page goes to the hub as page", m.post("FIRING: x") is True and '"severity": "page"' in calls[-1][-1])
+check("the hub call fails on an HTTP error (-f)", "-f" in calls[-1])
+m.HUB_CURL = hub_cfg + ".missing"
+m.post("FIRING: y")
+check("without a hub config it posts straight to Discord", m.DISCORD_CURL in calls[-1], str(calls[-1]))
+m.subprocess.run = real_run
+
 # 7. --check posts nothing.
 posts.clear()
 rc, _, new = run({}, [series("a")], rules=[dict(RULES[0], for_runs=1)], mode="check")

@@ -106,7 +106,8 @@ def main():
 
     status, body = post({"from": sender, "message": text})
     if status == 200 and body.get("messageId"):
-        print(f"delivered, messageId {body['messageId']}")
+        ref = f", ref {body['ref']}" if body.get("ref") else ""
+        print(f"delivered, messageId {body['messageId']}{ref}")
         return
     if status == 401:
         die(f"pete-bot refused the token. Ask Pedro to run {DEPLOY}.")

@@ -14,6 +14,9 @@ set -uo pipefail
 
 STATE=/var/lib/lab-watchdog
 DISCORD_CURL=/etc/lab-watchdog/discord.curl
+# The Discord hub (pete-bot POST /v1/post). When this file exists, every post goes there: the hub
+# gives it an ID, records it and posts a page. Without it the post goes straight to Discord.
+HUB_CURL=/etc/lab-watchdog/hub.curl
 THRESHOLD={{ lab_watchdog_fail_threshold }}
 QUIET_START={{ lab_watchdog_quiet_start | quote }}
 QUIET_END={{ lab_watchdog_quiet_end | quote }}
@@ -35,6 +38,16 @@ RC=0
 # cannot leave an unrelated target's marker unwritten.
 post() {
   local body
+  if [ -r "$HUB_CURL" ]; then
+    # Same-key repeats are the hub's to hold. -f makes an HTTP error a failed post.
+    body="{\"from\":\"lab-watchdog@$HOST\",\"message\":\"$1\",\"severity\":\"page\",\"key\":\"${2:-$1}\"}"
+    if ! curl -sS -f -m 10 -o /dev/null -K "$HUB_CURL" -H 'Content-Type: application/json' -d "$body"; then
+      echo "hub post failed: $1" >&2
+      RC=1
+      return 1
+    fi
+    return 0
+  fi
   [ -r "$DISCORD_CURL" ] || { echo "no Discord config at $DISCORD_CURL" >&2; RC=1; return 1; }
   # Messages hold only target names, status codes and the hostname, so there is nothing to escape.
   body="{\"content\":\"$1\"}"
@@ -83,7 +96,7 @@ if [ "$MODE" = run ]; then
     if [ "$fails" -ge "$THRESHOLD" ] && [ "$posted" = 0 ] && in_quiet; then
       echo "$name: DOWN post held, inside the quiet window"
     elif [ "$fails" -ge "$THRESHOLD" ] && [ "$posted" = 0 ]; then
-      post "DOWN: $name (status $code) failed $fails runs in a row. Probe host: $HOST." \
+      post "DOWN: $name (status $code) failed $fails runs in a row. Probe host: $HOST." "$name" \
         && : > "$STATE/$name.posted"
     fi
   fi
