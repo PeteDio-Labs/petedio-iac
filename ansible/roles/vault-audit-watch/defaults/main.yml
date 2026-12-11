@@ -1,0 +1,87 @@
+---
+# vault-audit-watch: a timer on the metrics host reads Vault's audit lines from Loki and reports
+# the privileged writes nobody is expected to make. files/vault-audit-watch.py has the design.
+#
+# Vault on 223 sends each request to a syslog audit device (vault-config/audit.tf). journald
+# attributes the line to vault.service, which the alloy-journal role already ships in full.
+
+vault_audit_watch_interval: "2min"
+
+# observe: findings go to Loki as events (job="events", kind="vault-audit") and to the journal.
+# page: one Discord DM per run that has findings, through metric-alerts' bot config.
+# Stay in observe until a day of findings has been read and the rows below cover the lab's own
+# traffic. A watch that pages on routine traffic gets muted, and a muted watch protects nothing.
+vault_audit_watch_mode: observe
+
+# Every audit response Vault wrote. The script parses the JSON itself.
+vault_audit_watch_query: '{host="vault-223", unit="vault.service"} |= "\"type\":\"response\""'
+
+# No audit line for this long is a finding: the shipper, the journal or the device stopped.
+vault_audit_watch_silence_seconds: 3600
+
+# A write (create, update, delete, patch) on one of these is privileged. fnmatch patterns on the
+# request path, where `*` also crosses a slash.
+vault_audit_watch_privileged_paths:
+  - "sys/policies/*"
+  - "sys/policy/*"
+  - "sys/auth/*"
+  - "sys/mounts/*"
+  - "sys/remount*"
+  - "sys/audit/*"
+  - "sys/generate-root*"
+  - "sys/rekey*"
+  - "sys/raw/*"
+  - "sys/quotas/*"
+  - "sys/config/*"
+  - "sys/plugins/*"
+  # Raft is the storage here: a snapshot restore replaces every secret and policy.
+  - "sys/storage/raft/*"
+  - "sys/seal"
+  - "sys/step-down"
+  - "sys/rotate*"
+  - "sys/leases/revoke-force/*"
+  - "sys/leases/revoke-prefix/*"
+  - "sys/mfa/*"
+  - "sys/namespaces/*"
+  # The break-glass mount's users.
+  - "auth/*/users/*"
+  - "auth/*/mfa*"
+  - "auth/*/role/*"
+  - "auth/*/roles/*"
+  - "auth/*/config"
+  - "auth/token/create*"
+  - "identity/*"
+  - "ssh-client-signer/config/*"
+  - "ssh-client-signer/roles/*"
+
+# The privileged writes each caller may make. A caller is `role:<auth role>` for a JWT or AppRole
+# login, `policies:<a,b>` for a token with no role, and `root`. A privileged write with no
+# matching row is a finding. A root token is always a finding, so it has no row.
+#
+# Keep a row as narrow as the policy that grants the write. A row here grants nothing in Vault:
+# it only says which writes are routine.
+vault_audit_watch_allowed:
+  # The tapped vault-config apply (vault-config-apply.tf): the names its token can write.
+  "role:vault-config-apply":
+    - "sys/policies/acl/deploy-*"
+    - "sys/policies/acl/plane-ci"
+    - "sys/policies/acl/secrets-register"
+    - "sys/policies/acl/pete-bot-cd"
+    - "auth/jwt-github/role/deploy-*"
+    - "auth/jwt-github/role/plane-ci"
+    - "auth/jwt-github/role/secrets-register"
+    - "ssh-client-signer/roles/deploy-*"
+  # The tapped claude-ops re-issue (claude-ops-reissue.tf).
+  "role:claude-ops-reissue":
+    - "auth/token/create/claude-ops"
+
+# Addresses Vault may hear from. A request from any other address is a finding. Empty turns the
+# rule off. Fill it from the first day of observe findings, not from a guess.
+vault_audit_watch_known_addresses: []
+
+# A Loki read that fails this many runs in a row pages once (page mode only).
+vault_audit_watch_read_failures_before_page: 3
+
+# node-exporter's textfile directory. The watch writes when it last finished a good run, and
+# roles/metric-alerts pages when that is old or absent (vault-audit-watch-stale, -unread).
+vault_audit_watch_textfile_dir: /var/lib/prometheus/node-exporter

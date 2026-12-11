@@ -1,0 +1,10 @@
+[Unit]
+Description=Run vault-audit-watch every {{ vault_audit_watch_interval }}
+
+[Timer]
+OnBootSec=3min
+OnUnitActiveSec={{ vault_audit_watch_interval }}
+AccuracySec=15s
+
+[Install]
+WantedBy=timers.target

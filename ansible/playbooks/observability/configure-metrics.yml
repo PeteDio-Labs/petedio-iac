@@ -19,3 +19,6 @@
     - grafana
     - vault-release-watch
     - metric-alerts
+    # Reads Vault's audit lines from Loki on this host. It needs the loki role, which
+    # observability/configure-logs.yml applies here.
+    - vault-audit-watch

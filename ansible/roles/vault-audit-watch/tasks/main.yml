@@ -1,0 +1,81 @@
+---
+- name: Create the config directory
+  ansible.builtin.file:
+    path: /etc/vault-audit-watch
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: Land the rules
+  ansible.builtin.copy:
+    content: "{{ vault_audit_watch_rules | to_nice_json }}\n"
+    dest: /etc/vault-audit-watch/rules.json
+    owner: root
+    group: root
+    mode: "0644"
+  vars:
+    vault_audit_watch_rules:
+      mode: "{{ vault_audit_watch_mode }}"
+      query: "{{ vault_audit_watch_query }}"
+      silence_seconds: "{{ vault_audit_watch_silence_seconds | int }}"
+      privileged_paths: "{{ vault_audit_watch_privileged_paths }}"
+      allowed: "{{ vault_audit_watch_allowed }}"
+      known_addresses: "{{ vault_audit_watch_known_addresses }}"
+      read_failures_before_page: "{{ vault_audit_watch_read_failures_before_page | int }}"
+
+# The textfile directory comes with Debian's prometheus-node-exporter. A missing directory means
+# the exporter is absent, and the stale rule would read nothing.
+- name: Read the textfile directory
+  ansible.builtin.stat:
+    path: "{{ vault_audit_watch_textfile_dir }}"
+  register: vault_audit_watch_dir
+
+- name: Refuse a host with no textfile directory
+  ansible.builtin.assert:
+    that: vault_audit_watch_dir.stat.isdir | default(false)
+    fail_msg: >-
+      {{ vault_audit_watch_textfile_dir }} does not exist on this host, so nothing would report a
+      watch that stopped. Run observability/configure-node-exporter.yml first.
+    success_msg: "{{ vault_audit_watch_textfile_dir }} exists."
+
+- name: Install the watch
+  ansible.builtin.copy:
+    src: vault-audit-watch.py
+    dest: /usr/local/sbin/vault-audit-watch
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: Install the units
+  ansible.builtin.template:
+    src: "vault-audit-watch.{{ item }}.j2"
+    dest: "/etc/systemd/system/vault-audit-watch.{{ item }}"
+    owner: root
+    group: root
+    mode: "0644"
+  loop: [service, timer]
+  notify: Reload systemd for vault-audit-watch
+
+- name: Apply the systemd reload before enabling the timer
+  ansible.builtin.meta: flush_handlers
+
+- name: Enable the timer
+  ansible.builtin.systemd:
+    name: vault-audit-watch.timer
+    enabled: true
+    state: started
+
+# Proof that the installed script runs with these rules and that Loki answers it. It is not proof
+# that audit lines arrive: the printed summary says how many it read. --check posts nothing and
+# keeps the cursor.
+- name: Run the watch once without posting
+  ansible.builtin.command: /usr/local/sbin/vault-audit-watch --check
+  register: vault_audit_watch_probe
+  changed_when: false
+  failed_when: vault_audit_watch_probe.rc not in [0]
+
+- name: Say what the watch examined
+  ansible.builtin.debug:
+    msg: "{{ (vault_audit_watch_probe.stdout_lines | default(['the watch printed nothing'], true))[-1] }}"
+  when: not ansible_check_mode
