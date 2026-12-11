@@ -152,7 +152,7 @@
   ansible.builtin.command: pvesh get /storage/{{ backup_store_pve_storage_id }} --output-format json
   register: backup_storage_cfg
   changed_when: false
-  check_mode: false  # a read, so a --check run sees the real config and reports drift
+  check_mode: false  # lab-action: read-only (reads the storage config so --check reports drift)
 
 - name: Make Proxmox treat an unmounted store as offline
   when:
@@ -181,9 +181,10 @@
   ansible.builtin.command: pvesm set {{ backup_store_pve_storage_id }} --prune-backups {{ backup_want_prune }}
   changed_when: true
 
-# Bounded to this one storage. It deletes archives beyond the retention just set, and nothing else.
+# Bounded to this one storage. It deletes archives beyond the retention and nothing else. It runs on
+# every apply, not only on drift, so a prune that failed after the retention write resumes on a rerun.
+# Its output is not parsed, so Ansible reports it as changed on every run.
 - name: Prune archives the new retention no longer keeps
-  when: backup_have_prune != backup_want_prune
   ansible.builtin.command: pvesm prune-backups {{ backup_store_pve_storage_id }}
   changed_when: true
 
