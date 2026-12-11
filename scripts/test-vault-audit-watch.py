@@ -423,5 +423,66 @@ code, _, findings, _, _, events = go(burst + ["{broken"], state={"state_lost": T
 check("the watch's own notices come before a burst, so the cap cannot cut them",
       any(f["rule"] == "unparsed" for f in events[:5]) and any("state file" in f["path"] for f in events[:5]), [f["rule"] for f in events[:5]])
 
+# Memory: a page of very large lines is asked for again with fewer lines.
+BIG = [[str(2000 + i), "L%d " % i + "z" * 2000] for i in range(400)]
+asked = []
+
+
+def big_opener(url, timeout=None):
+    import urllib.parse
+    q = urllib.parse.parse_qs(urllib.parse.urlparse(url).query)
+    asked.append(int(q["limit"][0]))
+    return Resp([r for r in BIG if int(q["start"][0]) <= int(r[0]) < int(q["end"][0])][:int(q["limit"][0])])
+
+
+keep_max, keep_min = w.BODY_MAX, w.MIN_PAGE
+w.BODY_MAX, w.MIN_PAGE = 200 * 1024, 10
+rows = list(w.loki_range("{q}", 1, 10**12, opener=big_opener))
+check("an answer over the byte limit is asked for again with a smaller page, and every line is still read",
+      asked[0] == w.PAGE_SIZE and asked[1] < w.PAGE_SIZE and {r[1] for r in rows} == {r[1] for r in BIG}, asked[:4])
+w.BODY_MAX = 1024
+try:
+    list(w.loki_range("{q}", 1, 10**12, opener=big_opener))
+    refused = False
+except RuntimeError:
+    refused = True
+check("a smallest page that is still too large is a read failure, not an empty read", refused)
+w.BODY_MAX, w.MIN_PAGE = keep_max, keep_min
+
+# A decoy "path" in a line the shipper broke.
+decoy = ('vault-audit: {"time":"t","type":"response","auth":{"display_name":"token","metadata":{"path":"kv' + '/data/x","note":"token=<redacted>},'
+         '"policies":["default"]},"request":{"id":"r","operation":"delete","path":"sys/audit/syslog","remote_address":"192.168.50.9"}}')
+code, _, findings, _, _, _ = go([decoy])
+check("a harmless path planted before the request does not hide the privileged one in a broken line",
+      ("privileged-write", "sys/audit/syslog", "unreadable-line") in [(f["rule"], f.get("path"), f.get("caller")) for f in findings], findings)
+
+# The last-good-run metric.
+import tempfile
+tmp = tempfile.mkdtemp()
+w.OUT, w.STATE, w.RULES = os.path.join(tmp, "m.prom"), os.path.join(tmp, "state.json"), os.path.join(tmp, "rules.json")
+json.dump(dict(RULES, mode="observe"), open(w.RULES, "w"))
+keep_run = w.run
+one = lambda q, a, b: iter([(a + 1, line("update", "sys/audit/x", apply))])  # noqa: E731
+w.run = lambda *a, **k: keep_run(*a, read=one, event_fn=lambda f, t: True, **k)
+rc = w.main(["x"])
+wrote = os.path.exists(w.OUT) and "vault_audit_watch_last_ok_run_timestamp_seconds 1" in open(w.OUT).read()
+check("a run that read its window and delivered its finding exits 0 and writes the last-good-run metric", rc == 0 and wrote, rc)
+os.remove(w.OUT)
+w.run = lambda *a, **k: keep_run(*a, read=one, event_fn=lambda f, t: False, **k)
+os.remove(w.STATE)
+rc = w.main(["x"])
+check("a run that could not deliver exits 2 and writes no metric", rc == 2 and not os.path.exists(w.OUT), rc)
+
+
+def down(q, a, b):
+    raise OSError("down")
+    yield
+
+
+w.run = lambda *a, **k: keep_run(*a, read=down, event_fn=lambda f, t: True, **k)
+rc = w.main(["x"])
+check("a run that could not read exits 2 and writes no metric", rc == 2 and not os.path.exists(w.OUT), rc)
+w.run = keep_run
+
 print("vault-audit-watch tests: ran %d checks, %d failed" % (ran, len(failures)))
-sys.exit(1 if failures or ran < 76 else 0)
+sys.exit(1 if failures or ran < 82 else 0)

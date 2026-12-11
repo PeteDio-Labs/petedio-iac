@@ -41,11 +41,14 @@ import urllib.parse
 import urllib.request
 
 LOKI = os.environ.get("VAULT_AUDIT_WATCH_LOKI", "http://127.0.0.1:3100")
+OUT = os.environ.get("VAULT_AUDIT_WATCH_OUT", "")  # textfile metrics; empty writes none
 RULES = os.environ.get("VAULT_AUDIT_WATCH_RULES", "/etc/vault-audit-watch/rules.json")
 STATE = os.environ.get("VAULT_AUDIT_WATCH_STATE", "/var/lib/vault-audit-watch/state.json")
 DISCORD_CURL = os.environ.get("VAULT_AUDIT_WATCH_DISCORD", "/etc/metric-alerts/discord.curl")
 PAGE_SIZE = 2000
-MAX_PAGES = 25          # 50,000 lines a run. More than that is its own finding.
+MAX_LINES = 50000       # lines a run. More than that is its own finding.
+BODY_MAX = 48 << 20     # bytes read of one answer from Loki
+MIN_PAGE = 30           # lines a page shrinks to when the lines are very large
 FIRST_WINDOW = 900      # seconds read on the first run, when there is no cursor
 LAG = 60                # a window ends this far behind now, so a line in flight is not skipped
 JWT_NAME = "jwt-github-"  # Vault names a JWT login "<mount path>-<user claim>"
@@ -66,24 +69,37 @@ WRITES = {"create", "update", "delete", "patch"}
 
 
 def loki_range(query, start_ns, end_ns, opener=urllib.request.urlopen):
-    """Yield (timestamp_ns, line) oldest first. Raises when Loki does not answer."""
-    pages = 0
+    """Yield (timestamp_ns, line) oldest first. Raises when Loki does not answer.
+
+    Memory is bounded: one answer is read up to BODY_MAX bytes. A page of very large lines (any
+    host can push them) is asked for again with fewer lines, down to MIN_PAGE. Loki refuses a
+    line over 256 KB, so a page of MIN_PAGE lines always fits.
+    """
+    count, limit = 0, PAGE_SIZE
     while start_ns < end_ns:
         url = "%s/loki/api/v1/query_range?%s" % (LOKI, urllib.parse.urlencode({
             "query": query, "start": str(start_ns), "end": str(end_ns),
-            "limit": str(PAGE_SIZE), "direction": "forward"}))
+            "limit": str(limit), "direction": "forward"}))
         with opener(url, timeout=20) as resp:
-            body = json.load(resp)
-        if body.get("status") != "success":
+            raw = resp.read(BODY_MAX + 1)
+        if len(raw) > BODY_MAX:
+            if limit <= MIN_PAGE:
+                raise RuntimeError("a page of %d lines is over %d MB" % (limit, BODY_MAX >> 20))
+            limit = max(MIN_PAGE, limit // 8)
+            continue
+        body = json.loads(raw)
+        del raw
+        if not isinstance(body, dict) or body.get("status") != "success":
             raise RuntimeError("Loki query failed: %s" % str(body)[:200])
         rows = sorted((int(ts), line) for s in body["data"]["result"] for ts, line in s["values"])
+        del body
         for row in rows:
             yield row
-        pages += 1
-        if len(rows) < PAGE_SIZE:
+        count += len(rows)
+        if len(rows) < limit:
             return
-        if pages >= MAX_PAGES:
-            raise OverflowError("more than %d lines in one window" % (PAGE_SIZE * MAX_PAGES))
+        if count >= MAX_LINES:
+            raise OverflowError("more than %d lines in one window" % MAX_LINES)
         # Start the next page AT the last timestamp, not after it: rows that share it may not all
         # have fit in this page. The caller drops the repeats. When one timestamp fills a whole
         # page, the rest of its rows are out of reach, and the caller must say so: a silent step
@@ -149,12 +165,15 @@ def damaged(text):
     request to break their own line. The caller of a broken line cannot be trusted, so it gets
     a name no allowed row can match, and the line still counts as unparsed.
     """
-    if '"type":"response"' not in text.replace(" ", "")[:400]:
+    ops = [m.group(1) for m in OP_RE.finditer(text)]
+    paths = [plain(m.group(1)) for m in PATH_RE.finditer(text)][:50]
+    addr = ADDR_RE.search(text)
+    op = next((o for o in ops if o in WRITES), None)
+    if not op or not paths:
         return None
-    op, path, addr = OP_RE.search(text), PATH_RE.search(text), ADDR_RE.search(text)
-    if not op or not path or op.group(1) not in WRITES:
-        return None
-    return {"id": "", "op": op.group(1), "path": plain(path.group(1)), "addr": plain(addr.group(1)) if addr else "",
+    # Every "path" in the line is kept: token metadata comes before the request in Vault's key
+    # order, and a caller could plant a harmless "path" there. evaluate() takes a privileged one.
+    return {"id": "", "op": op, "path": paths[-1], "paths": paths, "addr": plain(addr.group(1)) if addr else "",
             "role": "", "role_name": "", "name": "", "error": False, "policies": [], "authenticated": False, "damaged": True}
 
 
@@ -195,6 +214,9 @@ def evaluate(requests, rules):
     known = set(rules.get("known_addresses") or [])
     allowed = rules.get("allowed") or {}
     for r in requests:
+        if r.get("damaged"):
+            hit = [p for p in r["paths"] if matches(p, rules.get("privileged_paths") or [])]
+            r = dict(r, path=hit[0]) if hit else r
         who = caller(r)
         base = {"caller": who, "op": r["op"], "path": r["path"], "addr": r["addr"]}
         # A root token and a strange address are worth a line even when Vault refused the request.
@@ -460,6 +482,19 @@ def main(argv):
         with open(tmp, "w", encoding="utf-8") as fh:
             json.dump(new, fh)
         os.replace(tmp, STATE)
+    if code in (0, 1) and not check and OUT:
+        # roles/metric-alerts pages when this is old or absent: a watch that is killed, pinned or
+        # never started says nothing itself, in observe mode above all.
+        try:
+            with open(OUT + ".tmp", "w", encoding="utf-8") as fh:
+                fh.write("# HELP vault_audit_watch_last_ok_run_timestamp_seconds When the watch last read its window and delivered what it found.\n"
+                         "# TYPE vault_audit_watch_last_ok_run_timestamp_seconds gauge\n"
+                         "vault_audit_watch_last_ok_run_timestamp_seconds %d\n" % time.time())
+            os.chmod(OUT + ".tmp", 0o644)
+            os.replace(OUT + ".tmp", OUT)
+        except OSError as err:
+            print("vault-audit-watch: could not write %s (%s)" % (OUT, err), file=sys.stderr)
+            return 2
     # Findings are the script working, not failing. An unread window or an undelivered finding
     # fails the unit.
     return 2 if code in (2, 3) else 0

@@ -24,6 +24,21 @@
       known_addresses: "{{ vault_audit_watch_known_addresses }}"
       read_failures_before_page: "{{ vault_audit_watch_read_failures_before_page | int }}"
 
+# The textfile directory comes with Debian's prometheus-node-exporter. A missing directory means
+# the exporter is absent, and the stale rule would read nothing.
+- name: Read the textfile directory
+  ansible.builtin.stat:
+    path: "{{ vault_audit_watch_textfile_dir }}"
+  register: vault_audit_watch_dir
+
+- name: Refuse a host with no textfile directory
+  ansible.builtin.assert:
+    that: vault_audit_watch_dir.stat.isdir | default(false)
+    fail_msg: >-
+      {{ vault_audit_watch_textfile_dir }} does not exist on this host, so nothing would report a
+      watch that stopped. Run observability/configure-node-exporter.yml first.
+    success_msg: "{{ vault_audit_watch_textfile_dir }} exists."
+
 - name: Install the watch
   ansible.builtin.copy:
     src: vault-audit-watch.py

@@ -184,6 +184,17 @@ metric_alerts_rules:
     summary: "The Vault release check reports no metrics, so a security release would go unseen"
     expr: 'absent(vault_release_last_ok_run_timestamp_seconds)'
     for_runs: 3
+  # roles/vault-audit-watch runs every 2 minutes on this host. Nothing good for 20 minutes means
+  # it is failing, killed or pinned behind a window it cannot read or deliver, so privileged
+  # Vault writes go unwatched. The watch cannot say that itself, in observe mode above all.
+  - name: vault-audit-watch-stale
+    summary: "The Vault audit watch has not finished a good run in 20 minutes, so privileged Vault writes are unwatched. Read journalctl -u vault-audit-watch on metrics-240"
+    expr: 'time() - vault_audit_watch_last_ok_run_timestamp_seconds > 1200'
+    for_runs: 2
+  - name: vault-audit-watch-unread
+    summary: "The Vault audit watch reports no metrics, so nobody knows whether it runs"
+    expr: 'absent(vault_audit_watch_last_ok_run_timestamp_seconds)'
+    for_runs: 5
   # Service probes (PET-958), from roles/prometheus. probe_success is 0 when a target's probe fails.
   # core pages: Vault, Authentik on AWS and this host's own stores, none of which the pve03 backup
   # stops. minor goes to the digest, which the quiet window holds, because that job stops guests

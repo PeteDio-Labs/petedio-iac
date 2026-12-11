@@ -81,3 +81,7 @@ vault_audit_watch_known_addresses: []
 
 # A Loki read that fails this many runs in a row pages once (page mode only).
 vault_audit_watch_read_failures_before_page: 3
+
+# node-exporter's textfile directory. The watch writes when it last finished a good run, and
+# roles/metric-alerts pages when that is old or absent (vault-audit-watch-stale, -unread).
+vault_audit_watch_textfile_dir: /var/lib/prometheus/node-exporter

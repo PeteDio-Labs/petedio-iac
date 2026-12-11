@@ -5,7 +5,12 @@ After=network-online.target loki.service
 
 [Service]
 Type=oneshot
+Environment=VAULT_AUDIT_WATCH_OUT={{ vault_audit_watch_textfile_dir }}/vault_audit_watch.prom
 ExecStart=/usr/local/sbin/vault-audit-watch
+# Loki shares this host's 2 GB. A flood of large lines must cost this run, not Loki.
+MemoryMax=512M
+TimeoutStartSec=110
+ReadWritePaths={{ vault_audit_watch_textfile_dir }}
 StateDirectory=vault-audit-watch
 NoNewPrivileges=true
 ProtectSystem=strict
