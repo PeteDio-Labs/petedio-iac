@@ -437,9 +437,9 @@ case "$PROBE" in
         C="$(grep -cE 'caller=' "$TMP" || true)"
         echo "probe journal: read $N lines, $C carry caller=" ;;
       lines)
-        grep -E 'media ask answered|media ask failed|media act (done|failed)' "$TMP" | cut -c1-300 || true
-        C="$(grep -cE 'media ask answered|media ask failed|media act (done|failed)' "$TMP" || true)"
-        echo "probe journal: read $N lines, $C match a media ask or act phrase" ;;
+        grep -E 'media ask answered|media ask failed|media act (done|failed)|machine (shadow|handoff|shadow failed)' "$TMP" | cut -c1-300 || true
+        C="$(grep -cE 'media ask answered|media ask failed|media act (done|failed)|machine (shadow|handoff|shadow failed)' "$TMP" || true)"
+        echo "probe journal: read $N lines, $C match a media ask, act or machine phrase" ;;
       count) echo "probe journal: read $N lines of ${KV[unit]} from $S to $U UTC" ;;
     esac
     [ "$N" -gt 0 ] || { echo "FAILED: the window held 0 lines, so nothing was examined." >&2; exit 1; } ;;
