@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Offline tests for scripts/staging-power.py: the decision, and the two GitHub readers."""
+"""Offline tests for scripts/staging-power.py: the per-site clocks, the box decision and the readers."""
 import datetime as dt
 import importlib.util
 import pathlib
@@ -23,17 +23,53 @@ def eq(got, want, label):
         sys.exit(1)
 
 
-# decide: every cell of the table
-eq(sp.decide(True, FRESH, NOW, False)[0], "start", "pending+recent+stopped")
-eq(sp.decide(True, FRESH, NOW, True)[0], "none", "pending+recent+running")
-eq(sp.decide(False, FRESH, NOW, True)[0], "stop", "promoted+running (send it)")
-eq(sp.decide(False, FRESH, NOW, False)[0], "none", "promoted+stopped")
-eq(sp.decide(True, STALE, NOW, True)[0], "stop", "pending+idle+running")
-eq(sp.decide(True, STALE, NOW, False)[0], "none", "pending+idle+stopped")
-eq(sp.decide(True, None, NOW, True)[0], "stop", "no UI commit seen, running")
-eq(sp.decide(True, None, NOW, False)[0], "none", "no UI commit seen, stopped")
-# the idle boundary is exclusive at exactly 3 hours
-eq(sp.decide(True, NOW - dt.timedelta(hours=3), NOW, True)[0], "stop", "exactly 3h is idle")
+# site_action: each site decides on its own clock. A marker is the epoch second the clock started.
+H = 3600
+def ts(hours_ago):
+    return int((NOW - dt.timedelta(hours=hours_ago)).timestamp())
+
+def act(pending, push, marker, served):
+    return sp.site_action(pending, push, marker, served, NOW)[0]
+
+eq(act(True, FRESH, 0, False), "on", "pending, a recent push, no clock yet: on")
+eq(act(True, FRESH, ts(5), True), "on", "a push newer than the clock restarts it")
+eq(act(True, NOW - dt.timedelta(hours=6), ts(2), True), "none", "push older than the marker, 2h in: runs")
+eq(act(True, NOW - dt.timedelta(hours=30), 0, False), "none", "a push over 24h old never starts a clock")
+eq(act(True, NOW - dt.timedelta(hours=30), 0, True), "off", "a build served with no clock goes idle")
+eq(act(True, NOW - dt.timedelta(hours=26), ts(25), True), "off", "clock over 24h, build served: off")
+eq(act(True, NOW - dt.timedelta(hours=26), ts(25), False), "none", "clock over 24h, already idle: stays idle")
+eq(act(True, NOW - dt.timedelta(hours=26), ts(24), True), "off", "exactly 24h is the limit")
+eq(act(True, NOW - dt.timedelta(hours=26), ts(23.9), True), "none", "just under 24h still runs")
+eq(act(True, None, ts(2), True), "none", "no push time, clock running")
+eq(act(False, FRESH, ts(2), True), "reset", "merged: back to the placeholder")
+eq(act(False, None, 0, False), "none", "nothing pending, nothing to reset")
+eq(act(False, None, ts(30), False), "reset", "merged with a leftover marker: clear it")
+
+# box_action: the box follows its sites.
+eq(sp.box_action(False, ["on", "none"], [True, False], [True, False])[0], "start", "stopped, a site has a new push")
+eq(sp.box_action(False, ["none", "none"], [False, False], [True, True])[0], "none", "stopped, no new push")
+eq(sp.box_action(True, ["none", "off"], [True, False], [True, True])[0], "none", "one site served keeps the box up")
+eq(sp.box_action(True, ["off", "off"], [False, False], [True, True])[0], "stop", "every pending site expired: stop")
+eq(sp.box_action(True, ["reset", "off"], [False, False], [False, True])[0], "stop", "one merged, one expired: stop")
+eq(sp.box_action(True, ["reset", "reset"], [False, False], [False, False])[0], "teardown", "nothing pending: teardown")
+eq(sp.box_action(True, ["none", "reset"], [True, False], [True, False])[0], "none", "one merged, one running: keeps up")
+
+# The clocks are separate: a push to one site starts that site alone.
+eq([act(True, FRESH, 0, False), act(True, NOW - dt.timedelta(hours=6), ts(1), True)], ["on", "none"], "a push to one site leaves the other's clock alone")
+
+# load_sites checks the shipped list
+sites = sp.load_sites()
+eq([x["name"] for x in sites], ["portfolio", "dashboard"], "the shipped site list")
+for bad in ('[]', '[{"name": "A b", "base": "/x", "source": "branch", "repo": "o/r", "branch": "b"}]',
+            '[{"name": "x", "base": "/x", "source": "branch", "repo": "o/r"}]'):
+    tmp = pathlib.Path("/tmp/sites-test.json"); tmp.write_text(bad)
+    old = sp.SITES_FILE; sp.SITES_FILE = tmp
+    try:
+        sp.load_sites(); eq(True, False, "bad list accepted: " + bad)
+    except sp.Abort:
+        eq(True, True, "bad list refused")
+    finally:
+        sp.SITES_FILE = old
 
 # pending_from_files
 eq(sp.pending_from_files([]), False, "identical branches")
@@ -55,5 +91,10 @@ eq(sp.newest_ui_commit(log)["sha"], "c" * 40, "skips bot and sync-subject commit
 eq(sp.newest_ui_commit(log[:1]), None, "only sync commits: none")
 eq(sp.newest_ui_commit([]), None, "empty log")
 eq(sp.newest_ui_commit([{"sha": "e" * 40, "author": None, "commit": {"message": "UI fix"}}])["sha"], "e" * 40, "author may be null")
+
+# newest_asset_time
+eq(sp.newest_asset_time({"assets": []}), None, "release with no asset")
+eq(sp.newest_asset_time({"assets": [{"updated_at": "2026-11-14T10:00:00Z"}, {"updated_at": "2026-11-14T11:00:00Z"}]}),
+   dt.datetime(2026, 11, 14, 11, 0, tzinfo=dt.timezone.utc), "newest asset time")
 
 print(f"staging-power: {checked} checks passed")

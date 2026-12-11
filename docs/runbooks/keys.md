@@ -98,3 +98,21 @@ credentials**. The next `sync` then refuses for that agent until you run `reissu
 `keys.py` prints names, versions, owners and dates. Each command's last line says what it read,
 for example `keys sync: read 2 agents, 0 Vault entries, 0 Cloudflare agent tokens; created 2`.
 It registers each new secret with `::add-mask::` and never prints a Cloudflare response body.
+
+## Internal keys
+
+An internal key is a random bearer for a LAN service. It has no Cloudflare token, so no door maps it.
+
+| What | Where |
+|---|---|
+| The list | `internals:` in `secrets/callers.yml` (name and owner) |
+| The value | Vault, `kv/callers/internal/<name>`, field `token` |
+| The record | custom metadata: `owner`, `kind`, `created_at`, `expires_at`, `last_actor`, `last_run` |
+
+- **Mint:** add the entry, merge, then run `keys.yml` with `action=sync`. The plan lists `create-internal <name>`, and Pedro taps `lab-write`.
+- **Replace:** run `action=rotate name=<name>`. The old value stops working when the service redeploys with the new one, because a bearer has no overlap window.
+- **Revoke:** delete the entry and run `action=sync`. Vault destroys the key.
+- **Audit:** each mint, rotation and revocation prints `audit: <verb> internal <name> ... actor <login> run <id>`. The line holds no value. Vault's own audit log records the write.
+- **Expiry:** the 90 days is a rotation deadline. Nothing rejects the key when it passes. `action=list` and the register's nightly check warn 21 days ahead. Renew and reissue apply to edge keys only.
+- **Who reads the value:** the service's own deploy role, with a grant for that one path. `keys-sync` can write the value but cannot read it back, so a run never holds one it did not just create, and masks it before use.
+

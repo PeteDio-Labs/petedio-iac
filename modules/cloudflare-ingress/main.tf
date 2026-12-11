@@ -30,8 +30,10 @@ locals {
   }]
 
   # One CNAME per hostname, keyed by the hostname. For a route with no `hostname`, that is
-  # its key, so every existing record keeps its address.
-  hostnames = toset(values(local.host_of))
+  # its key, so every existing record keeps its address. A route with dns = false keeps its
+  # ingress rule but no record, because its caller owns the record: auth.pdlab.dev points at
+  # either this tunnel or the authentik-aws one (PET-932).
+  hostnames = toset([for k, r in var.routes : local.host_of[k] if r.dns])
 
   # Required trailing catch-all. Same object shape as route_rules (nulls where N/A) so
   # the list element type unifies.
@@ -87,6 +89,10 @@ resource "cloudflare_zero_trust_access_policy" "route" {
   account_id = var.account_id
   name       = "${each.key} — allow"
   decision   = "allow"
+
+  # A policy session beats the application session, and the provider defaults it to 24h.
+  # Match the route's own duration so a longer app session is not cut short.
+  session_duration = each.value.session_duration
 
   # Precedence: explicit emails (one or more people) > email domain > everyone. Provider v5
   # uses attribute syntax ({ email = { email = ... } }), not v4's nested include {} blocks.
@@ -156,6 +162,17 @@ resource "cloudflare_zero_trust_access_application" "route" {
   session_duration          = each.value.session_duration
   allowed_idps              = each.value.allowed_idps
   auto_redirect_to_identity = length(each.value.allowed_idps) > 0
+
+  # CORS for a route another of our pages calls from the browser. The origins are named, never
+  # "all", and credentials are allowed so the viewer's own Access cookie rides along. Null when
+  # the route names no origin.
+  cors_headers = length(each.value.cors_allowed_origins) > 0 ? {
+    allowed_origins   = each.value.cors_allowed_origins
+    allowed_methods   = ["GET", "OPTIONS"]
+    allowed_headers   = ["accept", "content-type"]
+    allow_credentials = true
+    max_age           = 600
+  } : null
 
   # v5 `policies` is a list of objects (ListNestedAttribute), not bare IDs. A bare-string
   # element passes `terraform validate` (the for_each .id is unknown at validate time) but

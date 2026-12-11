@@ -1,15 +1,111 @@
 ---
 # See defaults/main.yml for why this exists.
 
+- name: Require the facts the allowlist needs
+  ansible.builtin.assert:
+    that: ansible_facts['default_ipv4']['address'] is defined
+    fail_msg: The allowlist needs this host's own address from gathered facts (ansible_facts['default_ipv4']). Run with fact gathering on.
+
+# The allowlist loads before prometheus rebinds, so the API is never open to the whole LAN. It is its
+# own table and unit, as in configure-media-dash.yml, and never touches /etc/nftables.conf.
+- name: Install nftables
+  ansible.builtin.apt:
+    name: nftables
+    state: present
+    update_cache: true
+    cache_valid_time: 3600
+
+- name: Create the allowlist directory
+  ansible.builtin.file:
+    path: /etc/prometheus-allowlist
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: Install the query allowlist ruleset
+  ansible.builtin.template:
+    src: prometheus-allowlist.nft.j2
+    dest: /etc/prometheus-allowlist/allowlist.nft
+    owner: root
+    group: root
+    mode: "0644"
+    validate: /usr/sbin/nft -c -f %s
+  notify: Reload prometheus allowlist
+
+- name: Install the allowlist unit
+  ansible.builtin.template:
+    src: prometheus-allowlist.service.j2
+    dest: /etc/systemd/system/prometheus-allowlist.service
+    owner: root
+    group: root
+    mode: "0644"
+  notify: Reload prometheus allowlist
+
+- name: Enable and start the allowlist
+  ansible.builtin.systemd:
+    name: prometheus-allowlist
+    enabled: true
+    state: started
+    daemon_reload: true
+
+- name: Flush handlers so the allowlist is live before prometheus rebinds
+  ansible.builtin.meta: flush_handlers
+
+- name: Read the live allowlist
+  ansible.builtin.command:
+    cmd: nft list table inet prometheus_allow
+  register: prometheus_allow_live
+  changed_when: false
+
+- name: Assert the allowlist is loaded before prometheus binds the LAN
+  ansible.builtin.assert:
+    that:
+      - (prometheus_port | string) in prometheus_allow_live.stdout
+      - "'iif \"lo\" accept' in prometheus_allow_live.stdout"
+      - prometheus_query_sources | select('in', prometheus_allow_live.stdout) | list | length == prometheus_query_sources | length
+      - "'reject' in prometheus_allow_live.stdout"
+      - prometheus_allow_live.stdout.index('reject') > prometheus_allow_live.stdout.rindex('accept')
+    fail_msg: >-
+      table inet prometheus_allow does not carry a loopback accept, every one of
+      {{ prometheus_query_sources }} on {{ prometheus_port }}/tcp, and a reject.
+    success_msg: >-
+      prometheus_allow accepts lo, this host and {{ prometheus_query_sources | join(', ') }} on
+      {{ prometheus_port }}/tcp, and rejects everything else.
+
+# prometheus must not start unless the allowlist is loaded, even after a reboot or a failed unit.
+- name: Create the prometheus unit drop-in directory
+  ansible.builtin.file:
+    path: /etc/systemd/system/prometheus.service.d
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: Require the allowlist before prometheus starts
+  ansible.builtin.copy:
+    content: |
+      [Unit]
+      Requires=prometheus-allowlist.service
+      After=prometheus-allowlist.service
+    dest: /etc/systemd/system/prometheus.service.d/allowlist.conf
+    owner: root
+    group: root
+    mode: "0644"
+  notify: Reload prometheus allowlist
+
 - name: Install prometheus and the exporter for this host
   ansible.builtin.apt:
     name:
       - prometheus
       - prometheus-node-exporter
+      - prometheus-blackbox-exporter
     state: present
     update_cache: true
     cache_valid_time: 3600
 
+# Debian's postinst can start prometheus on its default address. The allowlist is already loaded
+# above, so that window is closed to the LAN; the restart below applies the real listen address.
 - name: Set retention and the listen address
   ansible.builtin.copy:
     content: |
@@ -19,6 +115,25 @@
     group: root
     mode: "0644"
   notify: Restart prometheus
+
+- name: Set the blackbox exporter's listen address
+  ansible.builtin.copy:
+    content: |
+      ARGS="--web.listen-address={{ prometheus_blackbox_listen }} --config.file=/etc/prometheus/blackbox.yml"
+    dest: /etc/default/prometheus-blackbox-exporter
+    owner: root
+    group: root
+    mode: "0644"
+  notify: Restart blackbox exporter
+
+- name: Land the blackbox modules
+  ansible.builtin.template:
+    src: blackbox.yml.j2
+    dest: /etc/prometheus/blackbox.yml
+    owner: root
+    group: root
+    mode: "0644"
+  notify: Restart blackbox exporter
 
 # promtool refuses a config that does not parse, so a bad scrape list never reaches the live file.
 - name: Land the scrape config
@@ -39,13 +154,13 @@
     name: "{{ item }}"
     enabled: true
     state: started
-  loop: [prometheus, prometheus-node-exporter]
+  loop: [prometheus, prometheus-node-exporter, prometheus-blackbox-exporter]
 
 # A green unit is not a working store. Wait until Prometheus is ready, then ask it how many
 # targets it holds and how many answered, so the result names what was examined.
 - name: Wait until prometheus is ready
   ansible.builtin.uri:
-    url: "http://{{ prometheus_listen }}/-/ready"
+    url: "http://{{ prometheus_local_addr }}/-/ready"
     return_content: true
   register: prometheus_ready
   until: prometheus_ready.status == 200
@@ -58,7 +173,7 @@
 
 - name: Read back the targets
   ansible.builtin.uri:
-    url: "http://{{ prometheus_listen }}/api/v1/targets?state=active"
+    url: "http://{{ prometheus_local_addr }}/api/v1/targets?state=active"
     return_content: true
   register: prometheus_targets
 
@@ -71,19 +186,22 @@
         prometheus_targets.json.data.activeTargets | length ==
         (prometheus_node_targets | length) + 1
         + (prometheus_extra_jobs | map(attribute='targets') | map('length') | sum)
+        + (prometheus_blackbox_targets | length)
       - prometheus_targets.json.data.activeTargets | selectattr('health', 'equalto', 'up') | list | length >= 1
       # An extra job is listed on purpose, so a target that is down fails the play. Node targets
-      # may be down while their exporters roll out, so they are not held to this.
+      # may be down while their exporters roll out, so they are not held to this. A blackbox
+      # target is held to it too, but only on the exporter's own answer: a service that fails its
+      # probe still scrapes up, and a service down is data for the alert rules, not a failed play.
       - >-
         prometheus_targets.json.data.activeTargets
-        | selectattr('scrapePool', 'in', prometheus_extra_jobs | map(attribute='job') | list)
+        | selectattr('scrapePool', 'in', (prometheus_extra_jobs | map(attribute='job') | list) + ['blackbox'])
         | rejectattr('health', 'equalto', 'up') | list | length == 0
     fail_msg: >-
       prometheus holds {{ prometheus_targets.json.data.activeTargets | length }} active targets and
       {{ prometheus_targets.json.data.activeTargets | selectattr('health', 'equalto', 'up') | list | length }} up;
-      the config declares {{ (prometheus_node_targets | length) + 1 }} plus the extra jobs. Extra-job
-      targets that are not up: {{ prometheus_targets.json.data.activeTargets
-      | selectattr('scrapePool', 'in', prometheus_extra_jobs | map(attribute='job') | list)
+      the config declares {{ (prometheus_node_targets | length) + 1 }} plus the extra jobs and
+      {{ prometheus_blackbox_targets | length }} probes. Extra-job and probe targets that are not up: {{ prometheus_targets.json.data.activeTargets
+      | selectattr('scrapePool', 'in', (prometheus_extra_jobs | map(attribute='job') | list) + ['blackbox'])
       | rejectattr('health', 'equalto', 'up') | map(attribute='scrapeUrl') | list }}.
 
 - name: Report what the store examined

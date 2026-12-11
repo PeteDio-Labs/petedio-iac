@@ -5,7 +5,7 @@
 #   scripts/lab-action.sh lab_updates   # scripts/lab-updates.sh
 #   scripts/lab-action.sh playbook_check <playbook.yml>   # scripts/lab-playbook.sh check
 #   scripts/lab-action.sh playbook_apply <playbook.yml>   # only in the lab-write job
-#   scripts/lab-action.sh lab_probe <journal|mtrace|media_ask|guests|health|backup_jobs|ollama_ps|prometheus|guest_unit|schedule> "<key=value ...>"   # read-only, on 237
+#   scripts/lab-action.sh lab_probe <journal|mtrace|media_ask|guests|health|backup_jobs|vzdump_log|ollama_ps|prometheus|guest_unit|schedule|gateway> "<key=value ...>"   # read-only, on 237
 #   scripts/lab-action.sh repo_vars     # prints the allowlisted repo variables from $REPO_VARS_JSON; reaches no node
 #
 # .github/workflows/lab-action.yml calls this on a homelab runner when a thread dispatches it, so
@@ -55,7 +55,7 @@ case "$ACTION" in
   playbook_check|playbook_apply)
     # The name must match a fixed pattern and appear in the allowlist before anything is signed.
     # This needs no PyYAML, so it holds on a runner without it.
-    if ! [[ "$TARGET" =~ ^[a-z0-9][a-z0-9-]*\.yml$ ]] \
+    if ! [[ "$TARGET" =~ ^([a-z0-9][a-z0-9-]*/)?[a-z0-9][a-z0-9-]*\.yml$ ]] \
        || ! sed -e 's/#.*//' -e 's/[[:space:]]//g' "$REPO_ROOT/scripts/lab-playbooks.txt" | grep -qxF "$TARGET"; then
       echo "REFUSED: '$TARGET' is not a playbook name in scripts/lab-playbooks.txt." >&2
       exit 2
@@ -64,13 +64,13 @@ case "$ACTION" in
       python3 "$REPO_ROOT/scripts/lab-playbook-guard.py" "$TARGET" || exit 2
     fi
     CMD=("$REPO_ROOT/scripts/lab-playbook.sh" "${ACTION#playbook_}" "$TARGET")
-    SUMMARY='^playbook (check|apply) [a-z0-9-]+\.yml: [0-9]+ of [0-9]+ hosts' ;;
+    SUMMARY='^playbook (check|apply) ([a-z0-9-]+/)?[a-z0-9-]+\.yml: [0-9]+ of [0-9]+ hosts' ;;
   # A read-only probe inside LXC 237 (PET-878, PET-879). scripts/lab-probe.sh validates each value against a
   # strict pattern and reads lab-agent's own token inside 237; nothing is placed.
   lab_probe)
-    [[ "$TARGET" =~ ^(journal|mtrace|media_ask|guests|health|backup_jobs|ollama_ps|prometheus|guest_unit|schedule)$ ]] || { echo "REFUSED: '$TARGET' is not a probe (journal, mtrace, media_ask, guests, health, backup_jobs, ollama_ps, prometheus, guest_unit, schedule)." >&2; exit 2; }
+    [[ "$TARGET" =~ ^(journal|mtrace|media_ask|guests|health|backup_jobs|vzdump_log|ollama_ps|prometheus|guest_unit|schedule|gateway)$ ]] || { echo "REFUSED: '$TARGET' is not a probe (journal, mtrace, media_ask, guests, health, backup_jobs, vzdump_log, ollama_ps, prometheus, guest_unit, schedule, gateway)." >&2; exit 2; }
     CMD=("$REPO_ROOT/scripts/lab-probe.sh" "$TARGET" "$PROBE_ARGS")
-    SUMMARY='^probe (journal|mtrace|media_ask|guests|health|backup_jobs|ollama_ps|prometheus|guest_unit|schedule):' ;;
+    SUMMARY='^probe (journal|mtrace|media_ask|guests|health|backup_jobs|vzdump_log|ollama_ps|prometheus|guest_unit|schedule|gateway):' ;;
   *) echo "REFUSED: '$ACTION' is not an allowlisted action (lab_verify, lab_updates, lab_probe, repo_vars, playbook_check, playbook_apply)." >&2; exit 2 ;;
 esac
 
@@ -78,12 +78,12 @@ for v in VAULT_ADDR VAULT_CACERT VAULT_TOKEN; do
   [ -n "${!v:-}" ] || { echo "ABORT: $v is not set; the job did not log in to Vault." >&2; exit 1; }
 done
 
-# The nodes' host keys, pinned by ansible/playbooks/configure-lab-runner-known-hosts.yml. Check
+# The nodes' host keys, pinned by ansible/playbooks/access/configure-lab-runner-known-hosts.yml. Check
 # before anything is signed, so a runner without them mints no certificate.
 KNOWN_HOSTS="${LAB_KNOWN_HOSTS:-/etc/ssh/lab-node-known-hosts}"
 for h in 192.168.50.10 192.168.50.11 192.168.50.12; do
   grep -qE "(^|,)$h ssh-ed25519 " "$KNOWN_HOSTS" 2>/dev/null || {
-    echo "ABORT: no pinned host key for $h in $KNOWN_HOSTS; run configure-lab-runner-known-hosts.yml." >&2
+    echo "ABORT: no pinned host key for $h in $KNOWN_HOSTS; run access/configure-lab-runner-known-hosts.yml." >&2
     exit 1
   }
 done

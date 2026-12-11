@@ -2,13 +2,17 @@
 # agents' Cloudflare Access service tokens (design https://claude.ai/artifact/6A23RZ9uT4X74qWX5sHBuy).
 #
 # WHAT EACH MAY DO.
-#   keys-list  read and list KV metadata under kv/callers/edge: agent names, versions, owner,
-#              token id and expiry. Never a value. Minted with no approval.
-#   keys-sync  keys-list, plus write kv/data/callers/edge/* (the one-header value), write and
-#              delete its metadata (revocation destroys the entry), and read
+#   keys-list  read and list KV metadata under kv/callers/edge and kv/callers/internal: names,
+#              versions, owner, token id and expiry. Never a value. Minted with no approval.
+#   keys-sync  keys-list, plus write kv/data/callers/edge/* (the one-header value) and
+#              kv/data/callers/internal/* (a minted bearer), write and delete their metadata
+#              (revocation destroys the entry), and read
 #              kv/services/keys-cloudflare, a Cloudflare token that can edit Access service tokens
 #              only. Minted only after Pedro approves the lab-write environment.
-# Neither can read any other kv/data path, so a bug in keys.py cannot touch a service's secrets.
+# Neither can read any other kv/data path, and keys-sync cannot read back a value it wrote (it has
+# create and update on kv/data/callers/*, never read), so a bug in keys.py cannot touch a
+# service's secrets or leak a minted one. A service reads its own internal key through its own
+# deploy role, with a grant for that one path.
 #
 # ⚠ THE FIRST APPLY OF THIS FILE IS PEDRO'S. The gated vault-config-apply path writes only
 # deploy-*, plane-ci and secrets-register names, and scripts/vault-config-guard.py protects
@@ -21,6 +25,12 @@ resource "vault_policy" "keys_list" {
       capabilities = ["list"]
     }
     path "kv/metadata/callers/edge/*" {
+      capabilities = ["read", "list"]
+    }
+    path "kv/metadata/callers/internal" {
+      capabilities = ["list"]
+    }
+    path "kv/metadata/callers/internal/*" {
       capabilities = ["read", "list"]
     }
   EOT
@@ -37,6 +47,15 @@ resource "vault_policy" "keys_sync" {
       capabilities = ["create", "update", "read", "list", "delete"]
     }
     path "kv/data/callers/edge/*" {
+      capabilities = ["create", "update"]
+    }
+    path "kv/metadata/callers/internal" {
+      capabilities = ["list"]
+    }
+    path "kv/metadata/callers/internal/*" {
+      capabilities = ["create", "update", "read", "list", "delete"]
+    }
+    path "kv/data/callers/internal/*" {
       capabilities = ["create", "update"]
     }
     path "kv/data/services/keys-cloudflare" {

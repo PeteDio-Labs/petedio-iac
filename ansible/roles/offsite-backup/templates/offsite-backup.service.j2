@@ -1,0 +1,11 @@
+# {{ ansible_managed }}
+[Unit]
+Description=Offsite backup of {{ offsite_backup_name }} to S3
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart={{ offsite_backup_script }}
+Nice=10
+NoNewPrivileges=true

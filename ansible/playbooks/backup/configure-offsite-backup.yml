@@ -1,0 +1,43 @@
+---
+# backup/configure-offsite-backup.yml — install the daily offsite backup on the three hosts that hold
+# what the lab cannot rebuild: Plane's database (postgres-231), Plane's attachments (minio-245) and
+# the Terraform state (minio-221). Each sends to the write-only S3 bucket from environments/offsite-backup.
+#
+# Not on lab-playbooks.txt: the runner cannot reach guest containers. Run from the Mac or 247:
+#   ansible-playbook playbooks/backup/configure-offsite-backup.yml
+# Order: apply environments/offsite-backup, run this, then scripts/seed-offsite-backup.sh places the key.
+# The key can come before or after this play. The first run after both is `systemctl start offsite-backup`.
+# Runbook: docs/runbooks/offsite-backup.md.
+
+- name: Offsite backup of Plane's database
+  hosts: postgres-rds-231
+  become: true
+  roles:
+    - role: offsite-backup
+      vars:
+        offsite_backup_source: pgdump
+        offsite_backup_name: plane-db
+        offsite_backup_pg_database: plane
+
+- name: Offsite backup of Plane's attachments
+  hosts: minio-data-245
+  become: true
+  roles:
+    - role: offsite-backup
+      vars:
+        offsite_backup_source: minio
+        offsite_backup_name: plane-files
+        offsite_backup_minio_bucket: plane
+        # Plane has stored no attachments yet, so the bucket is empty. The empty archive still
+        # proves the listing, the upload and the status object work, and it holds the count at 0.
+        offsite_backup_allow_empty: true
+
+- name: Offsite backup of the Terraform state
+  hosts: minio-221
+  become: true
+  roles:
+    - role: offsite-backup
+      vars:
+        offsite_backup_source: minio
+        offsite_backup_name: tfstate
+        offsite_backup_minio_bucket: tfstate

@@ -1,4 +1,4 @@
-{# Managed by Ansible (configure-vault.yml) — do not edit on the host. #}
+{# Managed by Ansible (vault/configure-vault.yml) — do not edit on the host. #}
 ui = true
 
 # disable_mlock = true: this is an UNPRIVILEGED LXC, where mlock/CAP_IPC_LOCK is
@@ -19,7 +19,28 @@ listener "tcp" {
   address       = "0.0.0.0:8200"
   tls_cert_file = "/opt/vault/tls/vault.crt"
   tls_key_file  = "/opt/vault/tls/vault.key"
+
+  # Public traffic reaches Vault through the cloudflared connector on this host (PET-947), which
+  # connects from loopback and carries the visitor's address in X-Forwarded-For. Trust that header
+  # from loopback only, so a LAN client cannot claim another address, and so rate limit quotas
+  # count each visitor on their own. A request with no header keeps the peer address.
+  x_forwarded_for_authorized_addrs       = ["127.0.0.1"]
+  x_forwarded_for_reject_not_authorized  = false
+  x_forwarded_for_reject_not_present     = false
+  x_forwarded_for_hop_skips              = 0
 }
 
 api_addr     = "https://192.168.50.223:8200"
 cluster_addr = "https://192.168.50.223:8201"
+{% if vault_awskms_key_id is defined %}
+
+# Auto-unseal through AWS KMS (docs/runbooks/vault-kms-seal.md). The credentials are not here:
+# /etc/vault.d/awskms.env holds them and the vault.service drop-in loads it. The IAM user can
+# only use this one key, and only from the lab's public address.
+#
+# Migrating from Shamir needs only this stanza. Vault 2.0.1 refuses `seal "shamir" { disabled = "true" }`.
+seal "awskms" {
+  region     = "{{ vault_awskms_region | default('us-east-2') }}"
+  kms_key_id = "{{ vault_awskms_key_id }}"
+}
+{% endif %}

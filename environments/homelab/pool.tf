@@ -50,19 +50,20 @@ locals {
   # Its container, ollama-246, is.
   pool_lxc_members = var.manage_resource_pool ? {
     # registry and tailscale are no longer declared — see their .tf files.
-    vault      = module.vault.vm_id
-    postgres   = module.postgres_host.vm_id
-    runner     = module.runner.vm_id
-    runner_2   = module.runner_2.vm_id
-    authentik  = module.authentik.vm_id
-    minio_data = module.minio_data.vm_id
-    plane      = module.plane.vm_id
-    media_dash = module.media_dash.vm_id
-    claude     = module.claude_code.vm_id
-    codex      = module.codex.vm_id
-    metrics    = module.metrics.vm_id
-    ollama     = module.ollama.vm_id
-    staging    = module.staging.vm_id
+    vault        = module.vault.vm_id
+    postgres     = module.postgres_host.vm_id
+    runner       = module.runner.vm_id
+    runner_2     = module.runner_2.vm_id
+    runner_write = module.runner_write.vm_id
+    authentik    = module.authentik.vm_id
+    minio_data   = module.minio_data.vm_id
+    plane        = module.plane.vm_id
+    media_dash   = module.media_dash.vm_id
+    claude       = module.claude_code.vm_id
+    codex        = module.codex.vm_id
+    metrics      = module.metrics.vm_id
+    ollama       = module.ollama.vm_id
+    staging      = module.staging.vm_id
   } : {}
 
   # LXCs that exist on the cluster but have NO Terraform module here, so there is
@@ -75,7 +76,7 @@ locals {
   # Each of these is unmanaged for its own reason, not by oversight:
   #   221 minio      the Terraform S3 STATE BACKEND. TF cannot create the host
   #                  that stores TF state — see minio-state-backend.tf. Config-as-
-  #                  code only, via configure-minio.yml.
+  #                  code only, via services/configure-minio.yml.
   #   102 flaresolverr  pve02. Community-script container, never captured.
   #   112 cloud-flare-main  pve02. The cloudflared tunnel connector.
   #

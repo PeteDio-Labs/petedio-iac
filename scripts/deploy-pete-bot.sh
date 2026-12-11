@@ -32,6 +32,10 @@ ANSIBLE_DIR="$REPO_ROOT/ansible"
 SRC="${PETE_BOT_SRC:-$REPO_ROOT/../pete-bot}"
 BIN="$SRC/dist/pete-bot"
 LAB_BIN="$SRC/dist/lab-agent"
+DOCTOR_BIN="$SRC/dist/media-doctor"
+# llm-gateway (repo PeteDio-Labs/llm-gateway), the model gateway (PET-964). Built and installed only when kv/services/llm-gateway is seeded.
+LLM_SRC="${LLM_GATEWAY_SRC:-$REPO_ROOT/../llm-gateway}"
+LLM_BIN="$LLM_SRC/dist/petedio-llm"
 VAULT_TOKEN_KEYCHAIN_ITEM="${VAULT_TOKEN_KEYCHAIN_ITEM:-vault-root-token}"
 
 export VAULT_ADDR="${VAULT_ADDR:-https://192.168.50.223:8200}"
@@ -142,7 +146,23 @@ LAB_SEARCH_TOKEN="$(field token 2>/dev/null || true)"
 SNAPSHOT="$(read_optional kv/services/lab-agent-media)"
 LAB_MTRACE_TOKEN="$(field mtrace_token 2>/dev/null || true)"
 LAB_BAZARR_KEY="$(field bazarr_key 2>/dev/null || true)"
-unset SNAPSHOT
+# Optional (PET-976): media-doctor's bearer and its own read-only tracerr caller token. Absent leaves it uninstalled.
+SNAPSHOT="$(read_optional kv/services/lab-agent-doctor)"
+DOCTOR_TOKEN="$(field token 2>/dev/null || true)"
+DOCTOR_TRACERR_TOKEN="$(field tracerr_token 2>/dev/null || true)"
+# Optional (PET-964): the model gateway's bearer. Absent leaves it uninstalled and lab-agent asking Ollama direct.
+SNAPSHOT="$(read_optional kv/services/llm-gateway)"
+LLM_TOKEN="$(field ask_token 2>/dev/null || true)"
+# Optional (llm-gateway#5): the gateway's Vault login. Both present turns its hosted Anthropic lanes on.
+LLM_VAULT_ROLE_ID="$(field vault_role_id 2>/dev/null || true)"
+LLM_VAULT_SECRET_ID="$(field vault_secret_id 2>/dev/null || true)"
+# The same bearer from the key manager (PET-986), which wins when it exists. pete-bot's deploy.yml reads the two
+# paths in this order too, so a Mac deploy and a CI deploy hand the play the same value.
+SNAPSHOT="$(read_optional kv/callers/internal/llm-gateway-shared)"
+LLM_SHARED_TOKEN="$(field token 2>/dev/null || true)"
+LLM_TOKEN_SOURCE="kv/services/llm-gateway ask_token (fallback; the key manager path is not minted)"
+if [ -n "$LLM_SHARED_TOKEN" ]; then LLM_TOKEN="$LLM_SHARED_TOKEN"; LLM_TOKEN_SOURCE="kv/callers/internal/llm-gateway-shared (key manager)"; fi
+unset SNAPSHOT LLM_SHARED_TOKEN
 echo "  resolved the 5 required values"
 if [ -n "$PB_DESK_APP_ID" ] && [ -n "$PB_DESK_INSTALLATION_ID" ] && [ -n "$PB_DESK_APP_PEM" ]; then
   echo "  merge desk: App present"
@@ -179,6 +199,16 @@ if [ -n "$PB_UPDATES_TOKEN" ]; then
 else
   echo "  /update: no github_updates_token, so /update will say it is not configured"
 fi
+if [ -n "$LLM_TOKEN" ]; then
+  echo "  llm-gateway: token present from $LLM_TOKEN_SOURCE, so the play installs it and points lab-agent and pete-bot at it"
+else
+  echo "  llm-gateway: kv/services/llm-gateway is not seeded, so it stays off (run scripts/seed-llm-gateway.sh)"
+fi
+if [ -n "$LLM_TOKEN" ] && [ -n "$LLM_VAULT_ROLE_ID" ] && [ -n "$LLM_VAULT_SECRET_ID" ]; then
+  echo "  llm-gateway: Vault login present, so the hosted Anthropic lanes switch on and it reads the key itself"
+else
+  echo "  llm-gateway: no Vault login, so the hosted Anthropic lanes stay off (run scripts/seed-llm-gateway-anthropic.sh)"
+fi
 if [ -n "$LAB_ASK" ] && [ -n "$LAB_PVE_SECRET" ]; then
   echo "  lab-agent: both paths seeded, so the play installs it"
 else
@@ -201,8 +231,32 @@ if [ "$BUILD" = "1" ]; then
     file "$LAB_BIN" | grep -qi 'x86-64\|x86_64' || die "built lab-agent binary is not x86-64 — check the --target."
     printf '  %s (%s)\n' "$LAB_BIN" "$(du -h "$LAB_BIN" | cut -f1)"
   fi
+  # media-doctor is a third entrypoint in the same repo (PET-976), built the same way.
+  if [ -n "$DOCTOR_TOKEN" ]; then
+    ( cd "$SRC" && bun run build:doctor-binary >/dev/null )
+    [ -x "$DOCTOR_BIN" ] || die "build produced no $DOCTOR_BIN."
+    file "$DOCTOR_BIN" | grep -qi 'x86-64\|x86_64' || die "built media-doctor binary is not x86-64 — check the --target."
+    printf '  %s (%s)\n' "$DOCTOR_BIN" "$(du -h "$DOCTOR_BIN" | cut -f1)"
+  fi
+  # The model gateway is its own repo (PET-964), built the same way.
+  if [ -n "$LLM_TOKEN" ]; then
+    [ -f "$LLM_SRC/package.json" ] || die "kv/services/llm-gateway is seeded, but there is no llm-gateway clone at $LLM_SRC. Set LLM_GATEWAY_SRC."
+    # The same freshness rule as $SRC (PET-859). A clone from before llm-gateway#2 builds and passes /health,
+    # but has no /v1/chat and binds every interface, so check the tree and not only the build.
+    git -C "$LLM_SRC" fetch --quiet origin main || die "cannot fetch origin/main in $LLM_SRC, so I cannot tell whether it is current."
+    git -C "$LLM_SRC" merge-base --is-ancestor origin/main HEAD \
+      || die "$LLM_SRC ($(git -C "$LLM_SRC" rev-parse --short HEAD)) does not contain origin/main ($(git -C "$LLM_SRC" rev-parse --short origin/main)). Run git pull --ff-only there."
+    grep -q '/v1/chat' "$LLM_SRC/src/app.ts" && grep -q 'LLM_BIND' "$LLM_SRC/src/index.ts" \
+      || die "$LLM_SRC lacks /v1/chat or the loopback bind (llm-gateway#2), so it is too old to deploy."
+    ( cd "$LLM_SRC" && bun install --frozen-lockfile >/dev/null && bun run build:binary >/dev/null )
+    [ -x "$LLM_BIN" ] || die "build produced no $LLM_BIN."
+    file "$LLM_BIN" | grep -qi 'x86-64\|x86_64' || die "built llm-gateway binary is not x86-64 — check the --target."
+    printf '  %s (%s)\n' "$LLM_BIN" "$(du -h "$LLM_BIN" | cut -f1)"
+  fi
 else
   [ -x "$BIN" ] || die "--no-build given but no binary at $BIN."
+  [ -z "$LLM_TOKEN" ] || [ -x "$LLM_BIN" ] || die "--no-build given but no llm-gateway binary at $LLM_BIN."
+  [ -z "$DOCTOR_TOKEN" ] || [ -x "$DOCTOR_BIN" ] || die "--no-build given but no media-doctor binary at $DOCTOR_BIN."
   [ -z "$LAB_ASK" ] || [ -x "$LAB_BIN" ] || die "--no-build given but no lab-agent binary at $LAB_BIN."
 fi
 
@@ -225,6 +279,8 @@ LAB_PVE_ID="$LAB_PVE_ID" LAB_PVE_SECRET="$LAB_PVE_SECRET" LAB_PVE_ENDPOINT="$LAB
 LAB_PVE_CA="$LAB_PVE_CA" LAB_PLANE_TOKEN="$LAB_PLANE_TOKEN" LAB_SEARCH_TOKEN="$LAB_SEARCH_TOKEN" \
 LAB_MTRACE_TOKEN="$LAB_MTRACE_TOKEN" LAB_BAZARR_KEY="$LAB_BAZARR_KEY" \
 PB_CODEX_REVIEW_BEARER="$PB_CODEX_REVIEW_BEARER" \
+LLM_TOKEN="$LLM_TOKEN" LLM_BIN="$LLM_BIN" LLM_VAULT_ROLE_ID="$LLM_VAULT_ROLE_ID" LLM_VAULT_SECRET_ID="$LLM_VAULT_SECRET_ID" \
+DOCTOR_TOKEN="$DOCTOR_TOKEN" DOCTOR_TRACERR_TOKEN="$DOCTOR_TRACERR_TOKEN" DOCTOR_BIN="$DOCTOR_BIN" \
 python3 -c '
 import json, os
 json.dump({
@@ -254,6 +310,13 @@ json.dump({
     "lab_agent_search_token":        os.environ.get("LAB_SEARCH_TOKEN", ""),
     "lab_agent_mtrace_token":        os.environ.get("LAB_MTRACE_TOKEN", ""),
     "lab_agent_bazarr_key":          os.environ.get("LAB_BAZARR_KEY", ""),
+    "llm_gateway_ask_token":         os.environ.get("LLM_TOKEN", ""),
+    "llm_gateway_binary_src":        os.environ["LLM_BIN"] if os.environ.get("LLM_TOKEN") else "",
+    "llm_gateway_vault_role_id":     os.environ.get("LLM_VAULT_ROLE_ID", ""),
+    "llm_gateway_vault_secret_id":   os.environ.get("LLM_VAULT_SECRET_ID", ""),
+    "media_doctor_token":            os.environ.get("DOCTOR_TOKEN", ""),
+    "media_doctor_tracerr_token":    os.environ.get("DOCTOR_TRACERR_TOKEN", ""),
+    "media_doctor_binary_src":       os.environ["DOCTOR_BIN"] if os.environ.get("DOCTOR_TOKEN") else "",
 }, open(os.environ["OUT"], "w"))
 '
 

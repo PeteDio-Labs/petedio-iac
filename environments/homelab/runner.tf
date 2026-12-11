@@ -14,10 +14,10 @@
 # land, the org-scoping (PET-79) means every PeteDio-Labs repo is an entry point.
 #
 # PET-79: re-registered from petedio-iac-REPO scope to ORG scope so it serves all
-# PeteDio-Labs repos, and Docker was installed (configure-runner-docker.yml) so app
+# PeteDio-Labs repos, and Docker was installed (services/configure-runner-docker.yml) so app
 # CI can build images + use service containers. The legacy org runner ci-runner
 # (LXC 116, no Docker, not in IaC) was deregistered + stopped. PET-80: the runner
-# REGISTRATION is now codified — ../../ansible/playbooks/configure-runner.yml folds in
+# REGISTRATION is now codified — ../../ansible/playbooks/services/configure-runner.yml folds in
 # Docker and registers the runner with the org (mint-at-runtime reg token from a
 # Vault-stored PAT). TF owns the LXC; that play owns everything inside. Rebuild/register
 # path: ../../docs/runbooks/runner-232-rebuild.md.
@@ -91,7 +91,7 @@ output "runner_id" {
 # runner-233 (LXC 233) — SECOND self-hosted runner, on pve02 (PET-128). Adds CI capacity on
 # both cluster nodes; pve02 gained ~421 GB HDD `pve02-shared` + a debian-12 LXC template in
 # PET-127. Mirrors runner-232 (org-scoped to PeteDio-Labs; Docker via
-# configure-runner-docker.yml; registration is OUT-OF-BAND — org reg token + config.sh — so
+# services/configure-runner-docker.yml; registration is OUT-OF-BAND — org reg token + config.sh — so
 # TF owns only the LXC). This is GREENFIELD (no moved{} block — unlike runner-232, which was
 # a state-move of a pre-existing container).
 #
@@ -108,7 +108,7 @@ output "runner_id" {
 # Out-of-band prerequisites (operator — see the PR Manual steps): SDN.Use for the IaC token
 # on pve02's vmbr0 SDN zone (new-NIC create 403s otherwise — GOTCHAS); `pct set 233
 # --features nesting=1,keyctl=1` for Docker; the .233 DHCP reservation. Runner registration
-# is codified — `ansible-playbook configure-runner.yml --limit runner-233` (PET-80).
+# is codified — `ansible-playbook services/configure-runner.yml --limit runner-233` (PET-80).
 module "runner_2" {
   source = "../../modules/proxmox-lxc"
 
@@ -145,4 +145,45 @@ module "runner_2" {
 output "runner_2_id" {
   description = "VMID of the second self-hosted runner container (pve02)."
   value       = module.runner_2.vm_id
+}
+
+# runner-write (LXC 250): the runner for the gated vault-config apply, and nothing else (PET-993).
+#
+# WHY A SEPARATE BOX. Runners 232 and 233 are long-lived services that every repository in the org
+# can target, and a job leaves its user's files and processes behind for the next job. A job that
+# holds a token Pedro approved must not start on a box where unapproved code ran before it. This
+# box takes jobs from petedio-iac only, and a root-owned gate refuses every job except the listed
+# workflow files on main (ansible/playbooks/services/configure-runner-write.yml).
+#
+# It sits on pve03 beside Vault and the state bucket, which are all the apply job reaches. It has
+# no Docker and no LXC features, so nothing here needs configure-lxc-features.yml.
+#
+# ⚠ TERRAFORM OWNS THE CONTAINER ONLY. Until the playbook registers the runner, a job that asks
+# for the `lab-write` label waits in the queue. docs/runbooks/lab-write-runner.md has the order.
+module "runner_write" {
+  source = "../../modules/proxmox-lxc"
+
+  vm_id          = 250
+  hostname       = "runner-write-250"
+  ipv4_address   = "192.168.50.250/24"
+  ssh_public_key = var.ssh_public_key
+
+  target_node      = "pve03"
+  cores            = 2
+  memory_dedicated = 2048
+  memory_swap      = 512
+  disk_size        = 12
+
+  # pve03 has no thin pool, so the root disk goes on its directory store, as runner-232's does.
+  datastore_id = "local"
+  bridge       = "vmbr0"
+
+  template_file_id = "local:vztmpl/debian-13-standard_13.6-1_amd64.tar.zst"
+
+  description = "GitHub Actions runner for the gated vault-config apply only (PET-993). Managed by Terraform."
+}
+
+output "runner_write_id" {
+  description = "VMID of the runner that takes only the gated vault-config apply."
+  value       = module.runner_write.vm_id
 }

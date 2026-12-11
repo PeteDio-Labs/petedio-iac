@@ -38,9 +38,10 @@ step "Compiling the binary"
 # ⚠ NAME THE TARGET. `bun build --compile` builds for the machine it runs on. From 247
 # that is Linux x86_64 and matches 237 by luck; from the Mac it is a Mach-O arm64
 # binary, which the playbook copied into place and systemd refused with
-# `Exec format error` (PET-521). The extra argument is appended to the package's
-# build script.
-( cd "$SRC" && bun install --frozen-lockfile >/dev/null && bun run build --target=bun-linux-x64 )
+# `Exec format error` (PET-521). The package's build:linux script names the target.
+# Don't append --target to `bun run build`: that script ends in `cp`, which takes the
+# flag as its destination and fails with "Not a directory" (PET-976).
+( cd "$SRC" && bun install --frozen-lockfile >/dev/null && bun run build:linux )
 [ -x "$SRC/dist/mtrace" ] || die "bun run build produced no dist/mtrace."
 file -b "$SRC/dist/mtrace" | grep -q '^ELF 64-bit.*x86-64' \
   || die "dist/mtrace is not a Linux x86-64 binary: $(file -b "$SRC/dist/mtrace")"
@@ -49,9 +50,12 @@ ls -lh "$SRC/dist/mtrace"
 step "Reading kv/services/media/dashboard"
 TMP="$(mktemp -d)"; trap 'rm -rf "$TMP"' EXIT
 umask 077
+# Callers the key manager minted (kv/callers/internal/tracerr-<caller>, PET-978) win over a
+# legacy token_<caller> field.
+"$REPO_ROOT/scripts/internal-callers.sh" tracerr "$TMP/internal.json"
 vault kv get -format=json kv/services/media/dashboard \
   | python3 -c '
-import json, os, sys, yaml
+import json, os, sys
 d = json.load(sys.stdin)["data"]["data"]
 missing = [k for k in ("ssh_private_key", "ssh_public_key") if not d.get(k)]
 if missing:
@@ -67,6 +71,7 @@ for key, value in d.items():
         caller_tokens[key[len("token_"):]] = value
 if d.get("api_token") and "pete-bot" not in caller_tokens:
     caller_tokens["pete-bot"] = d["api_token"]
+caller_tokens.update(json.load(open(sys.argv[2])))
 
 if not caller_tokens:
     sys.exit("kv/services/media/dashboard has no caller tokens (token_<name> fields, or "
@@ -80,7 +85,8 @@ if not cd_pub and os.environ.get("ALLOW_NO_CD_KEY") != "1":
              "scripts/seed-media-dash-cd-key.sh, then run this again. "
              "ALLOW_NO_CD_KEY=1 skips the key on purpose.")
 
-yaml.safe_dump({
+# JSON is valid YAML, so ansible reads this file as extra vars and the Mac needs no PyYAML.
+json.dump({
     "media_dash_ssh_private_key": d["ssh_private_key"],
     "media_dash_ssh_public_key": d["ssh_public_key"],
     "mtrace_caller_tokens": caller_tokens,
@@ -88,7 +94,7 @@ yaml.safe_dump({
     # scripts/seed-media-dash-cd-key.sh writes it.
     "media_dash_cd_public_key": cd_pub,
 }, open(sys.argv[1], "w"))
-' "$TMP/extra.yml"
+' "$TMP/extra.yml" "$TMP/internal.json"
 
 step "Running configure-media-dash.yml"
 cd "$REPO_ROOT/ansible"
