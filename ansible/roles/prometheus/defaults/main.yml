@@ -65,7 +65,9 @@ prometheus_extra_jobs:
 # window holds: the pve03 backup stops guests from 02:40 to 03:20 ET, and a nightly page for that is
 # noise. Core holds only what that job does not stop: Vault (excluded from it), Authentik on AWS, and
 # this host's own stores. Targets come from the Kuma monitors in roles/uptime-kuma; the mesh Plex
-# addresses (192.168.86.x) are left out until a route from 240 is proved.
+# addresses (192.168.86.x) are left out until a route from 240 is proved. tracerr is left out too:
+# 237's nftables accepts its port only from the Pi (192.168.50.4), the trust boundary in
+# configure-media-dash.yml, and Kuma already probes it from there. Do not widen that list for a probe.
 prometheus_blackbox_listen: "127.0.0.1:9115"
 prometheus_blackbox_addr: "127.0.0.1:9115"
 prometheus_blackbox_targets:
@@ -86,7 +88,6 @@ prometheus_blackbox_targets:
   - { service: flaresolverr, url: "http://192.168.50.150:8191/", module: http_2xx, tier: minor }
   - { service: ollama, url: "http://192.168.50.246:11434/api/version", module: http_2xx, tier: minor }
   - { service: search, url: "http://192.168.50.246:8526/healthz", module: http_2xx, tier: minor }
-  - { service: tracerr, url: "http://192.168.50.237:8237/health", module: http_2xx, tier: minor }
   - { service: public-portfolio, url: "https://pdlab.dev/", module: http_2xx, tier: minor }
   - { service: public-seer, url: "https://seer.pdlab.dev/", module: http_2xx, tier: minor }
   - { service: postgres, url: "192.168.50.231:5432", module: tcp_connect, tier: minor }

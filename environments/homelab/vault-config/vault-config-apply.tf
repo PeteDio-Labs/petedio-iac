@@ -63,6 +63,12 @@ locals {
     path "sys/quotas/rate-limit/*" {
       capabilities = ["read"]
     }
+    # The two vault_auth_backend resources (userpass, oidc) read each mount's tune settings. Vault 2.2.2 answers
+    # that read with 403 unless the token also holds sudo, and the plan stops with "error reading tune information
+    # from Vault" (run 48817613673). The grant covers the tune read of one auth mount at a time, with no write.
+    path "sys/mounts/auth/+/tune" {
+      capabilities = ["read", "sudo"]
+    }
   EOT
 }
 
