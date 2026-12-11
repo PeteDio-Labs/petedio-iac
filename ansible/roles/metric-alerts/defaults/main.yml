@@ -188,7 +188,9 @@ metric_alerts_rules:
   # it is failing, killed or pinned behind a window it cannot read or deliver, so privileged
   # Vault writes go unwatched. The watch cannot say that itself, in observe mode above all.
   - name: vault-audit-watch-stale
-    summary: "The Vault audit watch has not finished a good run in 20 minutes, so privileged Vault writes are unwatched. Read journalctl -u vault-audit-watch on metrics-240"
+    summary: >-
+      The Vault audit watch has not finished a good run in 20 minutes, so privileged Vault writes
+      are unwatched. Read journalctl -u vault-audit-watch on metrics-240
     expr: 'time() - vault_audit_watch_last_ok_run_timestamp_seconds > 1200'
     for_runs: 2
   - name: vault-audit-watch-unread
