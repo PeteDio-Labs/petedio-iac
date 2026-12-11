@@ -17,6 +17,12 @@ at all. A finding is one line: the rule, the caller, the operation, the path and
 MODES. `observe` pushes each finding to Loki as an event and prints it. `page` also sends one
 Discord DM per run. Start in observe, read a day of findings, add the rows the lab needs, then page.
 
+SPLIT LINES. The journal on 223 cuts an audit line longer than 2000 characters into two or more
+entries, and nearly half of Vault's responses are that long. So the query asks for every line of
+the unit, and the watch joins a cut line to the entries that follow it before it parses anything.
+A first part with no rest, and a rest with no first part, each count as unparsed. Vault's own log
+lines and its audit request entries share the unit: the watch counts them and judges neither.
+
 WHAT IT CANNOT SEE. Loki takes pushes with no authentication, so another host could add fake
 lines. Every distinct line is judged, so a fake line can raise a finding and cannot stand in for
 a real one. The syslog copy is best effort: journald drops lines above its rate limit, and Vault
@@ -26,7 +32,7 @@ lose lines from this copy, and the file on 223 still holds them. A stopped shipp
 Loki takes pushes without a credential, and any fresh line resets the silence clock.
 
 THE LAST LINE SAYS WHAT WAS EXAMINED: the window, the lines read, how many were new and how many
-did not parse, the requests judged, the privileged writes among them and the findings. An hour
+did not parse, the cut lines joined, the lines that are not audit responses, the requests judged, the privileged writes among them and the findings. An hour
 with no line is the `silence` finding. A first run that reads no line proves nothing yet.
 """
 import fnmatch
@@ -51,6 +57,9 @@ BODY_MAX = 24 << 20     # bytes read of one answer from Loki
 MIN_PAGE = 30           # lines a page shrinks to when the lines are very large
 FIRST_WINDOW = 900      # seconds read on the first run, when there is no cursor
 LAG = 60                # a window ends this far behind now, so a line in flight is not skipped
+SPLIT_AT = 2000         # characters at which the journal on 223 cuts a line; the rules can override it
+HOLD_NS = 5_000_000_000  # the parts of one line arrive microseconds apart; past this a part is not a rest
+MAX_PARTS = 140         # Loki refuses a line over 256 KB, so no real line has more parts
 JWT_NAME = "jwt-github-"  # Vault names a JWT login "<mount path>-<user claim>"
 
 
@@ -113,10 +122,129 @@ def loki_range(query, start_ns, end_ns, opener=urllib.request.urlopen):
         limit = min(PAGE_SIZE, limit * 2)  # grow back after a page that fit
 
 
-def parse(line):
+def whole(text):
+    """True when the text from its first brace on is one JSON object."""
+    start = text.find("{")
+    if start < 0:
+        return False
+    try:
+        return isinstance(json.loads(text[start:]), dict)
+    except (ValueError, RecursionError):
+        return False
+
+
+class Joiner:
+    """Put back together the audit lines the journal cut.
+
+    feed() takes Loki's rows oldest first and returns the rows to judge: a whole line as it came,
+    and a cut line as one row at its first part's timestamp. A first part is a line of exactly the
+    cut length that opens an object and is not a whole object. It is held until a row completes it.
+    A row that does not complete it, or comes more than HOLD_NS later, releases it as it is, which
+    the caller counts as unparsed.
+
+    Anyone on the LAN can push a line to Loki, so a pushed row can land between two parts and be
+    joined in place of the real rest. The real rest then has no first part, and a rest alone is
+    unparsed, which is a finding. So a joined row also carries its first part: the caller reads the
+    write in that part on its own (first_part_write) and reports it when the joined line tells a
+    different story. A fake part can change what one line says and cannot do it quietly.
+
+    Rows are (timestamp, text, first part or None).
+    """
+
+    def __init__(self, split_at=SPLIT_AT):
+        self.n = split_at
+        self.held = None  # (first timestamp, text so far, last timestamp, parts, prefix)
+        self.joined = 0
+
+    def full(self, line):
+        return bool(self.n) and (len(line) == self.n or len(line.encode("utf-8", "surrogatepass")) == self.n)
+
+    def first(self, line):
+        at = line.find("{")
+        return self.full(line) and 0 <= at <= 40 and '"' not in line[:at] and line[at:at + 2] == '{"' and not whole(line)
+
+    def feed(self, ts, line):
+        out = []
+        if self.held:
+            hts, text, last, parts, prefix = self.held
+            if 0 <= ts - last <= HOLD_NS and parts < MAX_PARTS:
+                rest = line[len(prefix):] if prefix and line.startswith(prefix) else line
+                both = text + rest
+                if whole(both):
+                    self.held = None
+                    self.joined += 1
+                    return [(hts, both, both[:self.n])]
+                if self.full(line) and not self.first(line):
+                    self.held = (hts, both, ts, parts + 1, prefix)
+                    return []
+            out.append((hts, text, None))
+            self.held = None
+        if self.first(line):
+            self.held = (ts, line, ts, 1, line[:line.find("{")])
+            return out
+        out.append((ts, line, None))
+        return out
+
+    def flush(self):
+        out = [(self.held[0], self.held[1], None)] if self.held else []
+        self.held = None
+        return out
+
+
+AUDIT_MARK = re.compile(r'"type"\s*:\s*"(?:request|response)"|"(?:auth|request|response)"\s*:\s*\{|"operation"\s*:')
+
+
+def sort_line(text):
+    """("other" | "request" | "audit", parsed). Only an "audit" row is judged.
+
+    The query returns every line of Vault's unit. "other" is Vault's own log line. "request" is the
+    audit entry Vault writes before it answers: the response entry carries the same fields and the
+    outcome, so the watch judges that one. Anything else that looks like an audit entry is "audit",
+    and a parsed value of None means it could not be read, which the caller counts as unparsed.
+    """
+    start = text.find("{")
+    entry = False  # False: not JSON, which a rest with no brace in it is too
+    if start >= 0:
+        try:
+            entry = json.loads(text[start:])
+        except (ValueError, RecursionError):
+            entry = False
+    if entry is False and not AUDIT_MARK.search(text):
+        return "other", None
+    if entry is not False:
+        if not isinstance(entry, dict):
+            return "other", None
+        if entry.get("type") == "request" and isinstance(entry.get("request"), dict):
+            req = entry["request"]
+            return "request", {"op": req.get("operation"), "path": req.get("path")}
+        if entry.get("type") != "response" and "request" not in entry and "auth" not in entry:
+            return "other", None
+    try:
+        return "audit", parse(text)
+    except Exception:  # noqa: BLE001 - one hostile line must not stop the lines behind it
+        return "audit", None
+
+
+def first_part_write(part, told):
+    """The write a first part names when the joined line does not tell the same one, else None.
+
+    `told` is what the joined line says (op and path), or None when it could not be read. A path
+    cut at the end of the part still matches the full path it starts.
+    """
+    found = damaged(part)
+    if not found:
+        return None
+    if told and told.get("op") == found["op"] and isinstance(told.get("path"), str):
+        path = plain(told["path"])
+        if path in found["paths"] or (found["paths"] and path.startswith(found["paths"][-1])):
+            return None
+    return found
+
+
+def parse(line, kind="response"):
     """One audit response as a flat dict, or None for a line that does not parse as one.
 
-    The query asks Loki for response entries only, so the caller counts a None as unparsed.
+    sort_line() passes only lines that look like an audit entry, so the caller counts a None as unparsed.
     """
     start = line.find("{")
     if start < 0:
@@ -125,7 +253,7 @@ def parse(line):
         e = json.loads(line[start:])
     except (ValueError, RecursionError):  # a deeply nested line raises RecursionError
         return damaged(line[start:])
-    if not isinstance(e, dict) or e.get("type") != "response":
+    if not isinstance(e, dict) or e.get("type") != kind:
         return None
     # Anyone on the LAN can push a line to Loki. A field of the wrong type must make the line
     # unparsed (which is a finding), never an exception that stops every later run at this line.
@@ -362,13 +490,16 @@ def run(rules, state, now, mode, read=loki_range, post_fn=post, event_fn=push_ev
     cursor = int(state.get("cursor_ns") or (now - LAG - FIRST_WINDOW) * 1e9)
     old = state.get("seen") or {}
     lines, fresh, unparsed, requests, seen = 0, 0, 0, [], {}
+    joined, not_audit, audit_fresh = 0, 0, 0
+    asked = []  # joined request entries, judged when no response with the same id was read
     findings = []
     reached = end_ns
     overlap_blind = False
+    split_at = rules.get("split_at")
+    split_at = split_at if isinstance(split_at, int) and not isinstance(split_at, bool) and split_at >= 0 else SPLIT_AT
 
-    def take(ts, line):
-        nonlocal lines, fresh, unparsed
-        lines += 1
+    def take(ts, line, part=None):
+        nonlocal fresh, unparsed, not_audit, audit_fresh
         key = line_key(ts, line)
         if key in seen:
             return
@@ -376,10 +507,28 @@ def run(rules, state, now, mode, read=loki_range, post_fn=post, event_fn=push_ev
         if key in old:
             return
         fresh += 1
-        try:
-            r = parse(line)
-        except Exception:  # noqa: BLE001 - one hostile line must not stop the lines behind it
-            r = None
+        kind, r = sort_line(line)
+        if part:
+            # A joined line whose first part names a write the whole line does not: judge that
+            # write too, with no trusted caller, and count the line as one that was not read cleanly.
+            odd = first_part_write(part, r)
+            if odd:
+                unparsed += 1
+                requests.append(odd)
+        if kind == "request" and part:
+            # A pushed rest can end a cut response with "type":"request", and a request entry is
+            # not judged. So a joined request entry is kept, and judged below unless this run read
+            # the response with the same request id.
+            try:
+                asked.append(parse(line, "request"))
+            except Exception:  # noqa: BLE001 - one hostile line must not stop the lines behind it
+                asked.append(None)
+        if kind != "audit":
+            # Vault's own log lines must not reset the silence clock: only audit entries prove the device works.
+            audit_fresh += kind == "request"
+            not_audit += 1
+            return
+        audit_fresh += 1
         if r is None or r.get("damaged"):
             unparsed += 1
         if r is not None:
@@ -389,10 +538,14 @@ def run(rules, state, now, mode, read=loki_range, post_fn=post, event_fn=push_ev
         # Forward first: the lines since the last run. This part always gets further than the
         # last run did, whatever else is in Loki.
         last_ts = cursor
+        fwd = Joiner(split_at)
+        crowded = False
         try:
             for ts, line in read(rules["query"], cursor, end_ns):
                 last_ts = max(last_ts, ts)
-                take(ts, line)
+                lines += 1
+                for row in fwd.feed(ts, line):
+                    take(*row)
         except OverflowError as err:
             # Judge what was read and resume from there. The cursor must not pass the unread tail.
             reached = last_ts
@@ -400,15 +553,33 @@ def run(rules, state, now, mode, read=loki_range, post_fn=post, event_fn=push_ev
         except Crowd as err:
             # The rows past the page at this timestamp cannot be read. Say so and step past them.
             reached = err.ts + 1
+            crowded = True
             findings.append({"rule": "overflow", "path": "%s at %s UTC, and the ones past the first page were NOT checked; "
                                                          "read that second in Grafana" % (err, time.strftime("%H:%M:%S", time.gmtime(err.ts / 1e9)))})
+        # A first part read in the last seconds of the window may have its rest just past the end.
+        # Stop the cursor at that part, judge nothing of it, and let the next run read both. The
+        # cursor still moves, because the part is newer than where this run started.
+        if fwd.held and not crowded and fwd.held[0] > cursor and reached - fwd.held[2] < HOLD_NS:
+            reached = fwd.held[0]
+            fwd.held = None
+        for row in fwd.flush():
+            take(*row)
+        joined += fwd.joined
         # Then the look-back, for a line the shipper delivered late with its original timestamp.
         # It is a second look at lines already judged, so when it is too large to read, the watch
         # says so once and keeps going forward.
         if not first_run:
             try:
-                for ts, line in read(rules["query"], max(0, cursor - overlap_ns), cursor):
-                    take(ts, line)
+                back = Joiner(split_at)
+                try:
+                    for ts, line in read(rules["query"], max(0, cursor - overlap_ns), cursor):
+                        lines += 1
+                        for row in back.feed(ts, line):
+                            take(*row)
+                finally:
+                    for row in back.flush():
+                        take(*row)
+                    joined += back.joined
             except (OverflowError, Crowd) as err:
                 said = state.get("overlap_blind")
                 said = float(said) if isinstance(said, (int, float)) and not isinstance(said, bool) else 0.0
@@ -424,6 +595,12 @@ def run(rules, state, now, mode, read=loki_range, post_fn=post, event_fn=push_ev
             new["read_paged"] = post_fn("**Vault audit watch** cannot read Loki, so Vault writes are unwatched.\n" + summary[:1500])
         return 2, summary, [{"rule": "unreadable", "path": str(err)[:160]}], new
 
+    answered = {r["id"] for r in requests if r.get("id")}
+    for r in asked:
+        if r is None:
+            unparsed += 1
+        elif not r["id"] or r["id"] not in answered:
+            requests.append(r)
     found, privileged = evaluate(requests, rules)
     findings += collapse(found)
     if state.get("state_lost"):
@@ -432,22 +609,22 @@ def run(rules, state, now, mode, read=loki_range, post_fn=post, event_fn=push_ev
     if unparsed:
         # The shipper rewrites credential-shaped text before a line leaves 223, which can break
         # the JSON. A line nobody could read is not a line that was checked.
-        findings.append({"rule": "unparsed", "path": "%d audit lines matched the query and did not parse, so they were not checked" % unparsed})
+        findings.append({"rule": "unparsed", "path": "%d audit lines did not parse, so they were not checked" % unparsed})
 
     # Silence. Vault answers requests all day (renewals, CI logins), so an empty stretch means the
     # shipper, the journal or the audit device stopped. One finding when it starts, not one a run.
     # A first run with no line starts the clock: it does not prove the pipeline works.
-    last_line = now if fresh else float(state.get("last_line") or now)
+    last_line = now if audit_fresh else float(state.get("last_line") or now)
     silent_for = now - last_line
     limit = int(rules.get("silence_seconds") or 3600)
     silent = silent_for >= limit
     if silent and not state.get("silent"):
         findings.append({"rule": "silence", "path": "no Vault audit line reached Loki for %d minutes" % (silent_for // 60)})
 
-    summary = ("vault-audit-watch: read %d lines from %s to %s UTC (%d not seen before, %d of those unparsed); "
-               "judged %d requests, %d privileged writes; %d findings; mode %s"
+    summary = ("vault-audit-watch: read %d lines from %s to %s UTC (%d not seen before, %d of those unparsed; "
+               "%d cut lines joined, %d not audit responses); judged %d requests, %d privileged writes; %d findings; mode %s"
                % (lines, time.strftime("%H:%M:%S", time.gmtime((cursor if first_run else max(0, cursor - overlap_ns)) / 1e9)),
-                  time.strftime("%H:%M:%S", time.gmtime(reached / 1e9)), fresh, unparsed, len(requests),
+                  time.strftime("%H:%M:%S", time.gmtime(reached / 1e9)), fresh, unparsed, joined, not_audit, len(requests),
                   privileged, len(findings), mode))
     keep_from = reached - overlap_ns
     kept = {k: ts for k, ts in list(old.items()) + list(seen.items()) if ts >= keep_from}

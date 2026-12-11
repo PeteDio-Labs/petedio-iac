@@ -262,7 +262,8 @@ ld = importlib.machinery.SourceFileLoader("watch", "/usr/local/sbin/vault-audit-
 spec = importlib.util.spec_from_loader("watch", ld); w = importlib.util.module_from_spec(spec); ld.exec_module(w)
 rules = json.load(open("/etc/vault-audit-watch/rules.json"))
 now = time.time(); start = int((now - H * 3600) * 1e9); end = int(now * 1e9)
-lines = 0; seen = set(); c = collections.Counter(); over = ""; bad = 0
+lines = 0; seen = set(); c = collections.Counter(); over = ""; bad = 0; other = 0
+j = w.Joiner(rules.get("split_at") if isinstance(rules.get("split_at"), int) else w.SPLIT_AT)
 def pre(path):
     parts = path.split("/")
     if parts[0] == "kv" and len(parts) > 2:
@@ -273,13 +274,23 @@ def pre(path):
 def clean(v, n):
     return "".join(ch if 32 <= ord(ch) < 127 else "?" for ch in str(v))[:n].replace("::", ":?")
 try:
-    for ts, line in w.loki_range(rules["query"], start, end):
-        lines += 1
+    def rows():
+        global lines
+        for ts, line in w.loki_range(rules["query"], start, end):
+            lines += 1
+            for row in j.feed(ts, line):
+                yield row
+        for row in j.flush():
+            yield row
+    for ts, line, part in rows():
         k = w.line_key(ts, line)
         if k in seen:
             continue
         seen.add(k)
-        r = w.parse(line)
+        kind, r = w.sort_line(line)
+        if kind != "audit":
+            other += 1
+            continue
         if not r:
             bad += 1
             continue
@@ -303,7 +314,7 @@ try:
                 print("finding (unparseable event)")
 except Exception as err:
     over += "; FINDINGS STOPPED EARLY: %s" % clean(err, 120)
-print("probe vault_audit: read %d audit lines in the last %d hours, %d distinct, %d unparsed, %d distinct rows (60 shown at most), %d findings recorded (40 shown at most), watch mode %s%s" % (lines, H, len(seen), bad, len(c), ev, rules.get("mode"), over))'
+print("probe vault_audit: read %d lines of the Vault unit in the last %d hours, joined %d cut lines, %d distinct after joining, %d not audit responses, %d unparsed, %d distinct rows (60 shown at most), %d findings recorded (40 shown at most), watch mode %s%s" % (lines, H, j.joined, len(seen), other, bad, len(c), ev, rules.get("mode"), over))'
 if [ "$PROBE" = vault_audit ]; then
   only hours
   HOURS="${KV[hours]:-1}"

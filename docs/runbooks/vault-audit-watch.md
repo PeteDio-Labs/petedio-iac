@@ -27,7 +27,7 @@ anyone on that host can edit it, and the file device on 223 stays as the record 
 | `admin-apply` | The protected apply wrote a policy, a role, an audit device or a quota. Expected after a `vault-admin` tap: compare it with the plan job's list ([vault-protected-apply.md](vault-protected-apply.md)). With no tap, treat it as a `privileged-write`. |
 | `silence` | No audit line reached Loki for an hour. The device, the journal or the shipper stopped. |
 | `overflow` | More than 50,000 lines in one window. The watch judges what it read and resumes there on the next run. |
-| `unparsed` | Lines matched the query and did not parse as audit JSON, so nobody checked them. The shipper's redaction can break a line. |
+| `unparsed` | Lines looked like audit entries and did not parse as audit JSON, so nobody checked them. The shipper's redaction can break a line. So can a cut line that arrives without its other part. |
 
 A refused write is not a finding, because it changed nothing. A root token and an unlisted
 address are findings even when Vault refused the request.
@@ -47,7 +47,23 @@ caller, operation, path prefix and address, then the findings. The last line say
 lines it read.
 
 In Grafana, the findings are `{job="events", kind="vault-audit"}` and the raw lines are
-`{host="vault-223", unit="vault.service"} |= "\"type\":\"response\""`.
+`{host="vault-223", unit="vault.service"}`.
+
+## Cut lines
+
+The journal on 223 cuts an audit line longer than 2000 characters into two or more entries.
+Vault writes `"type"` last, so only the last entry holds `"type":"response"`. On 2026-12-11 the
+Mac counted 276 of 613 response lines cut this way (`PET-1027`). The watch therefore reads every
+line of the unit and joins the parts before it parses.
+
+- The summary line counts the cut lines it joined and the lines that are not audit responses
+  (Vault's own log lines and the audit request entries).
+- A first part with no rest, or a rest with no first part, is `unparsed`. A write named in such a
+  part is still reported, with the caller `unreadable-line`.
+- A host on the LAN can push a fake part between two real ones. The watch then reports the write
+  that the first part names, and the real rest counts as `unparsed`.
+- A joined request entry is judged when the run read no response with the same request id.
+- To change the cut length, set `vault_audit_watch_split_at`. `0` turns joining off.
 
 ## Move from observe to page
 

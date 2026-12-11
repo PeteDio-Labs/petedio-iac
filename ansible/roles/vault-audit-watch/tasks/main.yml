@@ -18,6 +18,7 @@
     vault_audit_watch_rules:
       mode: "{{ vault_audit_watch_mode }}"
       query: "{{ vault_audit_watch_query }}"
+      split_at: "{{ vault_audit_watch_split_at | int }}"
       silence_seconds: "{{ vault_audit_watch_silence_seconds | int }}"
       privileged_paths: "{{ vault_audit_watch_privileged_paths }}"
       allowed: "{{ vault_audit_watch_allowed }}"
