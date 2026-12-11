@@ -39,15 +39,18 @@ The second gate fails closed. What it does not read, it refuses, and a refusal i
 | A Mac-only address or name (the `default` policy included), and any name that is not a plain lowercase name | Vault lowercases and trims names, so `Vault-Config-Apply` is `vault-config-apply` |
 | Two addresses with one name, for every type | A write is an upsert, so the second would replace the first with no history |
 | A policy it cannot read in full: the legacy `policy` attribute, a quoted attribute name, a leading slash, a comment after code, an escape, a heredoc, a dollar sign or a brace in a string | Each one made Vault 2.0.1 grant something a looser reader missed |
+| A wildcard where the mount name goes, such as `k*` or `+/data/x`, and a `.` segment | It could match any mount, `kv/admin` included |
+| A grant to sign for an SSH role that is not `deploy-*` | The other roles reach more hosts |
 | Any path that could match under `kv/<api>/admin`, whatever the capability | `kv/admin` holds the root token and the unseal material |
 | Outside `kv/`, a grant of more than read, list or deny with no row in `PROTECTED_GRANTS` | Such a grant can change who may do what, or mint a credential |
 | A read of raft storage, raw storage or cubbyhole with no row | It hands out the whole store |
 | A role attribute the guard does not read, when it is set | A provider release that adds one must not pass unjudged |
-| A role that gains a policy which grants more than `kv/` secrets and plain reads, or one this root does not declare | The policy's grants would reach a new caller unjudged |
+| A role that gains a policy which grants more than reads of `kv/` secrets and plain reads, or one this root does not declare | The policy's grants would reach a new caller unjudged |
 | A JWT role without `ref` main and a workflow file on main, or a `sub` of main | A repository alone, a `pull_request` sub or an environment sub lets any branch sign in |
 | A JWT role update that moves `repository`, `ref`, `workflow_ref` or `sub`, drops a claim, or widens its event or environment | An update narrows, and never changes who signs in |
 | A JWT or AppRole role with no `token_ttl` or `token_max_ttl`, or an update that raises one | The mount's default would decide the token's life |
-| An AppRole role with no secret id, a fixed role id, a public or new address | A role id alone must not sign in |
+| An AppRole role with no secret id, a fixed role id, a public or new address, or an update that unsets or raises `secret_id_ttl` or `secret_id_num_uses` | A role id alone must not sign in, and a secret id stays bounded |
+| An update that drops a setting the guard does not read, such as `bound_subject` or `disallowed_policies` | It may be what narrows the role |
 | A token role that gains an allowed policy, drops or raises its explicit cap, or raises its period | Whoever may mint from it would get the policy, or a longer token |
 | An audit device that is not `file` or `syslog`, or that sets `log_raw`, `hmac_accessor` or a prefix | A raw device logs every token in clear |
 | A file audit device outside `/opt/vault/logs/`, or with a mode other than `0600` | The log holds every request |
@@ -55,8 +58,10 @@ The second gate fails closed. What it does not read, it refuses, and a refusal i
 A new grant outside `kv/` needs a row in `PROTECTED_GRANTS` in `scripts/vault-config-guard.py`,
 in the same pull request, where a reviewer reads it.
 
-The guard does not judge intent. It passes a policy that gains a wide `kv/` read outside
-`kv/admin`, such as `kv/data/iac/*`, and a role that gains a policy holding such a read. The
+The guard does not judge intent. It passes a policy that gains a wide `kv/` read, write or
+destroy outside `kv/admin`, such as `kv/data/iac/*`, and a role that gains a policy holding
+such a read. It also passes a policy a role already holds that later gains a `deploy-*`
+signing grant. The
 plan log prints both, with values, for the approver.
 
 Two limits the guard cannot close offline:

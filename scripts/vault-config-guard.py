@@ -654,7 +654,7 @@ def read_policy(text):
             else:
                 return {}, f'policy path "{path}": attribute {key!r} is not one the guard reads (the legacy `policy` attribute grants by itself)'
         segs = path.split("/")
-        if not path or ".." in path or not all(seg == "+" or P_SEG.match(seg) for seg in segs[:-1]) \
+        if not path or ".." in path or "." in segs or not all(seg == "+" or P_SEG.match(seg) for seg in segs[:-1]) \
                 or not (segs[-1] == "+" or P_LAST.match(segs[-1])) or (len(segs) > 1 and not segs[0]) or path == "":
             return {}, f'policy path "{path}" has a leading slash, a wildcard that is not a `+` segment or a trailing `*`, or a character the guard does not accept'
         if path.rstrip("/") in {p.rstrip("/") for p in out}:
@@ -674,8 +674,16 @@ def protected_policy_problems(text, name, attach=False):
     p, rows = [], PROTECTED_GRANTS.get(str(name), {})
     for path, caps in sorted(stanzas.items()):
         segs = path.split("/")
+        if caps == {"deny"}:
+            continue
+        if segs[0] == "+" or "*" in segs[0]:
+            # `k*` and `+/data/admin/x` reach kv/admin without naming kv. No rule below reads a
+            # mount it cannot name, so a wildcard there is refused whatever follows it.
+            p.append(f'policy path "{path}" has a wildcard where the mount name goes, so it could match any mount, kv/admin included')
+            continue
         if segs[0] in SECRET_MOUNTS:
-            if caps == {"deny"}:
+            if attach and not caps <= READ_CAPS:
+                p.append(f'policy path "{path}" grants {sorted(caps - READ_CAPS)} on secrets')
                 continue
             if any(overlaps(path, (segs[0], sub, KV_ADMIN)) for sub in KV_SUBS):
                 p.append(f'policy path "{path}" could match {segs[0]}/<api>/{KV_ADMIN}, which holds the root token and the unseal '
@@ -699,8 +707,7 @@ def protected_policy_problems(text, name, attach=False):
             continue
         if SELF_GRANTS.get(path) and caps <= SELF_GRANTS[path]:
             continue
-        if len(segs) == 3 and segs[:2] == ["ssh-client-signer", "sign"] and P_SEG.match(segs[2]) \
-                and NAME_OK.match(segs[2]) and segs[2] not in MAC_ONLY_SSH and caps == {"update"}:
+        if len(segs) == 3 and segs[:2] == ["ssh-client-signer", "sign"] and SSH_ROLE_NAME.match(segs[2]) and caps == {"update"}:
             continue
         p.append(f'policy path "{path}" grants {sorted(caps - READ_CAPS)} outside {sorted(SECRET_MOUNTS)}. Such a grant can change who may do '
                  f'what in Vault or mint a credential, and {name!r} has no such row in PROTECTED_GRANTS in the guard')
@@ -737,7 +744,7 @@ def _fixed_ttl_problems(after, before, create, attrs):
     for attr in attrs:
         n = 0 if unset(after.get(attr)) else seconds(after.get(attr))
         was = 0 if unset((before or {}).get(attr)) else seconds((before or {}).get(attr))
-        if n is None or n > PROTECTED_MAX_TTL:
+        if n is None or was is None or n < 0 or n > PROTECTED_MAX_TTL:
             p.append(f"{attr} is {after.get(attr)!r}; a role changed here gives a token of a day or less")
         elif n == 0 and (create or was):
             p.append(f"{attr} is not set, so the mount's default would decide the token's life")
@@ -860,6 +867,14 @@ def protected_approle_problems(after, before, unknown, create, texts):
         p.append("token_type must be default")
     p += _fixed_ttl_problems(after, before, create, ("token_ttl", "token_max_ttl"))
     p += attach_problems(set(pols) - set(_names((before or {}).get("token_policies"))), texts)
+    # What bounds a secret id made later (PET-687). An update may tighten these and not loosen them.
+    for attr in ("secret_id_ttl", "secret_id_num_uses"):
+        n = 0 if unset(after.get(attr)) else seconds(after.get(attr))
+        was = 0 if unset((before or {}).get(attr)) else seconds((before or {}).get(attr))
+        if n is None or was is None or n < 0:
+            p.append(f"{attr} is not a whole number")
+        elif not create and was and not 0 < n <= was:
+            p.append(f"{attr} goes from {was} to {n}; an update may not unset or raise what bounds a secret id")
     for attr in ("secret_id_bound_cidrs", "token_bound_cidrs"):
         now, old = _nets(after.get(attr)), _nets((before or {}).get(attr))
         if now is None:
@@ -891,6 +906,10 @@ def protected_token_role_problems(after, before, unknown, create, texts):
     per, was_per = (0 if unset(x.get("token_period")) else seconds(x.get("token_period")) for x in (after, before or {}))
     if cap is None or per is None or was_cap is None or was_per is None:
         p.append("token_explicit_max_ttl or token_period is not a whole number of seconds")
+    elif cap < 0 or per < 0:
+        p.append("token_explicit_max_ttl or token_period is negative")
+    elif not create and bool(after.get("orphan")) != bool((before or {}).get("orphan")):
+        p.append("orphan changes; that decides whether a minted token dies with its parent")
     elif create and not 0 < cap <= 7776000:
         p.append("a token role made here sets token_explicit_max_ttl, 90 days or less")
     elif not create and ((was_cap and not 0 < cap <= was_cap) or per > was_per):
@@ -923,6 +942,10 @@ def protected_audit_problems(after, unknown):
     if not NAME_OK.match(str(after.get("path") or typ)):
         p.append("the device's path is not a lowercase name")
     return p
+
+
+DROP_READ = {"vault_jwt_auth_backend_role": JWT_P_READ, "vault_approle_auth_backend_role": APPROLE_READ,
+             "vault_token_auth_backend_role": TOKEN_ROLE_READ}
 
 
 def examine_protected(plan):
@@ -963,6 +986,12 @@ def examine_protected(plan):
         key = NAME_ATTR.get(typ, "role_name" if "role_name" in after else "path" if typ == "vault_audit" else "name")
         if not create and before.get(key) != after.get(key):
             why.append("an update may not rename the resource")
+        # A setting the guard does not read may be what holds a role in (bound_subject,
+        # token_bound_cidrs, disallowed_policies). An update that drops one is refused.
+        if not create and typ in DROP_READ:
+            gone = sorted(k for k, v in before.items() if k not in DROP_READ[typ] and not unset(v) and unset(after.get(k)))
+            if gone:
+                why.append(f"the update drops {gone}, which the guard does not read and which may be what narrows the role")
         if why:
             pass
         elif typ == "vault_policy":

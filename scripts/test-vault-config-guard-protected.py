@@ -93,6 +93,18 @@ K = "kv" + "/"  # Built here so the register scan does not read these fixtures a
 for path in (K + "data/admin/*", K + "data/admin/root", K + "metadata/admin/*", K + "data/+", K + "data/+/root", K + "+/admin/x", K + "*", K + "data/*",
              K + "data/adm*", K + "da*", K + "subkeys/admin/x", K + "destroy/admin/x", K + "+/+/x"):
     check("a read of %s is refused: it could match kv/admin" % path, no(pol("ci-cache", P((path, ["read"])))))
+for path in ("k*", "kv*", "*", "+/data/admin/x", "+/+/admin/root", "+", "k*/data/admin/x", "+/x"):
+    check("a read of %s is refused: a wildcard on the mount name" % path, no(pol("ci-cache", P((path, ["read"])))))
+    check("a new role may not attach a held policy that reads %s" % path, no([jwt(before=None), held("terraform", P((path, ["read", "list"])))]))
+check("a path with a dot segment is refused", no(pol("ci-cache", P((K + "data/./admin/x", ["read"])))))
+check("a deny on a wildcard mount passes", ok(pol("ci-cache", P(("+/data/admin/*", ["deny"]), (K + "data/iac/minio", ["read"])))))
+check("a policy may sign for a deploy role", ok(pol("ci-cache", P(("ssh-client-signer/sign/deploy-plane", ["update"])))))
+check("a policy may not sign for a role that is not deploy-*", no(pol("ci-cache", P(("ssh-client-signer/sign/inventory-read", ["update"])))))
+for caps in (["create", "update"], ["read", "delete"]):
+    check("a new role may not attach a held policy with %s on secrets" % caps, no([jwt(before=None), held("terraform", P((K + "data/iac/minio", caps)))]))
+check("a new role with a negative token_ttl is refused", no([jwt(before=None, token_ttl=-1), held("terraform")]))
+for k, v in (("bound_subject", "x"), ("token_bound_cidrs", ["192.168.50.232/32"]), ("token_num_uses", 1)):
+    check("a JWT update that drops %s is refused" % k, no(jwt(before=dict(JWT, **{k: v}))))
 check("a deny on kv/admin passes", ok(pol("ci-cache", P(("kv/data/admin/*", ["deny"]), ("kv/data/iac/minio", ["read"])))))
 check("a write to the kv mount's own settings is refused", no(pol("ci-cache", P(("kv/config", ["update"])))))
 check("a sibling of admin passes", ok(pol("ci-cache", P((K + "data/administrators/x", ["read"])))))
@@ -302,6 +314,9 @@ check("a second address under a live AppRole's name is refused",
       no([rc("vault_approle_auth_backend_role.helper", "vault_approle_auth_backend_role", ["create"],
              dict(AR, role_id=None, secret_id_bound_cidrs=["10.0.0.0/16"]), None, {"role_id": True}),
           rc("vault_approle_auth_backend_role.a", "vault_approle_auth_backend_role", ["no-op"], AR, AR), held("ansible")]))
+for attr, was, now in (("secret_id_ttl", 600, 0), ("secret_id_ttl", 600, 601), ("secret_id_num_uses", 1, 0), ("secret_id_num_uses", 1, 2)):
+    check("an AppRole update may not take %s from %d to %d" % (attr, was, now), no(approle(before=dict(AR, **{attr: was}), **{attr: now})))
+check("an AppRole update may shorten secret_id_ttl", ok(approle(secret_id_ttl=600)))
 check("an AppRole update may not unset token_ttl", no(approle(token_ttl=0)))
 check("an AppRole update may not raise token_max_ttl", no(approle(token_max_ttl=7200)))
 for name, before, kw in (
@@ -344,6 +359,8 @@ check("a second address under a live token role's name is refused",
 check("a token role update may not drop its explicit cap", no(trole(token_explicit_max_ttl=0)))
 check("a token role update may not raise its explicit cap", no(trole(token_explicit_max_ttl=7776001)))
 check("a token role update may not raise its period", no(trole(token_period=604801)))
+check("a token role update may not flip orphan", no(trole(orphan=False)))
+check("a token role update may not drop disallowed_policies", no(trole(before=dict(TR, disallowed_policies=["root"]))))
 check("a token role update may shorten its cap", ok(trole(token_explicit_max_ttl=86400)))
 check("a new token role with no explicit cap is refused", no([trole_new(token_explicit_max_ttl=0), held("claude-ops")]))
 for why, text in GRANTS:
@@ -419,4 +436,4 @@ check("a second address under a live audit device's path is refused",
       no([audit(), rc("vault_audit.old", "vault_audit", ["no-op"], {"type": "file", "path": "syslog", "options": {}}, {"type": "file", "path": "syslog", "options": {}})]))
 
 print("protected guard tests: ran %d checks, %d failed" % (ran, len(failures)))
-sys.exit(1 if failures or ran < 270 else 0)
+sys.exit(1 if failures or ran < 300 else 0)
