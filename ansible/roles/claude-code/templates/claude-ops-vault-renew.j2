@@ -44,7 +44,9 @@ export VAULT_TOKEN
 # expiry than the token in hand. The value never reaches stdout, argv or the journal: it moves
 # through builtins, the environment of `vault`, and a 0600 file renamed into place.
 cap_end() {  # the epoch second a token's 90-day cap ends, from its lookup JSON on stdin
-  jq -r '(.data.issue_time | sub("\\.[0-9]+"; "") | fromdateiso8601) + (.data.explicit_max_ttl // 0)'
+  # creation_time is epoch seconds. issue_time is text that can carry a UTC offset, which jq's
+  # date parser refuses.
+  jq -r '(.data.creation_time | floor) + (.data.explicit_max_ttl // 0)'
 }
 pickup() {
   local json cand look mine want cand_end mine_end tmp old

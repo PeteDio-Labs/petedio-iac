@@ -87,11 +87,12 @@ def shape_problems(data: dict) -> list[str]:
 
 
 def expiry_of(data: dict) -> dt.datetime:
-    issued = str(data["issue_time"])
-    # Vault prints nanoseconds; datetime reads six digits.
-    head, _, frac = issued.rstrip("Z").partition(".")
-    when = dt.datetime.fromisoformat(head + ("." + frac[:6] if frac else "") + "+00:00")
-    return when + dt.timedelta(seconds=CAP_SECONDS)
+    # creation_time is epoch seconds. issue_time is text that can carry a UTC offset, so it is
+    # not parsed here.
+    created = data["creation_time"]
+    if not isinstance(created, int) or isinstance(created, bool) or created <= 0:
+        raise ValueError(f"creation_time is {created!r}, not epoch seconds")
+    return dt.datetime.fromtimestamp(created + CAP_SECONDS, dt.timezone.utc)
 
 
 def run(vault: Vault, token: str, run_ref: str) -> int:
@@ -112,6 +113,7 @@ def run(vault: Vault, token: str, run_ref: str) -> int:
         data = vault.call("GET", "auth/token/lookup-self", new)["data"]
         bad = shape_problems(data)
         expires = expiry_of(data)
+        accessor = str(data["accessor"])
     except (urllib.error.URLError, KeyError, TimeoutError, ValueError) as err:
         return fail(f"could not look up the minted token: {why(err)}. {revoke()}")
     if bad:
@@ -125,7 +127,8 @@ def run(vault: Vault, token: str, run_ref: str) -> int:
         return fail(f"could not write kv/{HANDOFF}: {why(err)}. {revoke()}")
     try:
         vault.call("POST", f"kv/metadata/{HANDOFF}", token,
-                   {"max_versions": 3, "custom_metadata": {"expires_at": stamp, "minted_by": run_ref}})
+                   {"max_versions": 3, "custom_metadata": {"expires_at": stamp, "minted_by": run_ref,
+                                                           "token_accessor": accessor}})
     except (urllib.error.URLError, TimeoutError, ValueError) as err:
         return fail(f"the token is in kv/{HANDOFF} and 247 will pick it up, but its expiry was not "
                     f"recorded: {why(err)}. The nightly secrets-register job reports the path until a re-run records it.")
