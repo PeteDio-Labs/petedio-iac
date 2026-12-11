@@ -28,6 +28,19 @@
   become: true
 
   pre_tasks:
+    # The template renders the awskms seal only when vault_awskms_key_id is set, and a render with
+    # no seal block restarts Vault on Shamir keys: it comes up sealed with nobody to unseal it.
+    # scripts/deploy-vault-seal.sh passes the key. Pass -e vault_allow_shamir=true only on a
+    # first install, before the KMS seal exists.
+    - name: Refuse a render that would drop the KMS seal
+      ansible.builtin.assert:
+        that: vault_awskms_key_id is defined or (vault_allow_shamir | default(false) | bool)
+        fail_msg: >-
+          vault_awskms_key_id is not set, so this run would render vault.hcl without the awskms
+          seal. Run scripts/deploy-vault-seal.sh --key-id <id>, or pass -e vault_allow_shamir=true
+          on a first install.
+        success_msg: The seal is set, or Shamir is allowed on purpose.
+
     # keyctl/nesting are declared by roles/lxc-features (PET-378), applied on the Proxmox node
     # (`pct set 223 --features nesting=1,keyctl=1`) because the API token can't
     # mutate LXC features (root@pam gotcha — docs/GOTCHAS.md). This is a

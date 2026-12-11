@@ -1,0 +1,45 @@
+# destroy-gate-rejudge — re-judge the `destroy-gate` status when a PR body is edited.
+#
+# Adding `Destroy-ok: <reason>` to the body must clear a failed gate without a new push. This
+# runs on `pull_request_target`, so GitHub runs MAIN's copy of this file and scripts, whoever
+# opened the PR. It checks out nothing from the PR and reads the plan comment and the body
+# through the API only. It holds `statuses: write` and no other credential, and the PR's own
+# workflows hold none. This guards against a thread's mistake, not a hostile collaborator: a
+# same-repo author can still add a workflow of their own that posts a status.
+name: destroy-gate-rejudge
+
+on:
+  pull_request_target:
+    types: [edited]
+
+permissions:
+  contents: read
+
+jobs:
+  rejudge:
+    if: github.event.pull_request.head.repo.full_name == github.repository && github.event.changes.body != null
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    permissions:
+      contents: read
+      pull-requests: read
+      statuses: write
+    concurrency:
+      group: destroy-gate-rejudge-${{ github.event.pull_request.number }}
+      cancel-in-progress: true
+    env:
+      GH_REPO: ${{ github.repository }}
+      GH_TOKEN: ${{ github.token }}
+      PR: ${{ github.event.pull_request.number }}
+      HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+    steps:
+      # The default checkout of a pull_request_target run is the base branch: main's scripts.
+      - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
+        with:
+          persist-credentials: false
+      - name: Re-judge the destroy gate
+        shell: bash
+        run: |
+          # Exit 1 is a judged failure, which the status carries. Any other code is an error.
+          RC=0; python3 -I scripts/tf-plan-gh.py destroy-gate "$PR" "$HEAD_SHA" || RC=$?
+          [ "$RC" -le 1 ]

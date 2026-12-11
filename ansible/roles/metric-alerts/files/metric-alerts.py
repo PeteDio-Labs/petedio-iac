@@ -57,6 +57,25 @@ def post(text):
     return subprocess.run(cmd, check=False).returncode == 0
 
 
+# PET digest (design option B): a rule is a page, a digest line or log-only. A page is its own DM now.
+# Digest lines from one run go out as one DM. The quiet window holds digest lines (the backup window
+# seals Vault around 02:45 ET). A series that resolved less than FLAP_HOLD ago does not notify again.
+QUIET = os.environ.get("METRIC_ALERTS_QUIET", "02:30-03:30")
+QUIET_TZ = os.environ.get("METRIC_ALERTS_QUIET_TZ", "America/New_York")
+FLAP_HOLD = int(os.environ.get("METRIC_ALERTS_FLAP_HOLD", str(6 * 3600)))
+
+
+def in_quiet(ts):
+    """True when ts falls inside the quiet window. An empty QUIET turns the window off."""
+    if not QUIET:
+        return False
+    from datetime import datetime
+    from zoneinfo import ZoneInfo
+    start, end = [int(h) * 60 + int(mm) for h, mm in (x.split(":") for x in QUIET.split("-"))]
+    t = datetime.fromtimestamp(ts, ZoneInfo(QUIET_TZ))
+    return start <= t.hour * 60 + t.minute < end
+
+
 def event_id(key, since):
     """One ID per incident: the same rule, offender and start always give the same ID."""
     return hashlib.sha256(("%s@%d" % (key, since)).encode()).hexdigest()[:16]
@@ -93,11 +112,24 @@ def describe(rule, series):
     return "%s (%s) value %s" % (rule["summary"], labels or "no labels", series["value"][1][:8])
 
 
-def evaluate(rules, state, query_fn=query, post_fn=post, mode="run", event_fn=push_event, now=time.time):
+def evaluate(rules, state, query_fn=query, post_fn=post, mode="run", event_fn=push_event, now=time.time, quiet_fn=in_quiet):
     """Run every rule once. Returns (exit_code, lines_printed)."""
     rc, lines = 0, []
     new_state = {}
     failed = 0
+    outbox = []  # (severity, text, revert): flushed after the rules, so one run is one digest DM
+    quiet = quiet_fn(now())
+    old_holds = {k: v for k, v in state.get("holds{}", {}).items() if now() - v < FLAP_HOLD}
+    holds = dict(old_holds)
+
+    def notify(sev, text, revert):
+        """True: queued. None: held back this run, the next run tries again. A queued message that
+        later fails to post calls revert, so its marker is not left set for a post that never arrived."""
+        if sev != "page" and quiet:
+            return None
+        outbox.append((sev, text, revert))
+        return True
+
     for rule in rules:
         try:
             result = query_fn(rule["expr"])
@@ -118,6 +150,7 @@ def evaluate(rules, state, query_fn=query, post_fn=post, mode="run", event_fn=pu
             runs, posted = prev["runs"] + 1, prev["posted"]
             since = prev.get("since") or int(now())
             logged = prev.get("logged", False)
+            held = False
             decoy = is_decoy(series["metric"])
             lines.append("rule %s: %s FIRING run %d%s" % (rule["name"], key, runs, " (decoy)" if decoy else ""))
             if mode == "run" and runs >= rule.get("for_runs", 1):
@@ -128,14 +161,20 @@ def evaluate(rules, state, query_fn=query, post_fn=post, mode="run", event_fn=pu
                         rc = 1
                 # A decoy never pages: the event is the record, and the scorecard reads it.
                 if not posted:
-                    if decoy:
+                    sev = rule.get("severity", "digest")
+                    if decoy or sev == "log":
                         posted = True
-                    elif post_fn("FIRING: %s. From %s." % (describe(rule, series), HOST)):
+                    elif now() - old_holds.get(key, 0) < FLAP_HOLD:
                         posted = True
+                        held = True
+                        lines.append("rule %s: %s held, it resolved less than %d hours ago" % (rule["name"], key, FLAP_HOLD // 3600))
                     else:
-                        rc = 1
+                        res = notify(sev, "FIRING: %s." % describe(rule, series),
+                                     lambda k=key: new_state[k].update(posted=False))
+                        posted = res is True
             new_state[key] = {"runs": runs, "posted": posted, "since": since, "logged": logged,
-                              "decoy": decoy, "host": series["metric"].get("host", "")}
+                              "decoy": decoy, "host": series["metric"].get("host", ""),
+                              "held": held or prev.get("held", False)}
         for key, prev in state.items():
             if not key.startswith(rule["name"] + "{") or key in seen:
                 continue
@@ -148,9 +187,14 @@ def evaluate(rules, state, query_fn=query, post_fn=post, mode="run", event_fn=pu
             ok = True
             if prev.get("logged") and not event_fn("alert.resolved", rule, key, metric, prev.get("since", 0), resolved_at):
                 ok = False
+            sev = rule.get("severity", "digest")
+            if prev["posted"] and not prev.get("decoy") and not prev.get("held") and sev != "log":
+                res = notify(sev, "RESOLVED: %s (%s)." % (rule["summary"], key),
+                             lambda k=key, p=prev, r=resolved_at: new_state.__setitem__(k, dict(p, resolved_at=r)))
+                if res is None:
+                    new_state[key] = dict(prev, resolved_at=resolved_at)  # held by the quiet window
             if prev["posted"] and not prev.get("decoy"):
-                if not post_fn("RESOLVED: %s (%s). From %s." % (rule["summary"], key, HOST)):
-                    ok = False
+                holds[key] = resolved_at
             if not ok:
                 rc = 1
                 new_state[key] = dict(prev, resolved_at=resolved_at)  # the marker stays and the next run retries
@@ -160,15 +204,33 @@ def evaluate(rules, state, query_fn=query, post_fn=post, mode="run", event_fn=pu
     if rules and failed == len(rules):
         runs, posted = prev["runs"] + 1, prev["posted"]
         if mode == "run" and runs >= 2 and not posted:
-            posted = bool(post_fn("FIRING: the metrics store at %s answers no query. From %s." % (PROM, HOST)))
-            rc = 1 if not posted else rc
+            posted = True
+            outbox.append(("page", "FIRING: the metrics store at %s answers no query." % PROM,
+                           lambda: new_state.__setitem__("store{}", {"runs": runs, "posted": False})))
         new_state["store{}"] = {"runs": runs, "posted": posted}
     elif prev["posted"] and mode == "run":
-        if not post_fn("RESOLVED: the metrics store answers again. From %s." % HOST):
-            rc = 1
-            new_state["store{}"] = prev
+        outbox.append(("page", "RESOLVED: the metrics store answers again.",
+                       lambda: new_state.__setitem__("store{}", prev)))
     elif mode != "run" and "store{}" in state:
         new_state["store{}"] = prev
+    if mode == "run":
+        digest = [(t, rv) for sev, t, rv in outbox if sev != "page"]
+        for sev, text, revert in [o for o in outbox if o[0] == "page"]:
+            if not post_fn("%s From %s." % (text, HOST)):
+                revert()
+                rc = 1
+        if digest:
+            body = "Lab digest from %s, %d change%s (read %d rules):\n%s" % (
+                HOST, len(digest), "" if len(digest) == 1 else "s", len(rules), "\n".join("- " + t for t, _ in digest))
+            if not post_fn(body):
+                for _, revert in digest:
+                    revert()
+                rc = 1
+        lines.append("sent %d page, %d digest line%s%s" % (
+            len([o for o in outbox if o[0] == "page"]), len(digest), "" if len(digest) == 1 else "s",
+            " (quiet window: digest held)" if quiet else ""))
+        if holds:
+            new_state["holds{}"] = holds
     return rc, lines, new_state
 
 

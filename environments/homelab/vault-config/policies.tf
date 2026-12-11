@@ -402,6 +402,14 @@ resource "vault_policy" "pete_bot_cd" {
       capabilities = ["read"]
     }
 
+    # The same bearer as the key manager mints it (PET-986): keys.yml writes and rotates
+    # kv/callers/internal/llm-gateway-shared, field token. deploy.yml reads this path first and keeps
+    # kv/services/llm-gateway ask_token as the fallback. One exact name, read only: the guard's
+    # INTERNAL_READS table allows pete-bot-cd this key and no other under kv/callers.
+    path "kv/data/callers/internal/llm-gateway-shared" {
+      capabilities = ["read"]
+    }
+
     # The read-only petedio-workspace-mirror App, for lab-agent's petedio-vault fetches.
     # Deploy keys are disabled org-wide; petedio-search reads the vault the same way (PET-542).
     path "kv/data/services/claude-workspace-mirror" {
@@ -615,6 +623,8 @@ resource "vault_policy" "claude_247_deploy" {
 # scripts/seed-claude-ops-vault-token.sh onto claude-247 for claude-ops, Pedro's Remote
 # Control identity (PET-531). READ only, on 24 named secrets — no list, no
 # create/update/delete, and no App keys.
+# One more read sits outside that count: `kv/data/handoff/claude-ops-token`, claude-ops's own
+# re-issued token (PET-1024, claude-ops-reissue.tf).
 #
 # Pedro's decision: exact paths, not a wildcard glob, and no `kv/metadata/*` grant either.
 # Every `kv/data/<path>` below is one secret the Mac's own scripts already read
@@ -670,6 +680,14 @@ resource "vault_policy" "claude_ops" {
   name = "claude-ops"
 
   policy = <<-EOT
+    # claude-ops's own re-issued token, written by the tapped claude-ops-reissue workflow
+    # (claude-ops-reissue.tf). claude-ops-vault-renew on 247 reads it with the token it holds,
+    # so a re-issue needs no SSH to 247. It grants nothing claude-ops lacks: the value is a
+    # token with this same policy.
+    path "kv/data/handoff/claude-ops-token" {
+      capabilities = ["read"]
+    }
+
     path "kv/data/db/plane" {
       capabilities = ["read"]
     }
@@ -770,6 +788,20 @@ resource "vault_policy" "deploy_media_plan" {
     }
 
     path "kv/data/iac/proxmox" {
+      capabilities = ["read"]
+    }
+  EOT
+}
+
+# llm-gateway's own login (llm-gateway#5). With LLM_ANTHROPIC_ENABLED on, the gateway on 237 reads the
+# hosted Anthropic key itself, at runtime, so a Vault seal at 02:45 or a key rotation needs no redeploy.
+# EXACTLY ONE PATH, read only. The key lives at kv/services/anthropic (api_key), which no other policy reads.
+# Applies from the Mac with the other privileged policies: the gated apply refuses a policy of this name.
+resource "vault_policy" "llm_gateway" {
+  name = "llm-gateway"
+
+  policy = <<-EOT
+    path "kv/data/services/anthropic" {
       capabilities = ["read"]
     }
   EOT

@@ -37,7 +37,7 @@ def series(host, value="0.9"):
     return {"metric": {"host": host, "job": "node", "instance": host + ":9100"}, "value": [0, value]}
 
 
-RULES = [{"name": "disk-full", "summary": "Root is over 85 percent", "expr": "x", "for_runs": 3}]
+RULES = [{"name": "disk-full", "severity": "page", "summary": "Root is over 85 percent", "expr": "x", "for_runs": 3}]
 posts = []
 
 
@@ -46,12 +46,12 @@ def fake_post(text):
     return True
 
 
-def run(state, result, rules=RULES, post_fn=fake_post, mode="run", fail=False):
+def run(state, result, rules=RULES, post_fn=fake_post, mode="run", fail=False, quiet_fn=lambda ts: False):
     def query_fn(expr):
         if fail:
             raise OSError("store down")
         return result
-    return m.evaluate(rules, state, query_fn=query_fn, post_fn=post_fn, mode=mode)
+    return m.evaluate(rules, state, query_fn=query_fn, post_fn=post_fn, mode=mode, quiet_fn=quiet_fn, event_fn=lambda *a: True)
 
 
 # 1. A series posts only after for_runs consecutive runs, and only once.
@@ -154,6 +154,11 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(body)
 
+    def do_POST(self):
+        self.rfile.read(int(self.headers.get("Content-Length", 0)))
+        self.send_response(204)
+        self.end_headers()
+
     def log_message(self, *args):
         pass
 
@@ -170,7 +175,8 @@ open(os.path.join(tmp, "rules.json"), "w").write(json.dumps([dict(RULES[0], for_
 open(os.path.join(tmp, "discord.curl"), "w").write('url = "https://discord.test/x"\nheader = "Authorization: Bot SECRET-TOKEN"\n')
 env = dict(os.environ, PATH=os.path.join(tmp, "bin") + ":" + os.environ["PATH"],
            METRIC_ALERTS_PROM="http://127.0.0.1:%d" % server.server_port,
-           METRIC_ALERTS_RULES=os.path.join(tmp, "rules.json"), METRIC_ALERTS_STATE=os.path.join(tmp, "state.json"),
+           METRIC_ALERTS_LOKI="http://127.0.0.1:%d" % server.server_port,
+           METRIC_ALERTS_QUIET="", METRIC_ALERTS_RULES=os.path.join(tmp, "rules.json"), METRIC_ALERTS_STATE=os.path.join(tmp, "state.json"),
            METRIC_ALERTS_DISCORD=os.path.join(tmp, "discord.curl"),
            SHIM_ARGV=os.path.join(tmp, "argv"), SHIM_CFG=os.path.join(tmp, "cfg"))
 r = subprocess.run([sys.executable, SCRIPT], env=env, capture_output=True, text=True)
@@ -184,6 +190,59 @@ check("--check exits 0 and prints the examined count", r.returncode == 0 and "ex
 os.remove(os.path.join(tmp, "argv"))
 subprocess.run([sys.executable, SCRIPT], env=env, capture_output=True, text=True)
 check("a second run posts nothing while it keeps firing", not os.path.exists(os.path.join(tmp, "argv")))
+# 9. Digest routing (design option B): one DM per run, quiet window, flap hold.
+DRULES = [{"name": "disk-full", "summary": "Root is over 85 percent", "expr": "x", "for_runs": 1},
+          {"name": "memory-low", "summary": "Memory is low", "expr": "x", "for_runs": 1}]
+posts.clear()
+rc, lines, state = run({}, [series("a"), series("b")], rules=DRULES)
+check("two rules firing in one run make one DM", len(posts) == 1 and posts[0].startswith("Lab digest") and posts[0].count("- FIRING") == 4, str(posts))
+posts.clear()
+rc, lines, state = run({}, [series("a"), series("b")], rules=DRULES[:1])
+check("one run with two offenders is one digest DM listing both", len(posts) == 1 and posts[0].count("- FIRING") == 2, str(posts))
+check("the digest says how many rules it read", "read 1 rules" in posts[0], posts[0])
+posts.clear()
+rc, lines, state = run(state, [], rules=DRULES[:1])
+check("RESOLVED lines also go in a digest", len(posts) == 1 and "- RESOLVED" in posts[0], str(posts))
+posts.clear()
+rc, lines, state = run({}, [series("a")], rules=DRULES[:1], quiet_fn=lambda ts: True)
+check("the quiet window holds a digest and sets no marker", posts == [] and state["disk-full{host=a}"]["posted"] is False, str(state))
+check("a held digest is not a failure", rc == 0)
+rc, lines, state = run(state, [series("a")], rules=DRULES[:1])
+check("the digest goes out after the window", len(posts) == 1 and state["disk-full{host=a}"]["posted"] is True)
+posts.clear()
+rc, lines, state = run({}, [series("a")], rules=[dict(RULES[0], for_runs=1)], quiet_fn=lambda ts: True)
+check("a page goes out inside the quiet window", len(posts) == 1 and posts[0].startswith("FIRING"), str(posts))
+posts.clear()
+rc, lines, state = run({}, [series("a")], rules=DRULES[:1], post_fn=lambda t: False)
+check("a failed digest unsets its markers and exits non-zero", rc == 1 and state["disk-full{host=a}"]["posted"] is False, str(state))
+# Flap hold: resolves, then fires again inside six hours, so no second DM and no RESOLVED for it.
+posts.clear()
+rc, _, state = run({}, [series("a")], rules=DRULES[:1])
+rc, _, state = run(state, [], rules=DRULES[:1])
+n = len(posts)
+rc, _, state = run(state, [series("a")], rules=DRULES[:1])
+check("a flap inside six hours posts no second FIRING", len(posts) == n, str(posts))
+rc, _, state = run(state, [], rules=DRULES[:1])
+check("a held flap posts no RESOLVED", len(posts) == n, str(posts))
+check("the run says what it sent", any(l.startswith("sent ") for l in run({}, [], rules=DRULES[:1])[1]))
+# The shipped rules name a severity from the allowed list.
+rules_yaml = yaml.safe_load(open(os.path.join(ROOT, "ansible/roles/metric-alerts/defaults/main.yml")))["metric_alerts_rules"]
+check("every shipped severity is page, digest or log", all(r.get("severity", "digest") in ("page", "digest", "log") for r in rules_yaml))
+# Service probes (PET-958): every probe tier has a rule, a tier that pages is only the core one, and
+# an empty or stopped exporter has a rule, so a probe store that reads nothing cannot read green.
+prom_defaults = yaml.safe_load(open(os.path.join(ROOT, "ansible/roles/prometheus/defaults/main.yml")))
+bb = prom_defaults["prometheus_blackbox_targets"]
+by_name = {r["name"]: r for r in rules_yaml}
+check("every probe target names a known tier and module",
+      all(t["tier"] in ("core", "minor") and t["module"] in ("http_2xx", "http_2xx_insecure", "tcp_connect") for t in bb),
+      str([t["service"] for t in bb if t["tier"] not in ("core", "minor")]))
+check("probe service names are unique", len({t["service"] for t in bb}) == len(bb))
+check("core probes page and minor probes digest",
+      by_name["service-down"].get("severity") == "page" and by_name["service-down-minor"].get("severity", "digest") == "digest")
+check("an unread probe store pages", by_name["probes-unread"].get("severity") == "page" and "absent(" in by_name["probes-unread"]["expr"])
+check("only core targets page", all(t["tier"] == "minor" for t in bb if t["service"] not in {"vault", "authentik-public", "prometheus", "loki", "grafana"}))
+check("the coverage rule pages", [r for r in rules_yaml if r["name"] == "coverage"][0].get("severity") == "page")
+
 server.shutdown()
 
 print("\n%d failure(s)" % len(failures))

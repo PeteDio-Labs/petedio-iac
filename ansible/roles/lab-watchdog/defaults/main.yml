@@ -15,9 +15,11 @@ lab_watchdog_interval: "2min"
 # A target must fail this many runs in a row before the first post, so one slow answer
 # does not page.
 lab_watchdog_fail_threshold: 2
-# The daily line proves the timer itself still runs. Local hour (the host's clock) at or
-# after which the first run of a day posts it.
-lab_watchdog_daily_hour: 8
+# A DOWN post waits while the local clock in lab_watchdog_quiet_tz is inside this window (HHMM).
+# It matches the nightly backup, which seals Vault. An empty start turns the window off.
+lab_watchdog_quiet_start: "0230"
+lab_watchdog_quiet_end: "0330"
+lab_watchdog_quiet_tz: "America/New_York"
 
 # name -> url and the HTTP status codes that count as up. TLS is not verified for Vault:
 # this is a liveness probe, and Vault answers 200 only when unsealed and active, so a sealed

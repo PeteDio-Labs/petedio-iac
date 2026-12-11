@@ -21,6 +21,28 @@ all:
         media-dash-237:
           ansible_host: 192.168.50.237
 
+    # bazarr (222, pve03) ships logs only (media log shipping, PET-982). It is NOT in media_read: that group
+    # receives tracerr's SSH key, and tracerr does not read bazarr. This group grants nothing but the
+    # address Ansible connects to.
+    media_log_only:
+      vars:
+        ansible_user: root
+        ansible_ssh_private_key_file: ~/.ssh/id_ed25519_ansible
+      hosts:
+        bazarr: { ansible_host: 192.168.50.222 }      # 222, pve03
+
+    # plex-remote (244, pve03) sits on the isolated bridge vmbr244, reachable only through pve03 (see
+    # petedio-media-iac roles/plex-remote-net). It ships logs only. NOT in media_read: that group receives
+    # tracerr's SSH key. Its Alloy pushes to the relay on pve03's bridge address, never to the lab.
+    media_remote_logs:
+      vars:
+        ansible_user: root
+        ansible_ssh_private_key_file: ~/.ssh/id_ed25519_ansible
+        ansible_ssh_common_args: >-
+          -o ProxyCommand="ssh -W %h:%p -o BatchMode=yes -i ~/.ssh/id_ed25519_proxmox_pedro root@192.168.50.10"
+      hosts:
+        plex-remote: { ansible_host: 10.244.0.244 }   # 244, pve03
+
     # ⚠ THE SEVEN SERVICES tracerr READS, AND THE ONLY REASON THIS GROUP EXISTS: to answer
     # "who may tracerr log into". petedio-media-iac OWNS these containers — their creation,
     # their storage, their placement, everything about them. Nothing here configures them;

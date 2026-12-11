@@ -1,0 +1,4 @@
+[
+  {"name": "portfolio", "base": "/srv/staging", "source": "branch", "repo": "PeteDio-Labs/pdlabs-portfolio", "branch": "staging"},
+  {"name": "dashboard", "base": "/srv/dashboard-staging", "source": "release", "repo": "petedio-labs/pete-bot", "tag": "dashboard-staging"}
+]

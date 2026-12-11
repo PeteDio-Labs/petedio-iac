@@ -107,6 +107,8 @@ version = api("GET", "/admin/version/")["version_current"]
 apps = api("GET", f"/core/applications/?slug={slug}")["results"]
 print(f"authentik {version}; application {slug!r} exists: {bool(apps)}", file=sys.stderr)
 
+uris = ["https://192.168.50.223:8200/ui/vault/auth/oidc/oidc/callback", "https://secrets.pdlab.dev/ui/vault/auth/oidc/oidc/callback", "http://localhost:8250/oidc/callback"]
+
 if apps:
     provider_pk = apps[0]["provider"]
     if provider_pk is None:
@@ -123,7 +125,6 @@ else:
               for s in ("openid", "email", "profile")]
     key = one("/crypto/certificatekeypairs/?has_key=true&name=authentik%20Self-signed%20Certificate", "signing key")
 
-    uris = ["https://192.168.50.223:8200/ui/vault/auth/oidc/oidc/callback", "https://vault.pdlab.dev/ui/vault/auth/oidc/oidc/callback", "http://localhost:8250/oidc/callback"]
     # From 2024.12 the field is a list of {matching_mode, url} objects, and the provider needs an
     # invalidation flow (checked against the 2024.12.5 serializers). Strict matching: exact URLs.
     year, minor = (int(x) for x in re.match(r"(\d+)\.(\d+)", version).groups())
@@ -150,6 +151,13 @@ else:
     print("created the provider and application", file=sys.stderr)
 
 p = api("GET", f"/providers/oauth2/{provider_pk}/")
+# An existing provider keeps the redirect URIs it was made with, so add any that are missing
+# (PET-947: the public name). Strict matching, exact URLs; nothing already there is removed.
+have = [r.get("url") for r in p.get("redirect_uris", []) if isinstance(r, dict)]
+missing = [u for u in uris if u not in have]
+if apps and missing:
+    p = api("PATCH", f"/providers/oauth2/{provider_pk}/", {"redirect_uris": p["redirect_uris"] + [{"matching_mode": "strict", "url": u} for u in missing]})
+    print(f"added {len(missing)} redirect URI(s) to the provider", file=sys.stderr)
 if not p.get("client_id") or not p.get("client_secret"):
     sys.exit("Authentik returned no client id or secret for the provider.")
 out(p["client_id"], p["client_secret"])

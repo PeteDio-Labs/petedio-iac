@@ -153,7 +153,16 @@ DOCTOR_TRACERR_TOKEN="$(field tracerr_token 2>/dev/null || true)"
 # Optional (PET-964): the model gateway's bearer. Absent leaves it uninstalled and lab-agent asking Ollama direct.
 SNAPSHOT="$(read_optional kv/services/llm-gateway)"
 LLM_TOKEN="$(field ask_token 2>/dev/null || true)"
-unset SNAPSHOT
+# Optional (llm-gateway#5): the gateway's Vault login. Both present turns its hosted Anthropic lanes on.
+LLM_VAULT_ROLE_ID="$(field vault_role_id 2>/dev/null || true)"
+LLM_VAULT_SECRET_ID="$(field vault_secret_id 2>/dev/null || true)"
+# The same bearer from the key manager (PET-986), which wins when it exists. pete-bot's deploy.yml reads the two
+# paths in this order too, so a Mac deploy and a CI deploy hand the play the same value.
+SNAPSHOT="$(read_optional kv/callers/internal/llm-gateway-shared)"
+LLM_SHARED_TOKEN="$(field token 2>/dev/null || true)"
+LLM_TOKEN_SOURCE="kv/services/llm-gateway ask_token (fallback; the key manager path is not minted)"
+if [ -n "$LLM_SHARED_TOKEN" ]; then LLM_TOKEN="$LLM_SHARED_TOKEN"; LLM_TOKEN_SOURCE="kv/callers/internal/llm-gateway-shared (key manager)"; fi
+unset SNAPSHOT LLM_SHARED_TOKEN
 echo "  resolved the 5 required values"
 if [ -n "$PB_DESK_APP_ID" ] && [ -n "$PB_DESK_INSTALLATION_ID" ] && [ -n "$PB_DESK_APP_PEM" ]; then
   echo "  merge desk: App present"
@@ -191,9 +200,14 @@ else
   echo "  /update: no github_updates_token, so /update will say it is not configured"
 fi
 if [ -n "$LLM_TOKEN" ]; then
-  echo "  llm-gateway: token present, so the play installs it and points lab-agent at it"
+  echo "  llm-gateway: token present from $LLM_TOKEN_SOURCE, so the play installs it and points lab-agent and pete-bot at it"
 else
   echo "  llm-gateway: kv/services/llm-gateway is not seeded, so it stays off (run scripts/seed-llm-gateway.sh)"
+fi
+if [ -n "$LLM_TOKEN" ] && [ -n "$LLM_VAULT_ROLE_ID" ] && [ -n "$LLM_VAULT_SECRET_ID" ]; then
+  echo "  llm-gateway: Vault login present, so the hosted Anthropic lanes switch on and it reads the key itself"
+else
+  echo "  llm-gateway: no Vault login, so the hosted Anthropic lanes stay off (run scripts/seed-llm-gateway-anthropic.sh)"
 fi
 if [ -n "$LAB_ASK" ] && [ -n "$LAB_PVE_SECRET" ]; then
   echo "  lab-agent: both paths seeded, so the play installs it"
@@ -265,7 +279,7 @@ LAB_PVE_ID="$LAB_PVE_ID" LAB_PVE_SECRET="$LAB_PVE_SECRET" LAB_PVE_ENDPOINT="$LAB
 LAB_PVE_CA="$LAB_PVE_CA" LAB_PLANE_TOKEN="$LAB_PLANE_TOKEN" LAB_SEARCH_TOKEN="$LAB_SEARCH_TOKEN" \
 LAB_MTRACE_TOKEN="$LAB_MTRACE_TOKEN" LAB_BAZARR_KEY="$LAB_BAZARR_KEY" \
 PB_CODEX_REVIEW_BEARER="$PB_CODEX_REVIEW_BEARER" \
-LLM_TOKEN="$LLM_TOKEN" LLM_BIN="$LLM_BIN" \
+LLM_TOKEN="$LLM_TOKEN" LLM_BIN="$LLM_BIN" LLM_VAULT_ROLE_ID="$LLM_VAULT_ROLE_ID" LLM_VAULT_SECRET_ID="$LLM_VAULT_SECRET_ID" \
 DOCTOR_TOKEN="$DOCTOR_TOKEN" DOCTOR_TRACERR_TOKEN="$DOCTOR_TRACERR_TOKEN" DOCTOR_BIN="$DOCTOR_BIN" \
 python3 -c '
 import json, os
@@ -298,6 +312,8 @@ json.dump({
     "lab_agent_bazarr_key":          os.environ.get("LAB_BAZARR_KEY", ""),
     "llm_gateway_ask_token":         os.environ.get("LLM_TOKEN", ""),
     "llm_gateway_binary_src":        os.environ["LLM_BIN"] if os.environ.get("LLM_TOKEN") else "",
+    "llm_gateway_vault_role_id":     os.environ.get("LLM_VAULT_ROLE_ID", ""),
+    "llm_gateway_vault_secret_id":   os.environ.get("LLM_VAULT_SECRET_ID", ""),
     "media_doctor_token":            os.environ.get("DOCTOR_TOKEN", ""),
     "media_doctor_tracerr_token":    os.environ.get("DOCTOR_TRACERR_TOKEN", ""),
     "media_doctor_binary_src":       os.environ["DOCTOR_BIN"] if os.environ.get("DOCTOR_TOKEN") else "",

@@ -21,6 +21,14 @@ resource "vault_policy" "secrets_register" {
     path "kv/data/services/secrets-register" {
       capabilities = ["read"]
     }
+
+    # Look one token up by its accessor (PET-1024). The job reads the accessor of claude-ops's
+    # re-issued token from kv/handoff/claude-ops-token's metadata and asks whether Vault shows a
+    # renewal of it, which proves that claude-247 installed it. A lookup returns a token's
+    # policies and times, never the token. This grants no list of accessors and no revoke.
+    path "auth/token/lookup-accessor" {
+      capabilities = ["update"]
+    }
   EOT
 }
 
@@ -43,4 +51,5 @@ resource "vault_jwt_auth_backend_role" "secrets_register" {
   }
   token_policies = [vault_policy.secrets_register.name]
   token_ttl      = 600
+  token_max_ttl  = 600
 }

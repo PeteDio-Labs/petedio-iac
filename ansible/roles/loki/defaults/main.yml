@@ -14,3 +14,10 @@ loki_apt_key_url: https://apt.grafana.com/gpg.key
 loki_listen_address: "0.0.0.0"
 loki_port: 3100
 loki_retention: 336h
+
+# Ingestion ceilings, for the whole store. Today's shippers send well under 100 KB/s together.
+loki_ingestion_rate_mb: 2
+loki_ingestion_burst_mb: 4
+loki_per_stream_rate_limit: 1MB
+loki_per_stream_rate_burst: 4MB
+loki_max_streams: 10000

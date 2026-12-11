@@ -1,0 +1,4 @@
+---
+- name: Reload systemd for vault-release-watch
+  ansible.builtin.systemd:
+    daemon_reload: true

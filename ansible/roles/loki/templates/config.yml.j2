@@ -29,6 +29,22 @@ schema_config:
 
 limits_config:
   retention_period: {{ loki_retention }}
+  # Ceilings on what any one pusher can do (PET-982). Loki here takes no authentication, so a host that
+  # is compromised or misconfigured could otherwise fill the disk. Normal traffic is a few KB/s.
+  ingestion_rate_mb: {{ loki_ingestion_rate_mb }}
+  ingestion_burst_size_mb: {{ loki_ingestion_burst_mb }}
+  per_stream_rate_limit: {{ loki_per_stream_rate_limit }}
+  per_stream_rate_limit_burst: {{ loki_per_stream_rate_burst }}
+  max_global_streams_per_user: {{ loki_max_streams }}
+  max_label_names_per_series: 15
+  reject_old_samples: true
+  reject_old_samples_max_age: 168h
+
+# The query frontend advertises an address that the querier dials over gRPC. By default it picks
+# the LAN address, but gRPC listens on loopback only (server above), so every query timed out
+# with "dial tcp 192.168.50.240:9095: connection refused" (PET-982).
+frontend:
+  address: 127.0.0.1
 
 compactor:
   working_directory: /var/lib/loki/compactor

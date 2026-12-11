@@ -1,6 +1,6 @@
 # Lab dashboard, AWS side
 
-Terraform for the AWS primary of the lab dashboard. The SPA, API and sign-in live here. pete-bot on 237 stays the warm Lab fallback.
+Terraform for the AWS copy of the lab dashboard. The SPA, API and sign-in live here. `var.primary` picks which copy answers `GET /api/dashboard` first. The default is `lab`: pete-bot on 237 answers, and the AWS copy is the warm standby that takes over per request and gives the request back when the Lab recovers.
 
 The app code is in `petedio-labs/pete-bot` under `dashboard/`. This root owns existence and permissions. It never owns code: a deploy user ships the SPA and the Lambda bundle.
 
@@ -30,7 +30,7 @@ Expect about $2 a month. The credit budget in `environments/offsite-watchdog/bud
 
 ## Apply order (host step, after Pedro says go)
 
-Nothing runs from CI. Apply from the Mac or 247 with the account's admin profile.
+Phase 1 and phase 2 ran through `aws-apply.yml` (`root=dashboard`), which waits on the `lab-write` approval (PET-942). The commands below describe what each phase does.
 
 1. **Phase 1.** `terraform apply -var aws_profile=<profile>` with `attach_domain = false`. This creates the whole stack on the `cloudfront.net` URL and the Route 53 zone.
 2. **Delegation.** Add one NS record per `name_servers` output for `failover.pdlab.dev` to `environments/homelab` (Cloudflare), DNS only. Apply that through the normal merge.
@@ -42,7 +42,7 @@ Nothing runs from CI. Apply from the Mac or 247 with the account's admin profile
 
 Pedro chose a CloudFront origin group on 2026-11-16. A Route 53 secondary cannot work: the lab has no inbound port, and Cloudflare serves a hostname only when its own zone holds it, so a CNAME to a proxied name fails the TLS handshake.
 
-So the hostname always terminates at CloudFront with the ACM certificate. `GET /api/dashboard` uses an origin group: the API first, then `reports.pdlab.dev` (pete-bot on 237 through its tunnel) on a 500, 502, 503, 504 or timeout. Only GET and HEAD can use an origin group, so `POST /api/switch` and ingest stay on the API.
+So the hostname always terminates at CloudFront with the ACM certificate. `GET /api/dashboard` uses an origin group: the order `var.primary` sets (the API first, or `reports.pdlab.dev` first once `lab_first_handles_tunnel_down` is true, because CloudFront cannot fail over on the 530 that Cloudflare returns for a dead tunnel), then the other copy (pete-bot on 237 through its tunnel) on a 500, 502, 503, 504 or timeout. Only GET and HEAD can use an origin group, so `POST /api/switch` and ingest stay on the API.
 
 The fallback turns on only when `lab_access_client_id`, `lab_access_client_secret` and `lab_verifies_viewer_jwt` are all set. The last one records that pete-bot verifies the viewer's Cognito JWT on the fallback path: the service token proves only that CloudFront called, so without that check an unsigned request would read the dashboard whenever the API fails over. CloudFront sends them as Cloudflare Access service-token headers. Route 53 carries the PRIMARY health-checked alias and no SECONDARY record, and stays the pattern for later services such as Authentik.
 
@@ -59,4 +59,3 @@ Pedro decided on 2026-11-16 not to forward a port: the Google Wifi router would 
 
 - `GET /api/health` is a route here and a handler requirement for the dashboard thread: it must read one DynamoDB item and answer `{"ok":true}` or fail.
 - The Cloudflare NS delegation lands in `environments/homelab`, in its own PR, after phase 1.
-- A plan-only CI job for this root (like `portfolio-plan.yml`) needs a read-only AWS key that Pedro seeds.

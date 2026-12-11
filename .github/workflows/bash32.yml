@@ -52,3 +52,4 @@ jobs:
         run: |
           /bin/bash scripts/test-seed-vault-oidc.sh
           /bin/bash scripts/test-seed-authentik-api-token.sh
+          /bin/bash scripts/test-upgrade-vault.sh

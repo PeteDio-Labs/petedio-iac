@@ -57,6 +57,18 @@ locals {
     path "identity/*" {
       capabilities = ["read", "list"]
     }
+    # The two rate-limit quotas in quotas.tf (PET-947). Without this read, every plan, apply and watch run
+    # stops with "error checking if Resource Rate Limit Quota public-global exists ... Code: 403"
+    # (run 48813851050). Read only: a quota changes through scripts/apply-vault-config.sh on the Mac.
+    path "sys/quotas/rate-limit/*" {
+      capabilities = ["read"]
+    }
+    # The two vault_auth_backend resources (userpass, oidc) read each mount's tune settings. Vault 2.2.2 answers
+    # that read with 403 unless the token also holds sudo, and the plan stops with "error reading tune information
+    # from Vault" (run 48817613673). The grant covers the tune read of one auth mount at a time, with no write.
+    path "sys/mounts/auth/+/tune" {
+      capabilities = ["read", "sudo"]
+    }
   EOT
 }
 
@@ -135,6 +147,45 @@ resource "vault_jwt_auth_backend_role" "vault_config_apply" {
     workflow_ref = "${var.github_repo}/.github/workflows/vault-config-apply.yml@refs/heads/main"
   }
   token_policies = [vault_policy.vault_config_apply.name]
+  token_ttl      = 600
+  token_max_ttl  = 600
+}
+
+# vault-config-watch: the second control on the gated apply (PET-993). The guard reads a change
+# before it lands. .github/workflows/vault-config-watch.yml reads Vault afterwards, on a schedule,
+# and reports any policy or role that main does not declare or declares differently.
+#
+# The policy is the plan job's read paths plus one secret: the copy of pete-bot's notify token
+# that the secrets-register job already uses, so a finding can DM Pedro. It writes nothing.
+#
+# ⚠ THE FIRST APPLY OF THESE TWO IS A MAC STEP, as for every vault_config_* address: the guard
+# protects them, so the gated path cannot create the watch that watches it.
+resource "vault_policy" "vault_config_watch" {
+  name = "vault-config-watch"
+
+  policy = <<-EOT
+    ${local.vc_read_paths}
+
+    path "kv/data/services/secrets-register" {
+      capabilities = ["read"]
+    }
+  EOT
+}
+
+resource "vault_jwt_auth_backend_role" "vault_config_watch" {
+  backend           = vault_jwt_auth_backend.github.path
+  role_name         = "vault-config-watch"
+  role_type         = "jwt"
+  user_claim        = "actor"
+  bound_audiences   = [var.github_oidc_audience]
+  bound_claims_type = "string"
+  bound_claims = {
+    repository   = var.github_repo
+    ref          = "refs/heads/main"
+    event_name   = "schedule,workflow_dispatch"
+    workflow_ref = "${var.github_repo}/.github/workflows/vault-config-watch.yml@refs/heads/main"
+  }
+  token_policies = [vault_policy.vault_config_watch.name]
   token_ttl      = 600
   token_max_ttl  = 600
 }

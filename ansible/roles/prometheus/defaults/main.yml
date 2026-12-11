@@ -7,11 +7,19 @@
 # package is signed by apt, runs the same exporters and PromQL, and fits 30 hosts in 1 GB.
 # Swapping the store later changes this role and nothing that scrapes it.
 #
-# The API listens on loopback. Grafana and the alert timer run on the same host, so nothing
-# needs an unauthenticated query endpoint on the LAN.
+# The API has no authentication. It binds every interface so the bot host can query it, and an
+# nftables table (prometheus-allowlist) admits only loopback, this host's own address and
+# prometheus_query_sources. Pedro chose "bot host only" on 2026-12-06 for lab-agent's read-only
+# query_metrics tool. Add a source here only on his word.
 
 prometheus_retention: 90d
-prometheus_listen: "127.0.0.1:9090"
+prometheus_listen: "0.0.0.0:9090"
+# Where this host reaches its own API: readiness, the target read-back and the self-scrape.
+prometheus_local_addr: "127.0.0.1:9090"
+prometheus_port: 9090
+# Addresses that may query the API from the LAN: pete-bot and lab-agent on 237.
+prometheus_query_sources:
+  - 192.168.50.237
 prometheus_scrape_interval: 30s
 
 # Every host that runs roles/node-exporter, by the address the metrics host reaches. Addresses
@@ -46,3 +54,40 @@ prometheus_node_targets:
 # run configure-pete-bot.yml, or deploy pete-bot, before this play.
 prometheus_extra_jobs:
   - { job: pete-bot, targets: ["192.168.50.237:9090"] }
+
+# Service probes (PET-958). prometheus-blackbox-exporter, from the same Debian repository, runs on
+# loopback and Prometheus asks it to probe each target below. Every series carries probe_from=lab, the
+# side that ran the check, so a probe that cannot reach a target from AWS later reads as "unreachable
+# from AWS" and not as an outage. A target that is down is data, not a play failure: the play only
+# requires that the exporter answers for every target.
+#
+# tier core pages (a rule in roles/metric-alerts). tier minor goes to the digest, which the quiet
+# window holds: the pve03 backup stops guests from 02:40 to 03:20 ET, and a nightly page for that is
+# noise. Core holds only what that job does not stop: Vault (excluded from it), Authentik on AWS, and
+# this host's own stores. Targets come from the Kuma monitors in roles/uptime-kuma; the mesh Plex
+# addresses (192.168.86.x) are left out until a route from 240 is proved. tracerr is left out too:
+# 237's nftables accepts its port only from the Pi (192.168.50.4), the trust boundary in
+# configure-media-dash.yml, and Kuma already probes it from there. Do not widen that list for a probe.
+prometheus_blackbox_listen: "127.0.0.1:9115"
+prometheus_blackbox_addr: "127.0.0.1:9115"
+prometheus_blackbox_targets:
+  - { service: vault, url: "https://192.168.50.223:8200/v1/sys/health", module: http_2xx_insecure, tier: core }
+  - { service: authentik-public, url: "https://auth.pdlab.dev/-/health/live/", module: http_2xx, tier: core }
+  - { service: prometheus, url: "http://127.0.0.1:9090/-/ready", module: http_2xx, tier: core }
+  - { service: loki, url: "http://192.168.50.240:3100/ready", module: http_2xx, tier: core }
+  - { service: grafana, url: "http://127.0.0.1:3000/api/health", module: http_2xx, tier: core }
+  - { service: sonarr, url: "http://192.168.50.15:8989/", module: http_2xx, tier: minor }
+  - { service: radarr, url: "http://192.168.50.16:7878/", module: http_2xx, tier: minor }
+  - { service: prowlarr, url: "http://192.168.50.20:9696/", module: http_2xx, tier: minor }
+  - { service: bazarr, url: "http://192.168.50.222:6767/ping", module: http_2xx, tier: minor }
+  - { service: qbittorrent, url: "http://192.168.50.21:8080/", module: http_2xx, tier: minor }
+  - { service: seerr, url: "http://192.168.50.33:5055/", module: http_2xx, tier: minor }
+  - { service: plane, url: "http://192.168.50.235:8080/", module: http_2xx, tier: minor }
+  - { service: minio-console, url: "http://192.168.50.221:9001/", module: http_2xx, tier: minor }
+  - { service: minio-data-console, url: "http://192.168.50.245:9001/", module: http_2xx, tier: minor }
+  - { service: flaresolverr, url: "http://192.168.50.150:8191/", module: http_2xx, tier: minor }
+  - { service: ollama, url: "http://192.168.50.246:11434/api/version", module: http_2xx, tier: minor }
+  - { service: search, url: "http://192.168.50.246:8526/healthz", module: http_2xx, tier: minor }
+  - { service: public-portfolio, url: "https://pdlab.dev/", module: http_2xx, tier: minor }
+  - { service: public-seer, url: "https://seer.pdlab.dev/", module: http_2xx, tier: minor }
+  - { service: postgres, url: "192.168.50.231:5432", module: tcp_connect, tier: minor }
