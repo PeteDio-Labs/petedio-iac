@@ -99,6 +99,7 @@
     name:
       - prometheus
       - prometheus-node-exporter
+      - prometheus-blackbox-exporter
     state: present
     update_cache: true
     cache_valid_time: 3600
@@ -114,6 +115,25 @@
     group: root
     mode: "0644"
   notify: Restart prometheus
+
+- name: Set the blackbox exporter's listen address
+  ansible.builtin.copy:
+    content: |
+      ARGS="--web.listen-address={{ prometheus_blackbox_listen }} --config.file=/etc/prometheus/blackbox.yml"
+    dest: /etc/default/prometheus-blackbox-exporter
+    owner: root
+    group: root
+    mode: "0644"
+  notify: Restart blackbox exporter
+
+- name: Land the blackbox modules
+  ansible.builtin.template:
+    src: blackbox.yml.j2
+    dest: /etc/prometheus/blackbox.yml
+    owner: root
+    group: root
+    mode: "0644"
+  notify: Restart blackbox exporter
 
 # promtool refuses a config that does not parse, so a bad scrape list never reaches the live file.
 - name: Land the scrape config
@@ -134,7 +154,7 @@
     name: "{{ item }}"
     enabled: true
     state: started
-  loop: [prometheus, prometheus-node-exporter]
+  loop: [prometheus, prometheus-node-exporter, prometheus-blackbox-exporter]
 
 # A green unit is not a working store. Wait until Prometheus is ready, then ask it how many
 # targets it holds and how many answered, so the result names what was examined.
@@ -166,19 +186,22 @@
         prometheus_targets.json.data.activeTargets | length ==
         (prometheus_node_targets | length) + 1
         + (prometheus_extra_jobs | map(attribute='targets') | map('length') | sum)
+        + (prometheus_blackbox_targets | length)
       - prometheus_targets.json.data.activeTargets | selectattr('health', 'equalto', 'up') | list | length >= 1
       # An extra job is listed on purpose, so a target that is down fails the play. Node targets
-      # may be down while their exporters roll out, so they are not held to this.
+      # may be down while their exporters roll out, so they are not held to this. A blackbox
+      # target is held to it too, but only on the exporter's own answer: a service that fails its
+      # probe still scrapes up, and a service down is data for the alert rules, not a failed play.
       - >-
         prometheus_targets.json.data.activeTargets
-        | selectattr('scrapePool', 'in', prometheus_extra_jobs | map(attribute='job') | list)
+        | selectattr('scrapePool', 'in', (prometheus_extra_jobs | map(attribute='job') | list) + ['blackbox'])
         | rejectattr('health', 'equalto', 'up') | list | length == 0
     fail_msg: >-
       prometheus holds {{ prometheus_targets.json.data.activeTargets | length }} active targets and
       {{ prometheus_targets.json.data.activeTargets | selectattr('health', 'equalto', 'up') | list | length }} up;
-      the config declares {{ (prometheus_node_targets | length) + 1 }} plus the extra jobs. Extra-job
-      targets that are not up: {{ prometheus_targets.json.data.activeTargets
-      | selectattr('scrapePool', 'in', prometheus_extra_jobs | map(attribute='job') | list)
+      the config declares {{ (prometheus_node_targets | length) + 1 }} plus the extra jobs and
+      {{ prometheus_blackbox_targets | length }} probes. Extra-job and probe targets that are not up: {{ prometheus_targets.json.data.activeTargets
+      | selectattr('scrapePool', 'in', (prometheus_extra_jobs | map(attribute='job') | list) + ['blackbox'])
       | rejectattr('health', 'equalto', 'up') | map(attribute='scrapeUrl') | list }}.
 
 - name: Report what the store examined

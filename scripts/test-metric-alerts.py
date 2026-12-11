@@ -228,6 +228,19 @@ check("the run says what it sent", any(l.startswith("sent ") for l in run({}, []
 # The shipped rules name a severity from the allowed list.
 rules_yaml = yaml.safe_load(open(os.path.join(ROOT, "ansible/roles/metric-alerts/defaults/main.yml")))["metric_alerts_rules"]
 check("every shipped severity is page, digest or log", all(r.get("severity", "digest") in ("page", "digest", "log") for r in rules_yaml))
+# Service probes (PET-958): every probe tier has a rule, a tier that pages is only the core one, and
+# an empty or stopped exporter has a rule, so a probe store that reads nothing cannot read green.
+prom_defaults = yaml.safe_load(open(os.path.join(ROOT, "ansible/roles/prometheus/defaults/main.yml")))
+bb = prom_defaults["prometheus_blackbox_targets"]
+by_name = {r["name"]: r for r in rules_yaml}
+check("every probe target names a known tier and module",
+      all(t["tier"] in ("core", "minor") and t["module"] in ("http_2xx", "http_2xx_insecure", "tcp_connect") for t in bb),
+      str([t["service"] for t in bb if t["tier"] not in ("core", "minor")]))
+check("probe service names are unique", len({t["service"] for t in bb}) == len(bb))
+check("core probes page and minor probes digest",
+      by_name["service-down"].get("severity") == "page" and by_name["service-down-minor"].get("severity", "digest") == "digest")
+check("an unread probe store pages", by_name["probes-unread"].get("severity") == "page" and "absent(" in by_name["probes-unread"]["expr"])
+check("only core targets page", all(t["tier"] == "minor" for t in bb if t["service"] not in {"vault", "authentik-public", "prometheus", "loki", "grafana"}))
 check("the coverage rule pages", [r for r in rules_yaml if r["name"] == "coverage"][0].get("severity") == "page")
 
 server.shutdown()
