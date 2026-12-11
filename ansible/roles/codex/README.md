@@ -111,7 +111,9 @@ To start a worker run, check the allowance first:
 codex-quota && codex exec ...
 ```
 
-`codex-quota` reads both windows without starting a run. It exits 1 when either window
+`codex-quota` reads every window OpenAI reports, without starting a run. It prints each window's
+used percent and reset time in ET, and a `BLOCKED BY:` line that names the window that refused the run.
+It exits 1 when a window
 reaches its limit in `defaults/main.yml`, and 2 when it cannot read them. The script lists a free rate-limit reset when one exists.
 Only Pedro spends it, from the TUI or ChatGPT.
 
