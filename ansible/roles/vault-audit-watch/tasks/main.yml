@@ -51,7 +51,9 @@
     enabled: true
     state: started
 
-# Proof that the watch reads something. --check posts nothing and keeps the cursor.
+# Proof that the installed script runs with these rules and that Loki answers it. It is not proof
+# that audit lines arrive: the printed summary says how many it read. --check posts nothing and
+# keeps the cursor.
 - name: Run the watch once without posting
   ansible.builtin.command: /usr/local/sbin/vault-audit-watch --check
   register: vault_audit_watch_probe

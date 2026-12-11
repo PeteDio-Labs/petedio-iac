@@ -17,12 +17,16 @@ at all. A finding is one line: the rule, the caller, the operation, the path and
 MODES. `observe` pushes each finding to Loki as an event and prints it. `page` also sends one
 Discord DM per run. Start in observe, read a day of findings, add the rows the lab needs, then page.
 
-WHAT IT CANNOT SEE. A request Vault refused before authentication carries no caller. Loki takes
-pushes with no authentication, so another host could add fake lines, which can raise a finding
-and cannot hide one. A stopped shipper shows as the `silence` finding, not as a clean run.
+WHAT IT CANNOT SEE. Loki takes pushes with no authentication, so another host could add fake
+lines. Every distinct line is judged, so a fake line can raise a finding and cannot stand in for
+a real one. The syslog copy is best effort: journald drops lines above its rate limit, and Vault
+serves a request that the file device alone recorded. A caller who floods Vault can therefore
+lose lines from this copy, and the file on 223 still holds them. A stopped shipper shows as the
+`silence` finding, not as a clean run.
 
-THE LAST LINE SAYS WHAT WAS EXAMINED: the window, the lines read, the requests parsed, the
-privileged writes among them and the findings. Zero findings over zero lines is a finding.
+THE LAST LINE SAYS WHAT WAS EXAMINED: the window, the lines read, how many were new and how many
+did not parse, the requests judged, the privileged writes among them and the findings. An hour
+with no line is the `silence` finding. A first run that reads no line proves nothing yet.
 """
 import fnmatch
 import hashlib
@@ -41,6 +45,8 @@ DISCORD_CURL = os.environ.get("VAULT_AUDIT_WATCH_DISCORD", "/etc/metric-alerts/d
 PAGE_SIZE = 2000
 MAX_PAGES = 25          # 50,000 lines a run. More than that is its own finding.
 FIRST_WINDOW = 900      # seconds read on the first run, when there is no cursor
+LAG = 60                # a window ends this far behind now, so a line in flight is not skipped
+OVERLAP = 900           # each run re-reads this much, so a line the shipper delivers late is still read
 MAX_DM = 1800
 WRITES = {"create", "update", "delete", "patch"}
 
@@ -64,11 +70,16 @@ def loki_range(query, start_ns, end_ns, opener=urllib.request.urlopen):
             return
         if pages >= MAX_PAGES:
             raise OverflowError("more than %d lines in one window" % (PAGE_SIZE * MAX_PAGES))
-        start_ns = rows[-1][0] + 1
+        # Start the next page AT the last timestamp, not after it: rows that share it may not all
+        # have fit in this page. The caller drops the repeats. A page of one timestamp must step.
+        start_ns = rows[-1][0] if rows[-1][0] > rows[0][0] else rows[-1][0] + 1
 
 
 def parse(line):
-    """One audit response as a flat dict, or None for a line that is not one."""
+    """One audit response as a flat dict, or None for a line that does not parse as one.
+
+    The query asks Loki for response entries only, so the caller counts a None as unparsed.
+    """
     start = line.find("{")
     if start < 0:
         return None
@@ -87,18 +98,27 @@ def parse(line):
         "addr": req.get("remote_address") or "",
         "error": bool(e.get("error")),
         "policies": sorted(set((auth.get("policies") or []) + (auth.get("token_policies") or []))),
-        "role": meta.get("role") or meta.get("role_name") or "",
+        "role": meta.get("role") or "",
+        "role_name": meta.get("role_name") or "",
         "name": auth.get("display_name") or "",
         "authenticated": bool(auth.get("policies") or auth.get("token_policies") or auth.get("display_name")),
     }
 
 
 def caller(r):
-    """A stable name for who made the request: the auth role, else the policy set."""
+    """A stable name for who made the request: the auth role, else the policy set.
+
+    Token metadata is not proof of a login: whoever creates a token or an AppRole secret id can
+    set `role` in its metadata. A token's display name is set by the auth method, and a token
+    made with auth/token/create always starts with "token". So a role counts only beside the
+    display name its own auth method writes.
+    """
     if "root" in r["policies"]:
         return "root"
-    if r["role"]:
+    if r["role"] and r["name"].startswith("jwt-"):
         return "role:" + r["role"]
+    if r["role_name"] and r["name"] == "approle":
+        return "role:" + r["role_name"]
     if r["policies"]:
         return "policies:" + ",".join(p for p in r["policies"] if p != "default")
     return "unauthenticated"
@@ -114,14 +134,17 @@ def evaluate(requests, rules):
     known = set(rules.get("known_addresses") or [])
     allowed = rules.get("allowed") or {}
     for r in requests:
-        if r["error"] or not r["authenticated"]:
-            continue  # a refused request changed nothing
         who = caller(r)
         base = {"caller": who, "op": r["op"], "path": r["path"], "addr": r["addr"]}
+        # A root token and a strange address are worth a line even when Vault refused the request.
         if who == "root":
             findings.append(dict(base, rule="root-token"))
-        if known and r["addr"] and r["addr"] not in known:
+        if known and r["addr"] and r["addr"] not in known and r["authenticated"]:
             findings.append(dict(base, rule="unknown-address"))
+        if r["error"]:
+            continue  # a refused write changed nothing
+        # No skip for a request with no token: Vault serves sys/generate-root and sys/rekey
+        # unauthenticated, and no caller has a row for them.
         if r["op"] in WRITES and matches(r["path"], rules.get("privileged_paths") or []):
             privileged += 1
             if who != "root" and not matches(r["path"], allowed.get(who) or []):
@@ -144,7 +167,7 @@ def collapse(findings):
 
 def text_of(f):
     times = "" if f.get("count", 1) == 1 else " (%d times)" % f["count"]
-    if f["rule"] in ("silence", "overflow", "unreadable"):
+    if f["rule"] in ("silence", "overflow", "unreadable", "unparsed"):
         return "%s: %s" % (f["rule"], f["path"])
     return "%s: %s did %s on %s from %s%s" % (f["rule"], f["caller"], f["op"], f["path"], f["addr"] or "no address", times)
 
@@ -195,21 +218,47 @@ def load(path, default):
         return default
 
 
+def line_key(ts, line):
+    return hashlib.sha256(("%d %s" % (ts, line)).encode()).hexdigest()[:20]
+
+
 def run(rules, state, now, mode, read=loki_range, post_fn=post, event_fn=push_events, commit=True):
-    """One pass. Returns (exit_code, summary, findings, new_state)."""
-    end_ns = int(now * 1e9)
-    start_ns = int(state.get("cursor_ns") or (now - FIRST_WINDOW) * 1e9)
-    lines, requests, seen = 0, [], set()
+    """One pass. Returns (exit_code, summary, findings, new_state).
+
+    The window ends LAG behind now and starts OVERLAP before the last end, so a line that the
+    shipper delivers late, with its original timestamp, is still read. The state keeps a key for
+    each line already judged, so the overlap raises nothing twice. Every distinct line is judged:
+    a request id is not a key, because a fake line pushed to Loki could reuse one.
+    """
+    end_ns = int((now - LAG) * 1e9)
+    cursor = int(state.get("cursor_ns") or (now - LAG - FIRST_WINDOW) * 1e9)
+    start_ns = max(0, cursor - int(OVERLAP * 1e9)) if state.get("cursor_ns") else cursor
+    old = state.get("seen") or {}
+    lines, fresh, unparsed, requests, seen = 0, 0, 0, [], {}
     findings = []
+    reached = end_ns
     try:
-        for _, line in read(rules["query"], start_ns, end_ns):
-            lines += 1
-            r = parse(line)
-            if r and r["id"] not in seen:
-                seen.add(r["id"])
-                requests.append(r)
-    except OverflowError as err:
-        findings.append({"rule": "overflow", "path": "%s; the window was not read to its end" % err})
+        last_ts = start_ns
+        try:
+            for ts, line in read(rules["query"], start_ns, end_ns):
+                lines += 1
+                last_ts = max(last_ts, ts)
+                key = line_key(ts, line)
+                if key in seen:
+                    continue
+                seen[key] = ts
+                if key in old:
+                    continue
+                fresh += 1
+                r = parse(line)
+                if r is None:
+                    unparsed += 1
+                else:
+                    requests.append(r)
+        except OverflowError as err:
+            # Judge what was read and resume from there. The cursor must not pass the unread tail.
+            reached = last_ts
+            findings.append({"rule": "overflow", "path": "%s; the rest is read on the next run" % err})
     except Exception as err:  # noqa: BLE001 - an unread window must never look like a clean one
         summary = "vault-audit-watch: could not read Loki (%s). Nothing was examined." % str(err)[:160]
         fails = int(state.get("read_failures") or 0) + 1
@@ -220,27 +269,36 @@ def run(rules, state, now, mode, read=loki_range, post_fn=post, event_fn=push_ev
 
     found, privileged = evaluate(requests, rules)
     findings += collapse(found)
+    if unparsed:
+        # The shipper rewrites credential-shaped text before a line leaves 223, which can break
+        # the JSON. A line nobody could read is not a line that was checked.
+        findings.append({"rule": "unparsed", "path": "%d audit lines matched the query and did not parse, so they were not checked" % unparsed})
 
     # Silence. Vault answers requests all day (renewals, CI logins), so an empty stretch means the
     # shipper, the journal or the audit device stopped. One finding when it starts, not one a run.
-    last_line = float(state.get("last_line") or now) if not lines else now
+    # A first run with no line starts the clock: it does not prove the pipeline works.
+    last_line = now if fresh else float(state.get("last_line") or now)
     silent_for = now - last_line
     limit = int(rules.get("silence_seconds") or 3600)
     silent = silent_for >= limit
     if silent and not state.get("silent"):
         findings.append({"rule": "silence", "path": "no Vault audit line reached Loki for %d minutes" % (silent_for // 60)})
 
-    summary = ("vault-audit-watch: read %d lines from %s to %s UTC; parsed %d requests, %d privileged writes; %d findings; mode %s"
+    summary = ("vault-audit-watch: read %d lines from %s to %s UTC (%d not seen before, %d of those unparsed); "
+               "judged %d requests, %d privileged writes; %d findings; mode %s"
                % (lines, time.strftime("%H:%M:%S", time.gmtime(start_ns / 1e9)),
-                  time.strftime("%H:%M:%S", time.gmtime(now)), len(requests), privileged, len(findings), mode))
-    new = {"cursor_ns": end_ns, "last_line": last_line, "silent": silent, "read_failures": 0}
+                  time.strftime("%H:%M:%S", time.gmtime(reached / 1e9)), fresh, unparsed, len(requests),
+                  privileged, len(findings), mode))
+    keep_from = reached - int(OVERLAP * 1e9)
+    kept = {k: ts for k, ts in list(old.items()) + list(seen.items()) if ts >= keep_from}
+    new = {"cursor_ns": reached, "last_line": last_line, "silent": silent, "read_failures": 0, "seen": kept}
     if not commit:
         return (1 if findings else 0), summary, findings, state
     delivered = event_fn(findings, now)
     if findings and mode == "page":
         delivered = post_fn(dm_text(findings, summary)) and delivered
     if findings and not delivered:
-        # Keep the cursor, so the same window is read and reported again on the next run.
+        # Keep the cursor and the seen set, so the same lines are judged and reported again.
         return 1, summary + "; delivery FAILED, the window stays unread", findings, dict(state, read_failures=0)
     return (1 if findings else 0), summary, findings, new
 

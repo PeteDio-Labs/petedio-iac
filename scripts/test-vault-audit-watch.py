@@ -41,12 +41,17 @@ def check(name, ok, detail=""):
 N = [0]
 
 
-def line(op, path, role="", policies=("default",), addr="192.168.50.250", error=None, kind="response", prefix="vault-audit: "):
+def line(op, path, role="", policies=("default",), addr="192.168.50.250", error=None, kind="response", prefix="vault-audit: ",
+         name="", meta=None, anonymous=False):
     N[0] += 1
-    auth = {"display_name": "jwt-github-someone" if role else "token", "policies": list(policies),
+    auth = {"display_name": name or ("jwt-github-someone" if role else "token"), "policies": list(policies),
             "token_policies": list(policies), "client_token": "hmac-sha256:abc", "accessor": "hmac-sha256:def"}
     if role:
         auth["metadata"] = {"role": role}
+    if meta:
+        auth["metadata"] = meta
+    if anonymous:
+        auth = {"policy_results": {"allowed": True}}
     e = {"type": kind, "time": "2026-12-11T16:00:00.1Z", "auth": auth,
          "request": {"id": "req-%d" % N[0], "operation": op, "path": path, "remote_address": addr}}
     if error:
@@ -83,7 +88,7 @@ routine = [line("update", "sys/policies/acl/deploy-metrics", apply), line("updat
 code, summary, findings, new, posts, events = go(routine)
 check("routine traffic raises nothing and posts nothing", code == 0 and not findings and not posts, findings)
 check("the summary says what was read", "read 6 lines" in summary and "3 privileged writes" in summary, summary)
-check("the cursor moves to now after a clean run", new["cursor_ns"] == int(1_800_000_000.0 * 1e9))
+check("the cursor stops a minute behind now after a clean run", new["cursor_ns"] == int((1_800_000_000.0 - w.LAG) * 1e9))
 
 for name, text in (
     ("the apply role writing a policy outside its names", line("update", "sys/policies/acl/breakglass", apply)),
@@ -106,11 +111,55 @@ code, _, findings, _, _, _ = go([line("read", "kv/data/x", "deploy-metrics", add
 check("a request from an unlisted address is a finding", [f["rule"] for f in findings] == ["unknown-address"], findings)
 code, _, findings, _, _, _ = go([line("update", "sys/policies/acl/breakglass", apply, error="permission denied")])
 check("a refused write is not a finding", code == 0 and not findings, findings)
-code, _, findings, _, _, _ = go([line("update", "sys/policies/acl/breakglass", apply, kind="request"), "not json at all", "{broken"])
-check("request entries and junk lines are skipped, and the run still reads them", code == 0 and not findings)
+code, summary, findings, _, _, _ = go([line("update", "sys/policies/acl/x", apply).replace('"path"', '"api_key":<redacted>,"path"'), "{broken"])
+check("a line the shipper broke is an unparsed finding, not a clean run",
+      [f["rule"] for f in findings] == ["unparsed"] and "2 audit lines" in findings[0]["path"] and "2 of those unparsed" in summary, findings)
+code, _, findings, _, _, _ = go([line("update", "sys/generate-root/attempt", anonymous=True), line("update", "sys/rekey/init", anonymous=True)])
+check("an unauthenticated root generation or rekey is a finding",
+      [(f["rule"], f["caller"]) for f in findings] == [("privileged-write", "unauthenticated")] * 2, findings)
+code, _, findings, _, _, _ = go([line("update", "sys/policies/acl/a", "", ("root",), error="permission denied"),
+                                 line("read", "kv/data/x", "deploy-metrics", addr="192.168.50.99", error="permission denied")])
+check("a refused request still reports a root token and an unlisted address",
+      sorted(f["rule"] for f in findings) == ["root-token", "unknown-address"], findings)
+code, _, findings, _, _, _ = go([line("update", "sys/policies/acl/deploy-x", name="token", meta={"role": apply}),
+                                 line("update", "sys/policies/acl/deploy-x", name="token-jwt-github-x", meta={"role": apply}),
+                                 line("update", "sys/policies/acl/deploy-x", name="approle", meta={"role": apply})])
+check("a role name in token metadata does not borrow that role's rows",
+      [(f["rule"], f["count"]) for f in findings] == [("privileged-write", 3)] and not findings[0]["caller"].startswith("role:"), findings)
+code, _, findings, _, _, _ = go([line("update", "sys/policies/acl/deploy-x", name="approle", meta={"role_name": apply})])
+check("an AppRole login is named by role_name", code == 0 and not findings, findings)
+for path in ("sys/storage/raft/snapshot-force", "auth/userpass/users/pedro", "sys/seal", "sys/leases/revoke-force/auth"):
+    code, _, findings, _, _, _ = go([line("update", path, apply)])
+    check("a write to %s is privileged" % path, [f["rule"] for f in findings] == ["privileged-write"], findings)
 dup = line("update", "sys/policies/acl/breakglass", apply)
-code, _, findings, _, _, _ = go([dup, dup])
-check("the same request id counts once", [f["count"] for f in findings] == [1], findings)
+fake = dup.replace("breakglass", "deploy-fine")
+code, _, findings, _, _, _ = go([fake, dup])
+check("a fake line that reuses a request id does not hide the real one",
+      [f["path"] for f in findings] == ["sys/policies/acl/breakglass"], findings)
+
+# Late lines and the overlap.
+T0 = 1_800_000_000.0
+first = [(int((T0 - 300) * 1e9), line("update", "sys/policies/acl/breakglass", apply))]
+late = (int((T0 - 400) * 1e9), line("update", "auth/token/roles/claude-ops", apply))
+
+
+def at(rows):
+    def read(query, start_ns, end_ns):
+        for ts, text in rows:
+            if start_ns <= ts < end_ns:
+                yield ts, text
+    return read
+
+
+c1 = go([], read=at(first), now=T0)
+check("the first run reports the write it read", [f["path"] for f in c1[2]] == ["sys/policies/acl/breakglass"])
+c2 = go([], read=at(first + [late]), now=T0 + 120, state=c1[3])
+check("a line that arrives late, stamped before the cursor, is still judged",
+      [f["path"] for f in c2[2]] == ["auth/token/roles/claude-ops"], c2[2])
+c3 = go([], read=at(first + [late]), now=T0 + 240, state=c2[3])
+check("the overlap raises nothing twice", c3[0] == 0 and not c3[2], c3[2])
+check("the seen set forgets lines older than the overlap",
+      not go([], read=at(first + [late]), now=T0 + 5000, state=c3[3])[3]["seen"])
 
 # Modes and delivery.
 code, _, findings, new, posts, events = go([line("update", "sys/audit/x", apply)], mode="observe")
@@ -139,12 +188,15 @@ check("the fourth does not page again", not posts)
 
 
 def flood(query, start_ns, end_ns):
+    yield start_ns + 7, line("update", "sys/audit/x", apply)
     raise OverflowError("more than 50000 lines in one window")
-    yield  # pragma: no cover
 
 
-code, _, findings, _, posts, _ = go([], read=flood)
-check("a window too large to read is a finding", [f["rule"] for f in findings] == ["overflow"] and len(posts) == 1)
+code, _, findings, new, posts, _ = go([], read=flood, state={"cursor_ns": int(1.7e18)})
+check("a window too large to read is a finding, and what was read is still judged",
+      sorted(f["rule"] for f in findings) == ["overflow", "privileged-write"] and len(posts) == 1, findings)
+check("after an overflow the cursor stops at the last line read, not at now",
+      new["cursor_ns"] == int(1.7e18) - int(w.OVERLAP * 1e9) + 7, new["cursor_ns"])
 
 # Silence.
 now = 1_800_000_000.0
@@ -175,14 +227,20 @@ class Resp:
 calls = []
 
 
+STORE = [[str(1000 + i // 2), "line-%d" % i] for i in range(w.PAGE_SIZE + 3)]  # two rows per timestamp
+
+
 def opener(url, timeout=None):
-    calls.append(url)
-    size = w.PAGE_SIZE if len(calls) == 1 else 3
-    return Resp([[str(1000 + len(calls) * 10_000 + i), "x"] for i in range(size)])
+    import urllib.parse
+    q = urllib.parse.parse_qs(urllib.parse.urlparse(url).query)
+    calls.append(int(q["start"][0]))
+    return Resp([r for r in STORE if int(q["start"][0]) <= int(r[0]) < int(q["end"][0])][:w.PAGE_SIZE])
 
 
 rows = list(w.loki_range("{q}", 1, 10**12, opener=opener))
-check("a full page is followed by the next page", len(rows) == w.PAGE_SIZE + 3 and len(calls) == 2, (len(rows), len(calls)))
+check("the next page starts at the last timestamp, so rows that share it are not dropped",
+      len(calls) == 2 and calls[1] == int(STORE[w.PAGE_SIZE - 1][0]) and {r[1] for r in rows} == {r[1] for r in STORE},
+      (calls, len(rows)))
 
 # The defaults themselves.
 check("the default mode is observe", D["vault_audit_watch_mode"] == "observe")
@@ -193,4 +251,4 @@ long = w.dm_text([{"rule": "privileged-write", "caller": "role:x", "op": "update
 check("a long DM is cut under Discord's limit and says so", len(long) < 2000 and "(cut;" in long and long.endswith("summary line"))
 
 print("vault-audit-watch tests: ran %d checks, %d failed" % (ran, len(failures)))
-sys.exit(1 if failures or ran < 30 else 0)
+sys.exit(1 if failures or ran < 44 else 0)

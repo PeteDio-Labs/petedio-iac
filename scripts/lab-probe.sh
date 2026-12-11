@@ -251,7 +251,9 @@ fi
 # first, at most 60. A path is cut to its first three segments, so no secret's full name prints. It then prints
 # the findings vault-audit-watch recorded in the same window. A caller is an auth role or a policy set; a token
 # and an accessor never print, and the audit device stores both as HMACs. The last line says how many lines
-# and requests were read, so an empty window reads as "0 lines", never as a pass. It runs the installed watch
+# were read, so an empty window reads as "0 lines", never as a pass. Remote text prints with control
+# characters replaced and "::" broken, so a pushed fake line cannot forge a summary or a workflow command.
+# It runs the installed watch
 # as a module, so the probe and the timer parse a line the same way.
 REMOTE_VAULT_AUDIT='import collections, importlib.machinery, importlib.util, json, sys, time
 H = int(sys.argv[1])
@@ -259,29 +261,35 @@ ld = importlib.machinery.SourceFileLoader("watch", "/usr/local/sbin/vault-audit-
 spec = importlib.util.spec_from_loader("watch", ld); w = importlib.util.module_from_spec(spec); ld.exec_module(w)
 rules = json.load(open("/etc/vault-audit-watch/rules.json"))
 now = time.time(); start = int((now - H * 3600) * 1e9); end = int(now * 1e9)
-lines = 0; seen = set(); c = collections.Counter(); over = ""
+lines = 0; seen = set(); c = collections.Counter(); over = ""; bad = 0
+def clean(v, n):
+    return "".join(ch if 32 <= ord(ch) < 127 else "?" for ch in str(v))[:n].replace("::", ":?")
 try:
-    for _, line in w.loki_range(rules["query"], start, end):
+    for ts, line in w.loki_range(rules["query"], start, end):
         lines += 1
-        r = w.parse(line)
-        if not r or r["id"] in seen:
+        k = w.line_key(ts, line)
+        if k in seen:
             continue
-        seen.add(r["id"])
+        seen.add(k)
+        r = w.parse(line)
+        if not r:
+            bad += 1
+            continue
         c[(w.caller(r), r["op"], "/".join(r["path"].split("/")[:3]), r["addr"], "refused" if r["error"] else "ok")] += 1
 except OverflowError as err:
     over = "; STOPPED EARLY: %s" % err
 for (who, op, path, addr, res), n in c.most_common(60):
-    print("audit %5d  %-34s %-7s %-44s %-16s %s" % (n, who[:34], op, path[:44], addr, res))
+    print("audit %5d  %-34s %-7s %-44s %-16s %s" % (n, clean(who, 34), clean(op, 7), clean(path, 44), clean(addr, 16), res))
 ev = 0
 q = "{job=\"events\", kind=\"vault-audit\"}"
 for _, line in w.loki_range(q, start, end):
     ev += 1
     if ev <= 40:
         try:
-            print("finding " + w.text_of(json.loads(line))[:300])
+            print("finding " + clean(w.text_of(json.loads(line)), 300))
         except Exception:
             print("finding (unparseable event)")
-print("probe vault_audit: read %d audit lines and %d requests in the last %d hours, %d distinct rows (60 shown at most), %d findings recorded (40 shown at most), watch mode %s%s" % (lines, len(seen), H, len(c), ev, rules.get("mode"), over))'
+print("probe vault_audit: read %d audit lines in the last %d hours, %d distinct, %d unparsed, %d distinct rows (60 shown at most), %d findings recorded (40 shown at most), watch mode %s%s" % (lines, H, len(seen), bad, len(c), ev, rules.get("mode"), over))'
 if [ "$PROBE" = vault_audit ]; then
   only hours
   HOURS="${KV[hours]:-1}"

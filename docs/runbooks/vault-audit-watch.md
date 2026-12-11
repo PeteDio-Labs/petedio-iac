@@ -25,9 +25,17 @@ anyone on that host can edit it, and the file device on 223 stays as the record 
 | `root-token` | A root token made requests. One line per address, with a count. |
 | `unknown-address` | A request came from an address that `vault_audit_watch_known_addresses` does not list. Off while the list is empty. |
 | `silence` | No audit line reached Loki for an hour. The device, the journal or the shipper stopped. |
-| `overflow` | More than 50,000 lines in one window. The window was not read to its end. |
+| `overflow` | More than 50,000 lines in one window. The watch judges what it read and resumes there on the next run. |
+| `unparsed` | Lines matched the query and did not parse as audit JSON, so nobody checked them. The shipper's redaction can break a line. |
 
-A refused request is not a finding, because it changed nothing.
+A refused write is not a finding, because it changed nothing. A root token and an unlisted
+address are findings even when Vault refused the request.
+
+A caller is `role:<name>` only when the token's display name comes from that auth method. Token
+metadata alone does not count, because whoever creates a token can set it.
+
+Each run ends one minute behind the clock and reads the previous 15 minutes again, so a line the
+shipper delivers late is still judged once.
 
 ## Read it
 
@@ -63,10 +71,12 @@ Land the watch first or second: with no device, the watch reads zero lines and r
 
 ## Limits
 
-- Loki takes pushes with no authentication. Another host can add a fake audit line, which can
-  raise a finding and cannot hide one.
-- journald drops lines above its rate limit. A burst larger than the limit loses lines from the
-  syslog copy, and the file device on 223 still holds them.
+- Loki takes pushes with no authentication. Another host can add a fake audit line. The watch
+  judges every distinct line, so a fake line can raise a finding and cannot replace a real one.
+- The syslog copy is best effort. journald drops lines above its rate limit, and a caller can
+  cause that with a flood. The file device on 223 still holds every line. Raising the limit for
+  `vault.service` and reporting journald's "Suppressed" line are follow-ups.
+- A line that reaches Loki more than 15 minutes late is not read.
 - The watch shares metrics-240 with Loki. When that host is down, nothing watches. The
   `metric-alerts` coverage rule and `lab-watchdog` report the host.
 - A response does not exist for a request Vault dropped before it answered.

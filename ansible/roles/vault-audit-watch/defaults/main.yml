@@ -34,6 +34,18 @@ vault_audit_watch_privileged_paths:
   - "sys/quotas/*"
   - "sys/config/*"
   - "sys/plugins/*"
+  # Raft is the storage here: a snapshot restore replaces every secret and policy.
+  - "sys/storage/raft/*"
+  - "sys/seal"
+  - "sys/step-down"
+  - "sys/rotate*"
+  - "sys/leases/revoke-force/*"
+  - "sys/leases/revoke-prefix/*"
+  - "sys/mfa/*"
+  - "sys/namespaces/*"
+  # The break-glass mount's users.
+  - "auth/*/users/*"
+  - "auth/*/mfa*"
   - "auth/*/role/*"
   - "auth/*/roles/*"
   - "auth/*/config"
