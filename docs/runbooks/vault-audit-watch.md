@@ -73,7 +73,13 @@ Land the watch first or second: with no device, the watch reads zero lines and r
 ## Limits
 
 - Loki takes pushes with no authentication. Another host can add a fake audit line. The watch
-  judges every distinct line, so a fake line can raise a finding and cannot replace a real one.
+  judges every distinct line, so a fake line can raise a finding and cannot replace a real one
+  that reached Loki. A fake line does reset the `silence` clock, so a LAN host that stops the
+  shipper and pushes fake lines hides the stop. Closing that takes authenticated pushes to
+  Loki, which is a follow-up.
+- One run records 2,000 findings at most and counts the rest in an `overflow` finding. A
+  burst of fake lines can push a real finding into that uncounted rest. The burst pages, and
+  the audit lines stay in Loki.
 - The syslog copy is best effort. journald drops lines above its rate limit, and a caller can
   cause that with a flood. The file device on 223 still holds every line. Raising the limit for
   `vault.service` and reporting journald's "Suppressed" line are follow-ups.

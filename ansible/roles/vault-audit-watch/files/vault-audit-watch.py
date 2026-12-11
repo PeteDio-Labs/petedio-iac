@@ -22,7 +22,8 @@ lines. Every distinct line is judged, so a fake line can raise a finding and can
 a real one. The syslog copy is best effort: journald drops lines above its rate limit, and Vault
 serves a request that the file device alone recorded. A caller who floods Vault can therefore
 lose lines from this copy, and the file on 223 still holds them. A stopped shipper shows as the
-`silence` finding, not as a clean run.
+`silence` finding, not as a clean run, unless a host on the LAN pushes fake lines meanwhile:
+Loki takes pushes without a credential, and any fresh line resets the silence clock.
 
 THE LAST LINE SAYS WHAT WAS EXAMINED: the window, the lines read, how many were new and how many
 did not parse, the requests judged, the privileged writes among them and the findings. An hour
@@ -56,6 +57,8 @@ class Crowd(Exception):
         Exception.__init__(self, "more than %d lines share one timestamp" % PAGE_SIZE)
         self.ts = ts
 MAX_DM = 1900
+EVENT_CHUNK = 200  # findings per Loki push; a finding is under 1 KB
+MAX_FINDINGS = 2000  # findings recorded from one run; the rest are counted
 WRITES = {"create", "update", "delete", "patch"}
 
 
@@ -203,25 +206,29 @@ def text_of(f):
     return "%s: %s did %s on %s from %s%s" % (f["rule"], f["caller"], f["op"], f["path"], f["addr"] or "no address", times)
 
 
-def push_events(findings, ts, env="lab"):
-    """Append findings to Loki as events. A failed push repeats on the next run that finds them."""
-    if not findings:
-        return True
+def push_events(findings, ts, env="lab", opener=urllib.request.urlopen):
+    """Append findings to Loki as events. A failed push repeats on the next run that finds them.
+
+    Loki refuses one push above its burst size (4 MB here), and a burst of fake lines can make
+    that many findings. So the push goes in chunks, and stops at the first chunk Loki refuses.
+    """
     values = []
     for i, f in enumerate(findings):
         line = json.dumps(dict(f, source="vault-audit-watch", env=env,
                                event_id=hashlib.sha256(("%s@%d" % (text_of(f), int(ts))).encode()).hexdigest()[:16]),
                           sort_keys=True)
         values.append([str(int(ts * 1e9) + i), line])
-    body = {"streams": [{"stream": {"job": "events", "kind": "vault-audit", "source": "vault-audit-watch", "env": env},
-                         "values": values}]}
-    req = urllib.request.Request(LOKI + "/loki/api/v1/push", data=json.dumps(body).encode(),
-                                 headers={"Content-Type": "application/json"})
-    try:
-        with urllib.request.urlopen(req, timeout=10):
-            return True
-    except Exception:  # noqa: BLE001
-        return False
+    for at in range(0, len(values), EVENT_CHUNK):
+        body = {"streams": [{"stream": {"job": "events", "kind": "vault-audit", "source": "vault-audit-watch", "env": env},
+                             "values": values[at:at + EVENT_CHUNK]}]}
+        req = urllib.request.Request(LOKI + "/loki/api/v1/push", data=json.dumps(body).encode(),
+                                     headers={"Content-Type": "application/json"})
+        try:
+            with opener(req, timeout=10):
+                pass
+        except Exception:  # noqa: BLE001
+            return False
+    return True
 
 
 def post(text):
@@ -253,7 +260,7 @@ def load(path, default):
 
 def sound(state):
     """The state as read, or a marked empty one when a field has the wrong type."""
-    num = lambda v: isinstance(v, (int, float)) and not isinstance(v, bool)  # noqa: E731
+    num = lambda v: isinstance(v, (int, float)) and not isinstance(v, bool) and 0 <= v < 1e19  # noqa: E731
     seen = state.get("seen") if isinstance(state, dict) else None
     ok = (isinstance(state, dict)
           and all(state.get(k) is None or num(state[k]) for k in ("cursor_ns", "last_line", "read_failures"))
@@ -331,8 +338,10 @@ def run(rules, state, now, mode, read=loki_range, post_fn=post, event_fn=push_ev
                 for ts, line in read(rules["query"], max(0, cursor - overlap_ns), cursor):
                     take(ts, line)
             except (OverflowError, Crowd) as err:
-                overlap_blind = True
-                if not state.get("overlap_blind"):
+                said = state.get("overlap_blind")
+                said = float(said) if isinstance(said, (int, float)) and not isinstance(said, bool) else 0.0
+                overlap_blind = said if 0 < now - said < overlap_ns / 1e9 else now
+                if overlap_blind == now:
                     findings.append({"rule": "overflow", "path": "%s in the look-back, so a line delivered late in the last "
                                                                  "%d minutes is not checked until the volume falls" % (err, overlap_ns // 60_000_000_000)})
     except Exception as err:  # noqa: BLE001 - an unread window must never look like a clean one
@@ -373,9 +382,16 @@ def run(rules, state, now, mode, read=loki_range, post_fn=post, event_fn=push_ev
     new = {"cursor_ns": reached, "last_line": last_line, "silent": silent, "read_failures": 0, "seen": kept, "overlap_blind": overlap_blind}
     if not commit:
         return (1 if findings else 0), summary, findings, state
+    if len(findings) > MAX_FINDINGS:
+        # Record the first ones and say how many were not. The cursor still moves: a burst this
+        # large is its own alarm, and the audit lines stay in Loki to read.
+        dropped = len(findings) - MAX_FINDINGS
+        findings = findings[:MAX_FINDINGS] + [{"rule": "overflow", "path": "%d more findings from this run are NOT recorded; "
+                                               "read the audit lines for this window in Grafana" % dropped}]
     delivered = event_fn(findings, now)
     if findings and mode == "page":
-        delivered = post_fn(dm_text(findings, summary)) and delivered
+        note = "" if delivered else "; the findings could NOT be written to Loki, so read journalctl -u vault-audit-watch on metrics-240"
+        delivered = post_fn(dm_text(findings, summary + note)) and delivered
     if findings and not delivered:
         # Keep the cursor and the seen set, so the same lines are judged and reported again.
         # Pin the cursor on a first run too, or the first window would slide past these lines.

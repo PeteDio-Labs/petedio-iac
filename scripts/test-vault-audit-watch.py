@@ -226,9 +226,9 @@ for i in range(6):
 check("a flood larger than one run's limit is worked through, and the write behind it is found",
       found_hidden and cursors == sorted(cursors) and cursors[1] > cursors[0] and cursors[-1] == int((T0 + 5 * 120 - w.LAG) * 1e9), cursors)
 blind = [f for i in range(3) for f in go([], read=capped(2000), now=T0 + 720 + i * 120, state=st)[2]]
-check("a look-back too large to re-read is said once, not every run",
-      len([f for f in [x for x in go([], read=capped(2000), now=T0 + 720, state=dict(st, overlap_blind=False))[2]] if "look-back" in f["path"]]) == 1
-      and not [f for f in go([], read=capped(2000), now=T0 + 720, state=dict(st, overlap_blind=True))[2] if "look-back" in f["path"]], blind)
+lb = lambda said: [f for f in go([], read=capped(2000), now=T0 + 720, state=dict(st, overlap_blind=said))[2] if "look-back" in f["path"]]  # noqa: E731
+check("a look-back too large to re-read is said when it starts, not every run, and again after an hour",
+      len(lb(False)) == 1 and not lb(T0 + 600) and len(lb(T0 + 720 - 3601)) == 1, blind)
 
 
 def crowd(query, start_ns, end_ns):
@@ -367,5 +367,41 @@ st = {"cursor_ns": 5, "read_failures": 3, "read_paged": True}
 st = go([line("update", "sys/audit/x", apply)], state=st, post_ok=False)[3]
 check("a failed delivery clears the cannot-read page marker, so a later outage pages again", not st.get("read_paged"), st)
 
+# A burst of findings.
+sent = []
+
+
+class _Ok:
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *a):
+        return False
+
+
+def loki(req, timeout=None):
+    sent.append(len(req.data))
+    if len(req.data) > 4 * 1024 * 1024:
+        raise OSError("413")
+    return _Ok()
+
+
+many = [{"rule": "privileged-write", "caller": "role:" + "c" * 280, "op": "update", "path": "sys/policies/acl/" + "p" * 270 + str(i),
+         "addr": "192.168.50.250", "count": 1} for i in range(4500)]
+check("4,500 long findings go to Loki in 23 pushes, each far under Loki's 4 MB burst",
+      w.push_events(many, 1_800_000_000.0, opener=loki) and len(sent) == 23 and max(sent) < 512 * 1024, (len(sent), max(sent)))
+burst = [line("update", "sys/policies/acl/fake-%d" % i, apply) for i in range(2500)]
+code, _, findings, new, posts, events = go(burst)
+check("a run with more findings than the cap records the cap, counts the rest, and still moves the cursor",
+      len(events) == w.MAX_FINDINGS + 1 and "500 more findings" in events[-1]["path"] and code == 1
+      and new["cursor_ns"] == int((1_800_000_000.0 - w.LAG) * 1e9) and len(posts[0]) <= 2000, len(events))
+code, _, _, _, posts, _ = go([line("update", "sys/audit/x", apply)], state={"cursor_ns": 5}, event_ok=False)
+check("when Loki refuses the findings the DM says so", code == 3 and "could NOT be written to Loki" in posts[0], posts)
+for name, bad_state in (("an infinite cursor", {"cursor_ns": float("inf")}), ("a cursor past any date", {"cursor_ns": 1e30}),
+                        ("a NaN failure count", {"cursor_ns": 5, "read_failures": float("nan")})):
+    code, _, findings, new = w.run(RULES, bad_state, 1_800_000_000.0, "observe", read=reader([]),
+                                   post_fn=lambda t: True, event_fn=lambda f, t: True)
+    check("a state file with %s is a finding and a fresh start" % name, any("state file" in f["path"] for f in findings), findings)
+
 print("vault-audit-watch tests: ran %d checks, %d failed" % (ran, len(failures)))
-sys.exit(1 if failures or ran < 66 else 0)
+sys.exit(1 if failures or ran < 72 else 0)
