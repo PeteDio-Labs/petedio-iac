@@ -62,10 +62,13 @@ vault token lookup >/dev/null 2>&1 \
   || die "the Vault token is invalid, or Vault is sealed. Run scripts/pet-secrets doctor."
 echo "  reachable, and the token is valid"
 
+TMP_ERR="$(mktemp)"
+trap 'rm -f "$TMP_ERR"' EXIT
 step "Reading the token from $SOURCE"
 # A failed read must stop here: an empty value is not "absent".
-VALUE="$(vault kv get -field="$SOURCE_FIELD" "$SOURCE" 2>&1)" \
-  || die "could not read $SOURCE $SOURCE_FIELD: $(printf '%s' "$VALUE" | head -c 200)"
+ERR="$TMP_ERR"
+VALUE="$(vault kv get -field="$SOURCE_FIELD" "$SOURCE" 2>"$ERR")" \
+  || die "could not read $SOURCE $SOURCE_FIELD: $(head -c 200 "$ERR")"
 [ -n "$VALUE" ] || die "$SOURCE has no $SOURCE_FIELD."
 echo "  $SOURCE_FIELD: read (${#VALUE} characters)"
 
@@ -78,7 +81,8 @@ if OUT="$(vault kv get -format=json "$TARGET" 2>&1)"; then
   [ -n "$DATA" ] || die "the current version of $TARGET is soft-deleted. Undelete or destroy it, then run this again."
   VERSION="$(printf '%s' "$OUT" | jq -r '.data.metadata.version')"
   HAVE="$(printf '%s' "$OUT" | jq -r --arg f "$TARGET_FIELD" '.data.data[$f] // empty')"
-  echo "  present at version $VERSION; $TARGET_FIELD: ${HAVE:+set (${#HAVE} characters)}${HAVE:-absent}"
+  if [ -n "$HAVE" ]; then STATE="set (${#HAVE} characters)"; else STATE=absent; fi
+  echo "  present at version $VERSION; $TARGET_FIELD: $STATE"
 elif META="$(vault kv metadata get "$TARGET" 2>&1)"; then
   die "this token sees $TARGET but cannot read its data. Check the policy."
 elif printf '%s' "$META" | grep -q '^No value found at '; then
@@ -98,7 +102,7 @@ fi
 
 step "Writing $TARGET"
 TMP="$(mktemp -d)"
-trap 'rm -rf "$TMP"' EXIT
+trap 'rm -rf "$TMP" "$TMP_ERR"' EXIT
 # The other fields of the record survive: read them, set one, write the lot with check-and-set.
 if [ "$VERSION" = 0 ]; then
   V="$VALUE" jq -n --arg f "$TARGET_FIELD" '{($f): env.V}' > "$TMP/data.json"
