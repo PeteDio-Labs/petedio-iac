@@ -160,6 +160,15 @@
   ansible.builtin.command: pvesm set {{ backup_store_pve_storage_id }} --is_mountpoint yes
   changed_when: true
 
+- name: Make the store's retention match the role
+  when:
+    - not (backup_storage_cfg.skipped | default(false))
+    - (backup_storage_cfg.stdout | from_json)['prune-backups'] | default('') != want_prune
+  vars:
+    want_prune: "keep-daily={{ backup_store_keep_daily }},keep-weekly={{ backup_store_keep_weekly }}"
+  ansible.builtin.command: pvesm set {{ backup_store_pve_storage_id }} --prune-backups {{ want_prune }}
+  changed_when: true
+
 # is_mountpoint must not take a mounted store offline. The NFS assert above proved the
 # mount on this node, so anything but `active` here is the option misbehaving.
 - name: Prove Proxmox still reports the mounted store as active
