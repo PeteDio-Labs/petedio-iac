@@ -21,8 +21,10 @@ Bring it up in this order:
 
 1. Run `ansible/playbooks/proxmox/configure-decoy-net.yml` on pve03 **before** the merge that creates the
    containers. A merge applies Terraform and does not run Ansible, and the containers attach to `vmbr66`.
-2. Run `ansible/playbooks/backup/configure-backup-store.yml` **before** the merge too, so pve03's nightly
-   stop-mode job already excludes 210 to 218. It is on the lab-action allowlist (`playbook_apply`).
+2. Run `ansible/playbooks/backup/configure-backup-store.yml` from this branch **before** the merge too,
+   so pve03's nightly stop-mode job already excludes 210 to 218. A host session runs it, because
+   lab-action runs only `main`. If it slips, dispatch `playbook_apply` for it right after the merge
+   and before 02:45 Eastern.
 3. Merge the pull request. Terraform creates the gateway and the eight decoys.
 4. Run `ansible/playbooks/services/configure-decoy-gw.yml`, then the lxc-features play for pve03.
 5. Run `scripts/deploy-uptime-kuma.sh` to add the monitors.
