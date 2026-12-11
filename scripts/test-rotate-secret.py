@@ -103,6 +103,9 @@ r.valid_entries = lambda: {ENTRY["name"]: ENTRY}
 
 def run(*argv, env=None):
     keep = dict(os.environ)
+    # CI sets these for its own job. Each test names the ones it wants.
+    for var in ("GITHUB_ACTOR", "GITHUB_RUN_ID", "GITHUB_ACTIONS"):
+        os.environ.pop(var, None)
     os.environ.update(env if env is not None else {"GITHUB_ACTOR": "pedro", "GITHUB_RUN_ID": "7"})
     buf = io.StringIO()
     try:
