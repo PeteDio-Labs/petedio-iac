@@ -1,0 +1,81 @@
+# reissue-claude-ops-token: mint claude-ops's next Vault token with one tap, and no Mac step.
+#
+# WHY. claude-ops's token on 247 has a 90-day cap. Until this workflow, only
+# scripts/seed-claude-ops-vault-token.sh could replace it: a Mac session with the admin Vault
+# token and SSH to pve03. On 2026-12-10 the token had 20 days left and the fix waited on a Mac.
+#
+# WHAT IT DOES. After Pedro approves `lab-write`, it mints the claude-ops-reissue Vault role and
+# runs scripts/reissue-claude-ops-token.py. The script mints a token against the claude-ops
+# token role, checks its shape by lookup, and writes it to kv/handoff/claude-ops-token with its
+# expiry in the path's metadata. claude-ops-vault-renew on 247 picks it up at its next daily
+# run, with the token it already holds, and revokes the old one. This job never connects to 247.
+#
+# WHAT THE ROLE CAN DO. Mint a 90-day claude-ops token and write that one path
+# (environments/homelab/vault-config/claude-ops-reissue.tf). It cannot read the path back or
+# read any other secret. The role's token lives 5 minutes.
+#
+# ⚠ DISPATCH ONLY, ON MAIN, BEHIND THE TAP. The Vault role binds event_name, ref, this file's
+# workflow_ref and the lab-write environment, so a push, a pull request, a schedule, a branch's
+# copy of this file or an unapproved run cannot mint its token.
+#
+# WHEN 247's TOKEN IS ALREADY DEAD this cannot help, because 247 fetches the new token with the
+# old one. Then run scripts/seed-claude-ops-vault-token.sh from the Mac. The nightly
+# secrets-register job alerts from 30 days out so that case stays rare.
+#
+# RESULT. Green means a token was minted, verified and written, and the last log line says so.
+# The new expiry shows in the next nightly secrets-register report. To confirm the pickup, read
+# claude-ops-vault-renew's journal on 247 the next day: it prints `pickup: took the re-issued token`.
+name: reissue-claude-ops-token
+
+on:
+  workflow_dispatch: {}
+
+permissions: {}
+
+concurrency:
+  group: reissue-claude-ops-token
+  cancel-in-progress: false
+
+jobs:
+  reissue:
+    if: github.ref == 'refs/heads/main'
+    # Pedro approves here. The environment claim is also a bound claim on the Vault role.
+    environment: lab-write
+    runs-on: [self-hosted, linux, x64, homelab]
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      id-token: write # the OIDC token vault-action exchanges for a Vault token
+    env:
+      VAULT_ADDR: https://192.168.50.223:8200
+      VAULT_CACERT: ${{ github.workspace }}/environments/homelab/vault-ca.crt
+    steps:
+      - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
+        with:
+          persist-credentials: false
+      - name: Encode Vault CA
+        id: vault_ca
+        run: echo "b64=$(base64 -w0 environments/homelab/vault-ca.crt)" >> "$GITHUB_OUTPUT"
+      - name: Vault, mint claude-ops-reissue via OIDC
+        uses: hashicorp/vault-action@892a26828f195e65540a40b4768ae4571f51ebfc # v4.0.0
+        with:
+          url: https://192.168.50.223:8200
+          method: jwt
+          path: jwt-github
+          role: claude-ops-reissue
+          jwtGithubAudience: https://github.com/PeteDio-Labs
+          caCertificate: ${{ steps.vault_ca.outputs.b64 }}
+          exportToken: true
+      - name: Mint, verify and hand off the token
+        run: |
+          set -o pipefail
+          python3 scripts/reissue-claude-ops-token.py 2>&1 | tee reissue.log
+      - name: Publish what the run did
+        if: always()
+        run: |
+          {
+            echo "### reissue-claude-ops-token"
+            echo '```'
+            grep '^reissue-claude-ops-token:' reissue.log 2>/dev/null || echo "no output: the script did not run"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"

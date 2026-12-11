@@ -623,6 +623,8 @@ resource "vault_policy" "claude_247_deploy" {
 # scripts/seed-claude-ops-vault-token.sh onto claude-247 for claude-ops, Pedro's Remote
 # Control identity (PET-531). READ only, on 24 named secrets — no list, no
 # create/update/delete, and no App keys.
+# One more read sits outside that count: `kv/data/handoff/claude-ops-token`, claude-ops's own
+# re-issued token (PET-1024, claude-ops-reissue.tf).
 #
 # Pedro's decision: exact paths, not a wildcard glob, and no `kv/metadata/*` grant either.
 # Every `kv/data/<path>` below is one secret the Mac's own scripts already read
@@ -678,6 +680,14 @@ resource "vault_policy" "claude_ops" {
   name = "claude-ops"
 
   policy = <<-EOT
+    # claude-ops's own re-issued token, written by the tapped claude-ops-reissue workflow
+    # (claude-ops-reissue.tf). claude-ops-vault-renew on 247 reads it with the token it holds,
+    # so a re-issue needs no SSH to 247. It grants nothing claude-ops lacks: the value is a
+    # token with this same policy.
+    path "kv/data/handoff/claude-ops-token" {
+      capabilities = ["read"]
+    }
+
     path "kv/data/db/plane" {
       capabilities = ["read"]
     }

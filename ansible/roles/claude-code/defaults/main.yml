@@ -582,6 +582,9 @@ claude_ops_github_git_opts: >-
 # stdout, its extra-vars file, and Vault's own audit log of THIS role's reads.
 claude_ops_vault_conf_dir: "{{ claude_ops_home }}/.config/claude-ops-vault"
 claude_ops_vault_token_path: "{{ claude_ops_vault_conf_dir }}/token"
+# The KV path, under kv/, where the tapped re-issue workflow leaves the next token
+# (scripts/reissue-claude-ops-token.py). The claude-ops policy reads this one path.
+claude_ops_vault_handoff_path: handoff/claude-ops-token
 claude_ops_vault_ca_path: "{{ claude_ops_vault_conf_dir }}/ca.pem"
 claude_ops_vault_addr: https://192.168.50.223:8200
 claude_ops_vault_renew_bin: "{{ claude_ops_home }}/.local/bin/claude-ops-vault-renew"
