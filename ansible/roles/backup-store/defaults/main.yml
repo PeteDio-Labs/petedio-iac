@@ -80,8 +80,8 @@ backup_store_client_mount: /mnt/ollama-backups
 backup_store_pve_storage_id: ollama-backups
 
 # Retention. vzdump writes a full archive every run, so these multiply.
-backup_store_keep_daily: 7
-backup_store_keep_weekly: 3
+backup_store_keep_daily: 3
+backup_store_keep_weekly: 2
 # ⚠ Superseded by backup_store_jobs below, which sets schedule AND mode per
 # node. A single global schedule cannot express that pve03 needs a different
 # mode from pve02, and pretending otherwise is what wedged pve03 nightly.
