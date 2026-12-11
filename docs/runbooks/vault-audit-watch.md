@@ -56,13 +56,18 @@ Vault writes `"type"` last, so only the last entry holds `"type":"response"`. On
 Mac counted 276 of 613 response lines cut this way (`PET-1027`). The watch therefore reads every
 line of the unit and joins the parts before it parses.
 
-- The summary line counts the cut lines it joined and the lines that are not audit responses
-  (Vault's own log lines and the audit request entries).
-- A first part with no rest, or a rest with no first part, is `unparsed`. A write named in such a
-  part is still reported, with the caller `unreadable-line`.
-- A host on the LAN can push a fake part between two real ones. The watch then reports the write
-  that the first part names, and the real rest counts as `unparsed`.
-- A joined request entry is judged when the run read no response with the same request id.
+- A part joins the entries stamped within one second after it. The watch judges every join that
+  makes a whole line, not only the nearest one. Loki takes pushes with no credential, so a host on
+  the LAN can push a fake part between two real ones, and no stamp tells them apart. The real
+  parts are both in Loki, so their join is always among the lines judged.
+- The cost: two real cut lines in the same second can join across each other, and that join is
+  judged too. It can report a write that Vault refused, or name the wrong caller. The summary
+  line counts these as `extra joins judged`. When a finding comes from a run with extra joins,
+  read that second in Grafana before you act on it.
+- The summary line also counts the cut lines it joined and the lines that are not audit
+  responses (Vault's own log lines and the audit request entries).
+- A first part with no rest, or a rest that no first part used, is `unparsed`. A write named in
+  such a part is still reported, with the caller `unreadable-line`.
 - To change the cut length, set `vault_audit_watch_split_at`. `0` turns joining off.
 
 ## Move from observe to page

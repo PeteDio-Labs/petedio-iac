@@ -543,42 +543,68 @@ check("a line cut in three is joined too", len(three) == 3 and [f["rule"] for f 
 ok_read = cut(long_line("read", "kv/data/iac/minio", "deploy-metrics"))
 mixed = [line("read", "kv/data/x", "deploy-metrics", kind="request", prefix="")] + ok_read + ["2026-12-11T16:00:00.000Z [INFO]  core: vault is unsealed"] + cut(long_line("read", "kv/data/x", "deploy-metrics", kind="request"))
 code, summary, findings, new, _, _ = go(None, read=stamped(mixed), state={"cursor_ns": 1_799_998_000_000_000_000})
-check("request entries and Vault's own log lines are counted and raise nothing; a cut read is judged, and so is a cut request entry with no response",
-      code == 0 and not findings and "2 cut lines joined, 3 not audit responses); judged 2 requests" in summary, (findings, summary))
+check("request entries and Vault's own log lines are counted and raise nothing, and a cut read is one clean request",
+      code == 0 and not findings and "2 cut lines joined" in summary and "judged 1 requests" in summary, (findings, summary))
 code, summary, findings, _, _, _ = go(None, read=stamped([parts[1]]), state={"cursor_ns": 1_799_998_000_000_000_000})
 check("a rest with no first part is unparsed", [f["rule"] for f in findings] == ["unparsed"], findings)
 code, summary, findings, _, _, _ = go(None, read=stamped([parts[0], line("read", "kv/data/x", "deploy-metrics", prefix="")]), state={"cursor_ns": 1_799_998_000_000_000_000})
 check("a first part with no rest is unparsed, its write is reported with no trusted caller, and the line after it is judged",
       sorted((f["rule"], f.get("caller", "")) for f in findings) == [("privileged-write", "unreadable-line"), ("unparsed", "")] and "judged 2 requests" in summary, (findings, summary))
 fake_rest = 'f"}}, "request": {"id": "f", "operation": "read", "path": "kv/data/iac/minio", "remote_address": "192.168.50.250"}, "type": "response"}'
-planted = [parts[0], fake_rest, parts[1]]
 check("the fake rest does join and does parse as a harmless read", w.parse(parts[0] + fake_rest)["op"] == "read")
-code, summary, findings, _, _, _ = go(None, read=stamped(planted), state={"cursor_ns": 1_799_998_000_000_000_000})
-check("a fake rest pushed between two parts cannot pass quietly: the write in the first part is reported and the real rest is unparsed",
-      sorted((f["rule"], f.get("caller", ""), f.get("path", "")[:27]) for f in findings if f["rule"] != "unparsed") == [("privileged-write", "unreadable-line", "sys/policies/acl/breakglass")]
-      and any(f["rule"] == "unparsed" and f["path"].startswith("2 ") for f in findings), (findings, summary))
+START = {"cursor_ns": 1_799_998_000_000_000_000}
+REAL = [("privileged-write", "role:deploy-metrics", "sys/policies/acl/breakglass")]
+
+
+def named(findings):
+    return [(f["rule"], f.get("caller"), f.get("path")) for f in findings if f["rule"] == "privileged-write"]
+
+
+code, summary, findings, _, _, _ = go(None, read=stamped([parts[0], fake_rest, parts[1]]), state=START)
+check("a fake rest pushed between two parts does not hide the write: the real join is judged too", named(findings) == REAL and "1 extra joins judged" in summary, (findings, summary))
 as_request = 'f"}}, "type": "request"}'
 check("the fake rest does turn the response into a request entry", w.sort_line(parts[0] + as_request)[0] == "request")
-code, summary, findings, _, _, _ = go(None, read=stamped([parts[0], as_request, parts[1]]), state={"cursor_ns": 1_799_998_000_000_000_000})
-check("a fake rest that turns a cut response into a request entry does not hide the write or its caller",
-      ("privileged-write", "role:deploy-metrics") in [(f["rule"], f.get("caller")) for f in findings] and "unparsed" in [f["rule"] for f in findings], (findings, summary))
-N[0] += 1000
-pair = []
-for kind in ("request", "response"):
-    N[0] = 5000  # the same request id in both entries, as Vault writes them
-    pair += cut(long_line("update", "sys/policies/acl/breakglass", "deploy-metrics", kind=kind))
-code, summary, findings, _, _, _ = go(None, read=stamped(pair), state={"cursor_ns": 1_799_998_000_000_000_000})
-check("a cut request entry and its cut response are one finding, counted once",
-      [(f["rule"], f.get("caller"), f.get("count")) for f in findings] == [("privileged-write", "role:deploy-metrics", 1)] and "2 cut lines joined" in summary, (findings, summary))
-N[0] = 5001
-refused = cut(long_line("update", "sys/policies/acl/breakglass", "deploy-metrics", kind="request"))
-N[0] = 5001
-refused += cut(long_line("update", "sys/policies/acl/breakglass", "deploy-metrics", error="permission denied"))
-code, summary, findings, _, _, _ = go(None, read=stamped(refused), state={"cursor_ns": 1_799_998_000_000_000_000})
-check("a refused write stays no finding when its request entry was cut too", code == 0 and not findings, findings)
+code, summary, findings, _, _, _ = go(None, read=stamped([parts[0], as_request, parts[1]]), state=START)
+check("a fake rest that turns a cut response into a request entry does not hide the write or its caller", named(findings) == REAL, (findings, summary))
+# Two forgeries (Codex on petedio-iac#896): a rest that says Vault refused the write, then a first
+# part that turns the real rest into a read. Both joins parse and neither part is left over.
+denied_tail = 'f"}}, "error": "permission denied", "type": "response"}'
+read_head = parts[0].replace('"operation": "update"', '"operation": "read"') + "ff"
+check("the two forged parts have the shape of real ones",
+      len(read_head) == 2000 and w.parse(parts[0] + denied_tail)["error"] and w.parse(read_head + parts[1])["op"] == "read")
+code, summary, findings, _, _, _ = go(None, read=stamped([parts[0], denied_tail, read_head, parts[1]]), state=START)
+check("a forged refusal and a forged first part together do not hide the write", named(findings) == REAL, (findings, summary))
+N[0] = 5000
+pair = cut(long_line("update", "sys/policies/acl/breakglass", "deploy-metrics", kind="request"))
+N[0] = 5000  # the same request id in both entries, as Vault writes them
+pair += cut(long_line("update", "sys/policies/acl/breakglass", "deploy-metrics"))
+code, summary, findings, _, _, _ = go(None, read=stamped(pair), state=START)
+check("a cut request entry and its cut response are one finding line", named(findings) == REAL and "2 cut lines joined" in summary, (findings, summary))
+refused = cut(long_line("update", "sys/policies/acl/breakglass", "deploy-metrics", error="permission denied"))
+code, summary, findings, _, _, _ = go(None, read=stamped(refused), state=START)
+check("a refused write that was cut stays no finding", code == 0 and not findings, findings)
+# Paging repeats the rows at a page's last timestamp. A repeated part must not break the join.
+j = w.Joiner(2000)
+rows = []
+for ts, text in [(10, parts[0]), (10, parts[0]), (11, parts[1]), (11, parts[1])]:
+    rows += j.feed(ts, text)
+rows += j.flush()
+check("a part that paging repeats is fed once, so the line joins once and nothing is left over", rows == [(10, big_write)] and j.joined == 1, [(t, len(x)) for t, x in rows])
+j = w.Joiner(2000)
+rows = j.feed(10, parts[1]) + j.feed(10, parts[0]) + j.flush()
+check("a rest that sorts before its first part at one timestamp still joins", rows == [(10, big_write)], [(t, len(x)) for t, x in rows])
+j = w.Joiner(2000)
+rows = j.feed(10, parts[0])
+for i in range(w.MAX_CANDS + 1):
+    rows += j.feed(11 + i, "noise %d" % i)
+rows += j.feed(500, parts[1]) + j.flush()
+check("a first part with more rows after it than the joiner tries is also judged alone, so its write is still named",
+      (10, parts[0]) in rows and (10, big_write) not in rows and w.parse(parts[0])["damaged"], len(rows))
+j = w.Joiner(0)
+check("a cut length of 0 turns joining off", j.feed(10, parts[0]) + j.feed(11, parts[1]) == [(10, parts[0]), (11, parts[1])])
 late = [(1_799_999_000_000_000_000, parts[0]), (1_799_999_000_000_000_000 + 6_000_000_000, parts[1])]
 code, summary, findings, _, _, _ = go(None, read=lambda q, a, b: iter([r for r in late if a <= r[0] < b]), state={"cursor_ns": 1_799_998_000_000_000_000})
-check("a part that comes more than five seconds later is not a rest", "0 cut lines joined" in summary and "unparsed" in [f["rule"] for f in findings], (findings, summary))
+check("a part that comes more than a second later is not a rest", "0 cut lines joined" in summary and "unparsed" in [f["rule"] for f in findings], (findings, summary))
 # The window ends between the two parts: the cursor waits at the first part and the next run joins them.
 edge_now = 1_800_000_000.0
 edge_end = int((edge_now - w.LAG) * 1e9)
@@ -607,4 +633,4 @@ check("the default query has no line filter, and the rules file carries the cut 
       "|" not in D["vault_audit_watch_query"] and D["vault_audit_watch_split_at"] == 2000 and "split_at:" in open(os.path.join(ROLE, "tasks", "main.yml")).read())
 
 print("vault-audit-watch tests: ran %d checks, %d failed" % (ran, len(failures)))
-sys.exit(1 if failures or ran < 106 else 0)
+sys.exit(1 if failures or ran < 112 else 0)

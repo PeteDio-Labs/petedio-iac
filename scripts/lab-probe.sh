@@ -282,7 +282,7 @@ try:
                 yield row
         for row in j.flush():
             yield row
-    for ts, line, part in rows():
+    for ts, line in rows():
         k = w.line_key(ts, line)
         if k in seen:
             continue
@@ -314,7 +314,7 @@ try:
                 print("finding (unparseable event)")
 except Exception as err:
     over += "; FINDINGS STOPPED EARLY: %s" % clean(err, 120)
-print("probe vault_audit: read %d lines of the Vault unit in the last %d hours, joined %d cut lines, %d distinct after joining, %d not audit responses, %d unparsed, %d distinct rows (60 shown at most), %d findings recorded (40 shown at most), watch mode %s%s" % (lines, H, j.joined, len(seen), other, bad, len(c), ev, rules.get("mode"), over))'
+print("probe vault_audit: read %d lines of the Vault unit in the last %d hours, joined %d cut lines (%d extra joins), %d distinct after joining, %d not audit responses, %d unparsed, %d distinct rows (60 shown at most), %d findings recorded (40 shown at most), watch mode %s%s" % (lines, H, j.joined, j.extra, len(seen), other, bad, len(c), ev, rules.get("mode"), over))'
 if [ "$PROBE" = vault_audit ]; then
   only hours
   HOURS="${KV[hours]:-1}"
