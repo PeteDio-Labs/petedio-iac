@@ -1,0 +1,91 @@
+#!/bin/sh
+# villain-strike: the one step of a Lab Villains strike that changes anything, run on the node.
+#
+#   villain-strike [--check] <run-id> <deadman-minutes> <universe> <vmid:fault>...
+#
+# <universe> is the comma-separated VMIDs of the villain's whole group. Each <vmid:fault> is a
+# victim, and its fault is stop, restart or kill-service.
+#
+# Under one kernel lock (flock on /run/lab-villains.lock), it proves every decoy in the universe
+# is a decoy (hostname and every NIC on vmbr66), runs, and has sshd active, proves no dead-man
+# timer is armed, arms a dead-man per victim, strikes, and logs. villain-undo takes the same lock,
+# so an undo never interleaves with a check, an arm or a strike. The kernel drops the lock when
+# this process exits, however it exits, so no lock is ever left behind.
+#
+# --check runs the same reads under the lock and changes nothing. Every refusal exits 1 or 2.
+set -eu
+LOCK=/run/lab-villains.lock
+LOG=/var/log/villain.log
+UNDO=/usr/local/sbin/villain-undo
+
+refuse() { echo "villain-strike: REFUSED: $*" >&2; exit 2; }
+digits() { case "$1" in ''|*[!0-9]*) return 1 ;; esac; }
+
+check=0
+if [ "${1:-}" = "--check" ]; then check=1; shift; fi
+[ $# -ge 4 ] || refuse "usage: villain-strike [--check] <run-id> <deadman-minutes> <universe> <vmid:fault>..."
+run_id=$1; deadman=$2; universe=$3; shift 3
+case "$run_id" in *[!A-Za-z0-9_-]*|'') refuse "run id must be letters, digits, - or _" ;; esac
+digits "$deadman" || refuse "deadman minutes must be digits"
+
+fence() {
+  conf=$(pct config "$1") || refuse "pct config $1 failed"
+  printf '%s\n' "$conf" | grep -Eq "^hostname: decoy-(dc|marvel)-$1\$" || refuse "$1 is not a decoy"
+  printf '%s\n' "$conf" | grep -Eq '^net[0-9]+:' || refuse "$1 has no NIC"
+  if printf '%s\n' "$conf" | grep -E '^net[0-9]+:' | grep -Evq 'bridge=vmbr66(,|$)'; then
+    refuse "$1 has a NIC off vmbr66"
+  fi
+}
+
+exec 9>"$LOCK"
+flock -w 10 9 || refuse "another strike or undo holds $LOCK"
+
+# Every decoy in the universe: a decoy, running, sshd active. So Thanos' cap of half holds across
+# runs, and Joker never hits a decoy that is already down.
+oldifs=$IFS; IFS=,
+for v in $universe; do
+  IFS=$oldifs
+  digits "$v" || refuse "universe member $v is not digits"
+  fence "$v"
+  pct status "$v" | grep -q 'status: running' || refuse "decoy $v is not running; run the undo first"
+  pct exec "$v" -- systemctl is-active --quiet ssh || refuse "decoy $v has sshd inactive; run the undo first"
+done
+IFS=$oldifs
+
+if systemctl list-units --all --plain --no-legend 'villain-deadman-*.timer' | grep -q ' active '; then
+  refuse "a dead-man timer is armed, so a strike is in flight"
+fi
+
+for pair in "$@"; do
+  v=${pair%%:*}; f=${pair#*:}
+  digits "$v" || refuse "victim $v is not digits"
+  case ",$universe," in *",$v,"*) ;; *) refuse "victim $v is not in the universe" ;; esac
+  case "$f" in stop|restart|kill-service) ;; *) refuse "fault $f is unknown" ;; esac
+done
+
+if [ "$check" = 1 ]; then
+  echo "villain-strike: check ok: universe $universe up, no dead-man armed, victims $*; nothing changed"
+  exit 0
+fi
+
+# The play undoes the victims only when it sees this line, so a refusal above never undoes a decoy
+# that another strike holds down.
+echo "villain-strike: arming $*"
+for pair in "$@"; do
+  v=${pair%%:*}
+  systemctl reset-failed "villain-deadman-$v.service" "villain-deadman-$v.timer" 2>/dev/null || true
+  systemd-run --collect --unit="villain-deadman-$v" --on-active="${deadman}m" \
+    --description="Lab Villains dead-man: undo decoy $v" "$UNDO" "$v" >/dev/null
+done
+
+now=$(date -u +%Y-%m-%dT%H:%M:%SZ)
+for pair in "$@"; do
+  v=${pair%%:*}; f=${pair#*:}
+  case "$f" in
+    stop) pct stop "$v" ;;
+    restart) pct reboot "$v" ;;
+    kill-service) pct exec "$v" -- systemctl stop ssh ;;
+  esac
+  echo "$now $run_id $v $f" >> "$LOG"
+done
+echo "villain-strike: struck at $now: $*"

@@ -1,11 +1,19 @@
 #!/bin/sh
-# villain-undo <vmid>: put one Lab Villains decoy back. Safe to run twice.
+# villain-undo <vmid>: put one Lab Villains decoy back and cancel its dead-man. Safe to run twice.
 # Refuses any container whose hostname is not decoy-<group>-<vmid>, or that has a NIC off the
 # private bridge vmbr66, so a typo cannot start or touch a real guest. Installed by roles/villain;
-# the dead-man timer and the strike play's always-undo both run it.
+# the dead-man timer, the strike play's always-undo and the manual undo all run it.
+#
+# It takes the same kernel lock as villain-strike, so an undo never lands between a strike's
+# checks, its arm and its fault. The kernel drops the lock when the process exits.
 set -eu
 vmid="${1:?usage: villain-undo <vmid>}"
 case "$vmid" in ''|*[!0-9]*) echo "villain-undo: REFUSED: vmid must be digits" >&2; exit 2 ;; esac
+exec 9>/run/lab-villains.lock
+if ! flock -w 120 9; then
+  echo "villain-undo: FAILED: a strike held the lock for 120 s" >&2
+  exit 1
+fi
 conf=$(pct config "$vmid")
 if ! printf '%s\n' "$conf" | grep -Eq "^hostname: decoy-(dc|marvel)-${vmid}$"; then
   echo "villain-undo: REFUSED: $vmid is not a decoy" >&2
@@ -30,4 +38,7 @@ until pct exec "$vmid" -- systemctl start ssh && pct exec "$vmid" -- systemctl i
   fi
   sleep 5
 done
+# The decoy is back, so its dead-man has nothing left to do. Under the dead-man itself this stops
+# a timer that already fired.
+systemctl stop "villain-deadman-${vmid}.timer" 2>/dev/null || true
 echo "$(date -Is) undo $vmid ok" >> /var/log/villain.log

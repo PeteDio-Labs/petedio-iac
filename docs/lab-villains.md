@@ -47,20 +47,20 @@ reaches the Proxmox nodes and nothing else.
   denylisted VMID, a tier other than `decoy`, an empty list, and a `--group` other than `dc` or `marvel`.
 - Each play checks two things a typo cannot fake before it acts: the container's hostname is
   `decoy-<group>-<vmid>`, and every NIC in its config sits on `vmbr66`. `villain-undo` checks both too.
-- **One strike per node.** A strike takes `/run/lab-villains.lock` on the node with an atomic
-  `mkdir` before its live-state reads, and holds it through the undo. A second run refuses. A run
-  killed outright leaves the lock. The undo run clears it only when it is older than
-  `villain_deadman_minutes` plus 5, so it never frees a live strike's lock. A strike checks it still
-  holds the lock before it arms.
-- **Live state.** Under the lock, a strike refuses while any decoy in the villain's universe is
-  stopped or has sshd inactive, or while any dead-man timer is armed on the node. So Thanos' cap of
-  half holds across runs, not only within one.
+- **One locked step on the node.** `villain-strike` runs on the node as one process under a kernel
+  lock (`flock` on `/run/lab-villains.lock`). It checks every decoy in the universe, checks for an
+  armed dead-man, arms, strikes and logs, all inside the lock. `villain-undo` takes the same lock, so
+  a second strike or a manual undo waits and never lands in the middle. The kernel drops the lock
+  when the process exits, so a killed run leaves none behind.
+- **Live state.** Inside that step, a strike refuses while any decoy in the villain's universe is
+  stopped or has sshd inactive, or while any dead-man timer is armed. So Thanos' cap of half holds
+  across runs, not only within one.
 - A strike arms a systemd timer on the node first (`systemd-run --collect`, so a finished unit never
   blocks the next arm). The timer runs `villain-undo` after `villain_deadman_minutes` (15), even if
   the runner dies. `villain-undo` retries sshd for a minute while a container boots.
 - **The hold and the undo.** After the strike, the play holds for `villain_hold_minutes` (5) and reads
-  the switch every 30 seconds. Then, in an `always` block, it undoes every victim and cancels the
-  timers. The undo runs when the hold ends, when you turn the switch off, and when any step fails.
+  the switch every 30 seconds. Then, in an `always` block, it undoes every victim; `villain-undo` cancels each
+  victim's timer once the decoy is back. A refused strike never armed, so it undoes nothing. The undo runs when the hold ends, when you turn the switch off, and when any step fails.
   A run killed outright (Ctrl-C, a cancelled job) skips `always`; the dead-man covers that case.
 - The decoys and the gateway are excluded from pve03's nightly backup. They are throwaway.
 - Vault 223 and Authentik 119 are on the denylist and never join a group.

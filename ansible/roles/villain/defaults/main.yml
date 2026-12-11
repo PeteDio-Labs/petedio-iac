@@ -17,8 +17,6 @@ villain_deadman_minutes: 15
 # retry, so 5 minutes leaves room to see the DOWN. Must be shorter than the dead-man.
 villain_hold_minutes: 5
 villain_guard: "{{ playbook_dir }}/../../../scripts/villain/guard.py"
+# Installed on the node. files/villain-strike.sh names this path for the dead-man, so keep them equal.
 villain_undo_script: /usr/local/sbin/villain-undo
-villain_log: /var/log/villain.log
-# One strike at a time per node. mkdir takes it atomically; /run clears on a reboot, which also
-# clears the dead-man timers. The undo run removes a lock that a killed run left behind.
-villain_lock: /run/lab-villains.lock
+villain_strike_script: /usr/local/sbin/villain-strike
