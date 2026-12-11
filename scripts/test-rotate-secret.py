@@ -94,7 +94,7 @@ def reset(**kw):
 def entry(**kw):
     return dict({"name": "demo", "path": K + "services/demo", "fields": "all", "mint": {"alphabet": "alnum", "length": 32},
                  "deploys": [{"workflow": "deploy-a.yml", "tap": True}, {"workflow": "deploy-b.yml", "tap": False}],
-                 "prove": "Run the check on one node.", "gap": "Pushes fail between the two deploys."}, **kw)
+                 "prove": "The check on one node passes.", "gap": "Pushes fail between the two deploys."}, **kw)
 
 
 ENTRY = entry()

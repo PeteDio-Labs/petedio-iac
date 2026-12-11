@@ -253,7 +253,7 @@ def cmd_self_test() -> int:
            "deploy-b.yml": "on:\n  workflow_dispatch:\n"}
     good = {"name": "demo", "path": k + "services/x", "fields": "all", "mint": {"alphabet": "alnum", "length": 32},
             "deploys": [{"workflow": "deploy-a.yml", "tap": True}, {"workflow": "deploy-b.yml", "tap": False}],
-            "prove": "Run the check on one node.", "gap": "Pushes fail between the two deploys."}
+            "prove": "The check on one node passes.", "gap": "Pushes fail between the two deploys."}
     stanza = '    path "%s" {\n      capabilities = [%s]\n    }\n'
     sub, data = stanza % (k + "subkeys/services/x", '"read"'), stanza % (k + "data/services/x", '"create", "update"')
     tf = ('resource "vault_policy" "rotate_secret_plan" {\n  policy = <<-EOT\n' + sub + '  EOT\n}\n'

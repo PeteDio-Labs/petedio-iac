@@ -31,6 +31,8 @@ jobs:
         run: python3 scripts/rotate-secret.py check
       - name: Drive a rotation against a fake Vault
         run: python3 scripts/test-rotate-secret.py
+      - name: Drive the rotation's deploy step against a fake GitHub API
+        run: bash scripts/test-rotate-secret-deploys.sh
       - name: Drive the Vault audit watch against fake audit lines
         run: python3 scripts/test-vault-audit-watch.py
       - name: Drive the seed script's scope probes against fake answers

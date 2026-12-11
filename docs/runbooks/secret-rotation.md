@@ -14,8 +14,8 @@ A key that a vendor mints (Cloudflare, GitHub, AWS, Anthropic) does not rotate h
 2. Read the plan in the run summary: the record, the fields it replaces, the fields it keeps,
    and the deploys that follow.
 3. Approve the `lab-write` environment on the run page in a browser.
-4. If a listed deploy waits on its own tap, approve it on its run page. The apply job prints
-   the link.
+4. If a listed deploy waits on its own tap, approve it on its run page. The `deploy` job prints
+   the link and waits up to an hour for it.
 5. Do what the entry's `prove` line says.
 
 ```mermaid
@@ -26,8 +26,10 @@ flowchart TD
     D -- no --> X[Refuse. Nothing written]
     D -- yes --> E[Mint on the runner, write with check-and-set]
     E --> F[Read back version and field names]
-    F --> G[Dispatch each deploy workflow in order]
-    G --> H[Hosts take the new value as each deploy finishes]
+    F --> G[deploy job: dispatch the first deploy and wait for it]
+    G -- green --> H[Dispatch the next deploy, and so on]
+    G -- failed, rejected or timed out --> Y[Stop. Later deploys do not start]
+    H --> I[Hosts take the new value as each deploy finishes]
 ```
 
 ## What holds it
@@ -40,6 +42,7 @@ flowchart TD
 | Check-and-set | The write names the version the plan read. A second writer makes Vault refuse it |
 | Digest | The apply job refuses unless its plan equals the one you read |
 | Mask | Each new value is registered with the log masker before any other line prints |
+| Deploy order | A deploy starts only after the one before it finished green, so a consumer never gets a value its server does not hold yet |
 
 ## If it fails
 
@@ -47,7 +50,7 @@ flowchart TD
 |---|---|---|
 | Before the write (digest, 403, check-and-set) | Nothing changed | Dispatch again |
 | Read-back disagrees | Vault holds an unexpected version | Read the record in the Vault UI before any deploy |
-| A deploy dispatch or a deploy run fails | Vault holds the new value. Each host keeps the old one until its deploy finishes | Run that deploy again |
+| A deploy fails, is rejected or times out | Vault holds the new value. The deploys after it did not start, so their hosts keep the old value and still agree with each other | Dispatch that deploy, then each one after it, in the order `rotations.yml` lists |
 
 There is no undo. Hosts read the record only when a deploy runs, so a half-finished rotation is
 finished by running the deploys. An undo would need the role to read old values.
@@ -80,4 +83,5 @@ Mac is not part of a rotation.
 python3 scripts/rotate-secret.py self-test
 python3 scripts/rotate-secret.py check
 python3 scripts/test-rotate-secret.py
+bash scripts/test-rotate-secret-deploys.sh
 ```
