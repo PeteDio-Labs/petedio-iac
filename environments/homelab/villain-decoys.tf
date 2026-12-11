@@ -1,7 +1,7 @@
 # Lab Villains decoys (PET-954): eight tiny throwaway containers that chaos tests may break.
 #
 # Two separate universes, so Joker and Thanos never share victims (guard.py reads the group):
-#   dc      Joker's  250-253  decoy-dc-<vmid>
+#   dc      Joker's  215-218  decoy-dc-<vmid>
 #   marvel  Thanos'  210-213  decoy-marvel-<vmid>
 # Every decoy is listed in scripts/villain/targets.txt with tier `decoy`. No real service is in
 # either group. A real service joins a group only by a PR that Pedro approves in plain words.
@@ -22,18 +22,19 @@
 # `ansible/playbooks/services/configure-decoy-gw.yml` and the lxc-features play for pve03.
 #
 # WHY THESE NUMBERS. VMID = last address octet, as everywhere here, on the private /24 for the
-# decoys and the LAN for the gateway. 214 and 250 to 253 were absent from `lab_list_guests` on
-# 2026-11-19 and unreferenced in this repo. Confirm the router's DHCP pool excludes 192.168.50.214.
+# decoys and the LAN for the gateway. 214 and 215 to 218 were absent from `lab_list_guests` on
+# 2026-12-11 and unreferenced in this repo. The dc group first sat on 250 to 253; runner-write-250
+# took 250 in the meantime, so the group moved to 215 to 218. Confirm the router's DHCP pool excludes 192.168.50.214.
 #
 # The three fields that have each broken a container here, as staging.tf lists: datastore_id
 # "local", the bridge, and a template present on the node.
 
 locals {
   villain_decoys = {
-    "250" = { group = "dc" }
-    "251" = { group = "dc" }
-    "252" = { group = "dc" }
-    "253" = { group = "dc" }
+    "215" = { group = "dc" }
+    "216" = { group = "dc" }
+    "217" = { group = "dc" }
+    "218" = { group = "dc" }
     "210" = { group = "marvel" }
     "211" = { group = "marvel" }
     "212" = { group = "marvel" }

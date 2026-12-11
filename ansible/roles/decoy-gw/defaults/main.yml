@@ -24,9 +24,9 @@ decoy_gw_lan_if: eth0
 decoy_gw_decoy_if: eth1
 decoy_gw_lan_subnet: 192.168.50.0/24
 decoy_gw_ssh_port: 22
-# Forwarded port = base + vmid, for example 10250 for decoy 250.
+# Forwarded port = base + vmid, for example 10215 for decoy 215.
 decoy_gw_port_base: 10000
 # Keep in step with environments/homelab/villain-decoys.tf and scripts/villain/targets.txt.
-decoy_gw_vmids: [210, 211, 212, 213, 250, 251, 252, 253]
+decoy_gw_vmids: [210, 211, 212, 213, 215, 216, 217, 218]
 decoy_gw_nft_file: /etc/nftables-decoys.nft
 decoy_gw_nft_unit: villain-decoys-nft

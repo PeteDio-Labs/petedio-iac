@@ -98,10 +98,10 @@ lxc_features_declared:
   "245": { nesting: "1", keyctl: "1" }   # minio-data-245 — HAS NEITHER
   "249": { nesting: "1" }                # staging-249 — Debian 13 systemd host (Caddy); like 248, no keyctl
   "214": { nesting: "1" }                # decoy-gw-214 — Lab Villains decoy gateway, Debian 13; nesting only, like 249
-  "250": { nesting: "1" }                # decoy-dc-250 — Lab Villains decoy, Debian 13; nesting only, like 249
-  "251": { nesting: "1" }                # decoy-dc-251 — Lab Villains decoy, Debian 13; nesting only, like 249
-  "252": { nesting: "1" }                # decoy-dc-252 — Lab Villains decoy, Debian 13; nesting only, like 249
-  "253": { nesting: "1" }                # decoy-dc-253 — Lab Villains decoy, Debian 13; nesting only, like 249
+  "215": { nesting: "1" }                # decoy-dc-215 — Lab Villains decoy, Debian 13; nesting only, like 249
+  "216": { nesting: "1" }                # decoy-dc-216 — Lab Villains decoy, Debian 13; nesting only, like 249
+  "217": { nesting: "1" }                # decoy-dc-217 — Lab Villains decoy, Debian 13; nesting only, like 249
+  "218": { nesting: "1" }                # decoy-dc-218 — Lab Villains decoy, Debian 13; nesting only, like 249
   "210": { nesting: "1" }                # decoy-marvel-210 — Lab Villains decoy, Debian 13; nesting only, like 249
   "211": { nesting: "1" }                # decoy-marvel-211 — Lab Villains decoy, Debian 13; nesting only, like 249
   "212": { nesting: "1" }                # decoy-marvel-212 — Lab Villains decoy, Debian 13; nesting only, like 249

@@ -6,10 +6,10 @@
 #
 # The decoys are the containers in environments/homelab/villain-decoys.tf.
 # group   vmid  name  node  tier
-dc      250  decoy-dc-250      pve03  decoy
-dc      251  decoy-dc-251      pve03  decoy
-dc      252  decoy-dc-252      pve03  decoy
-dc      253  decoy-dc-253      pve03  decoy
+dc      215  decoy-dc-215      pve03  decoy
+dc      216  decoy-dc-216      pve03  decoy
+dc      217  decoy-dc-217      pve03  decoy
+dc      218  decoy-dc-218      pve03  decoy
 marvel  210  decoy-marvel-210  pve03  decoy
 marvel  211  decoy-marvel-211  pve03  decoy
 marvel  212  decoy-marvel-212  pve03  decoy

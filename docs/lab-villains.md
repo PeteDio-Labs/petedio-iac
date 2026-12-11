@@ -5,7 +5,7 @@ work. Each villain has its own universe of decoys. No real service is a target.
 
 | Villain | Universe | Strike | Playbook |
 |---|---|---|---|
-| Joker | `dc`, VMIDs 250 to 253 | one random fault on one decoy: stop, restart, or stop sshd | `ansible/playbooks/villain/joker.yml` |
+| Joker | `dc`, VMIDs 215 to 218 | one random fault on one decoy: stop, restart, or stop sshd | `ansible/playbooks/villain/joker.yml` |
 | Thanos | `marvel`, VMIDs 210 to 213 | stops half the decoys, rounded down, never the last | `ansible/playbooks/villain/thanos.yml` |
 
 ## Network
