@@ -24,6 +24,7 @@ anyone on that host can edit it, and the file device on 223 stays as the record 
 | `privileged-write` | A write to a policy, an auth role, a mount, an audit device or a token-create path, by a caller with no row for it in `vault_audit_watch_allowed`. |
 | `root-token` | A root token made requests. One line per address, with a count. |
 | `unknown-address` | A request came from an address that `vault_audit_watch_known_addresses` does not list. Off while the list is empty. |
+| `admin-apply` | The protected apply wrote a policy, a role, an audit device or a quota. Expected after a `vault-admin` tap: compare it with the plan job's list ([vault-protected-apply.md](vault-protected-apply.md)). With no tap, treat it as a `privileged-write`. |
 | `silence` | No audit line reached Loki for an hour. The device, the journal or the shipper stopped. |
 | `overflow` | More than 50,000 lines in one window. The watch judges what it read and resumes there on the next run. |
 | `unparsed` | Lines matched the query and did not parse as audit JSON, so nobody checked them. The shipper's redaction can break a line. |

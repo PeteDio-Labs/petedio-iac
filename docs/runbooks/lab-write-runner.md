@@ -22,6 +22,8 @@ It does not stop a wrong job from waiting for the right one.
 | No root | No Docker, no sudo, and the hook is set in a root-owned systemd drop-in | The runner user editing or unsetting the gate |
 | Label | `lab-write`, which only the apply job asks for | A job landing here by accident |
 
+Since `PET-1028` the list holds two files: `vault-config-apply.yml` and
+`vault-config-protected-apply.yml` ([vault-protected-apply.md](vault-protected-apply.md)).
 The list of workflow files is `runner_gate_workflows` in
 `ansible/playbooks/services/configure-runner-write.yml`. Each line you add puts another job on
 the box that holds the apply token, so treat a change to that list as a trust-boundary change.

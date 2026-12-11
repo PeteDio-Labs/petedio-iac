@@ -74,6 +74,21 @@ vault_audit_watch_allowed:
   # The tapped claude-ops re-issue (claude-ops-reissue.tf).
   "role:claude-ops-reissue":
     - "auth/token/create/claude-ops"
+  # The tapped protected apply (vault-protected-apply.tf, PET-1028). Vault itself refuses the
+  # Mac-only names under these, and a refused write is not a finding.
+  "role:vault-protected-apply":
+    - "sys/policies/acl/*"
+    - "auth/jwt-github/role/*"
+    - "auth/approle/role/*"
+    - "auth/token/roles/*"
+    - "ssh-client-signer/roles/deploy-*"
+    - "sys/audit/*"
+
+# Callers whose allowed privileged writes are reported all the same, as `admin-apply`. Pedro taps
+# for each protected apply, so a DM that lists what it wrote is the receipt: it comes from
+# Vault's audit log, which the runner cannot edit. A write with no tap behind it shows up here too.
+vault_audit_watch_announce:
+  - "role:vault-protected-apply"
 
 # Addresses Vault may hear from. A request from any other address is a finding. Empty turns the
 # rule off. Fill it from the first day of observe findings, not from a guess.

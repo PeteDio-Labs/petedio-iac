@@ -8,7 +8,8 @@ on `main`:
 2. Open the run and approve the `apply` job (`lab-write` environment). It re-plans, refuses if the
    digest differs from the `plan` job's, applies the saved plan, and plans again. The second plan
    must be empty.
-3. If the guard refuses a change, run `scripts/apply-vault-config.sh` on the Mac instead.
+3. If the guard refuses a change, use the protected apply ([vault-protected-apply.md](vault-protected-apply.md)). Its
+   table says which changes still need `scripts/apply-vault-config.sh` on the Mac.
 
 ## The three controls
 

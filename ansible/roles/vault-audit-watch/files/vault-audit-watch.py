@@ -68,6 +68,9 @@ MAX_FINDINGS = 2000  # findings recorded from one run; the rest are counted
 WRITES = {"create", "update", "delete", "patch"}
 
 
+PLAIN_PATH = re.compile(r"[a-z0-9._/-]+\Z")
+
+
 def loki_range(query, start_ns, end_ns, opener=urllib.request.urlopen):
     """Yield (timestamp_ns, line) oldest first. Raises when Loki does not answer.
 
@@ -216,6 +219,7 @@ def evaluate(requests, rules):
     findings, privileged = [], 0
     known = set(rules.get("known_addresses") or [])
     allowed = rules.get("allowed") or {}
+    announce = set(rules.get("announce") or [])
     for r in requests:
         if r.get("damaged"):
             hit = [p for p in r["paths"] if matches(p, rules.get("privileged_paths") or [])]
@@ -233,8 +237,18 @@ def evaluate(requests, rules):
         # unauthenticated, and no caller has a row for them.
         if r["op"] in WRITES and matches(r["path"], rules.get("privileged_paths") or []):
             privileged += 1
-            if who != "root" and not matches(r["path"], allowed.get(who) or []):
+            # Vault lowercases a policy or role name after it checks the path, so a write to
+            # `.../Vault-Config-Apply` lands on vault-config-apply and slips past a policy stanza
+            # that names it. It trims spaces the same way (` vault-config-apply`). No routine
+            # writer uses a capital, a space or any character outside a plain name, so no row
+            # allows one.
+            shouted = not PLAIN_PATH.match(r["path"])
+            if who != "root" and (shouted or not matches(r["path"], allowed.get(who) or [])):
                 findings.append(dict(base, rule="privileged-write"))
+            elif who in announce:
+                # Expected, and still said: this caller's token can write most policies, so each
+                # use of it is reported from Vault's own record, whatever the runner did.
+                findings.append(dict(base, rule="admin-apply"))
     return findings, privileged
 
 

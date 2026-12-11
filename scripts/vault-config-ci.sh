@@ -53,8 +53,12 @@ if [ "$MODE" = "watch" ]; then
   exit 0
 fi
 
+# VAULT_CONFIG_GATE=protected selects the guard's second gate, for
+# vault-config-protected-apply.yml (PET-1028). Any other value is the first gate.
 args=()
-[ "$MODE" = "apply" ] && [ -n "${EXPECT_DIGEST:-}" ] && args=(--expect-digest "$EXPECT_DIGEST")
+tap="lab-write"
+if [ "${VAULT_CONFIG_GATE:-}" = "protected" ]; then args=(--protected); tap="vault-admin"; fi
+[ "$MODE" = "apply" ] && [ -n "${EXPECT_DIGEST:-}" ] && args+=(--expect-digest "$EXPECT_DIGEST")
 python3 "$ROOT/scripts/vault-config-guard.py" /tmp/vc-plan.json "${args[@]}" --digest-out /tmp/vc-digest | tee /tmp/vc-guard.txt
 digest="$(cat /tmp/vc-digest)"
 changes="$(sed -n 's/^guard: examined [0-9]* resource changes: \([0-9]*\) to apply.*/\1/p' /tmp/vc-guard.txt)"
@@ -62,7 +66,7 @@ changes="$(sed -n 's/^guard: examined [0-9]* resource changes: \([0-9]*\) to app
 echo "digest=$digest" >>"$out"; echo "changes=$changes" >>"$out"
 
 case "$MODE" in
-  plan) echo "plan: $changes change(s) the gated apply could make. Approve the lab-write job to apply them." ;;
+  plan) echo "plan: $changes change(s) this apply could make. Approve the $tap job to apply them." ;;
   apply)
     [ -n "${EXPECT_DIGEST:-}" ] || { echo "ABORT: no digest from the plan job."; exit 1; }
     [ "$changes" != "0" ] || { echo "apply: nothing to apply."; exit 0; }

@@ -32,6 +32,14 @@ The gate is deny by default:
   * An SSH role pins source-address to the two runners, a ttl of 1800 seconds or less, and no
     caller override of critical options or extensions. It signs user certificates only.
 A refused change stays a Mac step (scripts/apply-vault-config.sh).
+
+  vault-config-guard.py plan.json --protected [--expect-digest HEX] [--digest-out FILE]
+
+--protected is the second gate, for vault-config-protected-apply.yml (PET-1028). That workflow
+applies what the first gate refuses, after Pedro approves the `vault-admin` environment. Its rules
+are in examine_protected(). In short: no delete and no replace; nothing that stays on the Mac (the
+two apply paths' own policies and roles, break-glass, the sign-in mounts, MFA, the SSH CA); and no
+change that would let a token made by this path change those things later.
 """
 import hashlib
 import json
@@ -418,7 +426,9 @@ def has_unknown(v):
     return v is True
 
 
-NAME_ATTR = {"vault_policy": "name", "vault_jwt_auth_backend_role": "role_name", "vault_ssh_secret_backend_role": "name"}
+NAME_ATTR = {"vault_policy": "name", "vault_jwt_auth_backend_role": "role_name", "vault_ssh_secret_backend_role": "name",
+             "vault_approle_auth_backend_role": "role_name", "vault_token_auth_backend_role": "role_name",
+             "vault_audit": "path"}
 
 
 def duplicate_names(plan):
@@ -479,6 +489,557 @@ def examine(plan):
             why += role_problems(after, rc["change"].get("before"), unknown)
         if not why and typ == "vault_ssh_secret_backend_role":
             why += ssh_role_problems(after, unknown)
+        (refused if why else allowed).append((rc, why))
+    return allowed, refused, noop
+
+
+# ---- The protected gate (PET-1028) -------------------------------------------------------------
+# What vault-config-protected-apply.yml may write. Everything else in the root stays a Mac step.
+# The gate fails closed: a type, an attribute, a policy construct or a path it does not read is a
+# refusal, and a refusal is a Mac step, never a pass.
+PROTECTED_TYPES = {"vault_policy", "vault_jwt_auth_backend_role", "vault_ssh_secret_backend_role",
+                   "vault_approle_auth_backend_role", "vault_token_auth_backend_role", "vault_audit"}
+# Addresses no workflow changes: both apply paths' own policies and roles, and break-glass.
+MAC_ONLY_ADDR = re.compile(r"[a-z_]+\.(vault_config_\w+|vault_protected_\w+|breakglass\w*)(\[.*\])?\Z"
+                           r"|vault_ssh_secret_backend_role\.(lab_runner|pedro)(\[.*\])?\Z")
+# Vault lowercases a policy name and a role name, so `Vault-Config-Apply` is `vault-config-apply`.
+# Every name is therefore lowercase here before it is compared, and a name that is not is refused.
+NAME_OK = re.compile(r"[a-z0-9][a-z0-9._-]{0,62}\Z")
+# `default` rides on every token, so a change to it is a change to every caller.
+MAC_ONLY_NAME = re.compile(r"(root|default.*|vault-config.*|vault-protected.*|breakglass.*)\Z")
+MAC_ONLY_SSH = {"lab-runner", "pedro"}
+READ_CAPS = {"read", "list", "deny"}
+# The one secret mount. A grant under it is what most policies are for, and the plan log prints it.
+SECRET_MOUNTS = {"kv"}
+# The kv v2 API's second segment. A path names one, so the guard knows which secret it reaches.
+KV_SUBS = ("data", "metadata", "delete", "undelete", "destroy", "subkeys")
+# kv/admin holds the root token and the unseal material (policies.tf). A path that could match
+# anything under it is root, whatever the capability, and stays a Mac step.
+KV_ADMIN = "admin"
+# What any token may do to itself.
+SELF_GRANTS = {"auth/token/renew-self": {"update"}, "auth/token/revoke-self": {"update"},
+               "auth/token/lookup-self": {"read", "update"}, "sys/capabilities-self": {"update"},
+               "sys/leases/renew": {"update"}}
+# Reads that hand out the whole store. A read of one needs a row, like a write.
+DANGER_READS = (("sys", "storage"), ("sys", "raw"), ("sys", "pprof"), ("cubbyhole",), ("identity", "oidc"))
+# policy name -> {path: capabilities}. Outside kv, a grant of more than read, list or deny is a
+# grant that can change who may do what in Vault or mint a credential. Each one main holds is a
+# row here. A new one is a new row in the same pull request, which a reviewer reads.
+PROTECTED_GRANTS = {
+    "claude-ops-reissue": {"auth/token/create/claude-ops": {"update"}},
+    "secrets-register": {"auth/token/lookup-accessor": {"update"}},
+    "vault-snapshot": {"sys/storage/raft/snapshot": {"read"}},
+}
+GITHUB_OWNERS = ("PeteDio-Labs", "petedillo")
+PROTECTED_MAX_TTL = 86400
+P_SEG = re.compile(r"[A-Za-z0-9_.-]+\Z")
+P_LAST = re.compile(r"[A-Za-z0-9_.-]*\*?\Z")
+P_KEYS_LIST = ("required_parameters",)
+P_KEYS_MAP = ("allowed_parameters", "denied_parameters")
+P_KEYS_STR = ("min_wrapping_ttl", "max_wrapping_ttl")
+
+
+def overlaps(path, prefix):
+    """True when a policy path could match something at or under the prefix (a tuple of segments).
+
+    Vault reads `+` as any one segment and a trailing `*` as any ending.
+    """
+    segs = path.split("/")
+    for i, want in enumerate(prefix):
+        if i >= len(segs):
+            return False
+        seg = segs[i]
+        if seg == "+":
+            continue
+        if "*" in seg:
+            head = seg.split("*", 1)[0]
+            return want.startswith(head) or head.startswith(want)
+        if seg != want:
+            return False
+    return True
+
+
+def read_policy(text, limits=None):
+    """Read a protected policy. Returns ({path: set(capabilities)}, "") or ({}, reason).
+
+    With limits (a dict), it also records each path's parameter and wrapping attributes as the
+    tokens read, so the plan log can show a limit that changes.
+
+    The same strict tokens as parse_policy(), with what a protected policy needs added: a `+`
+    segment, a trailing `*`, and the parameter attributes. Everything else refuses the whole
+    policy, because each of these made Vault 2.0.1 grant something a looser reader missed: the
+    legacy `policy = "write"` attribute, a quoted attribute name, a leading slash, a comment after
+    code, an escape in a string, a second capabilities list.
+    """
+    if not isinstance(text, str):
+        return {}, "policy text is not known"
+    import unicodedata
+    toks = []
+    for n, line in enumerate(text.split("\n"), 1):
+        if line.lstrip(" \t").startswith(("#", "//")):
+            # A comment may hold any printing character (this root's comments have arrows and
+            # dashes). It may not hold a control or a line-separator character, which a parser
+            # could read as the end of the comment. Vault's parser also reads `${` ... `}`
+            # inside a string without regard to quotes or line ends, so a string holding `${`
+            # could run on into a later comment line and end there, with real stanzas after it.
+            # No string here may hold a dollar sign or a brace (below), which closes that. A
+            # comment may not hold a dollar sign either, as a margin.
+            if "$" in line:
+                return {}, f"line {n}: a comment holds a dollar sign"
+            if any(ch != "\t" and unicodedata.category(ch) in ("Cc", "Cf", "Zl", "Zp") for ch in line):
+                return {}, f"line {n}: a comment holds a control or line-separator character"
+            continue
+        if any(ch != "\t" and not " " <= ch <= "~" for ch in line):
+            return {}, f"line {n}: a character outside printable ASCII and tab"
+        pos = 0
+        while pos < len(line):
+            m = TOKEN.match(line, pos)
+            if not m:
+                return {}, f"line {n}: the guard reads path stanzas and full-line comments only (no comment after code, no escape, no heredoc)"
+            pos = m.end()
+            if m.lastgroup == "str" and any(ch in m.group("str") for ch in "${}"):
+                return {}, f"line {n}: a string holds a dollar sign or a brace (Vault reads a dollar sign and a brace as an interpolation that ignores quotes)"
+            if m.lastgroup != "ws":
+                toks.append((m.lastgroup, m.group(m.lastgroup), n))
+    out, i = {}, 0
+
+    def take(kind, value=None):
+        nonlocal i
+        if i < len(toks) and toks[i][0] == kind and (value is None or toks[i][1] == value):
+            i += 1
+            return toks[i - 1][1]
+        return None
+
+    def strings():
+        if take("sym", "[") is None:
+            return None
+        got = []
+        while True:
+            v = take("str")
+            if v is None:
+                break
+            got.append(v[1:-1])
+            if take("sym", ",") is None:
+                break
+        return got if take("sym", "]") is not None else None
+
+    while i < len(toks):
+        line = toks[i][2]
+        bad = {}, f"line {line}: not a `path \"<path>\" {{ capabilities = [...] }}` stanza the guard reads"
+        if take("word", "path") is None:
+            return bad
+        path = take("str")
+        if path is None or take("sym", "{") is None:
+            return bad
+        path, caps, spans, mark = path[1:-1], None, [], None
+        while True:
+            if mark is not None and toks[mark][1] != "capabilities":
+                spans.append(" ".join(t[1] for t in toks[mark:i]))
+            if take("sym", "}") is not None:
+                break
+            mark = i
+            key = take("word")
+            if key is None or take("sym", "=") is None:
+                return bad
+            if key == "capabilities":
+                if caps is not None:
+                    return {}, f'policy path "{path}" has two capabilities lists'
+                caps = strings()
+                if caps is None:
+                    return bad
+            elif key in P_KEYS_LIST:
+                if strings() is None:
+                    return bad
+            elif key in P_KEYS_MAP:
+                if take("sym", "{") is None:
+                    return bad
+                while take("sym", "}") is None:
+                    if take("str") is None or take("sym", "=") is None or strings() is None:
+                        return bad
+            elif key in P_KEYS_STR:
+                if take("str") is None:
+                    return bad
+            else:
+                return {}, f'policy path "{path}": attribute {key!r} is not one the guard reads (the legacy `policy` attribute grants by itself)'
+        segs = path.split("/")
+        if not path or ".." in path or "." in segs or not all(seg == "+" or P_SEG.match(seg) for seg in segs[:-1]) \
+                or not (segs[-1] == "+" or P_LAST.match(segs[-1])) or (len(segs) > 1 and not segs[0]) or path == "":
+            return {}, f'policy path "{path}" has a leading slash, a wildcard that is not a `+` segment or a trailing `*`, or a character the guard does not accept'
+        if path.rstrip("/") in {p.rstrip("/") for p in out}:
+            return {}, f'policy path "{path}" appears twice'
+        if not caps or set(caps) - CAPABILITIES:
+            return {}, f'policy path "{path}" has no capability or a capability Vault does not define'
+        out[path] = set(caps)
+        if limits is not None and spans:
+            limits[path] = "; ".join(sorted(spans))
+    return out, ""
+
+
+def protected_policy_problems(text, name, attach=False):
+    """Why a policy's text is refused. With attach, the stricter reading for a policy a role gains:
+    secrets and plain reads only, with no row and no certificate signing."""
+    stanzas, refused = read_policy(text)
+    if refused:
+        return [refused]
+    p, rows = [], PROTECTED_GRANTS.get(str(name), {})
+    for path, caps in sorted(stanzas.items()):
+        segs = path.split("/")
+        if caps == {"deny"}:
+            continue
+        if segs[0] == "+" or "*" in segs[0]:
+            # `k*` and `+/data/admin/x` reach kv/admin without naming kv. No rule below reads a
+            # mount it cannot name, so a wildcard there is refused whatever follows it.
+            p.append(f'policy path "{path}" has a wildcard where the mount name goes, so it could match any mount, kv/admin included')
+            continue
+        if segs[0] in SECRET_MOUNTS:
+            if attach and not caps <= READ_CAPS:
+                p.append(f'policy path "{path}" grants {sorted(caps - READ_CAPS)} on secrets')
+                continue
+            if any(overlaps(path, (segs[0], sub, KV_ADMIN)) for sub in KV_SUBS):
+                p.append(f'policy path "{path}" could match {segs[0]}/<api>/{KV_ADMIN}, which holds the root token and the unseal '
+                         "material; that is root by another name and stays a Mac step")
+            elif (len(segs) < 2 or segs[1] not in KV_SUBS) and not caps <= READ_CAPS:
+                p.append(f'policy path "{path}" writes under {segs[0]}/ outside {list(KV_SUBS)} (the mount\'s own settings)')
+            continue
+        if attach:
+            if (caps <= READ_CAPS and not any(overlaps(path, pre) for pre in DANGER_READS)) \
+                    or (SELF_GRANTS.get(path) and caps <= SELF_GRANTS[path]):
+                continue
+            p.append(f'policy path "{path}" grants {sorted(caps)} outside {sorted(SECRET_MOUNTS)}')
+            continue
+        if rows.get(path) == caps:
+            continue
+        if caps <= READ_CAPS:
+            if caps == {"deny"} or not any(overlaps(path, pre) for pre in DANGER_READS):
+                continue
+            p.append(f'policy path "{path}": a read that could hand out the store or another token\'s secrets; '
+                     f'{name!r} has no such row in PROTECTED_GRANTS in the guard')
+            continue
+        if SELF_GRANTS.get(path) and caps <= SELF_GRANTS[path]:
+            continue
+        if len(segs) == 3 and segs[:2] == ["ssh-client-signer", "sign"] and SSH_ROLE_NAME.match(segs[2]) and caps == {"update"}:
+            continue
+        p.append(f'policy path "{path}" grants {sorted(caps - READ_CAPS)} outside {sorted(SECRET_MOUNTS)}. Such a grant can change who may do '
+                 f'what in Vault or mint a credential, and {name!r} has no such row in PROTECTED_GRANTS in the guard')
+    return p
+
+
+def _names(v):
+    return [str(x) for x in v] if isinstance(v, list) else ([] if v in (None, "") else [str(v)])
+
+
+def attach_problems(gained, texts):
+    """Why a role may not gain these policies here.
+
+    A policy's text is judged when the policy changes. A role that attaches a policy main already
+    holds would hand its grants to a new caller with no such judgement, so the same reader judges
+    it again here, strictly: the policy has to be declared in this root, and it may grant secrets
+    under kv (never kv/admin) and plain reads, nothing else.
+    """
+    p = []
+    for n in sorted(set(gained)):
+        if n not in texts:
+            p.append(f"attached policy {n!r} is not a vault_policy in this plan, so the guard cannot read what the role would gain")
+            continue
+        why = protected_policy_problems(texts[n], n, attach=True)
+        if why:
+            p.append(f"the role gains policy {n!r}, which grants more than secrets and reads ({why[0]}); "
+                     "handing that to a caller is a Mac step")
+    return p
+
+
+def _fixed_ttl_problems(after, before, create, attrs):
+    """A token life is set, a day or less, and an update never raises or unsets it."""
+    p = []
+    for attr in attrs:
+        n = 0 if unset(after.get(attr)) else seconds(after.get(attr))
+        was = 0 if unset((before or {}).get(attr)) else seconds((before or {}).get(attr))
+        if n is None or was is None or n < 0 or n > PROTECTED_MAX_TTL:
+            p.append(f"{attr} is {after.get(attr)!r}; a role changed here gives a token of a day or less")
+        elif n == 0 and (create or was):
+            p.append(f"{attr} is not set, so the mount's default would decide the token's life")
+        elif not create and was and n > was:
+            p.append(f"{attr} rises from {was} to {n}; an update may shorten a token's life and not lengthen it")
+    return p
+
+
+def name_problems(what, names):
+    p = []
+    for n in names:
+        if not NAME_OK.match(n):
+            p.append(f"{what} {n!r} is not a lowercase name; Vault lowercases names, so the guard reads lowercase only")
+        elif MAC_ONLY_NAME.match(n):
+            p.append(f"{what} {n!r} is Mac-only")
+    return p
+
+
+JWT_P_READ = JWT_READ
+JWT_P_CLAIMS = {"repository", "ref", "workflow_ref", "sub", "event_name", "environment"}
+P_REPO = re.compile(r"(%s)/[A-Za-z0-9][A-Za-z0-9._-]*\Z" % "|".join(GITHUB_OWNERS))
+P_WORKFLOW = re.compile(r"(%s)/[A-Za-z0-9][A-Za-z0-9._-]*/\.github/workflows/[A-Za-z0-9._-]+\.ya?ml@refs/heads/main\Z" % "|".join(GITHUB_OWNERS))
+# A sub of main only. A pull_request or environment sub lets any branch of the repository sign in.
+P_SUB = re.compile(r"repo:(%s)/[A-Za-z0-9][A-Za-z0-9._-]*:ref:refs/heads/main\Z" % "|".join(GITHUB_OWNERS))
+# The claims that say who signs in. An update may not move them: a role pointed at another
+# repository or workflow is a new caller under an old name.
+P_IDENTITY = ("repository", "ref", "workflow_ref", "sub")
+APPROLE_READ = {"id", "backend", "role_name", "role_id", "token_policies", "token_ttl", "token_max_ttl", "secret_id_ttl",
+                "secret_id_bound_cidrs", "token_bound_cidrs", "bind_secret_id", "secret_id_num_uses", "token_num_uses",
+                "token_type", "token_no_default_policy"}
+TOKEN_ROLE_READ = {"id", "backend", "role_name", "allowed_policies", "orphan", "renewable", "token_period",
+                   "token_explicit_max_ttl", "token_type", "token_no_default_policy"}
+AUDIT_READ = {"id", "type", "path", "options", "description"}
+AUDIT_FILE = re.compile(r"/opt/vault/logs/[a-z0-9][a-z0-9._-]*\.log\Z")
+AUDIT_OPTIONS = {"file": {"file_path", "mode", "format", "prefix"}, "syslog": {"tag", "facility", "format", "prefix"}}
+
+
+def _nets(v):
+    import ipaddress
+    out = []
+    for x in _names(v):
+        try:
+            out.append(ipaddress.ip_network(x, strict=False))
+        except ValueError:
+            return None
+    return out
+
+
+def protected_jwt_problems(after, before, unknown, create, texts):
+    p = unread_problems(after, JWT_P_READ, unknown)
+    for attr in JWT_P_READ - {"id"}:
+        if has_unknown((unknown or {}).get(attr)):
+            p.append(f"{attr} is unknown until apply, so the guard cannot read it")
+    pols = _names(after.get("token_policies"))
+    p += name_problems("role name", [str(after.get("role_name") or "")]) + name_problems("attached policy", pols)
+    if not pols:
+        p.append("the role attaches no policy")
+    if after.get("backend") != "jwt-github" or after.get("role_type") != "jwt" or after.get("user_claim") != "actor":
+        p.append("the role must be a jwt role on jwt-github with user_claim actor (the web sign-in role stays a Mac step)")
+    if after.get("token_type") not in (None, "", "default"):
+        p.append("token_type must be default")
+    if after.get("bound_audiences") != AUDIENCES:
+        p.append(f"bound_audiences is {after.get('bound_audiences')!r}, not {AUDIENCES}")
+    if after.get("bound_claims_type") != "string":
+        p.append("bound_claims_type is not string, so a claim could match by pattern")
+    p += _fixed_ttl_problems(after, before, create, ("token_ttl", "token_max_ttl"))
+    p += attach_problems(set(pols) - set(_names((before or {}).get("token_policies"))), texts)
+    claims = after.get("bound_claims") if isinstance(after.get("bound_claims"), dict) else {}
+    was = (before or {}).get("bound_claims") or {}
+    for k in P_IDENTITY:
+        if not create and (k in was or k in claims) and was.get(k) != claims.get(k):
+            p.append(f"bound_claims.{k} changes; an update may not move who signs in. That is a Mac step")
+    extra = sorted(set(claims) - JWT_P_CLAIMS)
+    if extra:
+        p.append(f"bound_claims has keys the guard does not read: {extra}")
+    for k in sorted(set(was) - set(claims)):
+        p.append(f"bound_claims.{k} is removed; an update may not drop a claim the role binds")
+    for k in NARROWING_CLAIMS:
+        if k in was and k in claims and not set(values(claims[k])) <= set(values(was[k])):
+            p.append(f"bound_claims.{k} gains a value; an update may narrow it and not widen it")
+    for v in values(claims["repository"]) if "repository" in claims else []:
+        if not P_REPO.match(v):
+            p.append(f"bound_claims.repository value {v!r} is not one repository of {list(GITHUB_OWNERS)}")
+    by_file = "workflow_ref" in claims and claims.get("ref") == "refs/heads/main" \
+        and all(P_WORKFLOW.match(v) for v in values(claims["workflow_ref"]))
+    by_sub = "sub" in claims and all(P_SUB.match(v) for v in values(claims["sub"]))
+    if "repository" not in claims and not by_sub:
+        p.append("bound_claims names no repository")
+    if not (by_file or by_sub):
+        p.append("the role must bind ref refs/heads/main with a workflow file on main, or a sub of this organization; "
+                 "a repository alone lets any branch and any workflow sign in")
+    if "workflow_ref" in claims and not all(P_WORKFLOW.match(v) for v in values(claims["workflow_ref"])):
+        p.append(f"bound_claims.workflow_ref has a value that is not a workflow file on main in {list(GITHUB_OWNERS)}")
+    if "sub" in claims and not by_sub:
+        p.append(f"bound_claims.sub has a value outside {list(GITHUB_OWNERS)}, or one that is not main")
+    if "ref" in claims and claims["ref"] != "refs/heads/main":
+        p.append("bound_claims.ref is not refs/heads/main")
+    return p
+
+
+def protected_approle_problems(after, before, unknown, create, texts, in_code=False):
+    p = unread_problems(after, APPROLE_READ, unknown)
+    for attr in APPROLE_READ - {"id", "role_id"}:
+        if has_unknown((unknown or {}).get(attr)):
+            p.append(f"{attr} is unknown until apply, so the guard cannot read it")
+    pols = _names(after.get("token_policies"))
+    p += name_problems("role name", [str(after.get("role_name") or "")]) + name_problems("attached policy", pols)
+    if not pols:
+        p.append("the role attaches no policy")
+    if after.get("backend") != "approle":
+        p.append("the role must be on the approle mount")
+    if after.get("bind_secret_id") is not True:
+        p.append("bind_secret_id is not true, so a role id alone would sign in")
+    known_id = not has_unknown((unknown or {}).get("role_id"))
+    if create and (in_code is not False or (known_id and not unset(after.get("role_id")))):
+        p.append("role_id is set in code, or the guard cannot read the resource's configuration; Vault makes it")
+    if not create and (not known_id or after.get("role_id") != (before or {}).get("role_id")):
+        p.append("role_id changes")
+    if after.get("token_type") not in (None, "", "default"):
+        p.append("token_type must be default")
+    p += _fixed_ttl_problems(after, before, create, ("token_ttl", "token_max_ttl"))
+    p += attach_problems(set(pols) - set(_names((before or {}).get("token_policies"))), texts)
+    # What bounds a secret id made later (PET-687). An update may tighten these and not loosen them.
+    for attr in ("secret_id_ttl", "secret_id_num_uses", "token_num_uses"):
+        n = 0 if unset(after.get(attr)) else seconds(after.get(attr))
+        was = 0 if unset((before or {}).get(attr)) else seconds((before or {}).get(attr))
+        if n is None or was is None or n < 0:
+            p.append(f"{attr} is not a whole number")
+        elif not create and was and not 0 < n <= was:
+            p.append(f"{attr} goes from {was} to {n}; an update may not unset or raise what bounds a secret id")
+    for attr in ("secret_id_bound_cidrs", "token_bound_cidrs"):
+        now, old = _nets(after.get(attr)), _nets((before or {}).get(attr))
+        if now is None:
+            p.append(f"{attr} holds a value that is not a network")
+        elif not now:
+            p.append(f"{attr} is empty; an AppRole changed here signs in from named addresses only")
+        elif any(not n.is_private or n.prefixlen < 16 for n in now):
+            p.append(f"{attr} holds a public network or one wider than a /16")
+        elif old and not all(any(n.version == o.version and n.subnet_of(o) for o in old) for n in now):
+            p.append(f"{attr} gains an address; an update may narrow it and not widen it")
+    return p
+
+
+def protected_token_role_problems(after, before, unknown, create, texts):
+    p = unread_problems(after, TOKEN_ROLE_READ, unknown)
+    for attr in TOKEN_ROLE_READ - {"id"}:
+        if has_unknown((unknown or {}).get(attr)):
+            p.append(f"{attr} is unknown until apply, so the guard cannot read it")
+    pols = _names(after.get("allowed_policies"))
+    p += name_problems("role name", [str(after.get("role_name") or "")]) + name_problems("allowed policy", pols)
+    if not pols:
+        p.append("a token role with no allowed_policies lets its caller ask for any policy the caller holds")
+    if not create and not set(pols) <= set(_names((before or {}).get("allowed_policies"))):
+        p.append("allowed_policies gains a policy; whoever may mint from this role would get it. That is a Mac step")
+    if create:
+        p += attach_problems(pols, texts)
+    # A token minted from the role lives no longer than these say. An update may not loosen them.
+    cap, was_cap = (0 if unset(x.get("token_explicit_max_ttl")) else seconds(x.get("token_explicit_max_ttl")) for x in (after, before or {}))
+    per, was_per = (0 if unset(x.get("token_period")) else seconds(x.get("token_period")) for x in (after, before or {}))
+    if cap is None or per is None or was_cap is None or was_per is None:
+        p.append("token_explicit_max_ttl or token_period is not a whole number of seconds")
+    elif cap < 0 or per < 0:
+        p.append("token_explicit_max_ttl or token_period is negative")
+    elif not create and (bool(after.get("orphan")) != bool((before or {}).get("orphan"))
+                         or (bool(after.get("renewable")) and (before or {}).get("renewable") is False)):
+        p.append("orphan changes or renewable turns on; they decide how long a minted token can live")
+    elif create and not 0 < cap <= 7776000:
+        p.append("a token role made here sets token_explicit_max_ttl, 90 days or less")
+    elif not create and ((was_cap and not 0 < cap <= was_cap) or per > was_per):
+        p.append("token_explicit_max_ttl is removed or raised, or token_period rises; an update may not lengthen a token's life")
+    if after.get("token_type") not in (None, "", "default", "default-service", "service"):
+        p.append("token_type must be default or service")
+    return p
+
+
+def protected_audit_problems(after, unknown):
+    p = unread_problems(after, AUDIT_READ, unknown)
+    if has_unknown((unknown or {}).get("options")) or has_unknown((unknown or {}).get("type")) or has_unknown((unknown or {}).get("path")):
+        p.append("the device's type, path or options are unknown until apply")
+    typ, opts = after.get("type"), after.get("options") if isinstance(after.get("options"), dict) else {}
+    if typ not in AUDIT_OPTIONS:
+        p.append(f"audit device type {typ!r}: only {sorted(AUDIT_OPTIONS)} (a socket device sends the log off the host)")
+        return p
+    extra = sorted(set(opts) - AUDIT_OPTIONS[typ])
+    if extra:
+        p.append(f"audit options the guard does not read: {extra} (log_raw and hmac_accessor decide whether secrets are logged in clear)")
+    if typ == "file":
+        if not AUDIT_FILE.match(str(opts.get("file_path") or "")):
+            p.append("file_path must be a .log file directly under /opt/vault/logs/ (a path elsewhere could overwrite a file or reach a reader)")
+        if str(opts.get("mode") or "0600") not in ("0600", "600"):
+            p.append("mode must be 0600; the audit log holds every request")
+    if not unset(opts.get("prefix")):
+        p.append("prefix is not set here; it would stop each line being JSON")
+    if str(opts.get("format") or "json") != "json":
+        p.append("audit format must be json")
+    if not NAME_OK.match(str(after.get("path") or typ)):
+        p.append("the device's path is not a lowercase name")
+    return p
+
+
+def sets_in_code(plan, addr, attr):
+    """True when the resource's configuration sets attr, False when it does not, None when the
+    plan holds no configuration for the address (the caller refuses on None)."""
+    for r in ((plan.get("configuration") or {}).get("root_module") or {}).get("resources") or []:
+        if r.get("address") == re.sub(r"\[.*\]\Z", "", addr):
+            return attr in (r.get("expressions") or {})
+    return None
+
+
+DROP_READ = {"vault_jwt_auth_backend_role": JWT_P_READ, "vault_approle_auth_backend_role": APPROLE_READ,
+             "vault_token_auth_backend_role": TOKEN_ROLE_READ}
+
+
+def examine_protected(plan):
+    """The second gate. Returns (allowed, refused, noop) as examine() does."""
+    allowed, refused, noop = [], [], 0
+    dup = duplicate_names(plan)
+    # Every policy this root declares, changed or not, by name: what a role would gain by attaching it.
+    texts = {}
+    for rc in plan.get("resource_changes", []):
+        if rc.get("type") == "vault_policy" and rc["change"]["actions"] != ["delete"]:
+            a, u = rc["change"].get("after") or {}, rc["change"].get("after_unknown") or {}
+            if isinstance(a.get("name"), str):
+                texts[a["name"]] = None if has_unknown(u.get("policy")) else a.get("policy")
+    for rc in plan.get("resource_changes", []):
+        acts = rc["change"]["actions"]
+        if acts in (["no-op"], ["read"]):
+            noop += 1
+            continue
+        addr, typ = rc["address"], rc["type"]
+        after = rc["change"].get("after") or {}
+        before = rc["change"].get("before") or {}
+        unknown = rc["change"].get("after_unknown") or {}
+        create = acts == ["create"]
+        why = []
+        if acts not in (["create"], ["update"]):
+            why.append(f"actions {acts}: the protected apply takes a create or an update and nothing else")
+        if typ not in PROTECTED_TYPES:
+            why.append(f"type {typ} stays a Mac step (sign-in mounts, MFA, the SSH CA, secret mounts, quotas)")
+        if MAC_ONLY_ADDR.match(MODULE_PREFIX.sub("", addr)):
+            why.append("this address stays a Mac step")
+        if has_unknown(rc["change"].get("after_sensitive")):
+            why.append("a value is marked sensitive, so the approver would not see what changes")
+        name = after.get(NAME_ATTR.get(typ)) if typ in NAME_ATTR else after.get("role_name", after.get("name"))
+        if (typ, name) in dup:
+            why.append(f"{typ} name {name!r} is declared at more than one address")
+        if not unset(after.get("namespace")) or has_unknown(unknown.get("namespace")):
+            why.append("sets a namespace")
+        key = NAME_ATTR.get(typ, "role_name" if "role_name" in after else "path" if typ == "vault_audit" else "name")
+        if not create and before.get(key) != after.get(key):
+            why.append("an update may not rename the resource")
+        # A setting the guard does not read may be what holds a role in (bound_subject,
+        # token_bound_cidrs, disallowed_policies). An update that drops one is refused.
+        if not create and typ in DROP_READ:
+            gone = sorted(k for k, v in before.items() if k not in DROP_READ[typ] and not unset(v) and unset(after.get(k)))
+            if gone:
+                why.append(f"the update drops {gone}, which the guard does not read and which may be what narrows the role")
+        if not create and before.get("token_no_default_policy") is True and after.get("token_no_default_policy") is not True:
+            why.append("token_no_default_policy turns off, so the role's tokens would gain the default policy")
+        if why:
+            pass
+        elif typ == "vault_policy":
+            if has_unknown(unknown.get("policy")) or has_unknown(unknown.get("name")):
+                why.append("the policy or its name is unknown until apply")
+            else:
+                why += unread_problems(after, {"id", "name", "policy"}, unknown)
+                why += name_problems("policy name", [str(name or "")])
+                why += protected_policy_problems(after.get("policy"), name)
+        elif typ == "vault_jwt_auth_backend_role":
+            why += protected_jwt_problems(after, before, unknown, create, texts)
+        elif typ == "vault_approle_auth_backend_role":
+            why += protected_approle_problems(after, before, unknown, create, texts, sets_in_code(plan, addr, "role_id"))
+        elif typ == "vault_token_auth_backend_role":
+            why += protected_token_role_problems(after, before, unknown, create, texts)
+        elif typ == "vault_ssh_secret_backend_role":
+            # The first gate's rules, unchanged: a deploy-<name> role for the two runners.
+            # A value unknown until apply is one the guard and the approver never read.
+            hidden = sorted(k for k, v in unknown.items() if k != "id" and has_unknown(v))
+            if hidden:
+                why.append(f"{hidden} unknown until apply, so the guard cannot read them")
+            why += ssh_role_problems(after, unknown)
+        elif typ == "vault_audit":
+            if not create:
+                why.append("an audit device is added here and never changed")
+            why += protected_audit_problems(after, unknown)
         (refused if why else allowed).append((rc, why))
     return allowed, refused, noop
 
@@ -608,7 +1169,17 @@ def _stanzas(text):
     if not text:
         return {}
     stanzas, refused = parse_policy(text)
+    if refused:
+        limits = {}
+        loose, refused = read_policy(text, limits)
+        return None if refused else {path: ",".join(sorted(caps)) + (f" [{limits[path]}]" if limits.get(path) else "")
+                                     for path, caps in sorted(loose.items())}
     return None if refused else {path: ",".join(sorted(caps)) for path, caps in stanzas}
+
+
+# The protected gate prints values, not only names: the approver reads this log before the tap,
+# and a role's attributes and a device's options are not secrets (a sensitive value is refused).
+SHOW_VALUES = False
 
 
 def show_diff(rc):
@@ -636,6 +1207,8 @@ def show_diff(rc):
                     print(f"      policy path {path}: {bp.get(path, '-')} -> {ap.get(path, '-')}")
         elif k == "token_policies":
             print(f"      ~ {k}: {before.get(k)} -> {after.get(k)}")
+        elif SHOW_VALUES:
+            print(f"      ~ {k}: {json.dumps(before.get(k), sort_keys=True, default=str)} -> {json.dumps(after.get(k), sort_keys=True, default=str)}")
         else:
             print(f"      ~ {k} changed")
 
@@ -661,7 +1234,10 @@ def main(argv):
         plan = json.load(fh)
     expect = argv[argv.index("--expect-digest") + 1] if "--expect-digest" in argv else None
     out = argv[argv.index("--digest-out") + 1] if "--digest-out" in argv else None
-    allowed, refused, noop = examine(plan)
+    protected = "--protected" in argv
+    global SHOW_VALUES
+    SHOW_VALUES = protected
+    allowed, refused, noop = (examine_protected if protected else examine)(plan)
     total = len(plan.get("resource_changes", []))
     conf_bad, conf_read = config_problems(plan)
     print(f"guard: examined {total} resource changes: {len(allowed)} to apply, {len(refused)} refused, {noop} unchanged")
@@ -680,7 +1256,8 @@ def main(argv):
     if out:
         open(out, "w").write(d)
     if refused or conf_bad:
-        print("guard: refused. These changes need scripts/apply-vault-config.sh on a trusted machine.")
+        print("guard: refused. These changes need scripts/apply-vault-config.sh on a trusted machine."
+              + ("" if protected else " A change this gate refuses by type or name may pass vault-config-protected-apply.yml."))
         return 1
     if expect and expect != d:
         print(f"guard: the plan changed since it was approved (expected {expect}, got {d}). Nothing applied.")
