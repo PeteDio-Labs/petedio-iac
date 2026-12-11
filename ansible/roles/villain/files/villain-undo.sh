@@ -1,18 +1,33 @@
 #!/bin/sh
 # villain-undo <vmid>: put one Lab Villains decoy back. Safe to run twice.
-# Refuses any container whose hostname is not decoy-<group>-<vmid>, so a typo cannot start or
-# touch a real guest. Installed by roles/villain; the dead-man timer and the undo play both run it.
+# Refuses any container whose hostname is not decoy-<group>-<vmid>, or that has a NIC off the
+# private bridge vmbr66, so a typo cannot start or touch a real guest. Installed by roles/villain;
+# the dead-man timer and the strike play's always-undo both run it.
 set -eu
 vmid="${1:?usage: villain-undo <vmid>}"
-case "$vmid" in *[!0-9]*) echo "villain-undo: REFUSED: vmid must be digits" >&2; exit 2 ;; esac
-if ! pct config "$vmid" | grep -Eq "^hostname: decoy-(dc|marvel)-${vmid}$"; then
+case "$vmid" in ''|*[!0-9]*) echo "villain-undo: REFUSED: vmid must be digits" >&2; exit 2 ;; esac
+conf=$(pct config "$vmid")
+if ! printf '%s\n' "$conf" | grep -Eq "^hostname: decoy-(dc|marvel)-${vmid}$"; then
   echo "villain-undo: REFUSED: $vmid is not a decoy" >&2
+  exit 2
+fi
+if ! printf '%s\n' "$conf" | grep -Eq '^net[0-9]+:' \
+   || printf '%s\n' "$conf" | grep -E '^net[0-9]+:' | grep -Evq 'bridge=vmbr66(,|$)'; then
+  echo "villain-undo: REFUSED: $vmid has a NIC off vmbr66" >&2
   exit 2
 fi
 if ! pct status "$vmid" | grep -q "status: running"; then
   pct start "$vmid"
-  sleep 5
 fi
-pct exec "$vmid" -- systemctl start ssh
-pct exec "$vmid" -- systemctl is-active ssh
+# A container that is still booting refuses pct exec. Retry for up to a minute.
+tries=0
+until pct exec "$vmid" -- systemctl start ssh && pct exec "$vmid" -- systemctl is-active --quiet ssh; do
+  tries=$((tries + 1))
+  if [ "$tries" -ge 12 ]; then
+    echo "$(date -Is) undo $vmid FAILED: sshd not active after $tries tries" >> /var/log/villain.log
+    echo "villain-undo: FAILED: sshd on $vmid not active after $tries tries" >&2
+    exit 1
+  fi
+  sleep 5
+done
 echo "$(date -Is) undo $vmid ok" >> /var/log/villain.log

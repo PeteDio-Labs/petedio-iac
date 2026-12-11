@@ -5,11 +5,12 @@
 # scripts/lab-playbooks.txt, so lab-action cannot run it until a PR that Pedro approves in plain words.
 #
 #   ansible-playbook playbooks/villain/joker.yml --check                     # print the pick, touch nothing
-#   ansible-playbook playbooks/villain/joker.yml -e villain_enabled=true    # strike, after Pedro's go
+#   ansible-playbook playbooks/villain/joker.yml -e villain_enabled=true    # strike, hold, undo; needs VILLAINS_ENABLED=true
 #   ansible-playbook playbooks/villain/joker.yml -e villain_undo=true        # put the decoys back now
 #
-# A strike arms a dead-man timer on the node first: the decoy comes back after villain_deadman_minutes
-# even if the runner dies. -e villain_seed=N replays a pick. See docs/lab-villains.md.
+# A strike runs only while Pedro's repository variable VILLAINS_ENABLED reads true and Kuma shows no
+# real monitor down. It arms a dead-man timer on the node first, holds villain_hold_minutes, then
+# always undoes. Turning VILLAINS_ENABLED off ends the hold early. -e villain_seed=N replays a pick. See docs/lab-villains.md.
 - name: Run joker against the decoys
   hosts: pve02
   become: false

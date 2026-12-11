@@ -4,6 +4,8 @@
     scripts/villain/guard.py check joker  [--seed N]
     scripts/villain/guard.py check thanos [--group GROUP] [--seed N]
     scripts/villain/guard.py undo-list [--group GROUP]
+    scripts/villain/guard.py switch
+    scripts/villain/guard.py preflight
 
 Add --json to print one JSON object instead of text. `undo-list` prints every usable decoy, so an
 undo run knows what to put back. It has no quiet-hours refusal, because an undo is always safe.
@@ -14,13 +16,26 @@ Each villain works in his own universe, which is a group in targets.txt: Joker i
 It reads scripts/villain/targets.txt and prints what it examined and what it picked. It never
 touches a host. The strike playbooks call it first and act only on the victims it prints.
 
+THE KILL SWITCH is the repository variable VILLAINS_ENABLED on PeteDio-Labs/petedio-iac. Pedro
+sets it in the GitHub web UI; the striker does not pass it. `switch` exits 0 only when it reads
+exactly `true`. A missing variable is off. A failed read is a refusal, never an on. The strike
+play reads it before the strike and every 30 seconds during the hold, so turning it off ends the
+hold and runs the undo.
+
+`preflight` refuses unless the switch is on AND Uptime Kuma shows no non-decoy monitor down. A
+strike during a real outage would hide it. It prints how many monitors it read, and a read of zero
+monitors is a refusal.
+
+`switch` and `preflight` read GitHub and Kuma. They still change nothing.
+
 Refusals exit non-zero. An empty allowlist is a refusal, not a clean result.
 """
 import argparse
 import json
-import os
 import random
+import subprocess
 import sys
+import urllib.request
 from datetime import datetime
 from pathlib import Path
 from zoneinfo import ZoneInfo
@@ -40,11 +55,72 @@ QUIET_START, QUIET_END = (2, 15), (3, 30)
 TZ = ZoneInfo("America/New_York")
 
 UNIVERSE = {"joker": "dc", "thanos": "marvel"}
+GROUPS = set(UNIVERSE.values())
+
+SWITCH_REPO = "PeteDio-Labs/petedio-iac"
+SWITCH_VAR = "VILLAINS_ENABLED"
+KUMA = "http://192.168.50.4:3001"
+KUMA_SLUG = "fault-study"
+# Kuma beat status: 0 down, 1 up, 2 pending, 3 maintenance. Pending counts as down here.
+KUMA_NOT_DOWN = {1, 3}
 JOKER_FAULTS = ("stop", "restart", "kill-service")
 
 
 class Refused(Exception):
     pass
+
+
+def read_switch():
+    """Return the switch's raw value, '' when the variable does not exist. Raise Refused on a failed read."""
+    try:
+        p = subprocess.run(["gh", "api", f"repos/{SWITCH_REPO}/actions/variables/{SWITCH_VAR}", "--jq", ".value"],
+                           capture_output=True, text=True, timeout=30)
+    except (OSError, subprocess.TimeoutExpired) as e:
+        raise Refused(f"could not read {SWITCH_VAR}: {e}")
+    if p.returncode != 0:
+        if "HTTP 404" in p.stderr or "Not Found" in p.stderr:
+            return ""
+        raise Refused(f"could not read {SWITCH_VAR}: gh exited {p.returncode}")
+    return p.stdout.strip()
+
+
+def switch_on():
+    value = read_switch()
+    return value == "true", value or "(not set)"
+
+
+def fetch_json(url):
+    with urllib.request.urlopen(url, timeout=15) as r:  # noqa: S310 (fixed LAN URL)
+        return json.load(r)
+
+
+def read_kuma():
+    try:
+        status = fetch_json(f"{KUMA}/api/status-page/{KUMA_SLUG}")
+        beats = fetch_json(f"{KUMA}/api/status-page/heartbeat/{KUMA_SLUG}")
+    except Exception as e:  # a failed read is a refusal, never a clean result
+        raise Refused(f"could not read Kuma: {e}")
+    return status, beats
+
+
+def kuma_down(status, beats):
+    """Return (monitors read, non-decoy monitors examined, names of non-decoy monitors down)."""
+    names = {}
+    for g in status.get("publicGroupList", []):
+        for m in g.get("monitorList", []):
+            names[str(m["id"])] = m.get("name", str(m["id"]))
+    lists = beats.get("heartbeatList", {})
+    real = {i: n for i, n in names.items() if not n.startswith("decoy-")}
+    down = []
+    for i, n in sorted(real.items(), key=lambda kv: kv[1]):
+        bl = lists.get(i) or []
+        if not bl:
+            down.append(f"{n} (no beats)")
+            continue
+        last = max(bl, key=lambda b: b.get("time", ""))
+        if last.get("status") not in KUMA_NOT_DOWN:
+            down.append(n)
+    return len(names), len(real), down
 
 
 def read_targets(path):
@@ -101,7 +177,7 @@ def pick(villain, rows, group, seed):
 
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
-    ap.add_argument("mode", choices=["check", "undo-list"])
+    ap.add_argument("mode", choices=["check", "undo-list", "switch", "preflight"])
     ap.add_argument("villain", nargs="?", choices=["joker", "thanos"])
     ap.add_argument("--group")
     ap.add_argument("--seed", type=int)
@@ -112,7 +188,35 @@ def main(argv=None):
     seed = a.seed if a.seed is not None else random.SystemRandom().randrange(2**32)
     now = datetime.fromisoformat(a.now) if a.now else datetime.now(TZ)
     if (a.mode == "check") != bool(a.villain):
-        ap.error("check needs a villain; undo-list takes none")
+        ap.error("check needs a villain; the other modes take none")
+    if a.group is not None and a.group not in GROUPS:
+        ap.error(f"--group must be one of {sorted(GROUPS)}")
+    if a.mode == "switch":
+        try:
+            on, value = switch_on()
+        except Refused as e:
+            print(f"villain-guard: REFUSED: {e}", file=sys.stderr)
+            return 1
+        print(f"villain-guard: read {SWITCH_VAR}={value}: kill switch {'ON' if on else 'OFF'}")
+        return 0 if on else 1
+    if a.mode == "preflight":
+        try:
+            on, value = switch_on()
+            if not on:
+                raise Refused(f"kill switch is off: {SWITCH_VAR}={value}. Pedro turns it on in the GitHub web UI")
+            if in_quiet_hours(now):
+                raise Refused("quiet hours: the backup window is 02:15 to 03:30 Eastern")
+            read, examined, down = kuma_down(*read_kuma())
+            if read == 0 or examined == 0:
+                raise Refused(f"Kuma read {read} monitors, {examined} non-decoy: nothing was examined")
+            if down:
+                raise Refused(f"{len(down)} of {examined} non-decoy Kuma monitors are down: {', '.join(down)}")
+        except Refused as e:
+            print(f"villain-guard: REFUSED: {e}", file=sys.stderr)
+            return 1
+        print(f"villain-guard: preflight ok: {SWITCH_VAR}=true; Kuma read {read} monitors, "
+              f"{examined} non-decoy, 0 down")
+        return 0
     if a.mode == "undo-list":
         try:
             rows = read_targets(a.targets)
@@ -138,14 +242,14 @@ def main(argv=None):
     except Refused as e:
         print(f"villain-guard: REFUSED: {e}", file=sys.stderr)
         return 1
-    switch = os.environ.get("VILLAINS_ENABLED", "false")
     if a.json:
-        print(json.dumps({"read": len(rows), "denied": len(denied), "seed": seed, "victims": victims}))
+        print(json.dumps({"read": len(rows), "denied": len(denied), "seed": seed,
+                          "group": a.group or UNIVERSE[a.villain], "victims": victims}))
         return 0
     print(f"villain-guard: read {len(rows)} targets; denied {len(denied)}; picked {len(victims)}; seed {seed}")
     for v in victims:
         print(f"  victim {v['vmid']} {v['name']} on {v['node']} group {v['group']} fault {v['fault']}")
-    print(f"  kill switch VILLAINS_ENABLED={switch}: a strike {'may proceed' if switch == 'true' else 'would be refused'}")
+    print(f"  kill switch: not read here; `guard.py preflight` reads {SWITCH_VAR} before a strike")
     print("  dry run: nothing was touched")
     return 0
 

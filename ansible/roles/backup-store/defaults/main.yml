@@ -146,7 +146,11 @@ backup_store_jobs:
     #     dashboard-staging release. Against that, the nightly stop restarted it each night at
     #     about 07:50 UTC, which reset the uptime that staging-power measured, so the box never
     #     shut down. A restore would also bring back a build that was already merged.
-    exclude: [223, 244, 247, 249]
+    #   210-213, 215-218 Lab Villains decoys and 214 decoy-gw-214 (PET-954) — throwaway
+    #     containers that run nothing but sshd, rebuilt by villain-decoys.tf and
+    #     configure-decoy-gw.yml. Nine more stop-mode guests would push the job past
+    #     max_minutes below and fail backups-pve03.
+    exclude: [223, 244, 247, 249, 210, 211, 212, 213, 214, 215, 216, 217, 218]
     # The longest the job may run, in minutes. Uptime Kuma silences pve03's guests from
     # 02:40 to 03:15 (uptime_kuma_maintenances in roles/uptime-kuma, PET-635). The
     # 06:00 backup-health run fails when a run took longer than this, which leaves a
