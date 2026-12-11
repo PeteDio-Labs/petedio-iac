@@ -25,6 +25,12 @@ jobs:
         run: python3 scripts/keys.py check
       - name: Drive sync and rotate against fakes
         run: python3 scripts/test-keys.py
+      - name: Prove a bad rotations file fails
+        run: python3 scripts/rotate-secret.py self-test
+      - name: Check rotations.yml against the register, the workflows and the Vault policy
+        run: python3 scripts/rotate-secret.py check
+      - name: Drive a rotation against a fake Vault
+        run: python3 scripts/test-rotate-secret.py
       - name: Drive the Vault audit watch against fake audit lines
         run: python3 scripts/test-vault-audit-watch.py
       - name: Drive the seed script's scope probes against fake answers
