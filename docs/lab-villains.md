@@ -72,7 +72,7 @@ Bring it up in this order:
 To end a strike early, turn `VILLAINS_ENABLED` off: the hold ends within 30 seconds and the undo
 runs. To put every decoy back by hand, run the play with `-e villain_undo=true`.
 
-Kuma checks each decoy on port 22 (`decoy-<group>-<vmid>`). To add them, a host session runs
+Kuma checks each decoy's sshd through the gateway, at `192.168.50.214:10<vmid>` (`decoy-<group>-<vmid>`). To add them, a host session runs
 `scripts/deploy-uptime-kuma.sh` after the merge. Discord is not read by the scorecard; pass `--discord`.
 
 Round two, not built: Bane (capped synthetic load on one decoy) and Ultron (disk and memory exhaustion on a decoy).
