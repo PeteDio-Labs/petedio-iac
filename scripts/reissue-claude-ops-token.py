@@ -95,7 +95,28 @@ def expiry_of(data: dict) -> dt.datetime:
     return dt.datetime.fromtimestamp(created + CAP_SECONDS, dt.timezone.utc)
 
 
+def priors(custom: dict) -> dict:
+    """The two re-issues before this one, carried forward so the register can tell which token
+    a host holds when a newer one was never picked up."""
+    out = {}
+    if custom.get("token_accessor"):
+        out["prior_1"] = " ".join([custom["token_accessor"], custom.get("expires_at") or "-", custom.get("minted_at") or "-"])
+        if custom.get("prior_1"):
+            out["prior_2"] = custom["prior_1"]
+    return out
+
+
 def run(vault: Vault, token: str, run_ref: str) -> int:
+    # Read what the path records before minting anything: a run that cannot carry the earlier
+    # re-issues forward would erase which token the host holds.
+    try:
+        earlier = priors(vault.call("GET", f"kv/metadata/{HANDOFF}", token)["data"].get("custom_metadata") or {})
+    except urllib.error.HTTPError as err:
+        if err.code != 404:
+            return fail(f"could not read kv/{HANDOFF}'s metadata: {why(err)}. Nothing was minted or written.")
+        earlier = {}
+    except (urllib.error.URLError, KeyError, TimeoutError, ValueError) as err:
+        return fail(f"could not read kv/{HANDOFF}'s metadata: {why(err)}. Nothing was minted or written.")
     try:
         new = vault.call("POST", f"auth/token/create/{ROLE}", token, {"explicit_max_ttl": CAP})["auth"]["client_token"]
     except (urllib.error.URLError, KeyError, TimeoutError, ValueError) as err:
@@ -114,6 +135,7 @@ def run(vault: Vault, token: str, run_ref: str) -> int:
         bad = shape_problems(data)
         expires = expiry_of(data)
         accessor = str(data["accessor"])
+        minted = (expires - dt.timedelta(seconds=CAP_SECONDS)).strftime("%Y-%m-%dT%H:%M:%SZ")
     except (urllib.error.URLError, KeyError, TimeoutError, ValueError) as err:
         return fail(f"could not look up the minted token: {why(err)}. {revoke()}")
     if bad:
@@ -127,8 +149,8 @@ def run(vault: Vault, token: str, run_ref: str) -> int:
         return fail(f"could not write kv/{HANDOFF}: {why(err)}. {revoke()}")
     try:
         vault.call("POST", f"kv/metadata/{HANDOFF}", token,
-                   {"max_versions": 3, "custom_metadata": {"expires_at": stamp, "minted_by": run_ref,
-                                                           "token_accessor": accessor}})
+                   {"max_versions": 3, "custom_metadata": {"expires_at": stamp, "minted_by": run_ref, "minted_at": minted,
+                                                           "token_accessor": accessor, **earlier}})
     except (urllib.error.URLError, TimeoutError, ValueError) as err:
         return fail(f"the token is in kv/{HANDOFF} and 247 will pick it up, but its expiry was not "
                     f"recorded: {why(err)}. The nightly secrets-register job reports the path until a re-run records it.")

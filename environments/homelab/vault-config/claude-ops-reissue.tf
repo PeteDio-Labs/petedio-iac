@@ -11,7 +11,7 @@
 # Nothing connects to 247, and no SSH key is involved.
 #
 # WHAT THE GRANT CAN DO. Mint a token that holds the claude-ops policy, capped at 90 days, and
-# write the handoff path. It cannot read the handoff path back, read any other secret, mint any
+# write the handoff path. It cannot read the token in the handoff path back, read any other secret, mint any
 # other token, or mint a claude-ops token without the cap:
 #   * allowed_parameters admits one parameter with one value, explicit_max_ttl = "2160h", and
 #     required_parameters makes it mandatory. Vault 2.0.1 mints a role token with NO cap when
@@ -44,8 +44,10 @@ resource "vault_policy" "claude_ops_reissue" {
       capabilities = ["create", "update"]
     }
 
+    # read: the run carries the two earlier re-issues' accessors and expiries forward, so the
+    # nightly register can tell which token 247 holds. Metadata holds no token.
     path "kv/metadata/handoff/claude-ops-token" {
-      capabilities = ["create", "update"]
+      capabilities = ["create", "update", "read"]
     }
   EOT
 }

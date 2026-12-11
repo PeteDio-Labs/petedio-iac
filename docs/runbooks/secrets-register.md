@@ -98,6 +98,7 @@ without a Mac step (`PET-1024`):
 |---|---|
 | What can the run's Vault role do? | Mint a token on `auth/token/create/claude-ops` with `explicit_max_ttl=2160h` and no other parameter, and write the one handoff path. |
 | What does the register read afterwards? | The handoff path's `expires_at`, and whether Vault shows a renewal of the re-issued token. Only claude-247's renew script renews it, so a renewal proves the install. |
-| When does the old expiry stop counting? | Only after that renewal. Until then the nightly job keeps the old expiry, and after two days without a renewal it fails with "has not picked it up". |
+| When does the old expiry stop counting? | Only after that renewal. Until then the nightly job keeps the expiry of the token it can confirm in use, and after two days without a renewal it fails with "has not picked it up". |
+| What if two re-issues run before a pickup? | The handoff metadata keeps the two earlier re-issues. The job counts the expiry of the newest token Vault shows in use, and the two-day wait runs from the oldest one nobody picked up. With none confirmed, the typed date counts. |
 | What if the token on 247 is already dead? | The pickup cannot read the handoff. Run `scripts/seed-claude-ops-vault-token.sh` from the Mac, on Pedro's word. |
 | What does it need once? | One `apply-vault-config.sh` run from the Mac for `claude-ops-reissue.tf`, the `claude-ops` policy line and the `secrets-register` accessor lookup, then one `ansible-claude-247.yml` dispatch for the renew script. |

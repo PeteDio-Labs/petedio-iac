@@ -282,11 +282,13 @@ def check(entries: list[dict], refs: dict[str, set[str]], today: dt.date,
             if heir_meta.get("adopted") is True:
                 when = None
             else:
-                # A second re-issue waits for pickup: the host still holds the token from the
-                # one before it, whose expiry the path's version history gives.
-                if heir_meta.get("previous_expires"):
-                    when, why = heir_meta["previous_expires"], f"the token in use, from the re-issue before the one waiting in {heir}"
-                waited = (today - heir_meta["updated"].date()).days
+                # A later re-issue waits for pickup. When Vault shows an earlier re-issued token
+                # in use, that token's recorded expiry is the one that counts. With no token
+                # confirmed in use, the typed date counts: nothing here guesses.
+                if heir_meta.get("installed_expires"):
+                    when, why = heir_meta["installed_expires"], f"the token in use, from an earlier re-issue than the one waiting in {heir}"
+                # The wait runs from the oldest re-issue nobody picked up, so a retry does not reset it.
+                waited = (today - (heir_meta.get("waiting_since") or heir_meta["updated"].date())).days
                 if waited >= PICKUP_DAYS:
                     problems.append(f"{p}: {heir} has held a re-issued token for {waited} days, and Vault shows "
                                     f"no renewal of it ({heir_meta.get('adopted_why') or 'no reason recorded'}). "
@@ -370,19 +372,37 @@ def vault_time(text: str) -> dt.datetime:
     return dt.datetime.fromisoformat(m.group(1) + (m.group(2) or "")[:7] + ("+00:00" if m.group(3) == "Z" else m.group(3)))
 
 
-def previous_expiry(data: dict, expires_at: str) -> dt.date | None:
-    """When the token in the version before the current one expires, or None when unknown.
+def handoff_state(custom: dict, in_use) -> dict:
+    """Which re-issued token a host holds, from a handoff path's custom metadata.
 
-    Each version holds one token, written seconds after it was minted with the same cap. So the
-    earlier token's expiry is its version's write time plus the current token's lifetime.
+    The re-issue run records the current token as token_accessor, expires_at and minted_at, and
+    the two before it as prior_1 and prior_2 ("accessor expires_at minted_at"). `in_use` asks
+    Vault about one accessor. The newest token with a renewal is the installed one. Returns
+    adopted (the current token is installed), installed_expires (an earlier one is, and when it
+    expires) and waiting_since (when the oldest token newer than the installed one was minted).
     """
-    try:
-        cur = int(data["current_version"])
-        versions = data.get("versions") or {}
-        life = vault_time(expires_at) - vault_time(versions[str(cur)]["created_time"])
-        return (vault_time(versions[str(cur - 1)]["created_time"]) + life).date()
-    except (KeyError, TypeError, ValueError):
-        return None
+    chain = [(custom.get("token_accessor") or "", custom.get("expires_at") or "", custom.get("minted_at") or "")]
+    chain += [tuple((custom.get(k) or "").split() + ["", "", ""])[:3] for k in ("prior_1", "prior_2") if custom.get(k)]
+
+    def day(text: str) -> dt.date | None:
+        try:
+            return vault_time(text).date()
+        except ValueError:
+            return None
+
+    state = {"adopted": False, "adopted_why": "", "installed_expires": None, "waiting_since": None}
+    for i, (accessor, expires, minted) in enumerate(chain):
+        used, why_not = in_use(accessor) if accessor else (False, "no accessor was recorded")
+        if used:
+            if i == 0:
+                state["adopted"] = True
+            else:
+                state["installed_expires"] = day(expires)
+            break
+        if i == 0:
+            state["adopted_why"] = why_not
+        state["waiting_since"] = day(minted) or state["waiting_since"]
+    return state
 
 
 def vault_metadata(entries: list[dict]) -> tuple[dict[str, dict | None], int]:
@@ -420,8 +440,8 @@ def vault_metadata(entries: list[dict]) -> tuple[dict[str, dict | None], int]:
                       "expires": exp}
             accessor = (data.get("custom_metadata") or {}).get("token_accessor") or ""
             if accessor:
-                out[p]["adopted"], out[p]["adopted_why"] = token_in_use(addr, token, ctx, accessor)
-                out[p]["previous_expires"] = previous_expiry(data, raw)
+                out[p].update(handoff_state(data.get("custom_metadata") or {},
+                                            lambda acc: token_in_use(addr, token, ctx, acc)))
         except urllib.error.HTTPError as err:
             if err.code == 404:
                 reads += 1
@@ -616,15 +636,27 @@ def self_test() -> int:
     def refuse(r, c):
         raise urllib.error.HTTPError("u", 403, "denied", {}, None)
     denied = token_in_use("http://v", "t", None, "acc", get=refuse)
-    # A second re-issue waiting: the token in use is the first re-issue's, due in 20 days.
-    second = far(False, 0)
-    second["kv/services/probe"]["previous_expires"] = today + dt.timedelta(days=20)
-    sup_second = [(d["path"], d["left"]) for d in dues([ext, heir_entry], refs, today, second)]
-    prev = previous_expiry({"current_version": 2, "versions": {
-        "1": {"created_time": "2026-09-01T10:00:00.123456789Z"}, "2": {"created_time": "2026-11-20T10:00:00.5-05:00"}}},
-        "2027-02-18T15:00:00Z")
-    sup_wait_ok = (sup_wait_ok and sup_second == [("token:probe", 20)] and prev == dt.date(2026, 11, 30)
-                   and previous_expiry({"current_version": 1, "versions": {"1": {"created_time": "2026-09-01T10:00:00Z"}}}, "2026-11-30T10:00:00Z") is None)
+    # Re-issues A, B and C, newest C. The host holds A; B and C were never picked up. A's expiry
+    # counts (not B's), and the wait runs from B, so re-issuing C does not reset it.
+    custom = {"token_accessor": "C", "expires_at": "2027-03-10T10:00:00Z", "minted_at": "2026-12-10T10:00:00Z",
+              "prior_1": "B 2027-03-08T10:00:00Z 2026-12-08T10:00:00-05:00",
+              "prior_2": "A 2026-12-12T10:00:00Z 2026-09-13T10:00:00Z"}
+    def only(*names):
+        return lambda acc: (True, "") if acc in names else (False, "the token was never renewed")
+    st_a = handoff_state(custom, only("A"))
+    st_none = handoff_state(custom, only())
+    st_c = handoff_state(custom, only("C", "A"))
+    chain_ok = (st_a == {"adopted": False, "adopted_why": "the token was never renewed",
+                         "installed_expires": dt.date(2026, 12, 12), "waiting_since": dt.date(2026, 12, 8)}
+                and st_none["installed_expires"] is None and st_none["waiting_since"] == dt.date(2026, 9, 13)
+                and st_c["adopted"] is True and st_c["installed_expires"] is None)
+    day0 = dt.date(2026, 12, 11)
+    two = {"kv/services/probe": {"updated": dt.datetime(2026, 12, 10, 10, tzinfo=dt.timezone.utc), "version": 3,
+                                 "expires": dt.date(2027, 3, 10), **st_a}}
+    sup_second = [(d["path"], d["left"]) for d in dues([dict(ext, expiry={"rule": "none"}), heir_entry], refs, day0, two)]
+    sup_second_bad = probs([dict(ext, expiry={"rule": "none"}), heir_entry], refs, day0, two)
+    sup_wait_ok = (sup_wait_ok and chain_ok and sup_second == [("token:probe", 1)]
+                   and any("for 3 days" in p for p in sup_second_bad))
     sup_wait_ok = sup_wait_ok and used == (True, "") and unused[0] is False and denied[0] is False and "403" in denied[1]
     sup_offline = [d["path"] for d in dues([ext, heir_entry], refs, today, None)]
     sup_bad = probs([dict(ext, superseded_by="kv/services/nope"), heir_entry], refs, today, None)
@@ -652,7 +684,7 @@ def self_test() -> int:
     print(f"self-test: alert days (days left -> sends) -> {sends}{'' if sends == want else ' WRONG, want %s' % want}")
     print(f"self-test: 429 twice then ok -> {retried}; 429 forever raises -> {gave_up}; waits {waits[:2]}")
     print(f"self-test: unowned path -> {orphan or 'NO PROBLEM (wrong)'}")
-    print(f"self-test: superseded_by -> path absent: due {sup_absent}; in use: due {sup_present}; written but unused: due {[d['path'] for d in sup_fresh[0]]}, after 2 days {sup_stuck[1]}; lookup refused -> {denied}; second re-issue waiting: due {sup_second}, earlier token expires {prev}; offline: due {sup_offline}; bad name fails {bool(sup_bad)}")
+    print(f"self-test: superseded_by -> path absent: due {sup_absent}; in use: due {sup_present}; written but unused: due {[d['path'] for d in sup_fresh[0]]}, after 2 days {sup_stuck[1]}; lookup refused -> {denied}; two re-issues waiting while the host holds a third: {st_a}, due {sup_second}; offline: due {sup_offline}; bad name fails {bool(sup_bad)}")
     print(f"self-test: offline main() (exit, WARN lines, FAIL lines, ALERT lines) -> {exits}{'' if main_ok else ' WRONG'}")
     print("self-test: " + ("passed" if ok else "FAILED"))
     return 0 if ok else 1
