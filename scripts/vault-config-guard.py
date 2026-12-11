@@ -559,8 +559,11 @@ def overlaps(path, prefix):
     return True
 
 
-def read_policy(text):
+def read_policy(text, limits=None):
     """Read a protected policy. Returns ({path: set(capabilities)}, "") or ({}, reason).
+
+    With limits (a dict), it also records each path's parameter and wrapping attributes as the
+    tokens read, so the plan log can show a limit that changes.
 
     The same strict tokens as parse_policy(), with what a protected policy needs added: a `+`
     segment, a trailing `*`, and the parameter attributes. Everything else refuses the whole
@@ -628,8 +631,13 @@ def read_policy(text):
         path = take("str")
         if path is None or take("sym", "{") is None:
             return bad
-        path, caps = path[1:-1], None
-        while take("sym", "}") is None:
+        path, caps, spans, mark = path[1:-1], None, [], None
+        while True:
+            if mark is not None and toks[mark][1] != "capabilities":
+                spans.append(" ".join(t[1] for t in toks[mark:i]))
+            if take("sym", "}") is not None:
+                break
+            mark = i
             key = take("word")
             if key is None or take("sym", "=") is None:
                 return bad
@@ -662,6 +670,8 @@ def read_policy(text):
         if not caps or set(caps) - CAPABILITIES:
             return {}, f'policy path "{path}" has no capability or a capability Vault does not define'
         out[path] = set(caps)
+        if limits is not None and spans:
+            limits[path] = "; ".join(sorted(spans))
     return out, ""
 
 
@@ -845,7 +855,7 @@ def protected_jwt_problems(after, before, unknown, create, texts):
     return p
 
 
-def protected_approle_problems(after, before, unknown, create, texts):
+def protected_approle_problems(after, before, unknown, create, texts, in_code=False):
     p = unread_problems(after, APPROLE_READ, unknown)
     for attr in APPROLE_READ - {"id", "role_id"}:
         if has_unknown((unknown or {}).get(attr)):
@@ -859,8 +869,8 @@ def protected_approle_problems(after, before, unknown, create, texts):
     if after.get("bind_secret_id") is not True:
         p.append("bind_secret_id is not true, so a role id alone would sign in")
     known_id = not has_unknown((unknown or {}).get("role_id"))
-    if create and (known_id and not unset(after.get("role_id"))):
-        p.append("role_id is set in code; Vault makes it")
+    if create and (in_code is not False or (known_id and not unset(after.get("role_id")))):
+        p.append("role_id is set in code, or the guard cannot read the resource's configuration; Vault makes it")
     if not create and (not known_id or after.get("role_id") != (before or {}).get("role_id")):
         p.append("role_id changes")
     if after.get("token_type") not in (None, "", "default"):
@@ -868,7 +878,7 @@ def protected_approle_problems(after, before, unknown, create, texts):
     p += _fixed_ttl_problems(after, before, create, ("token_ttl", "token_max_ttl"))
     p += attach_problems(set(pols) - set(_names((before or {}).get("token_policies"))), texts)
     # What bounds a secret id made later (PET-687). An update may tighten these and not loosen them.
-    for attr in ("secret_id_ttl", "secret_id_num_uses"):
+    for attr in ("secret_id_ttl", "secret_id_num_uses", "token_num_uses"):
         n = 0 if unset(after.get(attr)) else seconds(after.get(attr))
         was = 0 if unset((before or {}).get(attr)) else seconds((before or {}).get(attr))
         if n is None or was is None or n < 0:
@@ -908,8 +918,9 @@ def protected_token_role_problems(after, before, unknown, create, texts):
         p.append("token_explicit_max_ttl or token_period is not a whole number of seconds")
     elif cap < 0 or per < 0:
         p.append("token_explicit_max_ttl or token_period is negative")
-    elif not create and bool(after.get("orphan")) != bool((before or {}).get("orphan")):
-        p.append("orphan changes; that decides whether a minted token dies with its parent")
+    elif not create and (bool(after.get("orphan")) != bool((before or {}).get("orphan"))
+                         or (bool(after.get("renewable")) and (before or {}).get("renewable") is False)):
+        p.append("orphan changes or renewable turns on; they decide how long a minted token can live")
     elif create and not 0 < cap <= 7776000:
         p.append("a token role made here sets token_explicit_max_ttl, 90 days or less")
     elif not create and ((was_cap and not 0 < cap <= was_cap) or per > was_per):
@@ -942,6 +953,15 @@ def protected_audit_problems(after, unknown):
     if not NAME_OK.match(str(after.get("path") or typ)):
         p.append("the device's path is not a lowercase name")
     return p
+
+
+def sets_in_code(plan, addr, attr):
+    """True when the resource's configuration sets attr, False when it does not, None when the
+    plan holds no configuration for the address (the caller refuses on None)."""
+    for r in ((plan.get("configuration") or {}).get("root_module") or {}).get("resources") or []:
+        if r.get("address") == re.sub(r"\[.*\]\Z", "", addr):
+            return attr in (r.get("expressions") or {})
+    return None
 
 
 DROP_READ = {"vault_jwt_auth_backend_role": JWT_P_READ, "vault_approle_auth_backend_role": APPROLE_READ,
@@ -992,6 +1012,8 @@ def examine_protected(plan):
             gone = sorted(k for k, v in before.items() if k not in DROP_READ[typ] and not unset(v) and unset(after.get(k)))
             if gone:
                 why.append(f"the update drops {gone}, which the guard does not read and which may be what narrows the role")
+        if not create and before.get("token_no_default_policy") is True and after.get("token_no_default_policy") is not True:
+            why.append("token_no_default_policy turns off, so the role's tokens would gain the default policy")
         if why:
             pass
         elif typ == "vault_policy":
@@ -1004,11 +1026,15 @@ def examine_protected(plan):
         elif typ == "vault_jwt_auth_backend_role":
             why += protected_jwt_problems(after, before, unknown, create, texts)
         elif typ == "vault_approle_auth_backend_role":
-            why += protected_approle_problems(after, before, unknown, create, texts)
+            why += protected_approle_problems(after, before, unknown, create, texts, sets_in_code(plan, addr, "role_id"))
         elif typ == "vault_token_auth_backend_role":
             why += protected_token_role_problems(after, before, unknown, create, texts)
         elif typ == "vault_ssh_secret_backend_role":
             # The first gate's rules, unchanged: a deploy-<name> role for the two runners.
+            # A value unknown until apply is one the guard and the approver never read.
+            hidden = sorted(k for k, v in unknown.items() if k != "id" and has_unknown(v))
+            if hidden:
+                why.append(f"{hidden} unknown until apply, so the guard cannot read them")
             why += ssh_role_problems(after, unknown)
         elif typ == "vault_audit":
             if not create:
@@ -1144,8 +1170,10 @@ def _stanzas(text):
         return {}
     stanzas, refused = parse_policy(text)
     if refused:
-        loose, refused = read_policy(text)
-        stanzas = sorted(loose.items())
+        limits = {}
+        loose, refused = read_policy(text, limits)
+        return None if refused else {path: ",".join(sorted(caps)) + (f" [{limits[path]}]" if limits.get(path) else "")
+                                     for path, caps in sorted(loose.items())}
     return None if refused else {path: ",".join(sorted(caps)) for path, caps in stanzas}
 
 
@@ -1180,7 +1208,7 @@ def show_diff(rc):
         elif k == "token_policies":
             print(f"      ~ {k}: {before.get(k)} -> {after.get(k)}")
         elif SHOW_VALUES:
-            print(f"      ~ {k}: {json.dumps(before.get(k), sort_keys=True, default=str)[:300]} -> {json.dumps(after.get(k), sort_keys=True, default=str)[:300]}")
+            print(f"      ~ {k}: {json.dumps(before.get(k), sort_keys=True, default=str)} -> {json.dumps(after.get(k), sort_keys=True, default=str)}")
         else:
             print(f"      ~ {k} changed")
 

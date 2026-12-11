@@ -185,8 +185,8 @@ for name, text in (
     ("a heredoc", 'path "kv/x" {\n  capabilities = <<EOT\nread\nEOT\n}'),
     ("two capabilities lists", 'path "kv/x" {\n  capabilities = ["read"]\n  capabilities = ["update"]\n}'),
     ("no capabilities list", 'path "kv/x" {\n  min_wrapping_ttl = "1s"\n}'),
-    ("a path given twice", P(("kv/x", ["read"]), ("kv/x", ["update"]))),
-    ("a path given twice, once with a trailing slash", P(("kv/x", ["read"]), ("kv/x/", ["update"]))),
+    ("a path given twice", P(("kv/x", ["read"]), ("kv/x", ["list"]))),
+    ("a path given twice, once with a trailing slash", P(("kv/x", ["read"]), ("kv/x/", ["list"]))),
     ("an unknown capability", P(("kv/x", ["root"]))),
     ("an unclosed stanza", 'path "kv/x" {\n  capabilities = ["read"]\n'),
     ("a glob in the middle of a path", P(("kv/*/x", ["read"]))),
@@ -303,13 +303,31 @@ def approle_new(**kw):
     return approle(before=None, role_id=None, unknown={"role_id": True}, **kw)
 
 
+def run_conf(changes, expressions):
+    """Run the gate with a configuration that declares the AppRole and what its code sets."""
+    global CONF
+    keep = CONF
+    CONF = dict(keep, root_module={"resources": keep["root_module"]["resources"] + [
+        {"address": "vault_approle_auth_backend_role.a", "mode": "managed", "type": "vault_approle_auth_backend_role",
+         "provider_config_key": "vault", "expressions": expressions}]})
+    try:
+        return run(changes)
+    finally:
+        CONF = keep
+
+
 def approle(before=AR, unknown=None, **kw):
     return rc("vault_approle_auth_backend_role.a", "vault_approle_auth_backend_role", ["update"] if before else ["create"], dict(AR, **kw), before, unknown)
 
 
 check("an AppRole role with its addresses and policy passes", ok(approle()))
 check("an AppRole role may narrow its addresses", ok(approle(token_bound_cidrs=["192.168.50.247/32"])))
-check("a new AppRole role passes when Vault makes its id", ok([approle_new(), held("ansible")]))
+code, out = run_conf([approle_new(), held("ansible")], {"role_name": {"constant_value": "ansible"}})
+check("a new AppRole role passes when Vault makes its id", code == 0 and "REFUSED" not in out, out)
+code, out = run_conf([approle_new(), held("ansible")], {"role_name": {"constant_value": "ansible"}, "role_id": {"references": ["vault_policy.x.id"]}})
+check("a new AppRole whose code sets a role_id that is unknown until apply is refused", code == 1 and "role_id is set in code" in out, out)
+check("a new AppRole with no configuration in the plan is refused", no([approle_new(), held("ansible")]))
+check("an AppRole update may not unset token_num_uses", no(approle(before=dict(AR, token_num_uses=1))))
 check("a second address under a live AppRole's name is refused",
       no([rc("vault_approle_auth_backend_role.helper", "vault_approle_auth_backend_role", ["create"],
              dict(AR, role_id=None, secret_id_bound_cidrs=["10.0.0.0/16"]), None, {"role_id": True}),
@@ -360,6 +378,15 @@ check("a token role update may not drop its explicit cap", no(trole(token_explic
 check("a token role update may not raise its explicit cap", no(trole(token_explicit_max_ttl=7776001)))
 check("a token role update may not raise its period", no(trole(token_period=604801)))
 check("a token role update may not flip orphan", no(trole(orphan=False)))
+check("a token role update may not turn renewable on", no(trole(before=dict(TR, renewable=False))))
+check("a role update may not turn token_no_default_policy off", no(approle(before=dict(AR, token_no_default_policy=True))))
+LIM = 'path "auth/token/create/claude-ops" {\n  capabilities = ["update"]\n%s}'
+code, out = run([rc("vault_policy.claude_ops_reissue", "vault_policy", ["update"], {"name": "claude-ops-reissue", "policy": LIM % ""},
+                    {"name": "claude-ops-reissue", "policy": LIM % '  required_parameters = ["explicit_max_ttl"]\n  allowed_parameters = {\n    "explicit_max_ttl" = ["2160h"]\n  }\n'})])
+check("the log prints a parameter limit that a policy drops",
+      'update [allowed_parameters = { "explicit_max_ttl" = [ "2160h" ] }; required_parameters = [ "explicit_max_ttl" ]] -> update' in out, out)
+code, out = run([trole_new(allowed_policies=["p%d" % n for n in range(40)])] + [held("p%d" % n) for n in range(40)])
+check("the log prints a long list in full", '"p39"' in out, out)
 check("a token role update may not drop disallowed_policies", no(trole(before=dict(TR, disallowed_policies=["root"]))))
 check("a token role update may shorten its cap", ok(trole(token_explicit_max_ttl=86400)))
 check("a new token role with no explicit cap is refused", no([trole_new(token_explicit_max_ttl=0), held("claude-ops")]))
@@ -384,6 +411,9 @@ def ssh(**kw):
 
 
 check("a deploy SSH role in the first gate's shape passes", ok(ssh()))
+for attr in ("allowed_extensions", "allow_user_key_ids", "algorithm_signer", "not_before_duration"):
+    check("an SSH role whose %s is unknown until apply is refused" % attr,
+          no(rc("vault_ssh_secret_backend_role.deploy_x", "vault_ssh_secret_backend_role", ["create"], dict(SSH, **{attr: None}), None, {attr: True})))
 for name, kw in (("signs for pedro beside its own user", {"allowed_users": "pedro,deploy-x"}), ("is a twin of pedro", {"name": "twin", "allowed_users": "pedro", "default_user": "pedro"}),
                  ("signs for root", {"allowed_users": "root"}), ("has no source address", {"default_critical_options": {}}),
                  ("is named pedro", {"name": "pedro", "allowed_users": "pedro", "default_user": "pedro"})):
@@ -436,4 +466,4 @@ check("a second address under a live audit device's path is refused",
       no([audit(), rc("vault_audit.old", "vault_audit", ["no-op"], {"type": "file", "path": "syslog", "options": {}}, {"type": "file", "path": "syslog", "options": {}})]))
 
 print("protected guard tests: ran %d checks, %d failed" % (ran, len(failures)))
-sys.exit(1 if failures or ran < 300 else 0)
+sys.exit(1 if failures or ran < 315 else 0)
