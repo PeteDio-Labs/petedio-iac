@@ -21,8 +21,13 @@ import selectors
 import subprocess
 import sys
 import time
-from datetime import datetime
-from zoneinfo import ZoneInfo
+from datetime import datetime, timezone
+
+try:
+    from zoneinfo import ZoneInfo
+    ET = ZoneInfo("America/New_York")
+except Exception:  # no zoneinfo or no tz database: print UTC, never fail the check
+    ET = None
 
 MAX_5H = {{ codex_quota_max_5h_percent }}
 MAX_WEEKLY = {{ codex_quota_max_weekly_percent }}
@@ -66,7 +71,9 @@ def read_limits():
 
 
 def when(epoch):
-    return datetime.fromtimestamp(epoch, ZoneInfo("America/New_York")).strftime("%Y-%m-%d %I:%M %p ET")
+    if ET is None:
+        return datetime.fromtimestamp(epoch, timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
+    return datetime.fromtimestamp(epoch, ET).strftime("%Y-%m-%d %I:%M %p ET")
 
 
 def window_name(window, slot):
@@ -120,12 +127,16 @@ def main():
             print(f"{want}: not in the answer")
 
     over = []
-    for name, slot, window, cap in windows:
-        used = window["usedPercent"]
-        state = "over" if used >= cap else "ok"
-        if used >= cap:
-            over.append(name)
-        print(f"{name}: {used}% used, limit {cap}%, resets {when(window['resetsAt'])} ({state}) [{slot}]")
+    try:
+        for name, slot, window, cap in windows:
+            used = window["usedPercent"]
+            state = "over" if used >= cap else "ok"
+            if used >= cap:
+                over.append(name)
+            print(f"{name}: {used}% used, limit {cap}%, resets {when(window['resetsAt'])} ({state}) [{slot}]")
+    except Exception as err:  # a window without its numbers means the allowance was not read
+        print(f"codex-quota: cannot read a window: {err!r}", file=sys.stderr)
+        return 2
 
     reached = limits.get("rateLimitReachedType")
     if reached or not result.get("ordinaryUsageAllowed", True):
