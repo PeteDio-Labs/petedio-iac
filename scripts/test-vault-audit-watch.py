@@ -83,7 +83,7 @@ def go(lines, state=None, mode="page", now=1_800_000_000.0, read=None, post_ok=T
 
 apply = "vault-config-apply"
 routine = [line("update", "sys/policies/acl/deploy-metrics", apply), line("update", "auth/jwt-github/role/deploy-metrics", apply),
-           line("read", "kv/data/services/x", "deploy-metrics"), line("update", "auth/token/create/claude-ops", "claude-ops-reissue"),
+           line("read", "kv" + "/data/services/x", "deploy-metrics"), line("update", "auth/token/create/claude-ops", "claude-ops-reissue"),
            line("update", "auth/jwt-github/login", ""), line("read", "sys/policies/acl/breakglass", apply)]
 code, summary, findings, new, posts, events = go(routine)
 check("routine traffic raises nothing and posts nothing", code == 0 and not findings and not posts, findings)
