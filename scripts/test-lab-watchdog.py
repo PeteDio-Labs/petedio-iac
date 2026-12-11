@@ -6,7 +6,7 @@ and still page nobody:
 
 - a post that fails must exit non-zero, or the unit reads green over an alert never sent;
 - one failed post must not stop another target's marker from being written, or the next
-  cycle repeats a DOWN or drops a RECOVERED;
+  cycle repeats a DOWN;
 - the bot token must not reach curl's argv, where `ps` shows it.
 
 It renders the real template, points it at a fake Discord that fails for chosen messages,
@@ -75,6 +75,7 @@ class Rig:
         script = render(targets, quiet)
         script = script.replace("STATE=/var/lib/lab-watchdog", "STATE=%s/state" % t)
         script = script.replace("DISCORD_CURL=/etc/lab-watchdog/discord.curl", "DISCORD_CURL=%s/hook" % t)
+        script = script.replace("HUB_CURL=/etc/lab-watchdog/hub.curl", "HUB_CURL=%s/hub" % t)
         script = script.replace("BEAT_FILE=/etc/lab-watchdog/heartbeat", "BEAT_FILE=%s/heartbeat" % t)
         self.path = os.path.join(t, "lw.sh")
         open(self.path, "w").write(script)
@@ -123,11 +124,11 @@ check("second failed run posts once per target", len(r.posts()) == 2 and res.ret
 r.run(DOWN)
 check("a third failed run does not repeat", len(r.posts()) == 2)
 
-# 2. Recovery posts once and clears the marker.
+# 2. Recovery posts nothing (Pedro, 2026-12-11) and clears the marker.
 res = r.run(UP)
-check("recovery posts one line per recovered target", len(r.posts()) == 4 and not r.marker("alpha"))
+check("recovery posts nothing and clears the marker", len(r.posts()) == 2 and not r.marker("alpha"))
 r.run(UP)
-check("a healthy run posts nothing", len(r.posts()) == 4)
+check("a healthy run posts nothing", len(r.posts()) == 2)
 
 # 3. A failed post exits non-zero, writes no marker, and the next run retries it.
 r = Rig(TARGETS)
@@ -201,6 +202,18 @@ check("the note is cleared after a good beat", not os.path.exists(os.path.join(r
 open(os.path.join(r.tmp, "argv"), "w").close()
 r.run(UP)
 check("a later beat carries no note", "X-Outage-Note" not in r.argv_text())
+
+# 9. With a hub config every post goes to the hub as a page with the target as its key, and the Discord config is not used.
+r = Rig(TARGETS)
+open(os.path.join(r.tmp, "hub"), "w").write('url = "http://hub.test/v1/post"\nheader = "Authorization: Bearer HUB-TOKEN"\n')
+r.run(DOWN)
+res = r.run(DOWN)
+posts = r.posts()
+check("hub: one page per target", len(posts) == 2 and res.returncode == 0, str(posts))
+check("hub: the post names the hub config", all(os.path.join(r.tmp, "hub") in p for p in posts), str(posts))
+check("hub: the body is a page keyed by the target", all('"severity":"page"' in p and '"key":"' in p for p in posts), str(posts))
+check("hub: the Discord config is not read", os.path.join(r.tmp, "hook") not in "\n".join(posts))
+check("hub: the bearer does not reach argv", "HUB-TOKEN" not in r.argv_text())
 
 print("\n%d failure(s)" % len(failures))
 sys.exit(1 if failures else 0)

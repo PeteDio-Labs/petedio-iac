@@ -8,9 +8,10 @@ Two entry paths in one function:
 - a scheduled run checks the heartbeat's age and the public endpoints, and posts to Discord
   on a state change.
 
-It posts DOWN after FAIL_THRESHOLD failed runs in a row, once, and RECOVERED when the target
-answers. It posts one "alive" line a day and nothing else. Each marker follows its own post's
-result, and a failed post raises so the invocation shows as an error. Standard library plus
+It posts DOWN after FAIL_THRESHOLD failed runs in a row, once, and nothing else: Pedro is
+reached only when something needs him (2026-12-11), so a recovery and a daily "alive" line go to
+the CloudWatch log and not to Discord. A DOWN marker follows its own post's result, and a failed
+post raises so the invocation shows as an error. Standard library plus
 boto3, which the Lambda runtime provides.
 """
 import hmac
@@ -235,7 +236,9 @@ def run_checks(store, now, probe_fn=probe, post_fn=discord):
                 note = store.get(OUTAGE_ID)
                 if note and int(note.get("missed", 0)):
                     why = " Lab says: " + outage_text(note) + "."
-            if posted and post("RECOVERED: %s answers again (%s).%s From AWS." % (name, detail, why)):
+            if posted:
+                # Silent by design: the recovery goes to the log, with the lab's account of the cause.
+                print("recovered: %s answers again (%s).%s" % (name, detail, why))
                 posted = False
                 if why:
                     store.put(OUTAGE_ID, first=0, ended=0, missed=0, err="")  # consumed
@@ -268,14 +271,6 @@ def run_checks(store, now, probe_fn=probe, post_fn=discord):
                 up, detail = False, "certificate expires in %d days" % days
             results.append((check["name"], up, detail))
             process(check["name"], up, detail)
-
-    today = datetime.fromtimestamp(now, timezone.utc).strftime("%Y-%m-%d")
-    hour = datetime.fromtimestamp(now, timezone.utc).hour
-    daily = store.get("daily") or {"day": ""}
-    if hour >= int(_env("DAILY_HOUR_UTC", "12")) and daily["day"] != today:
-        answering = sum(1 for _, up, _ in results if up)
-        if post("petedio-watchdog alive on AWS: %d of %d checks answering." % (answering, len(results))):
-            store.put("daily", day=today)
 
     # One JSON line per check puts a timeline in CloudWatch. It records what was examined.
     for name, up, detail in results:

@@ -158,9 +158,19 @@ def discord(rec: dict) -> tuple[str, str]:
     return token, channel
 
 
+def hub_token() -> str:
+    """The Discord hub's token (pete-bot POST /v1/post), from its own record. Optional: absent, the
+    watchdogs post straight to Discord as before, so a deploy before the seed changes nothing."""
+    return str(kv("services/hub-notify", False).get("notify_token", "")).strip()
+
+
 def stage_metrics() -> dict:
     token, channel = discord(kv("services/lab-watchdog", True))
-    return {"metric_alerts_discord_bot_token": token, "metric_alerts_discord_dm_channel_id": channel}
+    return {
+        "metric_alerts_discord_bot_token": token,
+        "metric_alerts_discord_dm_channel_id": channel,
+        "metric_alerts_hub_token": hub_token(),
+    }
 
 
 def stage_lab_watchdog() -> dict:
@@ -171,6 +181,7 @@ def stage_lab_watchdog() -> dict:
     return {
         "lab_watchdog_discord_bot_token": token,
         "lab_watchdog_discord_dm_channel_id": channel,
+        "lab_watchdog_hub_token": hub_token(),
         "lab_watchdog_heartbeat_url": str(aws.get("heartbeat_url", "")),
         "lab_watchdog_heartbeat_secret": str(aws.get("heartbeat_secret", "")),
     }

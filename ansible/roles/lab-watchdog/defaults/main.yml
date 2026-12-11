@@ -48,6 +48,13 @@ lab_watchdog_targets:
 lab_watchdog_discord_bot_token: ""
 lab_watchdog_discord_dm_channel_id: ""
 
+# The Discord hub (pete-bot POST /v1/post). With a token, every post goes to the hub, which gives
+# it an ID, records it, and posts a page. The token is kv/services/pete-bot notify_bearer_token and
+# opens /v1/notify and /v1/post only. Absent by default: a run without it leaves hub.curl as it is,
+# and the watchdog posts straight to Discord when hub.curl does not exist.
+lab_watchdog_hub_url: http://192.168.50.237:3015/v1/post
+lab_watchdog_hub_token: ""
+
 # The off-site heartbeat (PET-722). Both absent by default; the deploy script passes them from
 # kv/services/aws-watchdog (heartbeat_url, heartbeat_secret). A run without both leaves the
 # file on the host as it is.

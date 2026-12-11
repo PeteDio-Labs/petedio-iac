@@ -55,6 +55,23 @@
     - lab_watchdog_heartbeat_secret | length > 0
   no_log: true
 
+- name: Land the hub config
+  ansible.builtin.copy:
+    content: |
+      url = "{{ lab_watchdog_hub_url }}"
+      header = "Authorization: Bearer {{ lab_watchdog_hub_token | trim }}"
+    dest: /etc/lab-watchdog/hub.curl
+    owner: root
+    group: root
+    mode: "0600"
+  when: lab_watchdog_hub_token | length > 0
+  no_log: true
+
+- name: Read back whether the hub config exists
+  ansible.builtin.stat:
+    path: /etc/lab-watchdog/hub.curl
+  register: lab_watchdog_hub
+
 - name: Read back whether the Discord config exists
   ansible.builtin.stat:
     path: /etc/lab-watchdog/discord.curl
@@ -112,14 +129,14 @@
     name: lab-watchdog.timer
     enabled: true
     state: started
-  when: lab_watchdog_discord.stat.exists
+  when: lab_watchdog_discord.stat.exists or lab_watchdog_hub.stat.exists
 
 - name: Say when the timer is not running
   ansible.builtin.debug:
     msg: >-
       /etc/lab-watchdog/discord.curl is absent, so lab-watchdog.timer is not enabled.
       Run scripts/seed-watchdog-discord.sh, then scripts/deploy-lab-watchdog.sh.
-  when: not lab_watchdog_discord.stat.exists
+  when: not (lab_watchdog_discord.stat.exists or lab_watchdog_hub.stat.exists)
 
 # The sender posts with the heartbeat URL and secret. Without that file it has nowhere to post, so
 # its timer stays off.
