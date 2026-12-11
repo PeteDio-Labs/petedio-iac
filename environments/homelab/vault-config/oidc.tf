@@ -34,7 +34,7 @@ resource "vault_jwt_auth_backend_role" "pedro_oidc" {
 
   allowed_redirect_uris = [
     "https://192.168.50.223:8200/ui/vault/auth/oidc/oidc/callback",
-    "https://vault.pdlab.dev/ui/vault/auth/oidc/oidc/callback",
+    "https://secrets.pdlab.dev/ui/vault/auth/oidc/oidc/callback",
     "http://localhost:8250/oidc/callback",
   ]
 

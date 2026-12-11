@@ -1,6 +1,6 @@
 # Lab dashboard, AWS side
 
-Terraform for the AWS primary of the lab dashboard. The SPA, API and sign-in live here. pete-bot on 237 stays the warm Lab fallback.
+Terraform for the AWS copy of the lab dashboard. The SPA, API and sign-in live here. `var.primary` picks which copy answers `GET /api/dashboard` first. The default is `lab`: pete-bot on 237 answers, and the AWS copy is the warm standby that takes over per request and gives the request back when the Lab recovers.
 
 The app code is in `petedio-labs/pete-bot` under `dashboard/`. This root owns existence and permissions. It never owns code: a deploy user ships the SPA and the Lambda bundle.
 
@@ -10,7 +10,7 @@ The app code is in `petedio-labs/pete-bot` under `dashboard/`. This root owns ex
 |---|---|---|
 | SPA | S3 bucket behind CloudFront (OAC) | Private bucket. A deep link returns `index.html`. |
 | Data | DynamoDB table `dash` (`pk`, `sk`, TTL `expires`) | On demand. Items are snapshots the lab pushes again. |
-| API | HTTP API + one Lambda (`nodejs22.x`, arm64) | Stub handler until the deploy ships `handler.mjs`. |
+| API | HTTP API + one Lambda (`nodejs24.x`, arm64) | Stub handler until the deploy ships `handler.mjs`. |
 | Sign-in | Cognito user pool, one admin-created user, optional TOTP | Does not use Authentik, the first failover service. |
 | DNS | Route 53 zone for `failover.pdlab.dev` | Cloudflare keeps `pdlab.dev` and delegates this subdomain. |
 | Failover | Health check and a PRIMARY alias for `dash.failover.pdlab.dev`, plus a CloudFront origin group to the lab | The origin group stays off until the Access service token exists. |
@@ -42,7 +42,7 @@ Nothing runs from CI. Apply from the Mac or 247 with the account's admin profile
 
 Pedro chose a CloudFront origin group on 2026-11-16. A Route 53 secondary cannot work: the lab has no inbound port, and Cloudflare serves a hostname only when its own zone holds it, so a CNAME to a proxied name fails the TLS handshake.
 
-So the hostname always terminates at CloudFront with the ACM certificate. `GET /api/dashboard` uses an origin group: the API first, then `reports.pdlab.dev` (pete-bot on 237 through its tunnel) on a 500, 502, 503, 504 or timeout. Only GET and HEAD can use an origin group, so `POST /api/switch` and ingest stay on the API.
+So the hostname always terminates at CloudFront with the ACM certificate. `GET /api/dashboard` uses an origin group: the order `var.primary` sets (the API first, or `reports.pdlab.dev` first once `lab_first_handles_tunnel_down` is true, because CloudFront cannot fail over on the 530 that Cloudflare returns for a dead tunnel), then the other copy (pete-bot on 237 through its tunnel) on a 500, 502, 503, 504 or timeout. Only GET and HEAD can use an origin group, so `POST /api/switch` and ingest stay on the API.
 
 The fallback turns on only when `lab_access_client_id`, `lab_access_client_secret` and `lab_verifies_viewer_jwt` are all set. The last one records that pete-bot verifies the viewer's Cognito JWT on the fallback path: the service token proves only that CloudFront called, so without that check an unsigned request would read the dashboard whenever the API fails over. CloudFront sends them as Cloudflare Access service-token headers. Route 53 carries the PRIMARY health-checked alias and no SECONDARY record, and stays the pattern for later services such as Authentik.
 

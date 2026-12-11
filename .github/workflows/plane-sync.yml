@@ -61,6 +61,12 @@ concurrency:
 
 jobs:
   sync:
+    # FORK GUARD (PET-659). A pull_request_target run from a fork still reaches the lab
+    # runner and can mint the OIDC token. Skip it unless the PR's head lives in the same
+    # repository as its base. In a reusable workflow `github.repository` is the caller's
+    # repository. A dispatch has no pull_request payload and passes, because only write
+    # access can dispatch.
+    if: ${{ github.event_name != 'pull_request_target' || github.event.pull_request.head.repo.full_name == github.repository }}
     # Self-hosted because Plane is LAN-only — a GitHub-hosted runner cannot reach it.
     runs-on: [self-hosted, linux, x64, homelab]
     permissions:

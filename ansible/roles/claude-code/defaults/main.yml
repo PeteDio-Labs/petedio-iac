@@ -669,6 +669,10 @@ claude_ops_pm_serve_bin: /usr/local/libexec/claude-ops-pm-serve
 # host_vars/claude-247.yml turns it on once the phone's public key is committed below.
 claude_operator_ssh_enable: false
 
+# Sudo for exactly one program, claude-ops-recover: sign claude-ops back in and restart its two
+# Remote Control units. tasks/operator-recover.yml carries the design. DEFAULT FALSE.
+claude_operator_recover_enable: false
+
 # The account that holds no Claude session and runs the break-glass Vault login (PET-714).
 claude_operator_user: pedro
 

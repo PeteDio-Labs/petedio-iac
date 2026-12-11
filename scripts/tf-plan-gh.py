@@ -7,15 +7,24 @@ already required by lab-action.yml. Reads GH_TOKEN and GH_REPO from the environm
   find-pr    HEAD_SHA PAYLOAD_PR   writes number=, skip= to $GITHUB_OUTPUT
   base-ok    BASE_SHA              exit 0 when main contains BASE_SHA
   head-sha   PR_NUMBER             prints the PR head SHA
-  upsert     PR_NUMBER FILE [--update-only]
-                                   creates or updates the bot's marked plan comment
+  upsert     PR_NUMBER FILE [--update-only] [--mark NAME]
+                                   creates or updates the bot's marked comment (default mark:
+                                   terraform-plan-comment; pr-touch.yml uses --mark pr-touch)
+  set-status HEAD_SHA STATE DESCRIPTION
+                                   sets the `destroy-gate` commit status (pending, success or failure)
+  destroy-gate PR_NUMBER HEAD_SHA
+                                   reads the plan comment, sets commit status `destroy-gate` on
+                                   HEAD_SHA (failure when the plan removes resources and the PR
+                                   body has no `Destroy-ok: <reason>` line), exit 1 on failure
 """
 import json
 import os
+import re
 import sys
 import urllib.request
 
 MARK = "<!-- terraform-plan-comment -->"
+DESTROY_OK = re.compile(r"^\s*Destroy-ok:\s*(\S.*)$", re.M | re.I)
 LIMIT = 60000  # GitHub rejects a comment body over 65,536 characters.
 
 
@@ -67,13 +76,13 @@ def all_comments(n):
         page += 1
 
 
-def upsert(n, path, update_only=False):
+def upsert(n, path, update_only=False, mark=MARK):
     body = open(path).read()
     if len(body) > LIMIT:
         body = body[:LIMIT] + "\n\n_Comment cut at the GitHub size limit. Run the plan locally for the rest._"
-    body = f"{MARK}\n{body}"
+    body = f"{mark}\n{body}"
     mine = [c for c in all_comments(n)
-            if c["user"]["login"] == "github-actions[bot]" and c["body"].startswith(MARK)]
+            if c["user"]["login"] == "github-actions[bot]" and c["body"].startswith(mark)]
     if mine:
         api("PATCH", f"issues/comments/{mine[0]['id']}", {"body": body})
     elif update_only:
@@ -83,6 +92,33 @@ def upsert(n, path, update_only=False):
         api("POST", f"issues/{n}/comments", {"body": body})
     print(f"Commented on PR {n}.")
     return 0
+
+
+def destroy_gate(n, head):
+    """Set the `destroy-gate` commit status on the PR head, where the merge desk reads checks.
+
+    A `workflow_run` check lands on main's commit, so it would never show on the PR. The status
+    is set on HEAD_SHA instead. It reads the plan comment this workflow posted for that head.
+    Nothing to judge (no plan comment for this head) sets nothing.
+    """
+    plan = [c for c in all_comments(n)
+            if c["user"]["login"] == "github-actions[bot]" and c["body"].startswith(MARK)]
+    # Only the plan job writes this phrase. A refused, error or no-plan comment names the head too,
+    # and must never read as a judged plan.
+    if not plan or f"Plan of the merge of this pull request (head `{head[:7]}`)" not in plan[0]["body"]:
+        print(f"No plan comment names head {head[:7]}, so the destroy gate has nothing to judge.")
+        return 0
+    removes = "This plan removes" in plan[0]["body"]
+    m = DESTROY_OK.search(api("GET", f"pulls/{n}").get("body") or "")
+    if not removes:
+        state, desc = "success", "The plan removes no resources."
+    elif m:
+        state, desc = "success", "Plan removes resources; PR body gives a Destroy-ok reason."
+    else:
+        state, desc = "failure", "Plan removes resources; add 'Destroy-ok: <reason>' to the PR body."
+    api("POST", f"statuses/{head}", {"state": state, "context": "destroy-gate", "description": desc})
+    print(f"destroy-gate {state} on {head[:7]}: {desc}")
+    return 1 if state == "failure" else 0
 
 
 def main():
@@ -98,7 +134,17 @@ def main():
         print(api("GET", f"pulls/{args[0]}")["head"]["sha"])
         return 0
     if cmd == "upsert":
-        return upsert(args[0], args[1], "--update-only" in args)
+        if "--mark" in args and args.index("--mark") + 1 >= len(args):
+            print("--mark needs a name")
+            return 2
+        mark = f"<!-- {args[args.index('--mark') + 1]} -->" if "--mark" in args else MARK
+        return upsert(args[0], args[1], "--update-only" in args, mark)
+    if cmd == "set-status":
+        api("POST", f"statuses/{args[0]}", {"state": args[1], "context": "destroy-gate", "description": args[2][:140]})
+        print(f"destroy-gate {args[1]} on {args[0][:7]}: {args[2]}")
+        return 0
+    if cmd == "destroy-gate":
+        return destroy_gate(args[0], args[1])
     print(__doc__)
     return 2
 

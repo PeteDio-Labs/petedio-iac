@@ -41,6 +41,10 @@
 
   vars:
     pete_bot_user: pete-bot
+    # A group of its own for the alert log, with pete-bot and lab-agent as its only members. It is not
+    # pete-bot's group: that group reads the configuration directory and its keys (PET observability).
+    alert_log_group: pete-alerts
+    alert_log_dir: /var/log/pete-alerts
     pete_bot_dir: /opt/pete-bot
     pete_bot_bin: /opt/pete-bot/pete-bot
     pete_bot_env_file: /etc/pete-bot.env
@@ -70,10 +74,15 @@
     # petedio-usaa, pdlabs-portfolio (UI goes through staging on Pedro's word) and toonish-ui
     # (kit merges are batched until Pedro approves) stay off until Pedro decides each one.
     pete_bot_desk_repos: petedio-workspace,petedio-vault,petedio-pm,petedio-iac,petedio-media-iac,petedio-media-control,petedio-search
+    # Kuma alert triage (PET-964). On since Pedro's go on 2026-12-08. It only adds a one-line hint to a DM after the
+    # DM is sent, and it never decides whether an alert goes out. To turn it off, set this to false and re-run the play.
+    pete_bot_triage_enabled: true
+    # Loki on metrics-240. pete-bot reads it for the dashboard's model-call table (PET-1011). Empty leaves that table off.
+    pete_bot_loki_url: http://192.168.50.240:3100
     # Repos a thread may ask Codex to review (request_codex_review) where the desk never decides or
     # merges. pete-bot is here because its PRs need a second opinion, and its own merges stay off the
     # desk. A repo needs the desk App installed on it, because the request reads the PR through it.
-    pete_bot_desk_review_only_repos: pete-bot
+    pete_bot_desk_review_only_repos: pete-bot,llm-gateway
     # The Codex-out fallback (PET-751, Pedro 2026-11-07). When the Codex queue fails or stays
     # silent for two hours, tier 0 merges on CI and tier 1 on CI plus a clean Qwen review from
     # this Ollama. A Qwen answer can only hold a PR. Tier 2 never falls back. Empty turns it off.
@@ -171,6 +180,8 @@
     lab_agent_metrics_peer: 192.168.50.240
     # Kits to offer the media assistant. Empty offers every kit.
     lab_agent_media_toolkits: ""
+    # off, shadow or on. shadow logs one plan call beside each media answer and changes no answer. on routes read questions through the state machine.
+    lab_agent_machine: shadow
     lab_agent_mcp_peer: 192.168.50.112
     lab_agent_access_team_domain: petedillo-labs.cloudflareaccess.com
     lab_agent_access_emails: [pedelgadillo@gmail.com]
@@ -198,6 +209,50 @@
       - "{{ lab_agent_pve_ca_pem | default('') }}"
     lab_agent_set_count: "{{ lab_agent_values | map('trim') | reject('equalto', '') | list | length }}"
     lab_agent_ready: "{{ (lab_agent_set_count | int) == (lab_agent_values | length) }}"
+
+    # ── llm-gateway (PET-964) ──
+    # llm-gateway (repo PeteDio-Labs/llm-gateway): the queue and audit in front of Ollama. It listens on loopback, and lab-agent and
+    # pete-bot send their model calls to it. The deploy passes llm_gateway_binary_src and, from
+    # kv/services/llm-gateway, llm_gateway_ask_token. Both set installs it; both empty leaves 237 as it was.
+    llm_gateway_user: llm-gateway
+    llm_gateway_dir: /opt/llm-gateway
+    llm_gateway_bin: /opt/llm-gateway/petedio-llm
+    llm_gateway_env_file: /etc/llm-gateway/llm-gateway.env
+    llm_gateway_port: 3100
+    llm_gateway_url: "http://127.0.0.1:{{ llm_gateway_port }}"
+    llm_gateway_ollama_url: http://192.168.50.246:11434
+    llm_gateway_ollama_model: qwen3:8b
+    # The audit pushes straight to Loki, so shipping does not depend on Alloy's journal filter on 237.
+    llm_gateway_loki_url: http://192.168.50.240:3100/loki/api/v1/push
+    # The hosted Anthropic lanes (llm-gateway#5) switch on only when the deploy passes BOTH halves of the gateway's
+    # Vault login. The gateway then reads the key from kv/services/anthropic itself, at run time.
+    llm_gateway_vault_addr: https://192.168.50.223:8200
+    llm_gateway_vault_ca_file: /etc/llm-gateway/vault-ca.pem
+    llm_gateway_vault_role_id_file: /etc/llm-gateway/vault-role-id
+    llm_gateway_vault_secret_id_file: /etc/llm-gateway/vault-secret-id
+    llm_gateway_anthropic_monthly_cap_usd: 100
+    llm_gateway_anthropic_enabled: >-
+      {{ (llm_gateway_ready | bool)
+         and (llm_gateway_vault_role_id | default('') | trim | length > 0)
+         and (llm_gateway_vault_secret_id | default('') | trim | length > 0) }}
+    llm_gateway_ready: "{{ (llm_gateway_ask_token | default('') | trim | length > 0) and (llm_gateway_binary_src | default('') | length > 0) }}"
+
+    # media-doctor (pete-bot src/doctor, PET-976): the read-only "why is this missing" check, as its own
+    # process on loopback. The deploy passes media_doctor_binary_src and, from kv/services/lab-agent-doctor
+    # (fields token and tracerr_token), media_doctor_token and media_doctor_tracerr_token. It reads tracerr as its
+    # own caller, media-doctor, which is not a write caller, so tracerr refuses it every write tool.
+    # All three set installs it and gives lab-agent ask_doctor; none leaves 237 as it was.
+    media_doctor_user: media-doctor
+    media_doctor_dir: /opt/media-doctor
+    media_doctor_bin: /opt/media-doctor/media-doctor
+    media_doctor_env_file: /etc/media-doctor/media-doctor.env
+    media_doctor_port: 8241
+    media_doctor_url: "http://127.0.0.1:{{ media_doctor_port }}"
+    media_doctor_tracerr_url: http://192.168.50.237:8237
+    media_doctor_ready: >-
+      {{ (media_doctor_token | default('') | trim | length > 0)
+         and (media_doctor_binary_src | default('') | length > 0)
+         and (media_doctor_tracerr_token | default('') | length > 0) }}
 
   pre_tasks:
     # PET-492. pete-bot holds a DOWN that starts inside the backup window and alerts only if
@@ -264,6 +319,83 @@
         fail_msg: >-
           lab_agent_provider is '{{ lab_agent_provider }}'. lab-agent starts with 'ollama' only: the
           Anthropic gateway is retired (PET-744) and lab-agent refuses LAB_PROVIDER=gateway.
+
+    # ⚠ A TOKEN WITHOUT A BINARY, OR THE REVERSE, IS A SEED OR BUILD THAT STOPPED HALFWAY.
+    - name: Assert llm-gateway's token is long, distinct and paired with its binary
+      ansible.builtin.assert:
+        that:
+          - (llm_gateway_ask_token | default('') | trim | length > 0) == (llm_gateway_binary_src | default('') | length > 0)
+          - not (llm_gateway_ready | bool) or llm_gateway_ask_token | length >= 32
+          - not (llm_gateway_ready | bool) or llm_gateway_ask_token not in
+              [pete_bot_alert_bearer, pete_bot_notify_bearer, lab_agent_ask_token | default(''),
+               media_doctor_token | default(''), lab_agent_mtrace_token | default(''),
+               media_doctor_tracerr_token | default('')]
+        fail_msg: >-
+          llm-gateway got a token without a binary, or a binary without a token, or a token under 32
+          characters, or one that repeats another route's. Seed kv/services/llm-gateway with
+          scripts/seed-llm-gateway.sh, then deploy again.
+
+    # ⚠ HALF A LOGIN IS A SEED THAT STOPPED HALFWAY, AND IT WOULD SWITCH THE LANES OFF WITHOUT A WORD.
+    - name: Assert llm-gateway's Vault login is whole or absent
+      ansible.builtin.assert:
+        that:
+          - (llm_gateway_vault_role_id | default('') | trim | length > 0) == (llm_gateway_vault_secret_id | default('') | trim | length > 0)
+          - (llm_gateway_vault_role_id | default('') | trim | length == 0) or (llm_gateway_ready | bool)
+        fail_msg: >-
+          llm-gateway got a role id without a secret id, or the reverse, or a Vault login without its bearer
+          and binary. Run scripts/seed-llm-gateway-anthropic.sh (it writes both), then deploy again.
+
+    - name: Assert media-doctor's token is long, distinct and paired with its binary and tracerr's token
+      ansible.builtin.assert:
+        that:
+          - (media_doctor_token | default('') | trim | length > 0) == (media_doctor_binary_src | default('') | length > 0)
+          - not (media_doctor_token | default('') | trim | length > 0) or media_doctor_token | length >= 32
+          - not (media_doctor_token | default('') | trim | length > 0) or media_doctor_token | trim == media_doctor_token
+          - not (media_doctor_token | default('') | trim | length > 0) or media_doctor_token not in
+              [pete_bot_alert_bearer, pete_bot_notify_bearer, lab_agent_ask_token | default(''),
+               lab_agent_mtrace_token | default(''), llm_gateway_ask_token | default(''),
+               media_doctor_tracerr_token | default('')]
+          - not (media_doctor_token | default('') | trim | length > 0) or (media_doctor_tracerr_token | default('') | length > 0)
+          - not (media_doctor_tracerr_token | default('') | length > 0) or media_doctor_tracerr_token != (lab_agent_mtrace_token | default(''))
+        fail_msg: >-
+          media-doctor got a token without a binary, or a binary without a token, or a token under 32
+          characters or with whitespace, or one that repeats another route's, or no tracerr token of its own to read
+          with (kv/services/lab-agent-doctor, field tracerr_token), or a tracerr token that lab-agent also holds.
+          Run scripts/seed-lab-agent-doctor.sh, then deploy again.
+
+    # ⚠ ONCE INSTALLED, A DEPLOY WITHOUT ITS TOKEN IS A FAULT. A Vault refusal reads the same as "not
+    # seeded", and rendering lab-agent's env then would drop ask_doctor under a green deploy.
+    - name: Look for an installed media-doctor unit
+      ansible.builtin.stat:
+        path: /etc/systemd/system/media-doctor.service
+      register: media_doctor_unit_file
+
+    - name: Fail when media-doctor is installed but its token did not arrive
+      ansible.builtin.fail:
+        msg: >-
+          media-doctor is installed on this host, but the deploy passed no token or no tracerr token. Vault
+          refused or could not answer the read of kv/services/lab-agent-doctor.
+          Run scripts/pet-secrets doctor, then deploy again.
+      when:
+        - media_doctor_unit_file.stat.exists
+        - not (media_doctor_ready | bool)
+
+    # ⚠ ONCE INSTALLED, A DEPLOY WITHOUT ITS TOKEN IS A FAULT. A Vault refusal on the path reads the same
+    # as "not seeded". Rendering lab-agent's env then would drop its gateway line and send every call
+    # around the audit, under a green deploy.
+    - name: Look for an installed llm-gateway unit
+      ansible.builtin.stat:
+        path: /etc/systemd/system/llm-gateway.service
+      register: llm_gateway_unit_file
+
+    - name: Fail when llm-gateway is installed but its token did not arrive
+      ansible.builtin.fail:
+        msg: >-
+          llm-gateway is installed on this host, but the deploy passed no token. Vault refused or could
+          not answer the read of kv/services/llm-gateway. Run scripts/pet-secrets doctor, then deploy again.
+      when:
+        - llm_gateway_unit_file.stat.exists
+        - not (llm_gateway_ready | bool)
 
     - name: Assert the lab MCP's audience tag is empty or well formed
       ansible.builtin.assert:
@@ -350,6 +482,21 @@
         create_home: false
         shell: /usr/sbin/nologin
         state: present
+
+    - name: Create the alert log group
+      ansible.builtin.group:
+        name: "{{ alert_log_group }}"
+        system: true
+        state: present
+
+    - name: Create the alert log directory
+      ansible.builtin.file:
+        path: "{{ alert_log_dir }}"
+        state: directory
+        owner: "{{ pete_bot_user }}"
+        group: "{{ alert_log_group }}"
+        mode: "2750"
+      # setgid, so a file pete-bot creates here belongs to the alert group and reads 0640 for lab-agent.
 
     - name: Create the application directory
       ansible.builtin.file:
@@ -715,6 +862,184 @@
             state: started
             daemon_reload: true
 
+    # ── media-doctor (PET-976) ───────────────────────────────────────────────────────
+    # lab-agent restarts first when its env gains LAB_DOCTOR_TOKEN, and ask_doctor fails to connect until this unit listens.
+    - name: Install media-doctor
+      when: media_doctor_ready | bool
+      block:
+        - name: Create media-doctor's service account
+          ansible.builtin.user:
+            name: "{{ media_doctor_user }}"
+            system: true
+            create_home: false
+            shell: /usr/sbin/nologin
+            state: present
+
+        - name: Create media-doctor's application and configuration directories
+          ansible.builtin.file:
+            path: "{{ item }}"
+            state: directory
+            owner: root
+            group: "{{ media_doctor_user }}"
+            mode: "0750"
+          loop:
+            - "{{ media_doctor_dir }}"
+            - "{{ media_doctor_env_file | dirname }}"
+
+        - name: Install the media-doctor binary
+          ansible.builtin.copy:
+            src: "{{ media_doctor_binary_src }}"
+            dest: "{{ media_doctor_bin }}"
+            owner: root
+            group: "{{ media_doctor_user }}"
+            mode: "0750"
+          notify: Restart media-doctor
+
+        - name: Install media-doctor's environment file
+          ansible.builtin.template:
+            src: media-doctor.env.j2
+            dest: "{{ media_doctor_env_file }}"
+            owner: root
+            group: root
+            mode: "0600"
+          no_log: true
+          notify: Restart media-doctor
+
+        - name: Install media-doctor's systemd unit
+          ansible.builtin.template:
+            src: media-doctor.service.j2
+            dest: /etc/systemd/system/media-doctor.service
+            owner: root
+            group: root
+            mode: "0644"
+          notify: Restart media-doctor
+
+        - name: Enable and start media-doctor
+          ansible.builtin.systemd_service:
+            name: media-doctor
+            enabled: true
+            state: started
+            daemon_reload: true
+
+        - name: Restart media-doctor when its files change, so the check below reads the restarted process
+          ansible.builtin.meta: flush_handlers
+
+        # /health reports how many checks are configured. The doctor refuses to start with fewer than its six, so six or more proves the tool list.
+        # lab-agent restarts before this wait ends, so a failed wait leaves ask_doctor pointing at a doctor that is down; the deploy fails loudly.
+        - name: Wait for media-doctor to answer with all six checks
+          ansible.builtin.uri:
+            url: "{{ media_doctor_url }}/health"
+            return_content: true
+          register: media_doctor_health
+          retries: 10
+          delay: 2
+          until: media_doctor_health.status is defined and media_doctor_health.status == 200 and (media_doctor_health.json.checks | default(0)) >= 6
+          when: not ansible_check_mode
+
+    # ── llm-gateway (PET-964) ────────────────────────────────────────────────────────
+    # lab-agent restarts first when its env gains the gateway lines, and asks Ollama direct until this unit listens.
+    - name: Install llm-gateway
+      when: llm_gateway_ready | bool
+      block:
+        - name: Create llm-gateway's service account
+          ansible.builtin.user:
+            name: "{{ llm_gateway_user }}"
+            system: true
+            create_home: false
+            shell: /usr/sbin/nologin
+            state: present
+
+        - name: Create llm-gateway's application and configuration directories
+          ansible.builtin.file:
+            path: "{{ item }}"
+            state: directory
+            owner: root
+            group: "{{ llm_gateway_user }}"
+            mode: "0750"
+          loop:
+            - "{{ llm_gateway_dir }}"
+            - "{{ llm_gateway_env_file | dirname }}"
+
+        - name: Install the llm-gateway binary
+          ansible.builtin.copy:
+            src: "{{ llm_gateway_binary_src }}"
+            dest: "{{ llm_gateway_bin }}"
+            owner: root
+            group: "{{ llm_gateway_user }}"
+            mode: "0750"
+          notify: Restart llm-gateway
+
+        # The gateway's Vault login, as two files only the service reads. Absent when the hosted lanes are off, and
+        # removed then, so switching them off leaves no credential on the host. no_log keeps both out of the run output.
+        - name: Install the gateway's Vault login files
+          ansible.builtin.copy:
+            content: "{{ item.content }}"
+            dest: "{{ item.dest }}"
+            owner: root
+            group: "{{ llm_gateway_user }}"
+            mode: "0440"
+          loop:
+            - { dest: "{{ llm_gateway_vault_role_id_file }}", content: "{{ llm_gateway_vault_role_id | default('') | trim }}" }
+            - { dest: "{{ llm_gateway_vault_secret_id_file }}", content: "{{ llm_gateway_vault_secret_id | default('') | trim }}" }
+            - dest: "{{ llm_gateway_vault_ca_file }}"
+              content: "{{ lookup('ansible.builtin.file', playbook_dir ~ '/../../environments/homelab/vault-ca.crt') }}"
+          loop_control:
+            label: "{{ item.dest }}"
+          no_log: true
+          when: llm_gateway_anthropic_enabled | bool
+          notify: Restart llm-gateway
+
+        - name: Remove the gateway's Vault login files when the hosted lanes are off
+          ansible.builtin.file:
+            path: "{{ item }}"
+            state: absent
+          loop:
+            - "{{ llm_gateway_vault_role_id_file }}"
+            - "{{ llm_gateway_vault_secret_id_file }}"
+            - "{{ llm_gateway_vault_ca_file }}"
+          when: not (llm_gateway_anthropic_enabled | bool)
+          notify: Restart llm-gateway
+
+        - name: Install llm-gateway's environment file
+          ansible.builtin.template:
+            src: llm-gateway.env.j2
+            dest: "{{ llm_gateway_env_file }}"
+            owner: root
+            group: "{{ llm_gateway_user }}"
+            mode: "0640"
+          no_log: true
+          notify: Restart llm-gateway
+
+        - name: Install llm-gateway's systemd unit
+          ansible.builtin.template:
+            src: llm-gateway.service.j2
+            dest: /etc/systemd/system/llm-gateway.service
+            owner: root
+            group: root
+            mode: "0644"
+          notify: Restart llm-gateway
+
+        - name: Enable and start llm-gateway
+          ansible.builtin.systemd_service:
+            name: llm-gateway
+            enabled: true
+            state: started
+            daemon_reload: true
+
+        - name: Restart llm-gateway now when its files changed, so the check below sees the new process
+          ansible.builtin.meta: flush_handlers
+
+        # ⚠ /health answers 503 when Ollama does not answer, so this proves the dependency and not only the process.
+        - name: Wait for llm-gateway to answer with Ollama reachable
+          ansible.builtin.uri:
+            url: "{{ llm_gateway_url }}/health"
+            return_content: true
+          register: llm_gateway_health
+          retries: 10
+          delay: 2
+          until: llm_gateway_health.status is defined and llm_gateway_health.status == 200
+          when: not ansible_check_mode
+
     # The daily CVE check (PET-770) reads the file observability/collect-cve-inventory.yml writes. Switching it on
     # before that file exists would send a failure DM and retry three times a day, so the path
     # stays empty, and the report off, until the first collector run has written the file.
@@ -999,6 +1324,18 @@
     - name: Restart pete-bot
       ansible.builtin.systemd_service:
         name: pete-bot
+        state: restarted
+        daemon_reload: true
+
+    - name: Restart llm-gateway
+      ansible.builtin.systemd_service:
+        name: llm-gateway
+        state: restarted
+        daemon_reload: true
+
+    - name: Restart media-doctor
+      ansible.builtin.systemd_service:
+        name: media-doctor
         state: restarted
         daemon_reload: true
 

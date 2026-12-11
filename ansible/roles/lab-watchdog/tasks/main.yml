@@ -78,6 +78,29 @@
   loop: [service, timer]
   notify: Reload systemd for lab-watchdog
 
+- name: Install the events sender
+  ansible.builtin.copy:
+    src: lab-events-sender.py
+    dest: /usr/local/sbin/lab-events-sender
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: Install the events sender units
+  ansible.builtin.template:
+    src: "lab-events-sender.{{ item }}.j2"
+    dest: "/etc/systemd/system/lab-events-sender.{{ item }}"
+    owner: root
+    group: root
+    mode: "0644"
+  loop: [service, timer]
+  notify: Reload systemd for lab-watchdog
+
+- name: Read back whether the heartbeat config exists
+  ansible.builtin.stat:
+    path: /etc/lab-watchdog/heartbeat
+  register: lab_watchdog_heartbeat_file
+
 # The timer task below needs the reloaded unit files, so run the handler now.
 - name: Apply the systemd reload before enabling the timer
   ansible.builtin.meta: flush_handlers
@@ -97,3 +120,23 @@
       /etc/lab-watchdog/discord.curl is absent, so lab-watchdog.timer is not enabled.
       Run scripts/seed-watchdog-discord.sh, then scripts/deploy-lab-watchdog.sh.
   when: not lab_watchdog_discord.stat.exists
+
+# The sender posts with the heartbeat URL and secret. Without that file it has nowhere to post, so
+# its timer stays off.
+#
+# Check mode does not write the unit file, so on a first deploy the unit is absent and the enable
+# task fails with "Could not find the requested service" (PET-1007). The task skips in that one
+# case and runs everywhere else, including a check run on a host that already has the unit.
+- name: Read back whether the events sender timer unit exists
+  ansible.builtin.stat:
+    path: /etc/systemd/system/lab-events-sender.timer
+  register: lab_events_timer_unit
+
+- name: Enable the events sender timer when the heartbeat config is present
+  ansible.builtin.systemd:
+    name: lab-events-sender.timer
+    enabled: true
+    state: started
+  when:
+    - lab_watchdog_heartbeat_file.stat.exists
+    - lab_events_timer_unit.stat.exists or not ansible_check_mode

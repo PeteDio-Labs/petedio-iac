@@ -3,13 +3,23 @@
 # and pushing warnings and above, plus the paging units, to Loki on metrics-240. (PET-709)
 #
 # The scope is the item's cut: vault, the runners, Postgres, MinIO, Plane and pete-bot's host, plus
-# Authentik, ollama, claude-247 and pve02 (the Lab Villains detection gate). pve03, pve01 and the media
-# LXCs sit in other inventories and join in a later step.
+# Authentik, ollama, claude-247 and pve02 (the Lab Villains detection gate). The media LXCs (media_read),
+# bazarr (media_log_only) and pve03 (pve_new) join in the observability phase 1 step.
+#
+# MEDIA LOGS (PET-982). Media hosts also ship their app logs, labelled stack="media" and app="<name>",
+# so {stack="media"} reads the whole group. The table `media_log_sources` below names each host's files
+# and units. plex-gpu has one NIC on the .86 mesh and no route to Loki is proved, so its play block
+# tests the route first and skips the host with a message when Loki does not answer. plex-remote (244)
+# sits on an isolated bridge with no route to the lab, on purpose. It pushes to a relay that Alloy runs on
+# pve03's bridge address (10.244.0.1:3500), and pve03 forwards to Loki. A second play runs plex-remote after pve03.
+# pve01 joins in a later step.
 # Add a group to `hosts:` to widen it, and widen it one group at a time: each host gains an apt
 # repository and a service.
 #
-#   ansible-playbook -i inventory/hosts.yml -i inventory/media-dash.yml playbooks/observability/configure-log-shipping.yml
-#   ansible-playbook -i inventory/hosts.yml -i inventory/media-dash.yml playbooks/observability/configure-log-shipping.yml --limit vault-223
+#   ansible-playbook -i inventory/hosts.yml -i inventory/media-dash.yml -i inventory/pve03.yml \
+#     playbooks/observability/configure-log-shipping.yml
+#   ansible-playbook -i inventory/hosts.yml -i inventory/media-dash.yml -i inventory/pve03.yml \
+#     playbooks/observability/configure-log-shipping.yml --limit vault-223
 #
 # Each host proves its own path: the play writes a canary warning and asks Loki for it.
 # Manual-validation-first (PET-266): nothing in .github/workflows runs this play.
@@ -21,7 +31,9 @@
   connection: local
   gather_facts: false
   vars:
-    log_shipping_groups: [vault, runner, postgres, minio, plane, media_dash, authentik, ollama, claude, proxmox]
+    log_shipping_groups:
+      [vault, runner, postgres, minio, plane, media_dash, authentik, ollama, claude, proxmox,
+       media_read, media_log_only, media_remote_logs, pve_new]
   tasks:
     - name: Assert each group is in the inventory and not empty
       ansible.builtin.assert:
@@ -34,8 +46,101 @@
       loop: "{{ log_shipping_groups }}"
 
 - name: Ship the journal to Loki
-  hosts: vault:runner:postgres:minio:plane:media_dash:authentik:ollama:claude:proxmox
+  hosts:
+    - vault
+    - runner
+    - postgres
+    - minio
+    - plane
+    - media_dash
+    - authentik
+    - ollama
+    - claude
+    - proxmox
+    - media_read
+    - media_log_only
+    - pve_new
   become: true
   gather_facts: true
+  vars: &log_vars
+    # What each media host logs. A format picks the level parser (roles/alloy-journal/templates). A unit
+    # ships every line from the journal and gets the same labels. ⚠ Paths are the apps' defaults:
+    # the role reads each file as the alloy user and fails the host when one is missing or unreadable.
+    media_log_sources:
+      sonarr:
+        files: [{ path: /var/lib/sonarr/logs/sonarr.txt, app: sonarr, format: arr }]
+      radarr:
+        files: [{ path: /var/lib/radarr/logs/radarr.txt, app: radarr, format: arr }]
+      prowlarr:
+        files: [{ path: /var/lib/prowlarr/logs/prowlarr.txt, app: prowlarr, format: arr }]
+      bazarr:
+        files: [{ path: /var/lib/bazarr/log/bazarr.log, app: bazarr, format: bazarr }]
+      seerr:
+        units: [{ unit: seerr.service, app: seerr }]
+      qbittorrent-vpn:
+        # qBittorrent's own log, in the compose config volume. gluetun and the port-sync container log to
+        # Docker only; they join through the journald log driver in a later step (see the PR).
+        files: [{ path: /opt/qbittorrent-vpn/qbittorrent/config/qBittorrent/logs/qbittorrent.log, app: qbittorrent, format: qbittorrent }]
+      # Two Plex servers, named by role: plex-home (VM 236, the home server, Quick Sync) and plex-remote
+      # (CT 244). The inventory alias plex-gpu still names 236 until its guest is renamed.
+      plex-gpu:
+        files:
+          - path: /var/lib/plexmediaserver/Library/Application Support/Plex Media Server/Logs/Plex Media Server.log
+            app: plex-home
+            format: plex
+      plex-remote:
+        files:
+          - path: /var/lib/plexmediaserver/Library/Application Support/Plex Media Server/Logs/Plex Media Server.log
+            app: plex-remote
+            format: plex
+      media-dash-237:
+        # tracerr. Its journal lines include one WRITE line per write action, labelled event="audit".
+        units: [{ unit: mtrace.service, app: tracerr }]
+    # Per-host overrides. plex-remote pushes to the relay; pve03 runs the relay. Keep the port equal to
+    # plex_remote_net_log_port in petedio-media-iac.
+    alloy_host_overrides:
+      plex-remote:
+        alloy_journal_loki_url: http://10.244.0.1:3500/loki/api/v1/push
+      pve03:
+        alloy_journal_relay_address: 10.244.0.1
+        alloy_journal_relay_host: plex-remote
+    alloy_journal_loki_url: >-
+      {{ (alloy_host_overrides[inventory_hostname] | default({})).alloy_journal_loki_url
+      | default('http://192.168.50.240:3100/loki/api/v1/push') }}
+    alloy_journal_relay_address: "{{ (alloy_host_overrides[inventory_hostname] | default({})).alloy_journal_relay_address | default('') }}"
+    alloy_journal_relay_host: "{{ (alloy_host_overrides[inventory_hostname] | default({})).alloy_journal_relay_host | default('') }}"
+    alloy_journal_media_files: "{{ (media_log_sources[inventory_hostname] | default({})).files | default([]) }}"
+    alloy_journal_media_units: "{{ (media_log_sources[inventory_hostname] | default({})).units | default([]) }}"
+  pre_tasks:
+    # plex-gpu is on the .86 mesh only. Prove the route to Loki before Alloy lands, and skip the host with a
+    # reason when it fails, so a missing route reads as a named gap and not as a red play.
+    - name: Test the route from plex-gpu to Loki
+      ansible.builtin.uri:
+        url: http://192.168.50.240:3100/ready
+        timeout: 8
+      register: plex_gpu_loki_route
+      failed_when: false
+      changed_when: false
+      when: inventory_hostname == 'plex-gpu'
+
+    - name: Skip plex-gpu when Loki is out of reach
+      ansible.builtin.debug:
+        msg: >-
+          SKIPPED plex-gpu: no route to Loki (status {{ plex_gpu_loki_route.status | default('none') }}). Plex logs
+          wait on a route from the .86 mesh to 192.168.50.240:3100, or on a collector on the mesh.
+      when: inventory_hostname == 'plex-gpu' and plex_gpu_loki_route.status | default(-1) != 200
+
+    - name: End the play for plex-gpu when Loki is out of reach
+      ansible.builtin.meta: end_host
+      when: inventory_hostname == 'plex-gpu' and plex_gpu_loki_route.status | default(-1) != 200
+  roles:
+    - alloy-journal
+
+# plex-remote pushes to the relay on pve03, so it runs after the play above has put the relay up.
+- name: Ship the journal from plex-remote through the relay on pve03
+  hosts: media_remote_logs
+  become: true
+  gather_facts: true
+  vars: *log_vars
   roles:
     - alloy-journal

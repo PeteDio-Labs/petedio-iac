@@ -1,0 +1,15 @@
+# Managed by Ansible: roles/lab-watchdog.
+[Unit]
+Description=Ship the lab's Loki events to the off-site watchdog
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/lab-events-sender
+Environment=EVENTS_LOKI={{ lab_events_loki_url }}
+StateDirectory=lab-watchdog
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+NoNewPrivileges=true

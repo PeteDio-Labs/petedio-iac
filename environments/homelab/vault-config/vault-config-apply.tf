@@ -13,7 +13,7 @@
 #     digest matches the one the plan job printed.
 #  3. This policy. Writes are an explicit allowlist, so everything else is default deny: the
 #     apply token can create and update only `deploy-*` policies and JWT and SSH roles, plus the
-#     `plane-ci` and `secrets-register` roles and policies. It has no delete, and no write on its
+#     `plane-ci` and `secrets-register` roles and policies, and updates to the `pete-bot-cd` policy. It has no delete, and no write on its
 #     own policy or role, break-glass, userpass, MFA, the audit device or the SSH CA. It keeps read
 #     on all of them, because a full refresh of this root reads every resource it manages.
 #
@@ -82,6 +82,10 @@ resource "vault_policy" "vault_config_apply" {
     path "sys/policies/acl/secrets-register" {
       capabilities = ["update", "read"]
     }
+    # pete-bot-cd: update only, and the guard pins its path set (CD_POLICIES). Its role stays a Mac step.
+    path "sys/policies/acl/pete-bot-cd" {
+      capabilities = ["update", "read"]
+    }
     path "auth/jwt-github/role/deploy-*" {
       capabilities = ["create", "update", "read", "list"]
     }
@@ -131,6 +135,45 @@ resource "vault_jwt_auth_backend_role" "vault_config_apply" {
     workflow_ref = "${var.github_repo}/.github/workflows/vault-config-apply.yml@refs/heads/main"
   }
   token_policies = [vault_policy.vault_config_apply.name]
+  token_ttl      = 600
+  token_max_ttl  = 600
+}
+
+# vault-config-watch: the second control on the gated apply (PET-993). The guard reads a change
+# before it lands. .github/workflows/vault-config-watch.yml reads Vault afterwards, on a schedule,
+# and reports any policy or role that main does not declare or declares differently.
+#
+# The policy is the plan job's read paths plus one secret: the copy of pete-bot's notify token
+# that the secrets-register job already uses, so a finding can DM Pedro. It writes nothing.
+#
+# ⚠ THE FIRST APPLY OF THESE TWO IS A MAC STEP, as for every vault_config_* address: the guard
+# protects them, so the gated path cannot create the watch that watches it.
+resource "vault_policy" "vault_config_watch" {
+  name = "vault-config-watch"
+
+  policy = <<-EOT
+    ${local.vc_read_paths}
+
+    path "kv/data/services/secrets-register" {
+      capabilities = ["read"]
+    }
+  EOT
+}
+
+resource "vault_jwt_auth_backend_role" "vault_config_watch" {
+  backend           = vault_jwt_auth_backend.github.path
+  role_name         = "vault-config-watch"
+  role_type         = "jwt"
+  user_claim        = "actor"
+  bound_audiences   = [var.github_oidc_audience]
+  bound_claims_type = "string"
+  bound_claims = {
+    repository   = var.github_repo
+    ref          = "refs/heads/main"
+    event_name   = "schedule,workflow_dispatch"
+    workflow_ref = "${var.github_repo}/.github/workflows/vault-config-watch.yml@refs/heads/main"
+  }
+  token_policies = [vault_policy.vault_config_watch.name]
   token_ttl      = 600
   token_max_ttl  = 600
 }

@@ -50,20 +50,21 @@ locals {
   # Its container, ollama-246, is.
   pool_lxc_members = var.manage_resource_pool ? {
     # registry and tailscale are no longer declared — see their .tf files.
-    vault      = module.vault.vm_id
-    postgres   = module.postgres_host.vm_id
-    runner     = module.runner.vm_id
-    runner_2   = module.runner_2.vm_id
-    authentik  = module.authentik.vm_id
-    minio_data = module.minio_data.vm_id
-    plane      = module.plane.vm_id
-    media_dash = module.media_dash.vm_id
-    claude     = module.claude_code.vm_id
-    codex      = module.codex.vm_id
-    metrics    = module.metrics.vm_id
-    ollama     = module.ollama.vm_id
-    staging    = module.staging.vm_id
-    # Lab Villains decoys (PET-954), one module per VMID in villain-decoys.tf.
+    vault        = module.vault.vm_id
+    postgres     = module.postgres_host.vm_id
+    runner       = module.runner.vm_id
+    runner_2     = module.runner_2.vm_id
+    runner_write = module.runner_write.vm_id
+    authentik    = module.authentik.vm_id
+    minio_data   = module.minio_data.vm_id
+    plane        = module.plane.vm_id
+    media_dash   = module.media_dash.vm_id
+    claude       = module.claude_code.vm_id
+    codex        = module.codex.vm_id
+    metrics      = module.metrics.vm_id
+    ollama       = module.ollama.vm_id
+    staging      = module.staging.vm_id
+    # Lab Villains decoys (PET-954) join through pool_decoy_members below.
   } : {}
 
   pool_decoy_members = var.manage_resource_pool ? merge({ decoy_gw = module.decoy_gw.vm_id }, { for k, m in module.decoy : "decoy_${k}" => m.vm_id }) : {}

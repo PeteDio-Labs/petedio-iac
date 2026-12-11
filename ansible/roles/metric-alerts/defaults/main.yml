@@ -9,21 +9,27 @@
 # Discord bot API. It shares fate with the metrics host, which lab-watchdog does not watch: the
 # script posts when the store itself stops answering.
 
+# severity (default digest): page = its own DM now; digest = one DM per run, held in the quiet window
+# (02:30-03:30 ET, the backup window); log = the Loki event only. A series that resolved under six
+# hours ago does not notify again when it fires. See the "Alert digest" mock, option B (PET digest).
 metric_alerts_interval: "5min"
 
 # Each rule: name, summary, expr (PromQL that returns a series per offender and nothing when all is
 # well), and for_runs (consecutive runs before the first post, at one run per five minutes).
 metric_alerts_rules:
   - name: coverage
+    severity: page
     summary: "Fewer than 15 node exporters answer, so the other rules may be reading an empty store"
     # `or vector(0)` matters: with no node targets, count() returns nothing and the rule would read green.
     expr: '(count(up{job="node"} == 1) or vector(0)) < 15'
     for_runs: 2
   - name: host-down
+    severity: page
     summary: "A node exporter does not answer"
     expr: 'up{job="node"} == 0'
     for_runs: 3
   - name: disk-full
+    severity: page
     summary: "The root filesystem is more than 85 percent full"
     expr: '1 - node_filesystem_avail_bytes{mountpoint="/",fstype!~"tmpfs|overlay"} / node_filesystem_size_bytes{mountpoint="/",fstype!~"tmpfs|overlay"} > 0.85'
     for_runs: 3
@@ -40,6 +46,7 @@ metric_alerts_rules:
   # PET-914. A pool on pve02's USB enclosure that is not ONLINE. zpool-autoclear clears a
   # suspension within a minute or two, so this rule fires only when the clear has not worked.
   - name: zpool-not-online
+    severity: page
     summary: "A ZFS pool is not ONLINE. Runbook: vault/Incidents/2026-11-08-media-pools-suspended.md"
     expr: 'node_zfs_zpool_state{state!="online"} == 1'
     for_runs: 1
@@ -49,14 +56,134 @@ metric_alerts_rules:
     expr: 'time() - zpool_autoclear_last_clear_timestamp_seconds < 3600'
     for_runs: 1
   - name: zpool-autoclear-held
+    severity: page
     summary: "zpool-autoclear hit its hourly limit and stopped clearing. Reboot pve02"
     expr: 'zpool_autoclear_held == 1'
     for_runs: 1
+  # Space on the media and downloads datasets that pve02 serves to pve03 over NFS (MED space alert, 2026-12-08).
+  # /mnt/media read 29 percent free on 2026-12-08 and nothing warned before it got there. `media-space-low`
+  # is the level, `media-space-fills-soon` is the trend, and `media-space-unread` stops either from reading
+  # green over an empty series (a wrong mountpoint, or a node exporter without the zfs collector).
+  - name: media-space-low
+    summary: "A media or downloads volume on pve02 has under 20 percent free. Plan a prune before imports stall"
+    expr: >-
+      node_filesystem_avail_bytes{instance=~"192.168.50.11:.*",
+        fstype="zfs",
+        mountpoint=~".*/(media|downloads)"} /
+      node_filesystem_size_bytes{instance=~"192.168.50.11:.*",
+        fstype="zfs",
+        mountpoint=~".*/(media|downloads)"} < 0.20
+    for_runs: 3
+  - name: media-space-critical
+    severity: page
+    summary: "A media or downloads volume on pve02 has under 8 percent free. Imports are about to stall"
+    expr: >-
+      node_filesystem_avail_bytes{instance=~"192.168.50.11:.*",
+        fstype="zfs",
+        mountpoint=~".*/(media|downloads)"} /
+      node_filesystem_size_bytes{instance=~"192.168.50.11:.*",
+        fstype="zfs",
+        mountpoint=~".*/(media|downloads)"} < 0.08
+    for_runs: 3
+  - name: media-space-fills-soon
+    summary: "A media or downloads volume on pve02 is on course to fill within 21 days at the last week's pace"
+    expr: >-
+      predict_linear(node_filesystem_avail_bytes{instance=~"192.168.50.11:.*",
+        fstype="zfs",
+        mountpoint=~".*/(media|downloads)"}[7d], 21 * 86400) < 0
+      and node_filesystem_avail_bytes{instance=~"192.168.50.11:.*",
+        fstype="zfs",
+        mountpoint=~".*/(media|downloads)"} /
+      node_filesystem_size_bytes{instance=~"192.168.50.11:.*",
+        fstype="zfs",
+        mountpoint=~".*/(media|downloads)"} < 0.35
+    for_runs: 12
+  - name: media-space-unread
+    summary: "A media or downloads volume on pve02 reports no free space, so its space rules read nothing"
+    # One count per volume: the pair of mounts must both report. absent() over both at once stayed green
+    # when only one of them went missing.
+    expr: >-
+      (count(node_filesystem_avail_bytes{instance=~"192.168.50.11:.*",
+        fstype="zfs", mountpoint=~".*/media"}) or vector(0)) < 1
+      or
+      (count(node_filesystem_avail_bytes{instance=~"192.168.50.11:.*",
+        fstype="zfs", mountpoint=~".*/downloads"}) or vector(0)) < 1
+    for_runs: 3
   # The timer runs every minute. A run older than 10 minutes means the recovery is not running.
   - name: zpool-autoclear-stale
+    severity: page
     summary: "zpool-autoclear has not finished a run in 10 minutes, so no suspended pool gets cleared"
     expr: 'time() - zpool_autoclear_last_run_timestamp_seconds > 600'
     for_runs: 2
+  # The Authentik standby on LXC 119 (roles/authentik-standby). AWS serves sign-in, and 119
+  # restores the AWS backup four times a day. These read the textfile metrics that restore writes.
+  # The valid and stale rules apply only while 119 is the armed standby and does not serve.
+  # `absent` matters: with no node exporter on 119, the others would read green over nothing.
+  # Deploy these after the standby is installed, or authentik-standby-unread fires at once.
+  - name: authentik-standby-unread
+    summary: "The Authentik standby on 119 reports no metrics, so nobody knows whether a rollback copy exists"
+    expr: 'absent(authentik_standby_last_ok_run_timestamp_seconds)'
+    for_runs: 3
+  - name: authentik-standby-not-valid
+    summary: "119 is the armed standby and holds no usable copy of Authentik (a restore is half done), so a rollback to the lab would fail"
+    expr: 'authentik_standby_valid == 0 and authentik_standby_serving == 0 and authentik_standby_armed == 1'
+    for_runs: 2
+  # Midnight UTC of the backup day. A healthy copy is at most about 32 hours past it. The standby
+  # itself fails a run past 40 hours, and this fires at 44, so one missed night reaches Discord once.
+  - name: authentik-standby-stale
+    summary: "The Authentik copy on 119 is more than a day behind AWS. Check the backup timer on the AWS host"
+    expr: 'time() - authentik_standby_backup_day_timestamp_seconds > 44 * 3600 and authentik_standby_serving == 0 and authentik_standby_armed == 1'
+    for_runs: 2
+  # 119 either serves or is the armed standby. Stopped and not armed, it does neither: no restore
+  # runs, so its copy ages with no other rule watching. That is also true of a lab Authentik
+  # that is down while the lab serves. The Mac scripts ask for a standby run after each change,
+  # so the few minutes of a cutover copy do not reach three runs.
+  - name: authentik-standby-idle
+    summary: "Authentik on 119 is stopped and is not an armed standby, so it neither serves nor keeps a fresh copy. Read the runbook, authentik-aws.md"
+    expr: 'authentik_standby_serving == 0 and authentik_standby_armed == 0'
+    for_runs: 3
+  # Running while armed is the rollback drill, which takes minutes. Left that way, 119 restores
+  # nothing and its copy ages while every other rule stays quiet. 24 runs is two hours.
+  - name: authentik-standby-armed-but-running
+    summary: "Authentik on 119 runs while armed. If auth.pdlab.dev points at AWS, stop 119. If it points at the lab, read the runbook first"
+    expr: 'authentik_standby_serving == 1 and authentik_standby_armed == 1'
+    for_runs: 24
+  # The timer runs every six hours. No good run in 13 hours means two runs failed or the timer stopped.
+  - name: authentik-standby-not-running
+    summary: "The Authentik standby restore on 119 has had no good run in 13 hours"
+    expr: 'time() - authentik_standby_last_ok_run_timestamp_seconds > 13 * 3600'
+    for_runs: 2
+
+  # Vault is public on secrets.pdlab.dev (PET-947). roles/vault-release-watch reads the running
+  # version and Vault's changelog every six hours. The series carry installed, latest and two count
+  # labels, so a newer release (even a patch on an older line) is a new series and posts again, and
+  # an update resolves the old one.
+  - name: vault-security-release
+    summary: "SECURITY RELEASE: Vault is public and a newer release fixes a vulnerability. Update Vault now (installed and latest are in the labels)"
+    expr: 'vault_release_security_behind > 0'
+    for_runs: 1
+  - name: vault-security-release-unpatched
+    summary: "STILL UNPATCHED: a Vault security release is more than a day old and Vault is public. Update it today"
+    expr: 'vault_release_security_behind > 0 and time() - vault_release_security_oldest_timestamp_seconds > 86400'
+    for_runs: 1
+  - name: vault-release-available
+    summary: "A newer Vault release exists, with no security fix flagged. Update when convenient"
+    expr: 'vault_release_versions_behind > 0 and vault_release_security_behind == 0'
+    for_runs: 1
+  - name: vault-release-unjudged
+    summary: "The Vault changelog has no section for the installed version, so the release check cannot tell what is newer or whether it is a security fix"
+    expr: 'vault_release_changelog_ok == 0'
+    for_runs: 2
+  # Six-hourly runs. Nothing good for 14 hours means two runs failed or the timer stopped, and the
+  # security rule above reads nothing. `absent` catches a host that never wrote the file.
+  - name: vault-release-check-stale
+    summary: "The Vault release check has not read Vault and its changelog in 14 hours, so a security release would go unseen"
+    expr: 'time() - vault_release_last_ok_run_timestamp_seconds > 14 * 3600'
+    for_runs: 2
+  - name: vault-release-check-unread
+    summary: "The Vault release check reports no metrics, so a security release would go unseen"
+    expr: 'absent(vault_release_last_ok_run_timestamp_seconds)'
+    for_runs: 3
 
 # Absent by default. The deploy script passes them from kv/services/lab-watchdog, fields
 # discord_bot_token and discord_dm_channel_id. A run without both leaves the file on the host as

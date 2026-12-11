@@ -225,6 +225,17 @@ resource "vault_policy" "ansible" {
       capabilities = ["read"]
     }
 
+    # A deny beats the wildcard above. These two secrets edit the lab's Cloudflare settings,
+    # and no Ansible play reads them: the keys.yml apply job and the seed scripts reach them
+    # through their own roles. PET-994.
+    path "kv/data/services/keys-cloudflare" {
+      capabilities = ["deny"]
+    }
+
+    path "kv/data/services/failover-dns" {
+      capabilities = ["deny"]
+    }
+
     # kv/db/* — the per-database owner passwords declared in databases.tf.
     #
     # WHY ANSIBLE NEEDS THIS AT ALL. Until Plane, every database password was consumed
@@ -374,6 +385,20 @@ resource "vault_policy" "pete_bot_cd" {
     # an absent path leaves the assistant off. A copy of one caller token, so pete-bot-cd never
     # reads kv/services/media/dashboard itself.
     path "kv/data/services/lab-agent-media" {
+      capabilities = ["read"]
+    }
+
+    # media-doctor's caller bearer (PET-976), the read-only media diagnosis that lab-agent's ask_doctor calls.
+    # Optional: an absent path leaves it uninstalled. The play fails a deploy that would drop an installed
+    # token, so this read has to be granted before the deploy workflow asks for it.
+    path "kv/data/services/lab-agent-doctor" {
+      capabilities = ["read"]
+    }
+
+    # llm-gateway's bearer (PET-964), the model queue and audit that lab-agent and pete-bot call.
+    # Optional: an absent path leaves it uninstalled. The play fails a deploy that would drop an
+    # installed token, so this read has to be granted before the deploy workflow asks for it.
+    path "kv/data/services/llm-gateway" {
       capabilities = ["read"]
     }
 
@@ -745,6 +770,20 @@ resource "vault_policy" "deploy_media_plan" {
     }
 
     path "kv/data/iac/proxmox" {
+      capabilities = ["read"]
+    }
+  EOT
+}
+
+# llm-gateway's own login (llm-gateway#5). With LLM_ANTHROPIC_ENABLED on, the gateway on 237 reads the
+# hosted Anthropic key itself, at runtime, so a Vault seal at 02:45 or a key rotation needs no redeploy.
+# EXACTLY ONE PATH, read only. The key lives at kv/services/anthropic (api_key), which no other policy reads.
+# Applies from the Mac with the other privileged policies: the gated apply refuses a policy of this name.
+resource "vault_policy" "llm_gateway" {
+  name = "llm-gateway"
+
+  policy = <<-EOT
+    path "kv/data/services/anthropic" {
       capabilities = ["read"]
     }
   EOT

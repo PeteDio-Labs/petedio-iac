@@ -1,0 +1,8 @@
+[Unit]
+Description=Restore the AWS Authentik backup into this standby (roles/authentik-standby)
+After=docker.service
+Requires=docker.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/authentik-standby.sh

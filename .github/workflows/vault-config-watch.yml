@@ -1,0 +1,128 @@
+# vault-config-watch: compare what Vault holds with what main declares, four times a day (PET-993).
+#
+# WHY. The gated apply (vault-config-apply.yml) has one control on what its token writes: the
+# guard, which reads a plan before it applies. This job is the second control. It reads Vault
+# afterwards, so a write the guard never saw still shows: one made with a stolen apply token, by
+# hand, or through a guard bug. scripts/vault-config-watch.py reports
+#
+#   * a policy, jwt-github role or ssh-client-signer role in Vault that main does not declare,
+#   * a declared name that Vault does not hold, and
+#   * any resource whose plan is not empty, which means Vault and main disagree.
+#
+# It applies nothing and asks for no approval. Its role, vault-config-watch, reads what the plan
+# job reads, plus the copy of pete-bot's notify token the secrets-register job uses
+# (environments/homelab/vault-config/vault-config-apply.tf).
+#
+# RESULT. Green means Vault matched main when the job ran. Red with FINDINGS names what differs.
+# Red with NOT PROVED means the job could not read Vault or the plan, so it proved nothing. A
+# merge to vault-config that waits for its apply shows as a finding until the apply runs, which
+# is correct: Vault and main disagree until then.
+#
+# DM. A red run DMs Pedro when its result differs from the one the last delivered DM reported,
+# and stays quiet when it repeats (scripts/vault-config-watch-notify.py). So a finding that
+# waits on a person sends one DM, not four a day. A repeated result sends again once its DM is
+# 7 days old. A run sends whenever the previous run delivered no DM or cannot be read, so a
+# failed DM is retried. The run is red either way.
+#
+# ⚠ A RUN THAT CANNOT MINT SENDS NO DM, because the notify token comes from the same mint. A red
+# run with no DM is a repeated result (the DM step says so) or a sealed or unreachable Vault. The four runs avoid the nightly backup window.
+name: vault-config-watch
+
+on:
+  schedule:
+    - cron: "17 11,15,19,23 * * *"
+  workflow_dispatch: {}
+
+permissions: {}
+
+concurrency:
+  group: vault-config-watch
+  cancel-in-progress: false
+
+env:
+  VAULT_ADDR: https://192.168.50.223:8200
+  VAULT_CACERT: ${{ github.workspace }}/environments/homelab/vault-ca.crt
+
+jobs:
+  watch:
+    if: github.ref == 'refs/heads/main'
+    runs-on: [self-hosted, linux, x64, homelab]
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      id-token: write # the OIDC token vault-action exchanges for vault-config-watch
+      actions: read # the DM step reads the previous run's log for its DM marker
+    steps:
+      - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
+        with:
+          persist-credentials: false
+      - uses: hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e # v4.0.1
+        with:
+          terraform_version: 1.16.3 # same pin as terraform.yml; bump together
+          terraform_wrapper: false
+      - name: Encode Vault CA
+        id: vault_ca
+        run: echo "b64=$(base64 -w0 environments/homelab/vault-ca.crt)" >> "$GITHUB_OUTPUT"
+      - name: Vault, mint vault-config-watch via OIDC
+        uses: hashicorp/vault-action@892a26828f195e65540a40b4768ae4571f51ebfc # v4.0.0
+        with:
+          url: https://192.168.50.223:8200
+          method: jwt
+          path: jwt-github
+          role: vault-config-watch
+          jwtGithubAudience: https://github.com/PeteDio-Labs
+          caCertificate: ${{ steps.vault_ca.outputs.b64 }}
+          exportToken: true
+          # The notify token is optional: an unseeded path must not stop the watch itself.
+          ignoreNotFound: true
+          secrets: |
+            kv/data/iac/minio access_key | AWS_ACCESS_KEY_ID ;
+            kv/data/iac/minio secret_key | AWS_SECRET_ACCESS_KEY ;
+            kv/data/services/secrets-register notify_bearer_token | NOTIFY_TOKEN
+      - name: Say when the failure DM is off
+        if: env.NOTIFY_TOKEN == ''
+        run: echo "::warning title=vault-config-watch::kv/services/secrets-register is not seeded, so a red run sends no DM."
+      - name: Plan, list Vault and compare
+        id: watch
+        run: |
+          set -o pipefail
+          scripts/vault-config-ci.sh watch | tee watch.log
+      - name: Publish what the watch examined
+        if: always()
+        run: |
+          {
+            echo "### vault-config-watch"
+            echo '```'
+            grep -E '^(policies|jwt_roles|ssh_roles|drift:|  (UNMANAGED|MISSING|CHANGED|DUPLICATE|UNKNOWN|note: drift)|vault-config-watch:|fetch:|ABORT)' watch.log 2>/dev/null || echo "no output: the watch did not run"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+      - name: DM Pedro
+        if: failure()
+        env:
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          GITHUB_TOKEN: ${{ github.token }}
+          WATCH_WORKFLOW: vault-config-watch.yml
+        run: |
+          if [ -z "${NOTIFY_TOKEN:-}" ]; then
+            echo "::warning title=vault-config-watch::No notify token, so no DM was sent."
+            exit 0
+          fi
+          rc=0
+          python3 scripts/vault-config-watch-notify.py decide watch.log || rc=$?
+          if [ "$rc" -eq 10 ]; then
+            echo "::notice title=vault-config-watch::The result repeats the previous run, so no DM was sent."
+            exit 0
+          fi
+          LAST="$(grep '^vault-config-watch:' watch.log 2>/dev/null | tail -1 | cut -c1-200)"
+          MSG="Vault and main disagree, or the watch could not read Vault. ${LAST:-The watch printed no summary.} ${RUN_URL}"
+          python3 - "$MSG" <<'PY' > payload.json
+          import json, sys
+          print(json.dumps({"from": "vault-config-watch", "message": sys.argv[1]}))
+          PY
+          # The bearer goes to curl on stdin (`-H @-`), so it never appears in the process list.
+          printf 'Authorization: Bearer %s\n' "$NOTIFY_TOKEN" \
+            | curl -fsS -m 15 -X POST http://192.168.50.237:3015/v1/notify \
+                -H @- -H "Content-Type: application/json" \
+                --data @payload.json
+          # Printed only after curl succeeded: the next run reads this line to stay quiet.
+          python3 scripts/vault-config-watch-notify.py sent watch.log

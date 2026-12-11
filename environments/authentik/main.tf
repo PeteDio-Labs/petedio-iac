@@ -1,5 +1,5 @@
 # Authentik on AWS (PET-932). One t4g.small runs the same stack as LXC 119: server, worker,
-# Postgres and Redis, plus a cloudflared connector for its own tunnel. auth.pdlab.dev moves to that
+# Postgres, plus a cloudflared connector for its own tunnel. auth.pdlab.dev moves to that
 # tunnel when environments/homelab sets authentik_side = "aws", so a lab outage no longer takes the
 # login page down with it. The LDAP outpost stays in the lab and connects out to auth.pdlab.dev.
 #
@@ -191,8 +191,17 @@ resource "aws_s3_bucket_policy" "this" {
 # What the host syncs. Each change here reaches the host within two minutes of the apply.
 locals {
   config_files = {
+    # The host renders this with the version that runs there, which trails authentik_version
+    # while it walks authentik_upgrade_path (files/authentik-sync.sh, section 5).
+    "compose.yml.tmpl" = templatefile("${path.module}/files/docker-compose.yml.tftpl", {
+      authentik_version = "__AUTHENTIK_TAG__"
+    })
+    # Nothing reads this object. The host renders its own docker-compose.yml from compose.yml.tmpl.
+    # It stays because scripts/aws-apply-run.sh refuses a plan that deletes, and a `removed` block
+    # cannot name one instance of a for_each. Its content follows the template, and its tag is
+    # the one the object was first written with. Do not raise it.
     "docker-compose.yml" = templatefile("${path.module}/files/docker-compose.yml.tftpl", {
-      authentik_version = var.authentik_version
+      authentik_version = "2024.12.5"
     })
     "settings.env" = join("\n", [
       "# Written by environments/authentik (PET-932). The host reads it on every sync.",
@@ -200,6 +209,8 @@ locals {
       "PARAM_PREFIX=${local.param_prefix}",
       "AWS_REGION=${var.aws_region}",
       "ACCEPT_RESTORE=${var.accept_restore}",
+      "AUTHENTIK_VERSION=${var.authentik_version}",
+      "UPGRADE_PATH=\"${join(" ", var.authentik_upgrade_path)}\"",
       "",
     ])
     "authentik-sync.sh"   = file("${path.module}/files/authentik-sync.sh")

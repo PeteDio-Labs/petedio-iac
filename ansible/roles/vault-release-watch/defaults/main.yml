@@ -1,0 +1,12 @@
+---
+# vault-release-watch (PET-947): tell Pedro when a Vault release newer than the running one exists,
+# and say so loudly when it fixes a vulnerability. Vault answers on the public internet at
+# secrets.pdlab.dev, so a security release matters within hours.
+#
+# A timer on the metrics host (LXC 240) reads Vault's version from /v1/sys/health and Vault's
+# CHANGELOG.md from GitHub, and writes textfile metrics. roles/metric-alerts turns them into DMs
+# through the same Lab-Agent bot as every other alert, so nothing new carries a credential.
+
+vault_release_watch_on_calendar: "*-*-* 00/6:17:00"
+vault_release_watch_health_url: "https://192.168.50.223:8200/v1/sys/health?standbyok=true&sealedcode=200&uninitcode=200"
+vault_release_watch_textfile_dir: /var/lib/prometheus/node-exporter

@@ -6,8 +6,8 @@
 # node. Pete-Pi is outside the cluster and dual-homed: eth0 on the .50 homelab
 # LAN (default route, metric 100) and wlan0 on the .86 home LAN (metric 600).
 # That second leg is not incidental: it is where the TVs live, and it is the only
-# vantage in this inventory that can prove a mesh path is real. plex-gpu 236 holds
-# one address, 192.168.86.236, on pve02's mesh adapter (PET-504), and Kuma probes it
+# vantage in this inventory that can prove a mesh path is real. plex-home 236 holds
+# one address, 192.168.86.253, on pve02's mesh adapter (PET-504), and Kuma probes it
 # there. plex 103 at 192.168.86.140 died with pve01 on 2026-09-03.
 #
 # WHY v1 AND NOT v2. The study reads raw heartbeats out of SQLite to compute a
@@ -121,8 +121,9 @@ uptime_kuma_retired_monitors:
 # 403 to a non-browser client, which would read as a permanent DOWN and poison
 # the baseline before the study started.
 uptime_kuma_monitors:
-  # The zot-registry and nfs-pve02 pair left this list: registry-106 died with pve01 and
-  # pve02 serves no NFS export. They are in uptime_kuma_retired_monitors above. If a registry
+  # The zot-registry and nfs-pve02 pair left this list: registry-106 died with pve01, and its
+  # NFS blob store went with it. pve02 still exports the media pools to pve03; nfs-media-pve02
+  # below watches that. The retired pair is in uptime_kuma_retired_monitors above. If a registry
   # returns on a different node than its blob store, declare both again, never one alone.
   # /v2/_catalog reads the storage layer; /v2/ answers from memory and hides an NFS fault.
 
@@ -177,6 +178,23 @@ uptime_kuma_monitors:
     retry_interval: 60
     description: "ZFS pool downloads on pve02 is ONLINE. DOWN means suspended or faulted, and imports stop."
 
+  # -- the NFS export that pve03 reads (PET-910) -------------------------------
+  # pve02 exports /mnt/media and /mnt/downloads to pve03 over NFS4. The pools can be ONLINE
+  # while nfsd is stopped, and Sonarr, Radarr, Prowlarr and Bazarr (pve03) then read nothing. This
+  # port check proves only that nfsd answers on 2049, and it cannot hang. The mount listing itself,
+  # read from inside Sonarr and Radarr with a 5-second timeout, is part of the `media-stack` verdict
+  # (tracerr check_mounts, MED-37), so a mount that is present but unreadable reads DOWN there.
+  # pve02 is not in the pve03 backup window, so this monitor needs no maintenance entry.
+  # Not nfs-pve02: that name belonged to the registry's blob store and is retired above.
+  - name: nfs-media-pve02
+    type: port
+    hostname: "192.168.50.11"
+    port: 2049
+    interval: 60
+    max_retries: 3
+    retry_interval: 60
+    description: "NFS server on pve02 answers. DOWN means pve03's arr guests cannot read /mnt/media or /mnt/downloads, so imports and Plex scans stall."
+
   # ⚠ THE PROVISIONER ADDS AND EDITS, IT DOES NOT PRUNE. Deleting a monitor from
   # this list stops it being managed; it does NOT remove it from Uptime Kuma, so a
   # monitor for a decommissioned host stays and goes permanently red — which
@@ -208,18 +226,21 @@ uptime_kuma_monitors:
     # lands on the 200; verified end state is 200 after one hop.
     type: http
     url: "http://192.168.50.33:5055/"
-  # plex-gpu (236) holds one address, on the .86 mesh (PET-504): 192.168.86.253 since the
+  # plex-home (236) holds one address, on the .86 mesh (PET-504): 192.168.86.253 since the
   # MED-11 cutover moved 192.168.86.236 to pve03. The Kuma container reaches the mesh
   # address through the Pi, which sits on the mesh over wlan0.
-  - name: plex-gpu
+  # renamed_from keeps the heartbeat history across the rename (PET-971). Remove the key once
+  # a deploy has renamed the monitor.
+  - name: plex-home
+    renamed_from: plex-gpu
     # /identity is the unauthenticated liveness endpoint — the web root needs a
     # token and would answer 401.
     type: http
     url: "http://192.168.86.253:32400/identity"
-    description: "plex-gpu (236), the home Plex, at its own address. Reads the server this name says."
+    description: "plex-home (236), the home Plex (PeteDio Home), at its own address. Reads the server this name says."
   # plex-remote (244) is reached at 192.168.86.236, which pve03 holds on wlo1 and DNATs to
   # the guest on port 32400 only (MED-11). A pass here proves the forward and 244 together;
-  # a pass on plex-gpu proves 236. The two used to share one address, so one monitor could
+  # a pass on plex-home proves 236. The two used to share one address, so one monitor could
   # watch the wrong server and stay green.
   - name: plex-remote
     type: http
@@ -229,10 +250,16 @@ uptime_kuma_monitors:
   # -- added 2026-09-04: live services that were running unwatched -------------
   # The rebuild left six services with no monitor at all, which is how a stale
   # dashboard becomes a dashboard nobody trusts.
+  # Authentik's own liveness answer, through the public name, so the monitor follows whichever
+  # side serves (AWS since the cutover, LXC 119 after a rollback). It watched
+  # http://192.168.50.119:9000/ until 119 became the standby, whose server is stopped on purpose.
+  # public-auth below accepts a redirect; this one needs the server itself to say it is live.
   - name: authentik
     type: http
-    url: "http://192.168.50.119:9000/"
-    accepted_statuscodes: ["200-299", "300-399"]   # 302 to the flow is healthy
+    url: "https://auth.pdlab.dev/-/health/live/"
+    interval: 120
+    retry_interval: 60
+    description: "Authentik's /-/health/live/ through auth.pdlab.dev, on whichever side serves. The standby on 119 has its own alerts (authentik-standby-*)."
   - name: plane
     type: http
     url: "http://192.168.50.235:8080/"
@@ -269,7 +296,10 @@ uptime_kuma_monitors:
   # nftables accepts 8237 only from lo and 192.168.50.4, which is this Pi.
   # pete-bot on the same host gets no monitor: its outage would alert through
   # pete-bot and reach nobody.
-  - name: mtrace
+  # renamed_from keeps the heartbeat history across the MED-12 rename (PET-971). Remove the key
+  # once a deploy has renamed the monitor.
+  - name: tracerr
+    renamed_from: mtrace
     type: http
     url: "http://192.168.50.237:8237/health"
     description: "Media triage API on 237. Liveness only; Muse is its caller."
@@ -282,7 +312,7 @@ uptime_kuma_monitors:
     type: keyword
     url: "http://192.168.50.237:8237/health/stack"
     # Kuma 2.0.2 stringifies a parsed JSON body before it matches the keyword, so it sees the
-    # compact form. mtrace pretty-prints, and the raw bytes read `"ok": true` with a space.
+    # compact form. tracerr pretty-prints, and the raw bytes read `"ok": true` with a space.
     # Match the compact form: a spaced keyword read DOWN against a healthy stack (MED-13).
     keyword: '"ok":true'
     interval: 300
@@ -297,7 +327,18 @@ uptime_kuma_monitors:
   - name: search
     type: http
     url: "http://192.168.50.246:8526/healthz"
-    description: "petedio-search on ollama-246. Liveness only."
+    description: "petedio-search on ollama-246. Liveness only; search-freshness watches the index."
+
+  # The index is stale: no refresh has finished with every source ok in the last 3 hours, or one has failed
+  # since. A fresh deploy reads DOWN here until its first refresh ends, which is true: nothing is indexed yet.
+  - name: search-freshness
+    type: http
+    url: "http://192.168.50.246:8526/freshz"
+    max_retries: 2
+    retry_interval: 300
+    description: >-
+      DOWN means the petedio-search (Recall) index is older than SEARCH_STALE_MINUTES or a source keeps failing.
+      The body gives refreshed_at and age_minutes. Check the refresh timer on 246.
 
   # -- the one monitor that is ALLOWED to depend on the resolver ---------------
   # DNS is not self-hosted, so the router is a real single point of failure and
@@ -471,7 +512,7 @@ uptime_kuma_maintenances:
       - vault          # 223, sealed until the Pi's watcher unseals it
       - postgres       # 231
       - plane          # 235
-      - mtrace         # 237
+      - tracerr        # 237
       - media-stack    # reads prowlarr and the arrs, which stop here
       - minio-data     # 245
       - decoy-dc-250  # 250, a Lab Villains decoy

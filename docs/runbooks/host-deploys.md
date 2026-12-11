@@ -117,10 +117,16 @@ fields from Vault after the revoke has run.
 
 ## Staging power (CT 249)
 
-`staging-power.yml` starts CT 249 when UI work lands on the `staging` branch of `pdlabs-portfolio`. It stops the container after a promotion to `main` or after 3 hours with no UI commit. It runs every 5 minutes on the LAN runner.
+`staging-power.yml` runs CT 249 only while a staging site has pending work and time on its own clock. It runs every 5 minutes on the LAN runner.
+
+**Staging standard (every staging site):** each site has its own 24-hour clock. A push newer than the site's marker starts that clock, and the site shows its build only while the clock runs and its work is unmerged. When the clock ends, the site returns to its placeholder page and stays there until a newer push. A merge into `main` returns it to the placeholder at once. The box stops when no site is served. The dashboard alerts at 3, 9 and 20 hours of box uptime. CT 249 is excluded from the nightly pve03 backup job, because that job restarted the box and reset its uptime.
+
+**To add a staging site,** add one entry to `ansible/playbooks/files/staging-sites.json` (`name`, `base`, and a `branch` or `release` source). Both `staging-power.py` and the container's site list read that file. The hostname route in `cloudflare-routes.tf`, the site's Caddy block and its deploy workflow are still separate changes. After you merge, apply `services/configure-staging.yml`.
+
+**Roll out in this order,** because the runner's script needs the node's new words: apply `services/configure-staging-power.yml`, then `services/configure-staging.yml`, then merge the `backup-store` change.
 
 - To force a state, dispatch `staging-power.yml` with `mode` set to `start`, `stop` or `status`.
-- The runner never calls Proxmox directly. It signs a `staging-power` SSH certificate that runs one forced command on pve03, `/usr/local/sbin/staging-power`. That command accepts only `status`, `start` and `stop`, and only for the guest named `staging-249`.
+- The runner never calls Proxmox directly. It signs a `staging-power` SSH certificate that runs one forced command on pve03, `/usr/local/sbin/staging-power`. That command accepts only `status`, `clock`, `start`, `stop`, `teardown`, `sites`, and `site-on`, `site-off` and `site-reset` with one site name, and only for the guest named `staging-249`. `sites` prints each site's clock marker and whether it shows a build.
 - The `auto` mode reads `kv/services/staging-app`. If the secret is not seeded, the run fails and stops nothing.
 - Each run prints what it examined: files compared, commits read and the decision.
 - To install the node script, apply `access/configure-ssh-ca-deploy-hosts.yml` and then `services/configure-staging-power.yml` through `lab-action.yml`.

@@ -1,0 +1,11 @@
+# Managed by Ansible: roles/lab-watchdog.
+[Unit]
+Description=Run lab-events-sender
+
+[Timer]
+OnBootSec=3min
+OnUnitActiveSec={{ lab_events_interval }}
+AccuracySec=15s
+
+[Install]
+WantedBy=timers.target

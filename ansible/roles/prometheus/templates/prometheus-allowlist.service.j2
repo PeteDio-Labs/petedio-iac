@@ -1,0 +1,13 @@
+# Loads the Prometheus query allowlist. MANAGED BY ANSIBLE.
+# No ExecStop on purpose: stopping this unit must never open the API to the LAN.
+[Unit]
+Description=Prometheus query allowlist (nftables)
+Before=prometheus.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/sbin/nft -f /etc/prometheus-allowlist/allowlist.nft
+
+[Install]
+WantedBy=multi-user.target

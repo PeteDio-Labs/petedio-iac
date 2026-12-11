@@ -15,9 +15,11 @@ lab_watchdog_interval: "2min"
 # A target must fail this many runs in a row before the first post, so one slow answer
 # does not page.
 lab_watchdog_fail_threshold: 2
-# The daily line proves the timer itself still runs. Local hour (the host's clock) at or
-# after which the first run of a day posts it.
-lab_watchdog_daily_hour: 8
+# A DOWN post waits while the local clock in lab_watchdog_quiet_tz is inside this window (HHMM).
+# It matches the nightly backup, which seals Vault. An empty start turns the window off.
+lab_watchdog_quiet_start: "0230"
+lab_watchdog_quiet_end: "0330"
+lab_watchdog_quiet_tz: "America/New_York"
 
 # name -> url and the HTTP status codes that count as up. TLS is not verified for Vault:
 # this is a liveness probe, and Vault answers 200 only when unsealed and active, so a sealed
@@ -33,6 +35,12 @@ lab_watchdog_targets:
     url: "https://192.168.50.223:8200/v1/sys/health"
     ok: "200"
     insecure: true
+  # PET-955 self-watch. metric-alerts runs on metrics-240 and cannot report its own death, so this
+  # probe runs from another host. Prometheus listens on 127.0.0.1 only, so the probe reads Grafana's
+  # health route: it proves the host and the network path answer, not that the evaluator timer runs.
+  - name: metrics-240
+    url: "http://192.168.50.240:3000/api/health"
+    ok: "200"
 
 # Absent by default. The deploy script passes them from kv/services/lab-watchdog, fields
 # discord_bot_token and discord_dm_channel_id. A run without both leaves the file on the host
@@ -45,3 +53,9 @@ lab_watchdog_discord_dm_channel_id: ""
 # file on the host as it is.
 lab_watchdog_heartbeat_url: ""
 lab_watchdog_heartbeat_secret: ""
+
+# The lab events sender. It reads Loki's {job="events"} stream on metrics-240 and posts the events
+# to the off-site watchdog's /events endpoint, with the heartbeat URL and secret above. The timer
+# runs only when the heartbeat config exists, so a sender that cannot post never reads as running.
+lab_events_interval: "2min"
+lab_events_loki_url: "http://192.168.50.240:3100"

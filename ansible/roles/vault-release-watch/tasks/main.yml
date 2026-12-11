@@ -1,0 +1,78 @@
+---
+# See defaults/main.yml for why this exists.
+
+- name: Create the config directory
+  ansible.builtin.file:
+    path: /etc/vault-release-watch
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+
+# Vault's certificate is public. The script verifies Vault's health answer against it.
+- name: Land Vault's public certificate
+  ansible.builtin.copy:
+    src: "{{ playbook_dir }}/../../../environments/homelab/vault-ca.crt"
+    dest: /etc/vault-release-watch/vault-ca.crt
+    owner: root
+    group: root
+    mode: "0644"
+
+- name: Install the watcher
+  ansible.builtin.copy:
+    src: vault-release-watch.py
+    dest: /usr/local/sbin/vault-release-watch
+    owner: root
+    group: root
+    mode: "0755"
+
+# The textfile directory comes with Debian's prometheus-node-exporter. This play does not create
+# it: a missing directory means the exporter is absent, and the assert says so.
+- name: Read the textfile directory
+  ansible.builtin.stat:
+    path: "{{ vault_release_watch_textfile_dir }}"
+  register: vault_release_watch_dir
+
+- name: Refuse a host with no textfile directory
+  ansible.builtin.assert:
+    that: vault_release_watch_dir.stat.isdir | default(false)
+    fail_msg: >-
+      {{ vault_release_watch_textfile_dir }} does not exist on this host, so node-exporter's textfile
+      collector reads nothing and every Vault release rule would read an empty store. Run
+      observability/configure-node-exporter.yml first.
+    success_msg: "{{ vault_release_watch_textfile_dir }} exists."
+
+- name: Install the units
+  ansible.builtin.template:
+    src: "vault-release-watch.{{ item }}.j2"
+    dest: "/etc/systemd/system/vault-release-watch.{{ item }}"
+    owner: root
+    group: root
+    mode: "0644"
+  loop: [service, timer]
+  notify: Reload systemd for vault-release-watch
+
+- name: Apply the systemd reload before enabling the timer
+  ansible.builtin.meta: flush_handlers
+
+- name: Enable the timer
+  ansible.builtin.systemd:
+    name: vault-release-watch.timer
+    enabled: true
+    state: started
+
+# One run now, so the metrics exist before the first alert evaluation, and a failed read fails the
+# deploy instead of surfacing six hours later. The service runs the watcher and prints what it read.
+- name: Run the watcher once
+  ansible.builtin.command: /usr/local/sbin/vault-release-watch
+  # The same environment as the service, so the first run checks the endpoint and writes the file
+  # the timer will use.
+  environment:
+    VAULT_RELEASE_HEALTH: "{{ vault_release_watch_health_url }}"
+    VAULT_RELEASE_OUT: "{{ vault_release_watch_textfile_dir }}/vault_release.prom"
+  register: vault_release_watch_first
+  changed_when: false
+
+- name: Report what the watcher read
+  ansible.builtin.debug:
+    msg: "{{ vault_release_watch_first.stdout_lines }}"

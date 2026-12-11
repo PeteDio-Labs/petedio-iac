@@ -1,9 +1,10 @@
 ---
 # See defaults/main.yml for why this exists.
 
+# deb822_repository needs python3-debian on the target, and authentik-119 shipped without it (PET-982).
 - name: Install the apt prerequisites
   ansible.builtin.apt:
-    name: [ca-certificates, curl, gnupg]
+    name: [ca-certificates, curl, gnupg, python3-debian]
     state: present
     update_cache: true
     cache_valid_time: 3600
@@ -38,6 +39,43 @@
     name: alloy
     groups: systemd-journal
     append: true
+  notify: Restart alloy
+
+# A log file the alloy user cannot read ships nothing and says nothing, so read each one as alloy first.
+- name: Read every media log file as the alloy user
+  ansible.builtin.command:
+    argv: [runuser, -u, alloy, --, test, -r, "{{ item.path }}"]
+  loop: "{{ alloy_journal_media_files }}"
+  loop_control:
+    label: "{{ item.app }}: {{ item.path }}"
+  changed_when: false
+  failed_when: media_log_read.rc != 0
+  register: media_log_read
+  when: alloy_journal_media_files | length > 0
+
+# The relay binds the bridge address. Alloy does not retry a failed bind, so wait for the address before
+# Alloy starts. After the wait, start anyway: a missing bridge must not stop this host's own shipping.
+- name: Create the Alloy unit drop-in directory
+  ansible.builtin.file:
+    path: /etc/systemd/system/alloy.service.d
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+  when: alloy_journal_relay_address | length > 0
+
+- name: Wait for the relay address before Alloy starts
+  ansible.builtin.copy:
+    content: |
+      [Unit]
+      After=network-online.target
+      [Service]
+      ExecStartPre=/bin/sh -c 'for i in $(seq 1 30); do ip -4 -o addr show | grep -q " {{ alloy_journal_relay_address }}/" && exit 0; sleep 2; done; exit 0'
+    dest: /etc/systemd/system/alloy.service.d/relay.conf
+    owner: root
+    group: root
+    mode: "0644"
+  when: alloy_journal_relay_address | length > 0
   notify: Restart alloy
 
 - name: Land the Alloy config
@@ -83,7 +121,7 @@
 
 - name: Ask Loki for the canary
   ansible.builtin.uri:
-    url: "{{ alloy_journal_loki_url | regex_replace('/push$', '/query_range') }}"
+    url: "{{ alloy_journal_query_url }}"
     method: POST
     body_format: form-urlencoded
     body:
@@ -98,8 +136,26 @@
   delegate_to: localhost
   become: false
 
+# Alloy counts the files it tails. A quiet app may write nothing for an hour, so count files, not lines.
+- name: Ask Alloy how many media log files it tails
+  ansible.builtin.uri:
+    url: "http://{{ alloy_journal_listen }}/metrics"
+    return_content: true
+  register: alloy_media_metrics
+  until: >-
+    (alloy_media_metrics.content
+    | regex_findall('loki_source_file_files_active_total\\{[^}]*loki.source.file.media[^}]*\\} ([0-9]+)')
+    | first | default('0') | int)
+    >= (alloy_journal_media_files | length)
+  retries: 12
+  delay: 5
+  when: alloy_journal_media_files | length > 0
+
 - name: Say what was examined
   ansible.builtin.debug:
     msg: >-
       alloy is ready on {{ inventory_hostname }}, and Loki returned the canary warning written at
       {{ ansible_facts['date_time']['epoch'] }}.
+      {{ ('Alloy tails ' ~ (alloy_journal_media_files | length) ~ ' media log file(s): '
+      ~ (alloy_journal_media_files | map(attribute='app') | join(', ')) ~ '.')
+      if alloy_journal_media_files | length > 0 else 'No media log files on this host.' }}

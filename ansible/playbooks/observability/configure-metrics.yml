@@ -3,7 +3,7 @@
 # (metrics-240). (PET-708)
 #
 # Terraform creates the container (environments/homelab/metrics.tf). This play installs the store,
-# the dashboards and the alert evaluator, then reads back what each holds. Run
+# the dashboards, the Vault release watcher and the alert evaluator, then reads back what each holds. Run
 # observability/configure-node-exporter.yml to put an exporter on each target. To post alerts, run
 # scripts/deploy-metrics.sh, which passes the Discord bot fields from Vault.
 #
@@ -17,4 +17,5 @@
   roles:
     - prometheus
     - grafana
+    - vault-release-watch
     - metric-alerts
