@@ -68,6 +68,9 @@ MAX_FINDINGS = 2000  # findings recorded from one run; the rest are counted
 WRITES = {"create", "update", "delete", "patch"}
 
 
+PLAIN_PATH = re.compile(r"[a-z0-9._/-]+\Z")
+
+
 def loki_range(query, start_ns, end_ns, opener=urllib.request.urlopen):
     """Yield (timestamp_ns, line) oldest first. Raises when Loki does not answer.
 
@@ -236,8 +239,10 @@ def evaluate(requests, rules):
             privileged += 1
             # Vault lowercases a policy or role name after it checks the path, so a write to
             # `.../Vault-Config-Apply` lands on vault-config-apply and slips past a policy stanza
-            # that names it. No routine writer uses capitals, so no row allows one.
-            shouted = r["path"] != r["path"].lower()
+            # that names it. It trims spaces the same way (` vault-config-apply`). No routine
+            # writer uses a capital, a space or any character outside a plain name, so no row
+            # allows one.
+            shouted = not PLAIN_PATH.match(r["path"])
             if who != "root" and (shouted or not matches(r["path"], allowed.get(who) or [])):
                 findings.append(dict(base, rule="privileged-write"))
             elif who in announce:

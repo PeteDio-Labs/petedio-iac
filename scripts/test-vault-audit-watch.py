@@ -503,7 +503,11 @@ check("each privileged write by the protected apply is an admin-apply finding, a
 got = w.evaluate([w.parse(line("update", "sys/policies/acl/Vault-Config-Apply", padm)), w.parse(line("update", "sys/policies/acl/Deploy-x", apply))], RULES_A)[0]
 check("a privileged write to a name in capitals is a finding for every caller, because Vault lands it on the lowercase name",
       [f["rule"] for f in got] == ["privileged-write", "privileged-write"], got)
+got = w.evaluate([w.parse(line("update", p, padm)) for p in ("sys/policies/acl/ vault-config-apply", "sys/policies/acl/vault-config-apply ",
+                                                             "sys/policies/acl/a%20b", "auth/jwt-github/role/x\ty")], RULES_A)[0]
+check("a privileged write to a name with a space or any character outside a plain name is a finding, because Vault trims the name",
+      [f["rule"] for f in got] == ["privileged-write"] * 4, got)
 check("the rules file carries the announce list", "announce:" in open(os.path.join(ROLE, "tasks", "main.yml")).read())
 
 print("vault-audit-watch tests: ran %d checks, %d failed" % (ran, len(failures)))
-sys.exit(1 if failures or ran < 86 else 0)
+sys.exit(1 if failures or ran < 87 else 0)

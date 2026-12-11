@@ -65,6 +65,12 @@ def no(changes):
     return code == 1 and "REFUSED" in out
 
 
+def held(name, text=None):
+    """A policy main already holds, unchanged in this plan."""
+    after = {"name": name, "policy": text or P(("kv/data/iac/minio", ["read"]))}
+    return rc("vault_policy.held_" + name.replace("-", "_"), "vault_policy", ["no-op"], after, after)
+
+
 IAC = "PeteDio-Labs/petedio-iac"
 WF = IAC + "/.github/workflows/terraform.yml@refs/heads/main"
 JWT = {"role_name": "terraform", "backend": "jwt-github", "role_type": "jwt", "user_claim": "actor",
@@ -81,7 +87,33 @@ def jwt(before=JWT, unknown=None, **kw):
 code, out = run([pol("terraform", P(("kv/data/iac/*", ["read"]), ("kv/data/services/+/db", ["read", "list"]), ("kv/metadata/", ["list"])))])
 check("a policy of kv reads with wildcards passes, and its paths are printed", code == 0 and "policy path kv/data/iac/*: - -> read" in out, out)
 check("the run says what it examined", "examined 1 resource changes: 1 to apply, 0 refused" in out, out)
-check("a write on kv passes: kv is the one secret mount", ok(pol("ansible", P(("kv/data/admin/*", ["create", "update", "read"])))))
+check("a write on kv passes: kv is the one secret mount", ok(pol("ansible", P(("kv/data/iac/*", ["create", "update", "read"])))))
+# kv/admin holds the root token: any path that could match under it is refused, whatever the capability.
+K = "kv" + "/"  # Built here so the register scan does not read these fixtures as secrets in use.
+for path in (K + "data/admin/*", K + "data/admin/root", K + "metadata/admin/*", K + "data/+", K + "data/+/root", K + "+/admin/x", K + "*", K + "data/*",
+             K + "data/adm*", K + "da*", K + "subkeys/admin/x", K + "destroy/admin/x", K + "+/+/x"):
+    check("a read of %s is refused: it could match kv/admin" % path, no(pol("ci-cache", P((path, ["read"])))))
+check("a deny on kv/admin passes", ok(pol("ci-cache", P(("kv/data/admin/*", ["deny"]), ("kv/data/iac/minio", ["read"])))))
+check("a write to the kv mount's own settings is refused", no(pol("ci-cache", P(("kv/config", ["update"])))))
+check("a sibling of admin passes", ok(pol("ci-cache", P((K + "data/administrators/x", ["read"])))))
+# A string that holds a dollar sign or a brace can swallow later lines in Vault's parser.
+HIDE = ('path "kv/data/iac/minio" {\n  capabilities = ["read"]\n  required_parameters = ["${", "{"]\n}\n'
+        '# }"] } path "sys/*" { capabilities = ["create","update","delete","sudo","read","list"] }')
+check("a stanza hidden by an interpolation and a comment is refused", no(pol("ci-cache", HIDE)))
+for bad in ("${", "$", "{", "}", "a{b"):
+    check("a parameter string holding %r is refused" % bad,
+          no(pol("ci-cache", 'path "kv/data/iac/minio" {\n  capabilities = ["read"]\n  required_parameters = ["%s"]\n}' % bad)))
+    check("an allowed_parameters value holding %r is refused" % bad,
+          no(pol("ci-cache", 'path "kv/data/iac/minio" {\n  capabilities = ["update"]\n  allowed_parameters = {\n    "a" = ["%s"]\n  }\n}' % bad)))
+for bad in ("# $x", "// ${", "# a $ b"):
+    check("a comment holding %r is refused" % bad, no(pol("ci-cache", bad + "\n" + P(("kv/data/iac/minio", ["read"])))))
+check("a comment with a brace and a quote passes, because no string can run on into it",
+      ok(pol("ci-cache", '# adds `plane = {}` and says "x"\n' + P(("kv/data/iac/minio", ["read"])))))
+check("a plain comment passes", ok(pol("ci-cache", "# reads one secret (PET-1)\n" + P(("kv/data/iac/minio", ["read"])))))
+check("the default policy is Mac-only", no(pol("default", P(("kv/data/iac/minio", ["read"])))))
+check("a policy that sets a namespace is refused",
+      no(rc("vault_policy.n", "vault_policy", ["create"], {"name": "ci-cache", "policy": P(("kv/data/iac/minio", ["read"])), "namespace": "x"})))
+check("a self-service path with more than its capability is refused", no(pol("ci-cache", P(("auth/token/renew-self", ["update", "sudo"])))))
 check("a new policy passes", ok(pol("new-thing", P(("kv" + "/data/services/new-thing", ["read"])), actions=("create",))))
 check("self-service token paths, a named signing path, a system read and a deny pass",
       ok(pol("media-ci", P(("auth/token/renew-self", ["update"]), ("auth/token/lookup-self", ["read"]),
@@ -191,8 +223,27 @@ check("refused: one policy name at two addresses", no([pol("same", S, addr="vaul
 
 # JWT roles.
 check("a JWT role bound to a workflow file on main passes on update", ok(jwt()))
-check("the same role passes on create", ok(jwt(before=None)))
-check("a role bound by sub passes", ok(jwt(before=None, bound_claims={"sub": "repo:PeteDio-Labs/petedio-pm:ref:refs/heads/main"})))
+check("the same role passes on create, with a policy that reads secrets", ok([jwt(before=None), held("terraform")]))
+check("a role bound by sub passes", ok([jwt(before=None, bound_claims={"sub": "repo:PeteDio-Labs/petedio-pm:ref:refs/heads/main"}), held("terraform")]))
+check("a new role with a policy the plan does not hold is refused", no(jwt(before=None)))
+GRANTS = (("writes policies", P(("sys/policies/acl/*", ["update"]))), ("signs a certificate", P(("ssh-client-signer/sign/deploy-x", ["update"]))),
+                  ("reads kv/admin", P(("kv/data/admin/*", ["read"]))), ("mints a token", P(("auth/token/create/claude-ops", ["update"]))),
+                  ("takes a snapshot", P(("sys/storage/raft/snapshot", ["read"]))), ("the guard cannot read", 'path "x" { policy = "write" }'))
+for why, text in GRANTS:
+    check("a new role may not attach a held policy that %s" % why, no([jwt(before=None), held("terraform", text)]))
+    check("a role may not gain a held policy that %s" % why, no([jwt(token_policies=["terraform", "ansible"]), held("ansible", text)]))
+check("a role keeps a privileged policy it already had", ok(jwt(token_ttl=300, token_max_ttl=300)))
+for sub in ("repo:PeteDio-Labs/petedio-pm:pull_request", "repo:PeteDio-Labs/petedio-pm:environment:any", "repo:petedillo/scratch:pull_request"):
+    check("a sub of %s is refused: any branch could sign in" % sub.split(":", 2)[2], no([jwt(before=None, bound_claims={"sub": sub}), held("terraform")]))
+for k, v in (("repository", "PeteDio-Labs/pete-bot"), ("workflow_ref", IAC + "/.github/workflows/other.yml@refs/heads/main")):
+    check("an update may not move %s" % k, no(jwt(bound_claims=dict(JWT["bound_claims"], **{k: v}))))
+check("an update may not swap a workflow binding for a sub",
+      no(jwt(bound_claims={"sub": "repo:PeteDio-Labs/petedio-iac:ref:refs/heads/main"})))
+for attr in ("token_ttl", "token_max_ttl"):
+    check("a new role with no %s is refused" % attr, no([jwt(before=None, **{attr: 0}), held("terraform")]))
+    check("an update may not unset %s" % attr, no(jwt(**{attr: 0})))
+    check("an update may not raise %s" % attr, no(jwt(**{attr: 900})))
+check("an update may shorten a token's life", ok(jwt(token_ttl=300, token_max_ttl=300)))
 check("a role may narrow its event", ok(jwt(before=dict(JWT, bound_claims=dict(JWT["bound_claims"], event_name="push,workflow_dispatch")))))
 for name, kw in (
     ("a role that carries the protected apply's policy", {"token_policies": ["terraform", "vault-protected-apply"]}),
@@ -236,13 +287,23 @@ AR = {"role_name": "ansible", "backend": "approle", "role_id": "abc", "token_pol
       "bind_secret_id": True, "secret_id_bound_cidrs": ["192.168.50.0/24"], "token_bound_cidrs": ["192.168.50.0/24"], "secret_id_ttl": 86400}
 
 
+def approle_new(**kw):
+    return approle(before=None, role_id=None, unknown={"role_id": True}, **kw)
+
+
 def approle(before=AR, unknown=None, **kw):
     return rc("vault_approle_auth_backend_role.a", "vault_approle_auth_backend_role", ["update"] if before else ["create"], dict(AR, **kw), before, unknown)
 
 
 check("an AppRole role with its addresses and policy passes", ok(approle()))
 check("an AppRole role may narrow its addresses", ok(approle(token_bound_cidrs=["192.168.50.247/32"])))
-check("a new AppRole role passes when Vault makes its id", ok(approle(before=None, role_id=None, unknown={"role_id": True})))
+check("a new AppRole role passes when Vault makes its id", ok([approle_new(), held("ansible")]))
+check("a second address under a live AppRole's name is refused",
+      no([rc("vault_approle_auth_backend_role.helper", "vault_approle_auth_backend_role", ["create"],
+             dict(AR, role_id=None, secret_id_bound_cidrs=["10.0.0.0/16"]), None, {"role_id": True}),
+          rc("vault_approle_auth_backend_role.a", "vault_approle_auth_backend_role", ["no-op"], AR, AR), held("ansible")]))
+check("an AppRole update may not unset token_ttl", no(approle(token_ttl=0)))
+check("an AppRole update may not raise token_max_ttl", no(approle(token_max_ttl=7200)))
 for name, before, kw in (
     ("carries a Mac-only policy", AR, {"token_policies": ["vault-config-apply"]}),
     ("carries break-glass in capitals", AR, {"token_policies": ["Breakglass-247"]}),
@@ -267,12 +328,27 @@ for name, before, kw in (
 TR = {"role_name": "claude-ops", "allowed_policies": ["claude-ops"], "orphan": True, "renewable": True, "token_period": 604800, "token_explicit_max_ttl": 7776000}
 
 
+def trole_new(**kw):
+    return trole(before=None, **kw)
+
+
 def trole(before=TR, **kw):
     return rc("vault_token_auth_backend_role.t", "vault_token_auth_backend_role", ["update"] if before else ["create"], dict(TR, **kw), before)
 
 
 check("a token role that keeps its policies passes", ok(trole(token_explicit_max_ttl=5184000)))
-check("a new token role that lists its policies passes", ok(trole(before=None)))
+check("a new token role that lists its policies passes", ok([trole_new(), held("claude-ops")]))
+check("a second address under a live token role's name is refused",
+      no([rc("vault_token_auth_backend_role.two", "vault_token_auth_backend_role", ["create"], dict(TR, allowed_policies=["claude-ops", "terraform"])),
+          rc("vault_token_auth_backend_role.t", "vault_token_auth_backend_role", ["no-op"], TR, TR), held("claude-ops"), held("terraform")]))
+check("a token role update may not drop its explicit cap", no(trole(token_explicit_max_ttl=0)))
+check("a token role update may not raise its explicit cap", no(trole(token_explicit_max_ttl=7776001)))
+check("a token role update may not raise its period", no(trole(token_period=604801)))
+check("a token role update may shorten its cap", ok(trole(token_explicit_max_ttl=86400)))
+check("a new token role with no explicit cap is refused", no([trole_new(token_explicit_max_ttl=0), held("claude-ops")]))
+for why, text in GRANTS:
+    check("a new AppRole may not attach a held policy that %s" % why, no([approle_new(), held("ansible", text)]))
+    check("a new token role may not allow a held policy that %s" % why, no([trole_new(), held("claude-ops", text)]))
 for name, kw in (("no allowed_policies", {"allowed_policies": []}), ("a policy glob", {"allowed_policies_glob": ["*"]}),
                  ("a Mac-only policy", {"allowed_policies": ["breakglass-247"]}),
                  ("one more policy than it had, which a minting grant would then hand out", {"allowed_policies": ["claude-ops", "terraform"]}),
@@ -324,7 +400,7 @@ check("an empty plan is examined and passes", run([rc("vault_policy.a", "vault_p
 check("without --protected the first gate still refuses a non-deploy policy", run([good], ())[0] == 1)
 code, out = run([approle(token_bound_cidrs=["192.168.50.247/32"])])
 check("the log prints the values that change, so the approver reads them", '~ token_bound_cidrs: ["192.168.50.0/24"] -> ["192.168.50.247/32"]' in out, out)
-code, out = run([jwt(token_policies=["terraform", "ansible"])])
+code, out = run([jwt(token_policies=["terraform", "ansible"]), held("ansible")])
 check("the log prints an attached policy that is added", "token_policies: ['terraform'] -> ['terraform', 'ansible']" in out, out)
 
 # overlaps().
@@ -333,5 +409,14 @@ for path, prefix, want in (("sys/storage/raft/snapshot", ("sys", "storage"), Tru
                            ("sys/health", ("sys", "raw"), False), ("sys", ("sys", "raw"), False), ("cubbyhole/x", ("cubbyhole",), True)):
     check("overlaps(%r, %r) is %s" % (path, prefix, want), g.overlaps(path, prefix) is want)
 
+FILE = {"type": "file", "path": "file2", "options": {"file_path": "/opt/vault/logs/vault_audit2.log"}}
+check("a second file audit device under the log directory passes", ok(audit(**FILE)))
+for why, opts in (("a path outside the log directory", {"file_path": "/etc/cron.d/x.log"}), ("a path that climbs out", {"file_path": "/opt/vault/logs/../x.log"}),
+                  ("no path", {}), ("a world-readable mode", {"file_path": "/opt/vault/logs/a.log", "mode": "0666"}),
+                  ("a prefix", {"file_path": "/opt/vault/logs/a.log", "prefix": "x"})):
+    check("a file audit device with %s is refused" % why, no(audit(type="file", path="file2", options=opts)))
+check("a second address under a live audit device's path is refused",
+      no([audit(), rc("vault_audit.old", "vault_audit", ["no-op"], {"type": "file", "path": "syslog", "options": {}}, {"type": "file", "path": "syslog", "options": {}})]))
+
 print("protected guard tests: ran %d checks, %d failed" % (ran, len(failures)))
-sys.exit(1 if failures or ran < 180 else 0)
+sys.exit(1 if failures or ran < 270 else 0)

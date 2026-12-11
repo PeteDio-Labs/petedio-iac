@@ -18,9 +18,10 @@
 #     AppRole secret id or a token, or read a secret other than the state backend's key.
 #     ⚠ The named read-only stanzas (its own policy and role, vault-config-*, break-glass) stop a
 #     plan that slipped past the guard. They do not stop a person who holds the token: Vault
-#     lowercases a policy or role name after it checks the path, so `Vault-Config-Apply` is not
-#     matched by them and still lands on vault-config-apply (proved on Vault 2.0.1). No policy
-#     can close that. The guard refuses every name that is not lowercase, and the audit watch
+#     lowercases and trims a policy name after it checks the path, so `Vault-Config-Apply` and
+#     ` vault-config-apply` are not matched by them and still land on vault-config-apply (proved
+#     on Vault 2.0.1). No policy
+#     can close that. The guard refuses every name that is not a plain lowercase name, and the audit watch
 #     reports every write.
 #  4. The audit watch (roles/vault-audit-watch) reports every privileged write this role makes,
 #     from Vault's own audit log, so a write Pedro did not tap for does not pass in silence.
