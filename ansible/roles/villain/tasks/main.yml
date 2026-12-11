@@ -134,7 +134,7 @@
       - >-
         mkdir {{ villain_lock }} 2>/dev/null || { echo "REFUSED: another strike holds {{ villain_lock }}:
         $(cat {{ villain_lock }}/owner 2>/dev/null). If no strike is running, a killed run left it:
-        run the undo (-e villain_undo=true), which clears it." >&2; exit 1; } &&
+        the undo (-e villain_undo=true) clears it once it is {{ villain_deadman_minutes | int + 5 }} minutes old." >&2; exit 1; } &&
         echo '{{ villain_run_id }}' > {{ villain_lock }}/owner
   delegate_to: "{{ item }}"
   loop: "{{ villain_victims | map(attribute='node') | unique | list }}"
@@ -205,6 +205,13 @@
           loop_control: {label: "{{ item.vmid }}"}
           changed_when: false
           failed_when: false
+
+        - name: Prove this run still holds the lock before it arms
+          ansible.builtin.command:
+            argv: [sh, -c, "[ \"$(cat {{ villain_lock }}/owner 2>/dev/null)\" = '{{ villain_run_id }}' ]"]
+          delegate_to: "{{ item }}"
+          loop: "{{ villain_victims | map(attribute='node') | unique | list }}"
+          changed_when: false
 
         - name: Arm the dead-man timer before the strike
           ansible.builtin.command:
@@ -330,13 +337,22 @@
   changed_when: false
   failed_when: false
 
-# After every decoy is back, no strike is in flight on these nodes, so a lock left by a killed run
-# goes too. An undo during a live strike ends that strike: its victims are back and its own release
-# finds another owner and does nothing.
-- name: Clear the strike lock after an undo
-  ansible.builtin.file:
-    path: "{{ villain_lock }}"
-    state: absent
+# After every decoy is back, clear a lock only when its owner cannot still be running. A strike
+# lives at most villain_hold_minutes + its undo, under villain_deadman_minutes, so a lock older than
+# villain_deadman_minutes + 5 was left by a killed run. A fresher lock belongs to a live strike: the
+# undo leaves it, so no second strike can start beside that one.
+- name: Clear a stale strike lock after an undo
+  ansible.builtin.command:
+    argv:
+      - sh
+      - -c
+      - >-
+        if [ ! -d {{ villain_lock }} ]; then echo "no lock";
+        elif [ -n "$(find {{ villain_lock }} -maxdepth 0 -mmin +{{ villain_deadman_minutes | int + 5 }})" ];
+        then rm -rf {{ villain_lock }} && echo "cleared a stale lock";
+        else echo "left a live strike's lock: $(cat {{ villain_lock }}/owner 2>/dev/null)"; fi
   delegate_to: "{{ item }}"
   loop: "{{ villain_victims | map(attribute='node') | unique | list }}"
+  register: villain_lock_clear
+  changed_when: "'cleared' in villain_lock_clear.stdout"
   when: villain_undo | bool and not ansible_check_mode

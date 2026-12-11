@@ -49,7 +49,9 @@ reaches the Proxmox nodes and nothing else.
   `decoy-<group>-<vmid>`, and every NIC in its config sits on `vmbr66`. `villain-undo` checks both too.
 - **One strike per node.** A strike takes `/run/lab-villains.lock` on the node with an atomic
   `mkdir` before its live-state reads, and holds it through the undo. A second run refuses. A run
-  killed outright leaves the lock; the undo run clears it.
+  killed outright leaves the lock. The undo run clears it only when it is older than
+  `villain_deadman_minutes` plus 5, so it never frees a live strike's lock. A strike checks it still
+  holds the lock before it arms.
 - **Live state.** Under the lock, a strike refuses while any decoy in the villain's universe is
   stopped or has sshd inactive, or while any dead-man timer is armed on the node. So Thanos' cap of
   half holds across runs, not only within one.
