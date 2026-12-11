@@ -229,6 +229,9 @@ def check(entries: list[dict], refs: dict[str, set[str]], today: dt.date,
         seen.add(p)
         if "*" in p and e.get("kind") != "external":
             problems.append(f"{p}: a wildcard path checks no concrete secret, so list each path")
+        heir = e.get("superseded_by")
+        if heir is not None and not any(o.get("path") == heir and o is not e for o in entries):
+            problems.append(f"{p}: `superseded_by` names {heir!r}, which is not another entry's path")
         bad = expiry_error(e) if "expiry" in e else None
         if bad:
             problems.append(f"{p}: {bad}")
@@ -265,6 +268,11 @@ def check(entries: list[dict], refs: dict[str, set[str]], today: dt.date,
                 if (e.get("expiry") or {}).get("rule") == "metadata_expires_at" and expires is None:
                     problems.append(f"{p}: no valid expires_at in its custom metadata, so its expiry is unknown")
         when, why = expiry_of(e, updated, expires)
+        # `superseded_by` names a path whose recorded expiry replaces this entry's typed date
+        # once that path exists. Live only: offline cannot see Vault, and offline only warns.
+        heir = e.get("superseded_by")
+        if heir and metadata is not None and metadata.get(heir) is not None:
+            when = None
         if when is not None:
             left = (when - today).days
             if left <= WARN_DAYS:
@@ -522,7 +530,17 @@ def self_test() -> int:
         lines = run.stdout.splitlines()
         exits[name] = (run.returncode, sum(ln.startswith("WARN") for ln in lines),
                        sum(ln.startswith("FAIL") for ln in lines), sum(ln.startswith("ALERT") for ln in lines))
-    main_ok = exits == {"none due": (0, 0, 0, 0), "two due": (0, 2, 0, 0), "malformed and one due": (1, 1, 1, 0)}
+    # superseded_by: live, the typed date stops counting once the named path exists in Vault.
+    ext = dict(at(5), path="token:probe", kind="external", superseded_by="kv/services/probe")
+    heir_entry = dict(base, expiry={"rule": "metadata_expires_at"}, optional=True)
+    far = {"kv/services/probe": {"updated": fresh, "version": 1, "expires": today + dt.timedelta(days=80)}}
+    sup_absent = [d["path"] for d in dues([ext, heir_entry], refs, today, {"kv/services/probe": None})]
+    sup_present = [d["path"] for d in dues([ext, heir_entry], refs, today, far)]
+    sup_offline = [d["path"] for d in dues([ext, heir_entry], refs, today, None)]
+    sup_bad = probs([dict(ext, superseded_by="kv/services/nope"), heir_entry], refs, today, None)
+    sup_ok = (sup_absent == ["token:probe"] and sup_present == [] and sup_offline == ["token:probe"]
+              and any("superseded_by" in p for p in sup_bad))
+    main_ok = sup_ok and exits == {"none due": (0, 0, 0, 0), "two due": (0, 2, 0, 0), "malformed and one due": (1, 1, 1, 0)}
     ok = (main_ok and len(soon_due) == 1 and soon_due[0]["left"] == 7 and not soon_bad
           and good == ([], []) and len(past) == 1 and past[0]["left"] == -2
           and bool(badfield) and "pol (read)" in report and "field `k`" in report
@@ -544,6 +562,7 @@ def self_test() -> int:
     print(f"self-test: alert days (days left -> sends) -> {sends}{'' if sends == want else ' WRONG, want %s' % want}")
     print(f"self-test: 429 twice then ok -> {retried}; 429 forever raises -> {gave_up}; waits {waits[:2]}")
     print(f"self-test: unowned path -> {orphan or 'NO PROBLEM (wrong)'}")
+    print(f"self-test: superseded_by -> path absent: due {sup_absent}; present: due {sup_present}; offline: due {sup_offline}; bad name fails {bool(sup_bad)}")
     print(f"self-test: offline main() (exit, WARN lines, FAIL lines, ALERT lines) -> {exits}{'' if main_ok else ' WRONG'}")
     print("self-test: " + ("passed" if ok else "FAILED"))
     return 0 if ok else 1

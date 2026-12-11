@@ -3,7 +3,8 @@
 # claude-ops-vault-renew — renew claude-ops's own Vault token, and never let it reach the
 # journal (PET-531).
 #
-# ⚠ THIS SCRIPT DOES NOT CREATE THE TOKEN. {{ claude_ops_vault_token_path }} is written once,
+# ⚠ THIS SCRIPT DOES NOT CREATE THE TOKEN. It can swap in a re-issued one (see pickup below).
+# The first token, at {{ claude_ops_vault_token_path }}, is written once,
 # out of band, by scripts/seed-claude-ops-vault-token.sh over SSH — this role's tasks never
 # read or write that file's contents (tasks/claude-ops.yml explains why). A token that is
 # missing or unreadable is an operator problem, not something this script can fix, so it
@@ -30,6 +31,56 @@ command -v vault >/dev/null || die "vault is not in PATH."
 VAULT_TOKEN="$(cat "$TOKEN_FILE")"
 export VAULT_TOKEN
 [ -n "$VAULT_TOKEN" ] || die "$TOKEN_FILE is empty."
+
+# PICK UP A RE-ISSUED TOKEN, IF ONE WAITS. The tapped reissue-claude-ops-token workflow mints
+# the next token and writes it to kv/{{ claude_ops_vault_handoff_path }}, which the claude-ops
+# policy reads. So the token this script already holds fetches its own successor, and a
+# re-issue needs no SSH to this host and no Mac step.
+#
+# Nothing here may break the renewal below: every failure returns to it with the current
+# token. A 404 (nothing was handed off) and a 403 (the policy is not applied yet) are normal.
+# The candidate is used only when Vault itself says it has the one shape this token may have:
+# exactly the claude-ops and default policies, orphan, renewable, the 90-day cap, and a later
+# expiry than the token in hand. The value never reaches stdout, argv or the journal: it moves
+# through builtins, the environment of `vault`, and a 0600 file renamed into place.
+cap_end() {  # the epoch second a token's 90-day cap ends, from its lookup JSON on stdin
+  jq -r '(.data.issue_time | sub("\\.[0-9]+"; "") | fromdateiso8601) + (.data.explicit_max_ttl // 0)'
+}
+pickup() {
+  local json cand look mine want cand_end mine_end tmp old
+  json="$(vault kv get -format=json "kv/{{ claude_ops_vault_handoff_path }}" 2>/dev/null)" || return 0
+  cand="$(printf '%s' "$json" | jq -r '.data.data.token // empty')" || return 0
+  [ -n "$cand" ] || return 0
+  [ "$cand" != "$VAULT_TOKEN" ] || return 0
+  look="$(VAULT_TOKEN="$cand" vault token lookup -format=json 2>/dev/null)" || {
+    printf 'pickup: the token in the handoff path is no longer valid, so the current token stays\n'
+    return 0
+  }
+  want="$(printf '%s' "$look" | jq -r '[(.data.policies | sort | join(",")), (.data.orphan | tostring), (.data.renewable | tostring), (.data.explicit_max_ttl | tostring)] | join(" ")')" || return 0
+  if [ "$want" != "claude-ops,default true true 7776000" ]; then
+    printf 'pickup: REFUSED the token in the handoff path. Its shape is "%s", not "claude-ops,default true true 7776000".\n' "$want" >&2
+    return 0
+  fi
+  cand_end="$(printf '%s' "$look" | cap_end)" || return 0
+  mine="$(vault token lookup -format=json 2>/dev/null)" || mine=""
+  mine_end="$( [ -n "$mine" ] && printf '%s' "$mine" | cap_end || printf 0)"
+  case "$cand_end$mine_end" in *[!0-9]*|"") return 0 ;; esac
+  # An older token in the path (a second timer run, or a stale version) is never a step back.
+  [ "$cand_end" -gt "$mine_end" ] || return 0
+  tmp="$(mktemp "$TOKEN_FILE.XXXXXX")" || return 0
+  if ! printf '%s' "$cand" > "$tmp" || ! chmod 0600 "$tmp" || ! mv -f "$tmp" "$TOKEN_FILE"; then
+    rm -f "$tmp"
+    printf 'pickup: could not write %s, so the current token stays\n' "$TOKEN_FILE" >&2
+    return 0
+  fi
+  old="$VAULT_TOKEN"
+  VAULT_TOKEN="$cand"
+  # The old token is of no further use. A failed revoke leaves it to expire unrenewed in 7 days.
+  VAULT_TOKEN="$old" vault token revoke -self >/dev/null 2>&1 \
+    || printf 'pickup: could not revoke the old token; it expires unrenewed within 7 days\n' >&2
+  printf 'pickup: took the re-issued token; its 90-day cap ends %s\n' "$(date -u -d "@$cand_end" +%Y-%m-%d)"
+}
+pickup
 
 duration="$(vault token renew -format=json | jq -r '.auth.lease_duration')" \
   || die "renewal failed. The token may be past its explicit-max-ttl (90 days) and need reseeding with scripts/seed-claude-ops-vault-token.sh."
