@@ -495,23 +495,34 @@ def self_test() -> int:
         gave_up = False
     except urllib.error.HTTPError:
         gave_up = True
-    # main(): offline, a due entry exits 0 and a malformed one exits 1. The register is this
-    # repository's own, with one entry's date moved, so the floor and the code scan are real.
+    # main(): offline, due entries exit 0 and a malformed one exits 1. The register is this
+    # repository's own, so the floor and the code scan are real. Every entry's expiry is first
+    # set to none: the test must not depend on what is due in the real register on the day it
+    # runs, or a real expiry would fail this self-test and turn every pull request red again.
+    import copy
     import subprocess
     import tempfile
     exits = {}
     with open(REGISTER, encoding="utf-8") as fh:
-        doc = yaml.safe_load(fh)
-    for name, expiry in (("due", {"rule": "date", "date": dt.date.today() + dt.timedelta(days=5)}),
-                         ("malformed", {"rule": "weekly"})):
-        doc["secrets"][0]["expiry"] = expiry
+        real = yaml.safe_load(fh)
+    for e in real["secrets"]:
+        e["expiry"] = {"rule": "none"}
+        e.pop("superseded_by", None)
+    soon_rule = {"rule": "date", "date": dt.date.today() + dt.timedelta(days=5)}
+    for name, edits in (("none due", {}), ("two due", {0: soon_rule, 1: {"rule": "date", "date": dt.date.today() - dt.timedelta(days=2)}}),
+                        ("malformed and one due", {0: {"rule": "weekly"}, 1: soon_rule})):
+        doc = copy.deepcopy(real)
+        for i, rule in edits.items():
+            doc["secrets"][i]["expiry"] = rule
         with tempfile.NamedTemporaryFile("w", suffix=".yml", delete=False) as tmp:
             yaml.safe_dump(doc, tmp)
         run = subprocess.run([sys.executable, os.path.abspath(__file__)], capture_output=True, text=True,
                              env={**os.environ, "SECRETS_REGISTER": tmp.name, "GITHUB_ACTIONS": ""})
         os.unlink(tmp.name)
-        exits[name] = (run.returncode, "WARN" in run.stdout, "FAIL" in run.stdout, "ALERT" in run.stdout)
-    main_ok = exits == {"due": (0, True, False, False), "malformed": (1, False, True, False)}
+        lines = run.stdout.splitlines()
+        exits[name] = (run.returncode, sum(ln.startswith("WARN") for ln in lines),
+                       sum(ln.startswith("FAIL") for ln in lines), sum(ln.startswith("ALERT") for ln in lines))
+    main_ok = exits == {"none due": (0, 0, 0, 0), "two due": (0, 2, 0, 0), "malformed and one due": (1, 1, 1, 0)}
     ok = (main_ok and len(soon_due) == 1 and soon_due[0]["left"] == 7 and not soon_bad
           and good == ([], []) and len(past) == 1 and past[0]["left"] == -2
           and bool(badfield) and "pol (read)" in report and "field `k`" in report
@@ -533,7 +544,7 @@ def self_test() -> int:
     print(f"self-test: alert days (days left -> sends) -> {sends}{'' if sends == want else ' WRONG, want %s' % want}")
     print(f"self-test: 429 twice then ok -> {retried}; 429 forever raises -> {gave_up}; waits {waits[:2]}")
     print(f"self-test: unowned path -> {orphan or 'NO PROBLEM (wrong)'}")
-    print(f"self-test: offline main() (exit, WARN, FAIL, ALERT) -> {exits}{'' if main_ok else ' WRONG'}")
+    print(f"self-test: offline main() (exit, WARN lines, FAIL lines, ALERT lines) -> {exits}{'' if main_ok else ' WRONG'}")
     print("self-test: " + ("passed" if ok else "FAILED"))
     return 0 if ok else 1
 
