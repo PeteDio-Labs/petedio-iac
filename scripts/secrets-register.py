@@ -11,8 +11,15 @@ This script joins it with two other sources of truth:
 It fails (exit 1) when:
   - code reads a path that has no register entry, which means no owner
   - a register entry names a path that no code reads and that lists no `consumers_external`
-  - an entry expires within WARN_DAYS, or has already expired
   - (live) an entry's path is absent from Vault and the entry is not `optional`
+  - (live) an entry expires within WARN_DAYS, or has already expired
+
+An expiry never fails the offline run, which is the pull request check. A pull request cannot
+renew a credential, so a date that comes due would turn every pull request red until a person
+rotates the secret (2026-12-10, the claude-ops token). Offline, a due entry prints `WARN` and
+an Actions warning. The nightly live run owns expiry: it fails, and it prints one `ALERT` line
+on the days in ALERT_DAYS and on each day from DAILY_UNDER down, which the workflow sends as
+the DM. Other days print `ALERT-NONE`, so a due date sends a few messages, not one a night.
 
 It exits 2, never 0, when the examination itself was incomplete: no register entries, too few
 code files, or a Vault read that failed for any reason other than "absent". The last line says
@@ -22,7 +29,7 @@ Usage:
   scripts/secrets-register.py                 offline: register against code
   scripts/secrets-register.py --live          also read Vault KV metadata (nightly job)
   scripts/secrets-register.py --report [FILE] write the generated register as Markdown (stdout by default)
-  scripts/secrets-register.py --self-test     prove an entry that expires in 7 days fails
+  scripts/secrets-register.py --self-test     prove an entry that expires in 7 days is caught
 
 `--report` joins the register with the Vault policies in vault-config (which role can read each
 path), the code that reads it, and, in live mode, the last write time. It runs the same checks
@@ -41,6 +48,7 @@ import os
 import re
 import ssl
 import sys
+import time
 import urllib.error
 import urllib.request
 
@@ -57,7 +65,16 @@ SCAN_DIRS = ["scripts", "ansible", "environments", "modules", ".github"]
 SKIP_PREFIXES = ("environments/homelab/vault-config/",)
 SKIP_FILES = {"scripts/secrets-register.py"}
 SKIP_SUFFIXES = (".lock", ".png", ".crt", ".pem", ".md")
-WARN_DAYS = 21
+WARN_DAYS = 30
+# The nightly run alerts when an entry has exactly this many days left, and on every day once
+# DAILY_UNDER or fewer remain. A run missed on one of these days is covered by the next one.
+ALERT_DAYS = (30, 14, 7)
+DAILY_UNDER = 3
+ALERT_MAX = 900
+# Vault answers 429 under its rate limit quota, and the nightly run reads about 100 paths.
+RETRY_CODES = (429, 500, 502, 503, 504)
+RETRY_WAITS = (2, 5, 10, 20)
+READ_GAP = 0.15
 MIN_FILES = 40
 MIN_ENTRIES = 10
 
@@ -192,8 +209,11 @@ def expiry_of(entry: dict, updated: dt.datetime | None,
 
 
 def check(entries: list[dict], refs: dict[str, set[str]], today: dt.date,
-          metadata: dict[str, dict | None] | None) -> list[str]:
+          metadata: dict[str, dict | None] | None) -> tuple[list[str], list[dict]]:
+    """Return (problems, due). A problem is a defect in the register, the code or Vault. A due
+    item is an entry inside WARN_DAYS of its expiry, or past it: {path, left, when, why, rotation}."""
     problems: list[str] = []
+    due: list[dict] = []
     seen: set[str] = set()
     for e in entries:
         for field in ("path", "owner", "rotation", "expiry"):
@@ -247,11 +267,52 @@ def check(entries: list[dict], refs: dict[str, set[str]], today: dt.date,
         when, why = expiry_of(e, updated, expires)
         if when is not None:
             left = (when - today).days
-            if left < 0:
-                problems.append(f"{p}: expired {-left} days ago ({why})")
-            elif left < WARN_DAYS:
-                problems.append(f"{p}: expires in {left} days ({why})")
-    return problems
+            if left <= WARN_DAYS:
+                due.append({"path": p, "left": left, "when": when, "why": why,
+                            "rotation": str(e.get("rotation", "")).strip()})
+    return problems, due
+
+
+def due_text(d: dict) -> str:
+    if d["left"] < 0:
+        return f"{d['path']}: expired {-d['left']} days ago ({d['why']})"
+    return f"{d['path']}: expires in {d['left']} days ({d['why']})"
+
+
+def alerts_today(due: list[dict]) -> list[dict]:
+    """The due items that send a message today."""
+    return [d for d in due if d["left"] <= DAILY_UNDER or d["left"] in ALERT_DAYS]
+
+
+def alert_line(problems: list[str], due: list[dict]) -> str:
+    """One `ALERT <text>` line for the workflow to send, or `ALERT-NONE <reason>`."""
+    parts = [f"{due_text(d)}. To renew: {d['rotation'] or 'no rotation recorded'}"
+             for d in sorted(alerts_today(due), key=lambda d: d["left"])]
+    if problems:
+        parts.append(f"{len(problems)} register problem(s), first: {problems[0]}")
+    if not parts:
+        waiting = sorted(d["left"] for d in due)
+        return (f"ALERT-NONE {len(due)} entries are due, the nearest in {waiting[0]} days; "
+                f"the next message goes at {', '.join(map(str, ALERT_DAYS))} days or under {DAILY_UNDER + 1}"
+                if waiting else "ALERT-NONE nothing is due and nothing failed")
+    text = " | ".join(" ".join(p.split()) for p in parts)
+    if len(text) > ALERT_MAX:
+        text = text[:ALERT_MAX - 20].rstrip() + " ... (cut; see the run)"
+    return "ALERT Secrets register: " + text
+
+
+def vault_get(req: urllib.request.Request, ctx: ssl.SSLContext, sleep=time.sleep,
+              opener=urllib.request.urlopen) -> dict:
+    """GET with retries on a rate limit or a server error. Raises the last error."""
+    for wait in (*RETRY_WAITS, None):
+        try:
+            with opener(req, context=ctx, timeout=15) as resp:
+                return json.load(resp)
+        except urllib.error.HTTPError as err:
+            if err.code not in RETRY_CODES or wait is None:
+                raise
+            sleep(wait)
+    raise RuntimeError("unreachable")
 
 
 def vault_metadata(entries: list[dict]) -> tuple[dict[str, dict | None], int]:
@@ -270,8 +331,9 @@ def vault_metadata(entries: list[dict]) -> tuple[dict[str, dict | None], int]:
         req = urllib.request.Request(f"{addr}/v1/kv/metadata/{p[len('kv/'):]}",
                                      headers={"X-Vault-Token": token})
         try:
-            with urllib.request.urlopen(req, context=ctx, timeout=15) as resp:
-                data = json.load(resp)["data"]
+            if reads:
+                time.sleep(READ_GAP)
+            data = vault_get(req, ctx)["data"]
             reads += 1
             m = re.match(r"(.*?)(\.\d+)?Z$", data["updated_time"])
             if not m:
@@ -291,8 +353,9 @@ def vault_metadata(entries: list[dict]) -> tuple[dict[str, dict | None], int]:
                 reads += 1
                 out[p] = None
             else:
-                print(f"secrets-register: Vault answered {err.code} for {p}, so the read is incomplete.",
-                      file=sys.stderr)
+                print(f"secrets-register: Vault answered {err.code} for {p}"
+                      f"{' after %d tries' % (len(RETRY_WAITS) + 1) if err.code in RETRY_CODES else ''}"
+                      f", so the read is incomplete ({reads} paths read before it).", file=sys.stderr)
                 sys.exit(2)
         except (urllib.error.URLError, TimeoutError, KeyError, ValueError) as err:
             print(f"secrets-register: could not read {p}: {err}", file=sys.stderr)
@@ -354,46 +417,104 @@ def render_report(entries: list[dict], refs: dict[str, set[str]], grants: list[t
 
 
 def self_test() -> int:
-    """An entry that expires in 7 days must fail, and one that expires in 60 must not."""
+    """An entry that expires in 7 days must be due and must not be a problem. One that expires
+    in 60 days must be neither. The alert must go on its days and stay quiet between them."""
     today = dt.date(2026, 1, 1)
     refs = {"kv/services/probe": {"scripts/x.sh"}}
     base = {"path": "kv/services/probe", "owner": "pedro", "rotation": "manual"}
-    soon = dict(base, expiry={"rule": "date", "date": today + dt.timedelta(days=7)})
-    later = dict(base, expiry={"rule": "date", "date": today + dt.timedelta(days=60)})
-    bad = check([soon], refs, today, None)
+
+    def probs(*a):
+        return check(*a)[0]
+
+    def dues(*a):
+        return check(*a)[1]
+
+    def at(days):
+        return dict(base, expiry={"rule": "date", "date": today + dt.timedelta(days=days)})
+
+    soon, later = at(7), at(60)
+    soon_due, soon_bad = dues([soon], refs, today, None), probs([soon], refs, today, None)
     good = check([later], refs, today, None)
-    orphan = check([later], {**refs, "kv/services/other": {"scripts/y.sh"}}, today, None)
+    past = dues([at(-2)], refs, today, None)
+    orphan = probs([later], {**refs, "kv/services/other": {"scripts/y.sh"}}, today, None)
     # A quoted date, an unknown rule and an empty mapping must fail, not pass as "no expiry".
-    quoted = check([dict(base, expiry={"rule": "date", "date": "2027-01-01"})], refs, today, None)
-    unknown = check([dict(base, expiry={"rule": "weekly"})], refs, today, None)
-    empty = check([dict(base, expiry={})], refs, today, None)
+    quoted = probs([dict(base, expiry={"rule": "date", "date": "2027-01-01"})], refs, today, None)
+    unknown = probs([dict(base, expiry={"rule": "weekly"})], refs, today, None)
+    empty = probs([dict(base, expiry={})], refs, today, None)
     # A retired entry whose path is gone from Vault is correct; a live one is not.
     gone = {"kv/services/probe": None}
-    retired = check([dict(later, status="retired")], refs, today, gone)
-    live_gone = check([later], refs, today, gone)
-    blank = check([dict(later, owner=None, rotation="  ")], refs, today, None)
-    child = check([later], {**refs, "kv/services/probe/child": {"scripts/z.sh"}}, today, None)
-    wild = check([dict(later, path="kv/services/probe-*")], refs, today, None)
-    badfield = check([dict(later, fields=[{"name": "k"}])], refs, today, None)
+    retired = probs([dict(later, status="retired")], refs, today, gone)
+    live_gone = probs([later], refs, today, gone)
+    blank = probs([dict(later, owner=None, rotation="  ")], refs, today, None)
+    child = probs([later], {**refs, "kv/services/probe/child": {"scripts/z.sh"}}, today, None)
+    wild = probs([dict(later, path="kv/services/probe-*")], refs, today, None)
+    badfield = probs([dict(later, fields=[{"name": "k"}])], refs, today, None)
     # metadata_expires_at reads the recorded expiry, not the last write: a token rotated
-    # yesterday that expires in 5 days must still warn, and a missing expiry must fail.
+    # yesterday that expires in 5 days must still be due, and a missing expiry must fail.
     md = dict(base, expiry={"rule": "metadata_expires_at"})
     fresh = dt.datetime(2025, 12, 31, tzinfo=dt.timezone.utc)
-    md_soon = check([md], refs, today, {"kv/services/probe": {"updated": fresh, "version": 2,
-                                                              "expires": today + dt.timedelta(days=5)}})
-    md_none = check([md], refs, today, {"kv/services/probe": {"updated": fresh, "version": 2, "expires": None}})
+    md_soon = dues([md], refs, today, {"kv/services/probe": {"updated": fresh, "version": 2,
+                                                             "expires": today + dt.timedelta(days=5)}})
+    md_none = probs([md], refs, today, {"kv/services/probe": {"updated": fresh, "version": 2, "expires": None}})
     report = render_report([dict(later, fields=[{"name": "k", "rotation": "manual", "expiry": {"rule": "none"}}])],
                            refs, [("pol", "kv/services/probe", "read")], None, today)
-    ok = (bool(bad) and bool(badfield) and "pol (read)" in report and "field `k`" in report and not good and any("no owner" in p for p in orphan)
+    # The alert goes at 30, 14 and 7 days, daily from 3 days down and after expiry, and for any
+    # problem. Between those days a due entry sends nothing.
+    sends = {d: alert_line([], dues([at(d)], refs, today, None)).startswith("ALERT ")
+             for d in (31, 30, 29, 15, 14, 13, 7, 4, 3, 2, 0, -5)}
+    want = {31: False, 30: True, 29: False, 15: False, 14: True, 13: False, 7: True, 4: False,
+            3: True, 2: True, 0: True, -5: True}
+    problem_alert = alert_line(["x: absent from Vault"], [])
+    long_alert = alert_line(["p" * 5000], [])
+    # A rate limit is retried, and an error that outlasts the retries is raised.
+    waits: list[int] = []
+
+    def flaky(fails):
+        calls = {"n": 0}
+
+        class Resp:
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *a):
+                return False
+
+            def read(self, *a):
+                return b'{"data": {"ok": 1}}'
+
+        def opener(req, context=None, timeout=None):
+            calls["n"] += 1
+            if calls["n"] <= fails:
+                raise urllib.error.HTTPError("u", 429, "limited", None, None)
+            return Resp()
+        return opener
+
+    retried = vault_get(None, None, sleep=waits.append, opener=flaky(2)) == {"data": {"ok": 1}}
+    try:
+        vault_get(None, None, sleep=waits.append, opener=flaky(99))
+        gave_up = False
+    except urllib.error.HTTPError:
+        gave_up = True
+    ok = (len(soon_due) == 1 and soon_due[0]["left"] == 7 and not soon_bad
+          and good == ([], []) and len(past) == 1 and past[0]["left"] == -2
+          and bool(badfield) and "pol (read)" in report and "field `k`" in report
+          and any("no owner" in p for p in orphan)
           and quoted and unknown and empty and not retired and live_gone
-          and any("expires in 5" in p for p in md_soon) and any("expiry is unknown" in p for p in md_none)
+          and len(md_soon) == 1 and md_soon[0]["left"] == 5 and any("expiry is unknown" in p for p in md_none)
           and any("wildcard" in p for p in wild)
-          and len(blank) >= 2 and any("no owner" in p for p in child))
+          and len(blank) >= 2 and any("no owner" in p for p in child)
+          and sends == want and problem_alert.startswith("ALERT ") and "absent" in problem_alert
+          and len(long_alert) <= ALERT_MAX + 40 and "\n" not in long_alert
+          and alert_line([], []).startswith("ALERT-NONE ")
+          and retried and gave_up and waits[:2] == list(RETRY_WAITS[:2]))
     print(f"self-test: quoted date / unknown rule / empty expiry -> {bool(quoted and unknown and empty)}")
-    print(f"self-test: metadata expiry in 5 days -> {md_soon}; missing -> {md_none}")
+    print(f"self-test: metadata expiry in 5 days -> {[due_text(d) for d in md_soon]}; missing -> {md_none}")
     print(f"self-test: retired 404 passes -> {not retired}; live 404 fails -> {bool(live_gone)}")
-    print(f"self-test: 7-day entry -> {bad or 'NO PROBLEM (wrong)'}")
-    print(f"self-test: 60-day entry -> {good or 'no problems'}")
+    print(f"self-test: 7-day entry -> due {[due_text(d) for d in soon_due] or 'NOT DUE (wrong)'}, problems {soon_bad or 'none'}")
+    print(f"self-test: 60-day entry -> {good if good != ([], []) else 'not due, no problems'}")
+    print(f"self-test: expired entry -> {[due_text(d) for d in past] or 'NOT DUE (wrong)'}")
+    print(f"self-test: alert days (days left -> sends) -> {sends}{'' if sends == want else ' WRONG, want %s' % want}")
+    print(f"self-test: 429 twice then ok -> {retried}; 429 forever raises -> {gave_up}; waits {waits[:2]}")
     print(f"self-test: unowned path -> {orphan or 'NO PROBLEM (wrong)'}")
     print("self-test: " + ("passed" if ok else "FAILED"))
     return 0 if ok else 1
@@ -415,9 +536,19 @@ def main() -> int:
     refs, nfiles = scan_code()
     metadata, reads = (vault_metadata(entries) if args.live else (None, 0))
 
-    problems = check(entries, refs, today, metadata)
+    problems, due = check(entries, refs, today, metadata)
+    out = sys.stderr if args.report == "-" else sys.stdout
     for p in problems:
-        print(f"FAIL {p}", file=sys.stderr if args.report == "-" else sys.stdout)
+        print(f"FAIL {p}", file=out)
+    for d in due:
+        # Live, a due entry fails the nightly run. Offline it warns: a pull request cannot renew
+        # a credential, so it must not go red on one.
+        print(f"{'DUE ' if args.live else 'WARN'} {due_text(d)}", file=out)
+        if not args.live and os.environ.get("GITHUB_ACTIONS") and not args.report:
+            print(f"::warning title=secrets-register::{due_text(d)}. This does not fail the pull request. "
+                  "The nightly job alerts on it.")
+    if args.live and not args.report:
+        print(alert_line(problems, due))
     grants, npol = scan_policies()
     if args.report:
         if npol < 5:
@@ -434,14 +565,15 @@ def main() -> int:
     summary = (f"examined {len(entries)} register entries, {len(refs)} distinct kv references "
                f"in {nfiles} files; vault: " +
                (f"{reads} metadata reads, {absent} absent" if args.live else "not read (offline)") +
-               f"; {len(problems)} problems")
+               f"; {len(problems)} problems, {len(due)} due within {WARN_DAYS} days"
+               + ("" if args.live else " (due entries warn offline and fail the nightly run)"))
     summary += f"; {npol} policies, {len(grants)} grants" if args.report else ""
     print(summary, file=sys.stderr if args.report == "-" else sys.stdout)
     if len(entries) < MIN_ENTRIES or nfiles < MIN_FILES:
         print(f"secrets-register: below the floor ({MIN_ENTRIES} entries, {MIN_FILES} files), "
               "so this run examined too little to pass.", file=sys.stderr)
         return 2
-    return 1 if problems else 0
+    return 1 if problems or (args.live and due) else 0
 
 
 if __name__ == "__main__":
