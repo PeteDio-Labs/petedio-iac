@@ -1,0 +1,50 @@
+# operator-recover.yml: let the operator sign claude-ops back in and restart its two Remote
+# Control servers from a phone. Included from tasks/main.yml behind claude_operator_recover_enable.
+#
+# WHY. Remote Control logins lapse, and the only other fix is the Proxmox node shell
+# (`pct enter 247`, `su - claude-ops`, `claude /login`) or a Mac. Pedro could do neither on
+# 2026-12-04. The operator has no sudo by design (PET-725/PET-714), so this grants exactly one
+# root-owned program, claude-ops-recover, and nothing else.
+#
+# THE ESCAPE RISKS, AND WHY THEY DO NOT APPLY.
+#   - `sudo -u claude-ops claude ...` would hand Pedro a full Claude session, whose `!cmd`
+#     runs a shell as claude-ops, with its Vault token and root SSH to the nodes. The grant
+#     never names claude-ops as the target and never runs the REPL.
+#   - The wrapper runs `claude auth login`, which only does OAuth. It takes no caller
+#     arguments, rebuilds the environment with env -i, and the sudoers line names the three
+#     argument lists, so `sudo claude-ops-recover login --anything` is refused.
+#   - GOTCHAS.md "A sudoers grant belongs to the UID" (PET-408): a session running as the
+#     operator inherits the grant. The claude-vault session does. The grant lets it restart
+#     two units and start a login that needs a code from Pedro's browser. It adds no read
+#     of Vault, no write to a file and no command run. The break-glass token the session
+#     holds is a far larger power than this grant.
+- name: Install sudo
+  ansible.builtin.apt:
+    name: sudo
+    state: present
+
+- name: Install claude-ops-recover
+  ansible.builtin.template:
+    src: claude-ops-recover.j2
+    dest: /usr/local/sbin/claude-ops-recover
+    owner: root
+    group: root
+    mode: "0755"
+
+# validate: visudo refuses a bad file before it lands, so a typo cannot lock sudo out.
+# A literal managed-file comment: ansible_managed is defined for the template module only.
+- name: Grant the operator claude-ops-recover and nothing else
+  ansible.builtin.copy:
+    dest: /etc/sudoers.d/claude-ops-recover
+    owner: root
+    group: root
+    mode: "0440"
+    validate: /usr/sbin/visudo -cf %s
+    content: |
+      # Managed by Ansible (roles/claude-code, operator-recover.yml). Do not edit.
+      Defaults:{{ claude_operator_user }} env_reset, secure_path="/usr/local/sbin:/usr/sbin:/usr/bin:/sbin:/bin"
+      Cmnd_Alias CLAUDE_OPS_RECOVER = \
+        /usr/local/sbin/claude-ops-recover status, \
+        /usr/local/sbin/claude-ops-recover login, \
+        /usr/local/sbin/claude-ops-recover restart
+      {{ claude_operator_user }} ALL=(root) NOPASSWD: CLAUDE_OPS_RECOVER

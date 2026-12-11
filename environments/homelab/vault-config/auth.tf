@@ -283,6 +283,7 @@ resource "vault_jwt_auth_backend_role" "plane_ci" {
   }
   token_policies = [vault_policy.plane_ci.name]
   token_ttl      = 300
+  token_max_ttl  = 300
 }
 
 # deploy-tracker role → deploy-tracker policy. The deploy- prefix lets the gated vault-config apply
@@ -304,6 +305,7 @@ resource "vault_jwt_auth_backend_role" "tracker_ci" {
   }
   token_policies = [vault_policy.tracker_ci.name]
   token_ttl      = 300
+  token_max_ttl  = 300
 }
 
 # infra-reconcile role → infra-reconcile policy (PET-294). The nightly job in
@@ -493,4 +495,44 @@ resource "vault_jwt_auth_backend_role" "deploy_terraform_plan" {
   token_policies = [vault_policy.terraform_plan.name]
   token_ttl      = 900
   token_max_ttl  = 900
+}
+
+# deploy-media-plan: petedio-media-iac's terraform-plan-pr.yml role. It plans a same-repo pull
+# request's media Terraform on the homelab runner and comments the result.
+#
+# ⚠ BOUND TO THE WORKFLOW AND THE EVENT, as deploy-terraform-plan is. workflow_run runs main's copy
+# of the file, so a pull request cannot change which code mints this role. The role reads only
+# kv/iac/minio and kv/iac/proxmox (policies.tf). The gated apply's guard allowlists petedio-iac
+# alone, so a Mac `apply-vault-config.sh` creates this role.
+resource "vault_jwt_auth_backend_role" "deploy_media_plan" {
+  backend           = vault_jwt_auth_backend.github.path
+  role_name         = "deploy-media-plan"
+  role_type         = "jwt"
+  user_claim        = "actor"
+  bound_audiences   = [var.github_oidc_audience]
+  bound_claims_type = "string"
+  bound_claims = {
+    repository   = var.media_repo
+    ref          = "refs/heads/main"
+    event_name   = "workflow_run"
+    workflow_ref = "${var.media_repo}/.github/workflows/terraform-plan-pr.yml@refs/heads/main"
+  }
+  token_policies = [vault_policy.deploy_media_plan.name]
+  token_ttl      = 900
+  token_max_ttl  = 900
+}
+
+# llm-gateway on 237 (llm-gateway#5): reads kv/services/anthropic and nothing else. Both CIDR lists pin
+# the login and every token to 237, so a secret_id copied off the host logs in nowhere else. A secret_id
+# lives for var.approle_secret_id_ttl. When it ends, the gateway reports vault_denied to Loki and the
+# hosted lanes switch off until scripts/seed-llm-gateway-anthropic.sh mints a new one.
+resource "vault_approle_auth_backend_role" "llm_gateway" {
+  backend               = vault_auth_backend.approle.path
+  role_name             = "llm-gateway"
+  token_policies        = [vault_policy.llm_gateway.name]
+  token_ttl             = 600
+  token_max_ttl         = 1800
+  secret_id_ttl         = var.approle_secret_id_ttl
+  secret_id_bound_cidrs = ["192.168.50.237/32"]
+  token_bound_cidrs     = ["192.168.50.237/32"]
 }

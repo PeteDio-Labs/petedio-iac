@@ -1,0 +1,10 @@
+[Unit]
+Description=Compare the running Vault with the newest release (roles/vault-release-watch)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+Environment=VAULT_RELEASE_HEALTH={{ vault_release_watch_health_url }}
+Environment=VAULT_RELEASE_OUT={{ vault_release_watch_textfile_dir }}/vault_release.prom
+ExecStart=/usr/local/sbin/vault-release-watch

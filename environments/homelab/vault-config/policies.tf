@@ -225,12 +225,23 @@ resource "vault_policy" "ansible" {
       capabilities = ["read"]
     }
 
+    # A deny beats the wildcard above. These two secrets edit the lab's Cloudflare settings,
+    # and no Ansible play reads them: the keys.yml apply job and the seed scripts reach them
+    # through their own roles. PET-994.
+    path "kv/data/services/keys-cloudflare" {
+      capabilities = ["deny"]
+    }
+
+    path "kv/data/services/failover-dns" {
+      capabilities = ["deny"]
+    }
+
     # kv/db/* — the per-database owner passwords declared in databases.tf.
     #
     # WHY ANSIBLE NEEDS THIS AT ALL. Until Plane, every database password was consumed
     # only by Terraform (ci-read) — Ansible never rendered a connection string, because
     # the apps holding one either got it from a kv/services/<app> secret or built it on
-    # the box. configure-plane.yml is the first play to render a DATABASE_URL, so
+    # the box. services/configure-plane.yml is the first play to render a DATABASE_URL, so
     # scripts/deploy-plane.sh must read kv/db/plane under this policy. Without it the
     # deploy dies at "permission denied" on a path it can see but not read — the same
     # failure mode the ci-read comment warns about, one policy over.
@@ -374,6 +385,28 @@ resource "vault_policy" "pete_bot_cd" {
     # an absent path leaves the assistant off. A copy of one caller token, so pete-bot-cd never
     # reads kv/services/media/dashboard itself.
     path "kv/data/services/lab-agent-media" {
+      capabilities = ["read"]
+    }
+
+    # media-doctor's caller bearer (PET-976), the read-only media diagnosis that lab-agent's ask_doctor calls.
+    # Optional: an absent path leaves it uninstalled. The play fails a deploy that would drop an installed
+    # token, so this read has to be granted before the deploy workflow asks for it.
+    path "kv/data/services/lab-agent-doctor" {
+      capabilities = ["read"]
+    }
+
+    # llm-gateway's bearer (PET-964), the model queue and audit that lab-agent and pete-bot call.
+    # Optional: an absent path leaves it uninstalled. The play fails a deploy that would drop an
+    # installed token, so this read has to be granted before the deploy workflow asks for it.
+    path "kv/data/services/llm-gateway" {
+      capabilities = ["read"]
+    }
+
+    # The same bearer as the key manager mints it (PET-986): keys.yml writes and rotates
+    # kv/callers/internal/llm-gateway-shared, field token. deploy.yml reads this path first and keeps
+    # kv/services/llm-gateway ask_token as the fallback. One exact name, read only: the guard's
+    # INTERNAL_READS table allows pete-bot-cd this key and no other under kv/callers.
+    path "kv/data/callers/internal/llm-gateway-shared" {
       capabilities = ["read"]
     }
 
@@ -726,6 +759,39 @@ resource "vault_policy" "claude_ops" {
     }
 
     path "kv/data/services/vault-snapshots" {
+      capabilities = ["read"]
+    }
+  EOT
+}
+
+# deploy-media-plan: what petedio-media-iac's terraform-plan-pr.yml may read. The MinIO keys for the
+# state backend and the Proxmox API token, and nothing else. It has no read of kv/iac/lxc-ssh (root
+# on every LXC): the plan uses a placeholder public key, because modules/proxmox-lxc ignores changes
+# to initialization[0].user_account. Add a path here only with a comment naming the plan step that
+# reads it.
+resource "vault_policy" "deploy_media_plan" {
+  name = "deploy-media-plan"
+
+  policy = <<-EOT
+    path "kv/data/iac/minio" {
+      capabilities = ["read"]
+    }
+
+    path "kv/data/iac/proxmox" {
+      capabilities = ["read"]
+    }
+  EOT
+}
+
+# llm-gateway's own login (llm-gateway#5). With LLM_ANTHROPIC_ENABLED on, the gateway on 237 reads the
+# hosted Anthropic key itself, at runtime, so a Vault seal at 02:45 or a key rotation needs no redeploy.
+# EXACTLY ONE PATH, read only. The key lives at kv/services/anthropic (api_key), which no other policy reads.
+# Applies from the Mac with the other privileged policies: the gated apply refuses a policy of this name.
+resource "vault_policy" "llm_gateway" {
+  name = "llm-gateway"
+
+  policy = <<-EOT
+    path "kv/data/services/anthropic" {
       capabilities = ["read"]
     }
   EOT

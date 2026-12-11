@@ -171,9 +171,26 @@
     # Callers that may use tracerr's write tools (search_missing, blocklist_release,
     # refresh_plex). Every caller not listed stays read-only. Each name must also be a
     # token_<name> field in kv/services/media/dashboard: tracerr stops at startup on one
-    # that is not. lab-agent is deliberately absent. batsy joined on Pedro's word
-    # (2026-11-09, PET-904).
-    mtrace_write_callers: ["bobbert", "batsy"]
+    # that is not. batsy joined on Pedro's word (2026-11-09, PET-904). lab-agent joined on
+    # Pedro's word (2026-11-15, MED-22) with ONE tool: see mtrace_write_scopes.
+    # claude-mac, the Mac Claude session, joined on Pedro's word (2026-12-06, PET-977) with
+    # every write tool: it has no mtrace_write_scopes entry.
+    mtrace_write_callers: ["bobbert", "batsy", "lab-agent", "claude-mac"]
+    # A caller named here may use only these write tools; tracerr answers 403 on the rest.
+    # A write caller absent here may use all of them. lab-agent cannot update a service. It can run a search, request_replace_movie, which deletes one
+    # movie's file, request_plex_refresh, which scans one library section and deletes nothing, and
+    # request_grab_release, which grabs the one release Radarr rejected only for the seeder minimum.
+    # The Discord Confirm tap gates all of them. request_replace_movie joined on Pedro's word
+    # (2026-12-04) after The Runner and Fear Street downloaded as the wrong films. request_plex_refresh
+    # joined on Pedro's word (2026-12-06, MED-38) for a title imported but not shown in Plex.
+    # request_grab_release joined on Pedro's word (2026-12-06, MED-35): it overrides one seeder rejection
+    # and nothing else; tracerr refuses any other rejection, a movie with a file, and a changed release.
+    # request_blocklist joined on Pedro's word (2026-12-08, "do them all"): it removes one title's failing queue items and
+    # blocklists their releases, and a live call is bound to the queue ids its dry run named (petedio-media-control#56).
+    # request_seerr_sync joined on Pedro's word (2026-12-06, PET-976): it starts seerr's availability-sync job
+    # and no other job; it takes no argument but dry_run and refuses while the job runs.
+    mtrace_write_scopes:
+      lab-agent: ["search_missing", "request_replace_movie", "request_plex_refresh", "request_grab_release", "request_seerr_sync", "request_blocklist"]
 
   pre_tasks:
     - name: Assert the LAN bind and allowlist are sane
@@ -251,10 +268,12 @@
       ansible.builtin.assert:
         that:
           - mtrace_write_callers | difference(mtrace_caller_tokens.keys() | list) | length == 0
+          - mtrace_write_scopes.keys() | list | difference(mtrace_write_callers) | length == 0
         fail_msg: >-
           mtrace_write_callers names a caller with no token_<name> field in
           kv/services/media/dashboard. mtrace would stop at startup. Create the token
-          with scripts/mtrace-caller-token.sh, or remove the name.
+          with scripts/mtrace-caller-token.sh, or remove the name. A name in mtrace_write_scopes
+          must also be in mtrace_write_callers.
       no_log: true
 
     # Without this the play would install a stale binary, or none, and the service would
@@ -372,13 +391,18 @@
     # unknown host is a hard failure, and StrictHostKeyChecking=accept-new only helps the
     # first time if something is there to write to. Doing it here means the first real
     # question does not fail on seven unknown hosts.
+    # plex-remote (244) is not scanned here: its sshd is reachable only from pve03, so 237 cannot
+    # scan it. tracerr reaches it with `ssh -J` through pve03 (key from media/configure-tracerr-plex-remote.yml),
+    # and StrictHostKeyChecking=accept-new records 244's key on first use. pve03's own key is
+    # pre-seeded below, so the jump hop is checked.
     - name: Pre-seed the media hosts' ssh host keys
       ansible.builtin.shell:
         cmd: >-
           ssh-keyscan -T 5 -H
           192.168.50.33 192.168.50.15 192.168.50.16 192.168.50.20
-          192.168.50.21 192.168.86.236
+          192.168.50.21 192.168.86.253 192.168.50.10
           > {{ mtrace_dir }}/.ssh/known_hosts.new
+          && grep -c ssh-ed25519 {{ mtrace_dir }}/.ssh/known_hosts.new
           && mv {{ mtrace_dir }}/.ssh/known_hosts.new {{ mtrace_dir }}/.ssh/known_hosts
       changed_when: true
 

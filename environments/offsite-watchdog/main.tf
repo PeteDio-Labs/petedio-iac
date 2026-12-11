@@ -188,3 +188,8 @@ output "heartbeat_url" {
   description = "Where the lab POSTs its heartbeat. Store it with scripts/seed-aws-watchdog-vault.sh --heartbeat-url."
   value       = aws_lambda_function_url.fn.function_url
 }
+
+output "events_url" {
+  description = "Where the lab POSTs a JSON list of event lines, with the same secret header as the heartbeat. Each event lands in the function's log group as a lab_event line."
+  value       = "${aws_lambda_function_url.fn.function_url}events"
+}

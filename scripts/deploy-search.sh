@@ -47,6 +47,9 @@ TMP="$(mktemp -d)"; trap 'rm -rf "$TMP"' EXIT
 umask 077
 vault kv get -format=json "$SECRET_PATH" >"$TMP/search.json"
 vault kv get -format=json "$APP_PATH" >"$TMP/app.json"
+# Callers the key manager minted (kv/callers/internal/search-<caller>, PET-978) win over a
+# legacy token_<caller> field.
+"$REPO_ROOT/scripts/internal-callers.sh" search "$TMP/internal.json"
 python3 -c '
 import json, sys, yaml
 d = json.load(open(sys.argv[2]))["data"]["data"]
@@ -55,6 +58,7 @@ missing = [f for f in ("app_id", "installation_id", "app_pem") if not app.get(f)
 if missing:
     sys.exit("kv/services/claude-workspace-mirror lacks " + ", ".join(missing) + ": run scripts/seed-workspace-mirror-vault.sh.")
 callers = {k[len("token_"):]: v for k, v in d.items() if k.startswith("token_") and v}
+callers.update(json.load(open(sys.argv[4])))
 if not callers:
     sys.exit("kv/services/search has no token_<name> field: run scripts/search-secrets.sh create claude.")
 if not d.get("plane_api_key"):
@@ -67,8 +71,8 @@ yaml.safe_dump({
     "search_plane_api_key": d.get("plane_api_key", ""),
 }, open(sys.argv[1], "w"))
 print("  callers: " + ", ".join(sorted(callers)))
-' "$TMP/extra.yml" "$TMP/search.json" "$TMP/app.json"
-rm -f "$TMP/search.json" "$TMP/app.json"
+' "$TMP/extra.yml" "$TMP/search.json" "$TMP/app.json" "$TMP/internal.json"
+rm -f "$TMP/search.json" "$TMP/app.json" "$TMP/internal.json"
 
 step "Running configure-search.yml"
 cd "$REPO_ROOT/ansible"

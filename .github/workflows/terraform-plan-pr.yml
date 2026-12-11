@@ -53,7 +53,8 @@ jobs:
     timeout-minutes: 10
     permissions:
       contents: read
-      pull-requests: write # comment only; no id-token, so no Vault and no OIDC
+      pull-requests: write # comment and commit status only; no id-token, so no Vault and no OIDC
+      statuses: write
     concurrency:
       group: tf-plan-inspect-${{ github.event.workflow_run.pull_requests[0].number || github.event.workflow_run.head_branch }}
       cancel-in-progress: true
@@ -180,6 +181,25 @@ jobs:
           FLAG=""; [ "$VERDICT" = "noplan" ] && FLAG="--update-only"
           python3 -I scripts/tf-plan-gh.py upsert "$PR" comment.md $FLAG
 
+      # The destroy gate must not be absent while a plan is coming or when none could run, because
+      # a missing status reads as "nothing wrong". Pending until the plan job judges it; failure
+      # when a guard refused or errored, since nothing then examined the plan.
+      - name: Set the destroy-gate status
+        if: always() && steps.verdict.outputs.verdict != '' && steps.verdict.outputs.verdict != 'noplan'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERDICT: ${{ steps.verdict.outputs.verdict }}
+        run: |
+          set -euo pipefail
+          CUR=$(python3 -I scripts/tf-plan-gh.py head-sha "${{ steps.pr.outputs.number }}")
+          [ "$CUR" = "$HEAD_SHA" ] || exit 0
+          if [ "$VERDICT" = ok ]; then
+            python3 -I scripts/tf-plan-gh.py set-status "$HEAD_SHA" pending "Waiting for the plan to be judged."
+          else
+            python3 -I scripts/tf-plan-gh.py set-status "$HEAD_SHA" failure "No plan ran for this head ($VERDICT). Plan locally; a Destroy-ok line cannot clear this. Push a change that plans, or Pedro merges."
+          fi
+
       # A refusal is not a plan. Colour the check so a green run never stands for work not done.
       - name: Fail when a guard refused or could not run
         if: always() && (steps.verdict.outputs.verdict == 'refused' || steps.verdict.outputs.verdict == 'error')
@@ -198,6 +218,7 @@ jobs:
       contents: read
       id-token: write
       pull-requests: write
+      statuses: write
     concurrency:
       group: tf-plan-run-${{ github.event.workflow_run.pull_requests[0].number || github.event.workflow_run.head_branch }}
       cancel-in-progress: true
@@ -293,16 +314,20 @@ jobs:
           set -euo pipefail
           # Main's lock file replaces the PR's, and init may not change it.
           cp "$GITHUB_WORKSPACE/environments/homelab/.terraform.lock.hcl" .terraform.lock.hcl
-          # plan.json holds sensitive inputs. Keep it owner-only; the cleanup step deletes it.
+          # The plan, its JSON and its log hold sensitive inputs. Write them to a fresh mode-0700
+          # directory outside the PR's tree. A file the PR checked in with the same name (plan.json)
+          # would keep its readable mode, because umask applies to new files only.
           umask 077
+          PLAN_DIR=$(mktemp -d "$RUNNER_TEMP/tfplan.XXXXXX")
+          chmod 700 "$PLAN_DIR"
           terraform init -input=false -lockfile=readonly
-          terraform plan -input=false -no-color -lock=false -out=tfplan > plan.log 2>&1 || {
-            { grep -m1 'Error:' plan.log || true; } | cut -c1-100 | sed 's/^/plan.log: /'
+          terraform plan -input=false -no-color -lock=false -out="$PLAN_DIR/tfplan" > "$PLAN_DIR/plan.log" 2>&1 || {
+            { grep -m1 'Error:' "$PLAN_DIR/plan.log" || true; } | cut -c1-100 | sed 's/^/plan.log: /'
             echo "::error::terraform plan failed (first error above)"; exit 1; }
-          terraform show -json tfplan > plan.json
+          terraform show -json "$PLAN_DIR/tfplan" > "$PLAN_DIR/plan.json"
           SRC=0
           {
-            python3 -I "$GITHUB_WORKSPACE/scripts/tf-plan-summary.py" plan.json || SRC=$?
+            python3 -I "$GITHUB_WORKSPACE/scripts/tf-plan-summary.py" "$PLAN_DIR/plan.json" || SRC=$?
             echo; echo "_Plan of the merge of this pull request (head \`${HEAD_SHA:0:7}\`) into main, with \`-lock=false\`. Nothing was applied._"
           } > "$GITHUB_WORKSPACE/comment.md"
           # A summary that read nothing is a failure, and its text stays in the comment.
@@ -336,9 +361,20 @@ jobs:
           fi
           python3 -I scripts/tf-plan-gh.py upsert "$PR" comment.md
 
+      # A plan that removes resources sets the `destroy-gate` commit status to failure on the PR
+      # head until the PR body has `Destroy-ok: <reason>`. A workflow_run check would land on
+      # main's commit and never show on the PR, so this is a status. It reads the plan comment
+      # and the PR body; it holds no extra credential.
+      - name: Gate a plan that removes resources
+        if: always() && hashFiles('comment.md') != '' && steps.plan.outcome == 'success'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 -I scripts/tf-plan-gh.py destroy-gate "$PR" "$HEAD_SHA"
+
       # The runner persists between jobs. Delete the checkout, the plan and its JSON, which holds
       # sensitive inputs, on success, failure and cancellation.
       - name: Remove plan files
         if: always()
         shell: bash
-        run: rm -rf pr comment.md body.md
+        run: rm -rf pr comment.md body.md "$RUNNER_TEMP"/tfplan.*

@@ -7,7 +7,7 @@
 locals {
   csp = join("; ", [
     "default-src 'self'",
-    "script-src 'self' https://static.cloudflareinsights.com",
+    var.allow_inline_script ? "script-src 'self' 'unsafe-inline' https://static.cloudflareinsights.com" : "script-src 'self' https://static.cloudflareinsights.com",
     "style-src 'self' 'unsafe-inline'",
     "font-src 'self'",
     "img-src 'self' data:",

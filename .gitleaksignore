@@ -4,3 +4,5 @@ a8ddb8598c9ae6b23192231879e207973a5c8cae:ansible/roles/hashicorp-apt/defaults/ma
 dca45c21df6b81cef8b61a03e4fd616155d5ce1a:ansible/playbooks/configure-pete-bot.yml:generic-api-key:106
 # False positive: the Cloudflare Access audience tag of mcp-media.pdlab.dev, a public identifier that appears in every Access JWT. It is the value the media MCP door checks, not a credential.
 13ad6d6037861f994dedd62e81099e8cb78d4ebe:ansible/playbooks/configure-media-dash.yml:generic-api-key:156
+# False positive: the made-up secret a fake `aws iam create-access-key` prints in a test fixture. No real key has that value (PET-932).
+c7167b940e92313abc85468bd82ee21a28e34809:scripts/test-seed-authentik-standby.sh:generic-api-key:42

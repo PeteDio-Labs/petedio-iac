@@ -1,0 +1,23 @@
+# Managed by Ansible: roles/prometheus (PET-958). Edit the role's defaults, not this file.
+modules:
+  http_2xx:
+    prober: http
+    timeout: 8s
+    http:
+      preferred_ip_protocol: ip4
+      valid_status_codes: []
+  # Vault answers on a certificate from the lab CA, which this host does not trust by default.
+  # Only this module skips verification, and only the Vault target uses it.
+  http_2xx_insecure:
+    prober: http
+    timeout: 8s
+    http:
+      preferred_ip_protocol: ip4
+      valid_status_codes: []
+      tls_config:
+        insecure_skip_verify: true
+  tcp_connect:
+    prober: tcp
+    timeout: 5s
+    tcp:
+      preferred_ip_protocol: ip4

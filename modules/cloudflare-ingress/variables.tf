@@ -65,11 +65,18 @@ variable "routes" {
     allowed_idps        = optional(list(string), [])
     access_email_domain = optional(string)
     access_emails       = optional(list(string), [])
+    # false: keep the ingress rule and create no CNAME, because the caller owns the record. A
+    # failover hostname uses it, so the record can point at another tunnel (PET-932).
+    dns = optional(bool, true)
     # Agents from secrets/callers.yml, each let through by its Cloudflare Access service token,
     # sent in the one header Authorization. Needs access = true. The module finds each token by
     # its name, agent-<name>, which keys.yml gives it.
     agents           = optional(list(string), [])
     session_duration = optional(string, "24h")
+
+    # Browser origins that may call this gated route with the viewer's Access cookie (CORS).
+    # Empty (the default) leaves cors_headers unset, so every other app plans unchanged.
+    cors_allowed_origins = optional(list(string), [])
 
     # Omit entirely for ordinary browser-gated apps (the default): a null here
     # leaves oauth_configuration unset, which is the pre-Managed-OAuth behaviour.

@@ -24,8 +24,11 @@ module "cloudflare_ingress" {
 
   # KEEP — live services. Everything else is dropped by the ingress rewrite.
   routes = {
-    "auth.pdlab.dev" = { service = "http://192.168.50.119:9000" } # Authentik
-    "seer.pdlab.dev" = { service = "http://192.168.50.33:5055" }  # Overseerr
+    # Authentik on LXC 119. The rule stays here so the lab copy answers whenever the record points
+    # at this tunnel. The record itself lives in cloudflare-authentik-aws.tf, which points it at
+    # this tunnel or at the authentik-aws one by var.authentik_side (PET-932).
+    "auth.pdlab.dev" = { service = "http://192.168.50.119:9000", dns = false }
+    "seer.pdlab.dev" = { service = "http://192.168.50.33:5055" } # Overseerr
 
     # docker.pdlab.dev / registry.pdlab.dev REMOVED from the tunnel — Nexus is
     # gone, replaced by zot on the same LXC. The registry is deliberately no
@@ -64,6 +67,8 @@ module "cloudflare_ingress" {
       access        = true
       allowed_idps  = [cloudflare_zero_trust_access_identity_provider.authentik.id]
       access_emails = ["pedelgadillo@gmail.com"]
+      # The upstream Access session. The 24h default signs the portal out of this server daily.
+      session_duration = "720h"
 
       managed_oauth = {
         # The Zero Trust dashboard's admin sign-in ("Authenticate server") redirects here (PET-839).
@@ -87,6 +92,8 @@ module "cloudflare_ingress" {
       access        = true
       allowed_idps  = [cloudflare_zero_trust_access_identity_provider.authentik.id]
       access_emails = ["pedelgadillo@gmail.com"]
+      # The upstream Access session. The 24h default signs the portal out of this server daily.
+      session_duration = "720h"
 
       managed_oauth = {
         # The Zero Trust dashboard's admin sign-in ("Authenticate server") redirects here (PET-839).
@@ -111,6 +118,8 @@ module "cloudflare_ingress" {
       access        = true
       allowed_idps  = [cloudflare_zero_trust_access_identity_provider.authentik.id]
       access_emails = ["pedelgadillo@gmail.com"]
+      # The upstream Access session. The 24h default signs the portal out of this server daily.
+      session_duration = "720h"
       # The Muse agents (PET-904). Each sends its service token in Authorization, and tracerr maps
       # the JWT's client id to the name through mtrace_mcp_access_agents.
       agents = ["bobbert", "batsy"]
@@ -137,6 +146,13 @@ module "cloudflare_ingress" {
       access        = true
       allowed_idps  = [cloudflare_zero_trust_access_identity_provider.authentik.id]
       access_emails = ["pedelgadillo@gmail.com"]
+      # The dashboard on staging-dash.pdlab.dev reads GET /api/dashboard here with Pedro's own
+      # Access cookie. The two hosts share the site pdlab.dev, so the cookie is sent. No token
+      # is stored anywhere, and the JWT check on 237 still runs.
+      cors_allowed_origins = ["https://staging-dash.pdlab.dev"]
+      # Caddy on staging-249 proxies /api/ here with the `staging` service token (PET-942), so the
+      # staging dashboard needs no cookie. pete-bot admits that token read-only (pete-bot#144).
+      agents = ["staging"]
     }
 
     # Portfolio staging, a copy of pdlab.dev served by Caddy on staging-249 (LXC 249). A
@@ -145,6 +161,16 @@ module "cloudflare_ingress" {
     # stays open as the fallback over Tailscale. access_emails is the whole boundary: keep it to Pedro.
     "staging.pdlab.dev" = {
       service       = "http://192.168.50.249:8080"
+      access        = true
+      allowed_idps  = [cloudflare_zero_trust_access_identity_provider.authentik.id]
+      access_emails = ["pedelgadillo@gmail.com"]
+    }
+
+    # Lab dashboard staging: the fixtures-only build on staging-249's :8081 site. Same boundary as
+    # staging.pdlab.dev: Access with the Authentik login and Pedro's email. The origin serves
+    # synthetic data and holds no secret.
+    "staging-dash.pdlab.dev" = {
+      service       = "http://192.168.50.249:8081"
       access        = true
       allowed_idps  = [cloudflare_zero_trust_access_identity_provider.authentik.id]
       access_emails = ["pedelgadillo@gmail.com"]
@@ -210,10 +236,6 @@ import {
 }
 
 # Adopt the existing keep CNAMEs (record IDs from the live pdlab.dev zone).
-import {
-  to = module.cloudflare_ingress.cloudflare_dns_record.route["auth.pdlab.dev"]
-  id = "${local.cloudflare_zone_id}/61c79a4269f9bd3113d1f306219009e9"
-}
 import {
   to = module.cloudflare_ingress.cloudflare_dns_record.route["seer.pdlab.dev"]
   id = "${local.cloudflare_zone_id}/553f672178651906b01c66cdca2c9de7"

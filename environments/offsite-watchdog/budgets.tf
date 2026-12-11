@@ -51,6 +51,18 @@ resource "aws_budgets_budget" "credit_burn" {
     subscriber_email_addresses = var.budget_alert_emails
   }
 
+  # The billing alarm (PET-966). A CloudWatch billing alarm needs an SNS topic in us-east-1, which
+  # the organization's service control policy denies. This notification emails at an absolute
+  # amount instead, lower than the monthly limit so it warns first. A budget holds 5 notifications
+  # at most, and this is the fifth.
+  notification {
+    comparison_operator        = "GREATER_THAN"
+    threshold                  = var.billing_alarm_usd
+    threshold_type             = "ABSOLUTE_VALUE"
+    notification_type          = "ACTUAL"
+    subscriber_email_addresses = var.budget_alert_emails
+  }
+
   tags = local.credit_tags
 }
 

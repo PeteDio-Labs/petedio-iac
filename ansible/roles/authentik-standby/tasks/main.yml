@@ -1,0 +1,358 @@
+---
+# Install the standby restore inside LXC 119, run from the node that holds it. lab-action reaches
+# the nodes only, so the files are staged on the node and pushed with `pct push`.
+
+- name: Stage directory on the node
+  ansible.builtin.file:
+    path: "{{ authentik_standby_stage_dir }}"
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: Stage the standby script
+  ansible.builtin.copy:
+    src: authentik-standby.sh
+    dest: "{{ authentik_standby_stage_dir }}/authentik-standby.sh"
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: Stage the config and the units
+  ansible.builtin.template:
+    src: "{{ item }}.j2"
+    dest: "{{ authentik_standby_stage_dir }}/{{ item }}"
+    owner: root
+    group: root
+    mode: "0644"
+  loop:
+    - standby.conf
+    - authentik-standby.service
+    - authentik-standby.timer
+
+# One line per file: "<sha256>  <path>", or nothing for a file the guest lacks.
+- name: Read what the guest holds
+  ansible.builtin.command:
+    argv:
+      - pct
+      - exec
+      - "{{ authentik_standby_vmid }}"
+      - --
+      - sh
+      - -c
+      - >-
+        sha256sum /usr/local/sbin/authentik-standby.sh /etc/authentik-standby/standby.conf
+        /etc/systemd/system/authentik-standby.service /etc/systemd/system/authentik-standby.timer 2>/dev/null;
+        systemctl is-enabled authentik-standby.timer 2>/dev/null || true
+  register: authentik_standby_guest
+  changed_when: false
+  failed_when: false
+  check_mode: false  # lab-action: read-only
+
+- name: Read what the node staged
+  ansible.builtin.command:
+    argv:
+      - sha256sum
+      - "{{ authentik_standby_stage_dir }}/authentik-standby.sh"
+      - "{{ authentik_standby_stage_dir }}/standby.conf"
+      - "{{ authentik_standby_stage_dir }}/authentik-standby.service"
+      - "{{ authentik_standby_stage_dir }}/authentik-standby.timer"
+  register: authentik_standby_staged
+  changed_when: false
+  failed_when: false
+  check_mode: false  # lab-action: read-only
+
+- name: Decide whether the guest differs
+  ansible.builtin.set_fact:
+    authentik_standby_differs: >-
+      {{ (authentik_standby_staged.stdout_lines | map('split') | map('first') | list)
+         != (authentik_standby_guest.stdout_lines | select('match', '^[0-9a-f]{64} ') | map('split') | map('first') | list)
+         or 'enabled' not in authentik_standby_guest.stdout_lines }}
+
+- name: Report the plan
+  ansible.builtin.debug:
+    msg: >-
+      Staged {{ authentik_standby_staged.stdout_lines | length }} of 4 files on the node (a first check stages none),
+      and read {{ authentik_standby_guest.stdout_lines | select('match', '^[0-9a-f]{64} ') | list | length }} of 4 in
+      guest {{ authentik_standby_vmid }}.
+      {{ 'The guest differs: this run installs the standby.' if authentik_standby_differs
+         else 'The guest matches: nothing to install.' }}
+
+- name: Make the config directory in the guest
+  ansible.builtin.command:
+    argv: [pct, exec, "{{ authentik_standby_vmid }}", --, install, -d, -m, "0700", /etc/authentik-standby]
+  changed_when: true
+  when:
+    - authentik_standby_differs
+    - not ansible_check_mode
+
+- name: Push the files into the guest
+  ansible.builtin.command:
+    argv:
+      - pct
+      - push
+      - "{{ authentik_standby_vmid }}"
+      - "{{ authentik_standby_stage_dir }}/{{ item.src }}"
+      - "{{ item.dest }}"
+      - --perms
+      - "{{ item.mode }}"
+  loop:
+    - { src: authentik-standby.sh, dest: /usr/local/sbin/authentik-standby.sh.new, mode: "0755" }
+    - { src: standby.conf, dest: /etc/authentik-standby/standby.conf, mode: "0644" }
+    - { src: authentik-standby.service, dest: /etc/systemd/system/authentik-standby.service, mode: "0644" }
+    - { src: authentik-standby.timer, dest: /etc/systemd/system/authentik-standby.timer, mode: "0644" }
+  loop_control:
+    label: "{{ item.dest }}"
+  changed_when: true
+  when:
+    - authentik_standby_differs
+    - not ansible_check_mode
+
+# bash reads a script as it runs it, so writing the file in place under a restore could feed
+# that restore half of each version. The rename is atomic, and the lock waits for a run to end.
+- name: Put the script in place under the standby's lock
+  ansible.builtin.command:
+    argv:
+      - pct
+      - exec
+      - "{{ authentik_standby_vmid }}"
+      - --
+      - flock
+      - -w
+      - "900"
+      - /run/authentik-standby.lock
+      - mv
+      - -f
+      - /usr/local/sbin/authentik-standby.sh.new
+      - /usr/local/sbin/authentik-standby.sh
+  changed_when: true
+  when:
+    - authentik_standby_differs
+    - not ansible_check_mode
+
+- name: Enable the timer in the guest
+  ansible.builtin.command:
+    argv:
+      - pct
+      - exec
+      - "{{ authentik_standby_vmid }}"
+      - --
+      - sh
+      - -c
+      - systemctl daemon-reload && systemctl enable --now authentik-standby.timer
+  changed_when: true
+  when:
+    - authentik_standby_differs
+    - not ansible_check_mode
+
+# The compose file in the guest is not templated from this repo, so the role edits the one line.
+- name: Read where the LDAP outpost asks
+  ansible.builtin.command:
+    argv:
+      - pct
+      - exec
+      - "{{ authentik_standby_vmid }}"
+      - --
+      - grep
+      - -E
+      - "^[[:space:]]*AUTHENTIK_HOST:"
+      - /opt/authentik/docker-compose.yml
+  register: authentik_standby_outpost
+  changed_when: false
+  failed_when: false
+  check_mode: false  # lab-action: read-only
+
+- name: Require one outpost line
+  ansible.builtin.assert:
+    that: authentik_standby_outpost.stdout_lines | length == 1
+    fail_msg: >-
+      Read {{ authentik_standby_outpost.stdout_lines | length }} AUTHENTIK_HOST lines in guest
+      {{ authentik_standby_vmid }}'s compose file, and expected 1, on the ldap service. Nothing was changed.
+
+- name: Decide whether the outpost line differs
+  ansible.builtin.set_fact:
+    authentik_standby_outpost_differs: >-
+      {{ (authentik_standby_outpost.stdout | trim) != 'AUTHENTIK_HOST: "' ~ authentik_standby_outpost_host ~ '"' }}
+
+- name: Report the outpost line
+  ansible.builtin.debug:
+    msg: >-
+      Read 1 AUTHENTIK_HOST line: {{ authentik_standby_outpost.stdout | trim }}.
+      {{ 'It differs: this run sets ' ~ authentik_standby_outpost_host ~ ' and recreates the ldap service.'
+         if authentik_standby_outpost_differs else 'It matches: nothing to change.' }}
+
+# Under the standby's lock, so a restore never runs against a half-written compose file. The copy
+# is the way back, and `config -q` refuses a file the edit broke before any container changes.
+- name: Point the LDAP outpost at the public name
+  ansible.builtin.command:
+    argv:
+      - pct
+      - exec
+      - "{{ authentik_standby_vmid }}"
+      - --
+      - flock
+      - -w
+      - "900"
+      - /run/authentik-standby.lock
+      - sh
+      - -c
+      - >-
+        cd /opt/authentik &&
+        cp -p docker-compose.yml "docker-compose.yml.pre-outpost-$(date -u +%Y%m%dT%H%M%SZ)" &&
+        sed -i -E 's|^([[:space:]]*AUTHENTIK_HOST:[[:space:]]*).*$|\1"{{ authentik_standby_outpost_host }}"|' docker-compose.yml &&
+        docker compose config -q &&
+        docker compose up -d --no-deps ldap
+  changed_when: true
+  when:
+    - authentik_standby_outpost_differs
+    - not ansible_check_mode
+
+# The image tags and the media mount. The compose file in the guest is not templated from this
+# repo, so the role edits the tag on the three Authentik image lines and adds one mount.
+- name: Require a release tag
+  ansible.builtin.assert:
+    that:
+      - (authentik_standby_version | split('.') | length) == 3
+      - (authentik_standby_version | split('.') | map('int') | map('string') | join('.')) == authentik_standby_version
+    fail_msg: "authentik_standby_version is a release tag such as 2026.11.0, and read '{{ authentik_standby_version }}'."
+
+- name: Read the Authentik images and media mounts in the guest
+  ansible.builtin.command:
+    argv:
+      - pct
+      - exec
+      - "{{ authentik_standby_vmid }}"
+      - --
+      - sh
+      - -c
+      - >-
+        grep -E "^[[:space:]]*image:[[:space:]]*ghcr\.io/goauthentik/(server|ldap):" /opt/authentik/docker-compose.yml | tr -d "[:blank:]";
+        echo;
+        grep -cE "^[[:space:]]*-[[:space:]]*[^:[:space:]]+:/media[[:space:]]*$" /opt/authentik/docker-compose.yml | sed "s/^/media-mounts=/";
+        grep -cE "^[[:space:]]*-[[:space:]]*[^:[:space:]]+:/data/media[[:space:]]*$" /opt/authentik/docker-compose.yml | sed "s/^/data-media-mounts=/";
+        cd /opt/authentik && docker compose ps ldap 2>/dev/null
+        | grep -cF "ghcr.io/goauthentik/ldap:{{ authentik_standby_version }} " | sed "s/^/ldap-running-wanted=/"
+  register: authentik_standby_images
+  changed_when: false
+  failed_when: false
+  check_mode: false  # lab-action: read-only
+
+- name: Sort what was read
+  ansible.builtin.set_fact:
+    authentik_standby_image_lines: "{{ authentik_standby_images.stdout_lines | select('search', 'ghcr.io/goauthentik/') | list }}"
+    authentik_standby_image_wanted:
+      - "image:ghcr.io/goauthentik/server:{{ authentik_standby_version }}"
+      - "image:ghcr.io/goauthentik/ldap:{{ authentik_standby_version }}"
+    authentik_standby_media_mounts: >-
+      {{ authentik_standby_images.stdout_lines | select('search', '^media-mounts=') | map('replace', 'media-mounts=', '') | first | default('unread') }}
+    authentik_standby_ldap_running_wanted: >-
+      {{ authentik_standby_images.stdout_lines | select('search', '^ldap-running-wanted=')
+         | map('replace', 'ldap-running-wanted=', '') | first | default('unread') }}
+    authentik_standby_data_media_mounts: >-
+      {{ authentik_standby_images.stdout_lines | select('search', '^data-media-mounts=')
+         | map('replace', 'data-media-mounts=', '') | first | default('unread') }}
+
+# The server and the worker each carry a server image and a media mount, and ldap carries one image.
+- name: Require the three image lines and the two media mounts
+  ansible.builtin.assert:
+    that:
+      - authentik_standby_image_lines | length == 3
+      - authentik_standby_image_lines | select('search', '/server:') | list | length == 2
+      - authentik_standby_image_lines | select('search', '/ldap:') | list | length == 1
+      - authentik_standby_media_mounts == '2'
+      - authentik_standby_data_media_mounts in ['0', '2']
+    fail_msg: >-
+      Read {{ authentik_standby_image_lines | length }} Authentik image lines in guest {{ authentik_standby_vmid }}'s
+      compose file and expected 3 (server, worker, ldap). Read {{ authentik_standby_media_mounts }} /media mounts and
+      expected 2, and {{ authentik_standby_data_media_mounts }} /data/media mounts and expected 0 or 2. Nothing was changed.
+
+# The compose file alone does not prove the outpost moved: a pull that fails after the edit leaves
+# new tags in the file and the old ldap container running. So the running container counts too.
+- name: Decide whether the version differs
+  ansible.builtin.set_fact:
+    authentik_standby_version_differs: >-
+      {{ (authentik_standby_image_lines | difference(authentik_standby_image_wanted) | length) > 0
+         or authentik_standby_data_media_mounts != '2'
+         or authentik_standby_ldap_running_wanted != '1' }}
+
+- name: Report the version
+  ansible.builtin.debug:
+    msg: >-
+      Read 3 image lines: {{ authentik_standby_image_lines | unique | join(', ') }}, and
+      {{ authentik_standby_data_media_mounts }} /data/media mounts.
+      Running ldap containers on {{ authentik_standby_version }}: {{ authentik_standby_ldap_running_wanted }}.
+      {{ 'It differs: this run sets ' ~ authentik_standby_version ~ ', adds the /data/media mount, pulls both images and recreates only the ldap service.'
+         if authentik_standby_version_differs else 'It matches ' ~ authentik_standby_version ~ ': nothing to change.' }}
+
+# Under the standby's lock, as above. From 2025.12 Authentik reads media at /data/media, so each
+# /media mount gains a twin there; the /media line stays, because authentik-standby.sh and
+# scripts/seed-authentik-aws.sh find the media by it. The pull comes before the recreate, so a
+# failed pull leaves the running outpost alone, and it also means a later start of the server
+# needs no download. `up -d --no-deps ldap` starts no server and no worker.
+- name: Set the Authentik version in the guest
+  ansible.builtin.command:
+    argv:
+      - pct
+      - exec
+      - "{{ authentik_standby_vmid }}"
+      - --
+      - flock
+      - -w
+      - "900"
+      - /run/authentik-standby.lock
+      - sh
+      - -c
+      - >-
+        cd /opt/authentik &&
+        cp -p docker-compose.yml "docker-compose.yml.pre-version-$(date -u +%Y%m%dT%H%M%SZ)" &&
+        sed -i -E 's#^([[:space:]]*image:[[:space:]]*ghcr\.io/goauthentik/(server|ldap):).*$#\1{{ authentik_standby_version }}#' docker-compose.yml &&
+        { grep -qE '^[[:space:]]*-[[:space:]]*[^:[:space:]]+:/data/media[[:space:]]*$' docker-compose.yml ||
+        sed -i -E 's#^([[:space:]]*-[[:space:]]*[^:[:space:]]+):/media[[:space:]]*$#&\n\1:/data/media#' docker-compose.yml; } &&
+        docker compose config -q &&
+        docker compose pull -q server ldap &&
+        docker compose up -d --no-deps ldap
+  changed_when: true
+  when:
+    - authentik_standby_version_differs
+    - not ansible_check_mode
+
+# `status` only prints the state file. It exits 1 when a restore is half done, and the assert
+# below fails the play on that.
+# The last two lines are for the reader: a service whose restart policy is not unless-stopped
+# starts again when the guest reboots, and with no textfile directory the alerts read nothing.
+- name: Read the standby's state
+  ansible.builtin.command:
+    argv:
+      - pct
+      - exec
+      - "{{ authentik_standby_vmid }}"
+      - --
+      - sh
+      - -c
+      - >-
+        if [ -x /usr/local/sbin/authentik-standby.sh ]; then /usr/local/sbin/authentik-standby.sh status || echo half-done-restore=yes;
+        else echo state=not-installed; fi;
+        test -s /etc/authentik-standby/aws.env && echo key=present || echo key=absent;
+        grep -c "restart: unless-stopped" /opt/authentik/docker-compose.yml | sed "s/^/restart-unless-stopped-lines=/";
+        grep -c "restart: always" /opt/authentik/docker-compose.yml | sed "s/^/restart-always-lines=/";
+        test -d /var/lib/prometheus/node-exporter && echo textfile-dir=present || echo textfile-dir=absent
+  register: authentik_standby_state
+  changed_when: false
+  check_mode: false  # lab-action: read-only
+
+- name: Report the standby's state
+  ansible.builtin.debug:
+    msg: "{{ authentik_standby_state.stdout_lines }}"
+
+# `restart: always` starts a stopped server again when the guest or Docker restarts. A standby
+# that starts by itself serves an old copy, or a half-restored one, with nobody asking.
+- name: Refuse a compose file that restarts a stopped container, and a half-done restore
+  ansible.builtin.assert:
+    that:
+      - "'restart-always-lines=0' in authentik_standby_state.stdout_lines"
+      - "'half-done-restore=yes' not in authentik_standby_state.stdout_lines"
+    fail_msg: >-
+      /opt/authentik/docker-compose.yml in guest {{ authentik_standby_vmid }} has a `restart: always` line,
+      or the count was not read, or `status` reports a half-done restore. Set every service to
+      `restart: unless-stopped` (roles/authentik), and read docs/runbooks/authentik-aws.md for the restore.
+    success_msg: "Read /opt/authentik/docker-compose.yml: 0 lines say `restart: always`."

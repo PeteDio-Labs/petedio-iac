@@ -43,7 +43,7 @@
       {{ claude_operator_ssh_key_types | join(', ') }}, and claude_operator_user
       ({{ claude_operator_user }}) must differ from {{ claude_user }} and {{ claude_ops_user }}.
 
-# No sudo, the same posture as claude and claude-ops: a user that can reconfigure the host
+# No sudo beyond claude-ops-recover (operator-recover.yml), the same posture as claude and claude-ops otherwise: a user that can reconfigure the host
 # can undo the boundary that keeps its token away from the session users.
 - name: Create the operator user
   ansible.builtin.user:
