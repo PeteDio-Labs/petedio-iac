@@ -32,6 +32,7 @@ on:
 permissions:
   contents: read
   id-token: write
+  actions: read # read the vault-admin environment's protection rules
 
 env:
   VAULT_ADDR: https://192.168.50.223:8200
@@ -51,6 +52,13 @@ jobs:
         with:
           terraform_version: 1.16.3 # same pin as terraform.yml; bump together
           terraform_wrapper: false
+      # GitHub creates an environment that a job names and that does not exist, with no reviewer.
+      # Vault would then mint the apply token with no tap. Both jobs stop here unless the
+      # environment has a required reviewer, and this runs before any token is minted.
+      - name: Require a reviewer on the vault-admin environment
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: scripts/vault-admin-environment-check.sh
       - name: Encode Vault CA
         id: vault_ca
         run: echo "b64=$(base64 -w0 environments/homelab/vault-ca.crt)" >> "$GITHUB_OUTPUT"
@@ -94,6 +102,13 @@ jobs:
         with:
           terraform_version: 1.16.3
           terraform_wrapper: false
+      # GitHub creates an environment that a job names and that does not exist, with no reviewer.
+      # Vault would then mint the apply token with no tap. Both jobs stop here unless the
+      # environment has a required reviewer, and this runs before any token is minted.
+      - name: Require a reviewer on the vault-admin environment
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: scripts/vault-admin-environment-check.sh
       - name: Encode Vault CA
         id: vault_ca
         run: echo "b64=$(base64 -w0 environments/homelab/vault-ca.crt)" >> "$GITHUB_OUTPUT"

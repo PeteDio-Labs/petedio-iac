@@ -500,7 +500,10 @@ check("each privileged write by the protected apply is an admin-apply finding, a
       "and the first gate's writes stay quiet",
       sorted((f["rule"], f["path"]) for f in got) == [("admin-apply", "auth/jwt-github/role/terraform"), ("admin-apply", "sys/policies/acl/terraform"),
                                                      ("privileged-write", "sys/auth/userpass")], got)
+got = w.evaluate([w.parse(line("update", "sys/policies/acl/Vault-Config-Apply", padm)), w.parse(line("update", "sys/policies/acl/Deploy-x", apply))], RULES_A)[0]
+check("a privileged write to a name in capitals is a finding for every caller, because Vault lands it on the lowercase name",
+      [f["rule"] for f in got] == ["privileged-write", "privileged-write"], got)
 check("the rules file carries the announce list", "announce:" in open(os.path.join(ROLE, "tasks", "main.yml")).read())
 
 print("vault-audit-watch tests: ran %d checks, %d failed" % (ran, len(failures)))
-sys.exit(1 if failures or ran < 85 else 0)
+sys.exit(1 if failures or ran < 86 else 0)

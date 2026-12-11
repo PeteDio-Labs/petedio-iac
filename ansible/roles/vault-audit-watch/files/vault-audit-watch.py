@@ -234,7 +234,11 @@ def evaluate(requests, rules):
         # unauthenticated, and no caller has a row for them.
         if r["op"] in WRITES and matches(r["path"], rules.get("privileged_paths") or []):
             privileged += 1
-            if who != "root" and not matches(r["path"], allowed.get(who) or []):
+            # Vault lowercases a policy or role name after it checks the path, so a write to
+            # `.../Vault-Config-Apply` lands on vault-config-apply and slips past a policy stanza
+            # that names it. No routine writer uses capitals, so no row allows one.
+            shouted = r["path"] != r["path"].lower()
+            if who != "root" and (shouted or not matches(r["path"], allowed.get(who) or [])):
                 findings.append(dict(base, rule="privileged-write"))
             elif who in announce:
                 # Expected, and still said: this caller's token can write most policies, so each

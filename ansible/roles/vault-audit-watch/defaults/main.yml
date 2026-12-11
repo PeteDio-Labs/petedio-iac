@@ -81,9 +81,8 @@ vault_audit_watch_allowed:
     - "auth/jwt-github/role/*"
     - "auth/approle/role/*"
     - "auth/token/roles/*"
-    - "ssh-client-signer/roles/*"
+    - "ssh-client-signer/roles/deploy-*"
     - "sys/audit/*"
-    - "sys/quotas/rate-limit/*"
 
 # Callers whose allowed privileged writes are reported all the same, as `admin-apply`. Pedro taps
 # for each protected apply, so a DM that lists what it wrote is the receipt: it comes from

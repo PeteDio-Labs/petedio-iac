@@ -12,18 +12,23 @@
 #     replace, every address and name that stays on the Mac, a role that carries a Mac-only
 #     policy, and a policy that grants more than read on a path that decides who can do what in
 #     Vault, unless the guard's PROTECTED_GRANTS table has a row for it.
-#  3. This policy. It can create and update policies, JWT, AppRole, token and SSH roles, audit
-#     devices and quotas. It has no delete anywhere. On its own policy and role, on the
-#     vault-config-* three and on break-glass it can read and nothing else: Vault picks the most
-#     specific path, so the named stanzas below win over the wildcard ones. It cannot write an
-#     auth mount, a mount's config, userpass, MFA, the SSH CA or a secret mount, and it cannot
-#     make an AppRole secret id or a token.
+#  3. This policy. It can create and update policies, JWT, AppRole and token roles, deploy-* SSH
+#     roles and audit devices. It has no delete anywhere. It cannot write an auth mount, a
+#     mount's config, userpass, MFA, the SSH CA, a quota or a secret mount, and it cannot make an
+#     AppRole secret id or a token, or read a secret other than the state backend's key.
+#     ⚠ The named read-only stanzas (its own policy and role, vault-config-*, break-glass) stop a
+#     plan that slipped past the guard. They do not stop a person who holds the token: Vault
+#     lowercases a policy or role name after it checks the path, so `Vault-Config-Apply` is not
+#     matched by them and still lands on vault-config-apply (proved on Vault 2.0.1). No policy
+#     can close that. The guard refuses every name that is not lowercase, and the audit watch
+#     reports every write.
 #  4. The audit watch (roles/vault-audit-watch) reports every privileged write this role makes,
 #     from Vault's own audit log, so a write Pedro did not tap for does not pass in silence.
 #
 # ⚠ WHAT THE TAP MEANS. For 10 minutes the job on runner-write-250 holds a token that can write
-# any policy that is not Mac-only. The guard reads the plan, not the runner: a runner that is
-# already compromised can use the token directly. The controls for that are the runner's own gate
+# any policy and most roles. The guard reads the plan, not the runner: a runner that is already
+# compromised can use the token directly, and with it make itself a policy and a role that read
+# every secret. Treat a tap on vault-admin as lending root for 10 minutes to that one box. The controls for that are the runner's own gate
 # (configure-runner-write.yml), the two-person shape of a reviewed PR plus a tap, and the watch.
 #
 # ⚠ THE FIRST APPLY OF THIS FILE IS A MAC STEP, and so is every later change to it: the guard
@@ -104,11 +109,13 @@ resource "vault_policy" "vault_protected_apply" {
     path "auth/token/roles/*" {
       capabilities = ["create", "update", "read", "list"]
     }
-    path "ssh-client-signer/roles/*" {
+    # SSH roles: the first gate's names only. Any other SSH role stays a Mac step.
+    path "ssh-client-signer/roles/deploy-*" {
       capabilities = ["create", "update", "read", "list"]
     }
+    # Read, for the refresh. A quota changes from the Mac: one bad rate locks every caller out.
     path "sys/quotas/rate-limit/*" {
-      capabilities = ["create", "update", "read"]
+      capabilities = ["read"]
     }
     # Listing and enabling an audit device both need sudo. No delete: a device is added here and
     # removed only from the Mac.
