@@ -58,7 +58,7 @@
   register: grafana_defaults
   changed_when: false
   failed_when: grafana_defaults.rc not in [0, 1, 2]
-  check_mode: false
+  check_mode: false  # lab-action: read-only
 
 # dpkg restores a deleted conffile only with --force-confmiss, so remove the replaced copy first.
 - name: Restore the packaged defaults file
@@ -80,7 +80,7 @@
   ansible.builtin.command: grep -E '^(CONF_FILE|DATA_DIR|LOG_DIR|PLUGINS_DIR|PROVISIONING_CFG_DIR)=' /etc/default/grafana-server
   register: grafana_defaults_paths
   changed_when: false
-  check_mode: false
+  check_mode: false  # lab-action: read-only
   failed_when: grafana_defaults_paths.stdout_lines | length != 5
 
 - name: Create the unit's drop-in directory
