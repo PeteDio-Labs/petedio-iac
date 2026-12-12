@@ -1,0 +1,12 @@
+---
+# base/patch-plex-guests.yml — base/patch-guests.yml limited to the two Plex guests:
+# plex-gpu 236 and plex-remote 244. Same script, same hold list, no reboot.
+#
+#   scripts/lab-action.sh playbook_check base/patch-plex-guests.yml
+#   scripts/lab-action.sh playbook_apply base/patch-plex-guests.yml
+#
+# A node with neither guest reports "0 of 0 chosen" and passes.
+- name: Patch the Plex guests
+  ansible.builtin.import_playbook: patch-guests.yml
+  vars:
+    security_patch_only_vmids_override: [236, 244]

@@ -27,6 +27,8 @@
   vars:
     # VMIDs to leave alone, for a guest that needs a person present.
     security_patch_skip_vmids: []
+    # When not empty, patch only these VMIDs. base/patch-plex-guests.yml sets it.
+    security_patch_only_vmids: "{{ security_patch_only_vmids_override | default([]) }}"
 
   tasks:
     - name: List running guests on this node
@@ -45,7 +47,14 @@
              | map(attribute='0')
              | map('int')
              | reject('in', security_patch_skip_vmids)
-             | list }}
+             | select('in', security_patch_only_vmids) | list if security_patch_only_vmids | length > 0
+             else (security_patch_list.stdout_lines[1:]
+             | map('split')
+             | selectattr('1', 'equalto', 'running')
+             | map(attribute='0')
+             | map('int')
+             | reject('in', security_patch_skip_vmids)
+             | list) }}
 
     - name: Simulate the security upgrade in each guest
       ansible.builtin.command:
