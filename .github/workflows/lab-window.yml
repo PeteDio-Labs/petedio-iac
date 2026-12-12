@@ -6,9 +6,9 @@
 #   Sat 04:30 ET  batch apps      Sat 05:00 ET  batch platform      Mon 04:30 ET  batch plex
 #   Tue 17:00 UTC the watch: a batch with no finished run in 8 days sends one message
 #
-# GitHub cron is UTC, so each slot lists the two UTC hours that can mean that ET time. The `plan`
-# step turns the clock into a batch, or `none` in the wrong hour, and a `none` run says so and
-# passes. The watch reads its own run history, so a window that never started cannot hide.
+# GitHub cron is UTC, so each slot has two entries, one per UTC hour that can mean that ET time. Each
+# entry names one hour, so `plan` tells the firings apart however late a run starts. The entry in the
+# wrong DST hour plans `none`, says so and passes. The watch reads its own run history, so a window that never started cannot hide.
 #
 # TRUST BOUNDARY. This runs `scripts/lab-action.sh playbook_window`, which can run only
 # base/patch-guests.yml, on guests named in scripts/lab-window-batches.txt, with a fresh backup on
@@ -26,15 +26,23 @@ run-name: lab-window ${{ github.event.schedule }}
 
 on:
   schedule:
-    - cron: "30 8,9 * * 6"
-    - cron: "0 9,10 * * 6"
-    - cron: "30 8,9 * * 1"
+    - cron: "30 8 * * 6"
+    - cron: "30 9 * * 6"
+    - cron: "0 9 * * 6"
+    - cron: "0 10 * * 6"
+    - cron: "30 8 * * 1"
+    - cron: "30 9 * * 1"
     - cron: "0 17 * * 2"
 
 permissions:
   contents: read
   actions: read
   id-token: write
+
+# bash adds pipefail, so a `| tee` never hides the exit status of the command before it.
+defaults:
+  run:
+    shell: bash
 
 env:
   VAULT_ADDR: https://192.168.50.223:8200

@@ -63,22 +63,36 @@ def refuses(fn, *a):
 
 
 # ---------------------------------------------------------------- the clock
-print("== plan: a schedule entry picks its batch, whatever the delay")
-APPS, PLAT, PLEX = "30 8,9 * * 6", "0 9,10 * * 6", "30 8,9 * * 1"
-check(lw.plan(utc("2026-12-12T09:31:00Z"), APPS)[0] == "apps", "winter Saturday: 09:30 UTC (04:30 EST) is apps")
-check(lw.plan(utc("2026-12-12T08:30:00Z"), APPS)[0] == "apps", "the 08:30 UTC entry is checked on its own nominal time")
-check(lw.plan(utc("2026-12-12T10:05:00Z"), PLAT)[0] == "platform", "winter platform entry is 10:00 UTC (05:00 EST)")
-check(lw.plan(utc("2026-07-11T08:30:00Z"), APPS)[0] == "apps", "summer Saturday: 08:30 UTC (04:30 EDT) is apps")
-check(lw.plan(utc("2026-07-11T09:00:00Z"), PLAT)[0] == "platform", "summer platform entry is 09:00 UTC (05:00 EDT)")
-check(lw.plan(utc("2026-12-14T09:30:00Z"), PLEX)[0] == "plex", "Monday 04:30 EST is plex")
-# A delayed run keeps its batch. The old clock-at-run-time rule gave `platform` or `none` here.
-check(lw.plan(utc("2026-12-12T09:52:00Z"), APPS)[0] == "apps", "an apps run delayed 22 minutes is still apps")
-check(lw.plan(utc("2026-12-12T10:48:00Z"), PLAT)[0] == "platform", "a platform run that queued 48 minutes is still platform")
-# Exactly one entry of each pair is a slot: the other hour is none.
-for cron, day in ((APPS, "2026-12-12"), (PLAT, "2026-12-12"), (PLEX, "2026-12-14"), (APPS, "2026-07-11"), (PLAT, "2026-07-11"), (PLEX, "2026-07-13")):
-    b_, _ = lw.plan(utc(f"{day}T09:00:00Z"), cron)
-    check(b_ != "none", f"{cron} on {day} resolves to a batch ({b_}) and not to none")
+print("== plan: each schedule entry names one UTC hour, so the twin of a slot plans none")
+A8, A9, P9, P10, X8, X9 = "30 8 * * 6", "30 9 * * 6", "0 9 * * 6", "0 10 * * 6", "30 8 * * 1", "30 9 * * 1"
+# Winter (EST, UTC-5): 09:30 UTC is 04:30 ET. Summer (EDT, UTC-4): 08:30 UTC is 04:30 ET.
+check(lw.plan(utc("2026-12-12T09:31:00Z"), A9)[0] == "apps", "winter Saturday: the 09:30 UTC entry is apps")
+check(lw.plan(utc("2026-12-12T08:31:00Z"), A8)[0] == "none", "winter Saturday: the 08:30 UTC twin is none (03:30 EST, the backup hour)")
+check(lw.plan(utc("2026-07-11T08:31:00Z"), A8)[0] == "apps", "summer Saturday: the 08:30 UTC entry is apps")
+check(lw.plan(utc("2026-07-11T09:31:00Z"), A9)[0] == "none", "summer Saturday: the 09:30 UTC twin is none (05:30 EDT)")
+check(lw.plan(utc("2026-12-12T10:02:00Z"), P10)[0] == "platform" and lw.plan(utc("2026-12-12T09:02:00Z"), P9)[0] == "none",
+      "winter platform: 10:00 UTC is platform, its 09:00 twin is none")
+check(lw.plan(utc("2026-07-11T09:02:00Z"), P9)[0] == "platform" and lw.plan(utc("2026-07-11T10:02:00Z"), P10)[0] == "none",
+      "summer platform: 09:00 UTC is platform, its 10:00 twin is none")
+check(lw.plan(utc("2026-12-14T09:30:00Z"), X9)[0] == "plex" and lw.plan(utc("2026-12-14T08:30:00Z"), X8)[0] == "none", "Monday plex, winter")
+# A late run keeps its entry's answer, whatever the clock says.
+check(lw.plan(utc("2026-12-12T10:40:00Z"), A9)[0] == "apps", "an apps run delayed 70 minutes is still apps")
+check(lw.plan(utc("2026-12-12T09:50:00Z"), A8)[0] == "none", "the winter twin delayed into the real hour is still none: no double patch")
+for day, entries in (("2026-12-12", (A8, A9, P9, P10)), ("2026-07-11", (A8, A9, P9, P10)), ("2026-12-14", (X8, X9)), ("2026-07-13", (X8, X9))):
+    live = [c for c in entries if lw.plan(utc(f"{day}T11:00:00Z"), c)[0] != "none"]
+    names = [lw.plan(utc(f"{day}T11:00:00Z"), c)[0] for c in live]
+    check(sorted(names) == (["apps", "platform"] if "plex" not in "".join(names) and len(entries) == 4 else ["plex"]),
+          f"on {day} exactly one entry per slot is live: {names}")
+check(refuses(lw.plan, utc("2026-12-12T09:30:00Z"), "30 8,9 * * 6"), "a two-hour entry is refused: it cannot tell the firings apart")
 check(refuses(lw.plan, utc("2026-12-12T09:30:00Z"), "*/5 * * * *"), "an unsupported schedule entry is refused")
+sched = yaml.safe_load((ROOT / ".github/workflows/lab-window.yml").read_text())
+crons = [e["cron"] for e in sched[True]["schedule"]]
+check(all(len(c.split()[1].split(",")) == 1 for c in crons), f"every cron in the workflow names one hour: {crons}")
+check(set(crons) - {"0 17 * * 2"} == set(lw.SCHEDULE_BATCH), "the watch's map and the workflow's crons list the same entries")
+check(sched["defaults"]["run"]["shell"] == "bash", "the workflow runs bash, so every `| tee` keeps pipefail")
+kc = yaml.safe_load((ROOT / ".github/workflows/keys-check.yml").read_text())
+step = next(s_ for s_ in kc["jobs"]["check"]["steps"] if "maintenance windows" in s_.get("name", ""))
+check(step.get("shell") == "bash" and "pipefail" in step["run"], "the CI step for this test keeps the test's exit status")
 
 # ---------------------------------------------------------------- batches
 print("== the batches file")
@@ -94,18 +108,27 @@ with tempfile.NamedTemporaryFile("w", suffix=".txt", delete=False) as f:
 check(refuses(lw.read_batches, f.name), "an empty batches file is a refusal, not a clean run")
 
 # ---------------------------------------------------------------- backup gate
-print("== backup gate, per guest")
+print("== backup gate, per guest, from the archives")
 now = 1_800_000_000
 H = 3600
-tk = [{"id": "101", "status": "OK", "endtime": now - 5 * H}, {"id": "102", "status": "OK", "endtime": now - 6 * H},
-      {"id": "104", "status": "ERROR", "endtime": now - 600}]
-check(backup_gate.judge(tk, 30, [101, 102], set(), now)[0], "each chosen guest with its own OK backup passes")
-ok_, line = backup_gate.judge(tk, 30, [101, 102, 104], set(), now)
-check(not ok_ and "104" in line, f"one guest with only a failed backup fails the node and is named: {line}")
-check(not backup_gate.judge([{"id": "101", "status": "OK", "endtime": now - 40 * H}], 30, [101], set(), now)[0], "a 40-hour-old backup is stale")
-check(backup_gate.judge(tk, 30, [101, 223], {223}, now)[0], "an exempt guest (Vault's own snapshot) needs no task")
-check(not backup_gate.judge([], 30, [101], set(), now)[0], "no task at all is stale, never ok")
-check(not backup_gate.judge(tk, 30, [], set(), now)[0], "no chosen guest is not a pass")
+arch = [{"volid": "nfs:backup/vzdump-lxc-101-x.tar.zst", "vmid": 101, "ctime": now - 5 * H},
+        {"volid": "nfs:backup/vzdump-lxc-102-x.tar.zst", "vmid": 102, "ctime": now - 6 * H},
+        {"volid": "nfs:backup/vzdump-lxc-104-old.tar.zst", "vmid": 104, "ctime": now - 80 * H}]
+# A nightly `--all` job has no per-guest task id; these archives are the evidence the gate reads.
+check(backup_gate.judge(arch, 2, 30, [101, 102], set(), now)[0], "guests with an archive under 30 hours pass, with no task id anywhere")
+ok_, line = backup_gate.judge(arch, 2, 30, [101, 102, 104], set(), now)
+check(not ok_ and "104" in line, f"a guest whose newest archive is 80 hours old fails and is named: {line}")
+ok_, line = backup_gate.judge(arch, 2, 30, [101, 999], set(), now)
+check(not ok_ and "999" in line, f"a guest with no archive fails and is named: {line}")
+check(backup_gate.judge(arch, 2, 30, [101, 223, 249], {223, 249}, now)[0], "exempt guests (Vault, staging) need no archive")
+check(not backup_gate.judge(arch, 0, 30, [101], set(), now)[0], "no active backup storage read is stale, never ok")
+check(not backup_gate.judge([], 2, 30, [101], set(), now)[0], "no archive at all is stale")
+check(not backup_gate.judge(arch, 2, 30, [], set(), now)[0], "no chosen guest is not a pass")
+rc_ = backup_gate.main(["x", "pve03", "30", "101,102", "", str(now)], reader=lambda node: (arch, 2))
+check(rc_ == 0, "main() passes with a reader that returns the archives")
+rc_ = backup_gate.main(["x", "pve03", "30", "101", ""], reader=lambda node: (_ for _ in ()).throw(OSError("no pvesh")))
+check(rc_ == 1, "main() reports stale when the storages cannot be read")
+check("246" not in lw.vmids("apps", lw.read_batches())[0].split(","), "246 (no backup job on pve01) is not patched by a window")
 
 # ---------------------------------------------------------------- verify, with Scarecrow
 print("== verify: Reverse-Flash plants faults")
@@ -126,7 +149,7 @@ def log_for(batch, fail=None, down=None, failed=0, unreach=0, rc=0, gate="ok", s
 
 
 ok = lw.verify("apps", rows, log_for("apps"))
-check("10 of 10 chosen guests reported" in ok, f"a clean apps run passes and says what it read: {ok}")
+check("9 of 9 chosen guests reported" in ok, f"a clean apps run passes and says what it read: {ok}")
 check(refuses(lw.verify, "apps", rows, log_for("apps", failed=1, rc=2)), "Reverse-Flash broken-apt: a failed host fails the batch")
 r = refuses(lw.verify, "apps", rows, log_for("apps", skip_report=104))
 check(r and "104" in r, f"a chosen guest that did not report fails and is named: {r}")
@@ -186,17 +209,17 @@ def run(cron, created, conclusion="success", patched=True):
     return {"title": f"lab-window {cron}", "conclusion": conclusion, "created": created, "patched": patched}
 
 
-runs = [run(APPS, "2026-12-12T09:30:00Z"), run(PLAT, "2026-12-12T10:00:00Z", "failure"),
-        run(PLEX, "2026-12-14T09:30:00Z"), run(APPS, "2026-12-12T08:30:00Z", patched=False)]
+runs = [run(A9, "2026-12-12T09:30:00Z"), run(P10, "2026-12-12T10:00:00Z", "failure"),
+        run(X9, "2026-12-14T09:30:00Z"), run(A9, "2026-12-12T08:30:00Z", patched=False)]
 r = lw.watch(runs, now_t)
 check("every batch has a run that patched" in r, f"a failed run that patched counts, it already alerted: {r}")
-m = refuses(lw.watch, [x for x in runs if "0 9,10" not in x["title"]], now_t)
+m = refuses(lw.watch, [x for x in runs if "0 10" not in x["title"]], now_t)
 check(m and "platform" in m, f"platform never ran: the watch names it: {m}")
 check(refuses(lw.watch, [], now_t) is not None, "no runs at all is a miss, never a clean result")
-check(refuses(lw.watch, [run(APPS, "2026-12-01T09:30:00Z")] * 3, now_t), "runs older than 8 days do not count")
-check(refuses(lw.watch, [run(APPS, "2026-12-12T09:30:00Z", "cancelled")], now_t), "a cancelled run is not a window")
-m = refuses(lw.watch, [run(APPS, "2026-12-12T09:30:00Z", patched=False), run(PLAT, "2026-12-12T10:00:00Z", patched=False),
-                       run(PLEX, "2026-12-14T09:30:00Z", patched=False)], now_t)
+check(refuses(lw.watch, [run(A9, "2026-12-01T09:30:00Z")] * 3, now_t), "runs older than 8 days do not count")
+check(refuses(lw.watch, [run(A9, "2026-12-12T09:30:00Z", "cancelled")], now_t), "a cancelled run is not a window")
+m = refuses(lw.watch, [run(A9, "2026-12-12T09:30:00Z", patched=False), run(P10, "2026-12-12T10:00:00Z", patched=False),
+                       run(X9, "2026-12-14T09:30:00Z", patched=False)], now_t)
 check(m, "runs that planned none or never reached the nodes count for nothing (the wrong-hour twin cannot hide a miss)")
 
 # ---------------------------------------------------------------- Kuma

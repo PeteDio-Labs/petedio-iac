@@ -37,8 +37,9 @@
     security_patch_known_vmids: []
     security_patch_require_fresh_backup: false
     security_patch_backup_max_age_h: 30
-    # Guests the node's backup job does not cover. 223 (Vault) has its own snapshot job.
-    security_patch_no_backup_ok_vmids: [223]
+    # Guests the node's backup job does not cover. 223 (Vault) has its own snapshot job. 249 (staging)
+    # is excluded from the nightly job and rebuilt from git (roles/backup-store/defaults/main.yml).
+    security_patch_no_backup_ok_vmids: [223, 249]
 
   tasks:
     - name: List running guests on this node
@@ -85,26 +86,19 @@
           {{ inventory_hostname }}: Chosen: {{ security_patch_ids }}. Not running on this node:
           {{ security_patch_only_vmids | reject('in', security_patch_running) | list }}
 
-    - name: Read the node's newest backups
-      ansible.builtin.command:
-        argv: [pvesh, get, "/nodes/{{ inventory_hostname_short }}/tasks", --typefilter, vzdump, --limit, "300", --output-format, json]
-      register: security_patch_backups
-      changed_when: false
-      check_mode: false  # lab-action: read-only
-      when: security_patch_require_fresh_backup | bool and security_patch_ids | length > 0
-
-    # Each chosen guest needs its own finished backup, except the ones named here: they are not in
-    # the node's job and have their own snapshot (Vault, vault/vault-snapshot.yml).
+    # Each chosen guest needs its own backup archive, because a multi-guest job leaves no per-guest
+    # task. The gate lists the node's backup storages with `pvesh get` and reads nothing else. A guest
+    # named in security_patch_no_backup_ok_vmids is not in the node's job.
     - name: Refuse to patch a guest that has no fresh backup
       ansible.builtin.command:
         argv:
           - python3
           - -c
           - "{{ lookup('ansible.builtin.file', playbook_dir ~ '/../files/backup-gate.py') }}"
+          - "{{ inventory_hostname_short }}"
           - "{{ security_patch_backup_max_age_h }}"
           - "{{ security_patch_ids | join(',') }}"
           - "{{ security_patch_no_backup_ok_vmids | join(',') }}"
-        stdin: "{{ security_patch_backups.stdout }}"
       register: security_patch_gate
       changed_when: false
       check_mode: false  # lab-action: read-only

@@ -4,11 +4,11 @@ Source: `.github/workflows/lab-window.yml`
 
 | | |
 |---|---|
-| **Trigger** | `schedule` only: Saturday 04:30 and 05:00 ET, Monday 04:30 ET, and a watch on Tuesday 17:00 UTC. Each slot lists both UTC hours that can mean that ET time. |
+| **Trigger** | `schedule` only: Saturday 04:30 and 05:00 ET, Monday 04:30 ET, and a watch on Tuesday 17:00 UTC. Each slot has two entries, one per UTC hour that can mean that ET time. An entry names one hour, so the run in the wrong DST hour plans `none` and patches nothing. |
 | **Runner** | Self-hosted LAN runner. |
 | **Touches** | `base/patch-guests.yml` on the batch's guests, through `scripts/lab-action.sh playbook_window`. No reboot, no autoremove, held packages stay held. |
 | **Vault** | Role `lab-window`, bound to this file, `main` and the `schedule` event (`vault-config/ssh.tf`). It signs the lab-runner certificate and reads one notify token. The Tuesday watch uses `lab-window-watch`, which reads the notify token and signs nothing. |
-| **Gates** | No tap. Three limits replace it: the Vault binding, a batch list in `scripts/lab-window-batches.txt`, and a backup gate that refuses a guest with no finished backup of its own in the last 30 hours. Vault (223) is exempt because `vault/vault-snapshot.yml` snapshots it. The classifier grades every file the window runs tier 2, so a person reads a change before it merges. |
+| **Gates** | No tap. Three limits replace it: the Vault binding, a batch list in `scripts/lab-window-batches.txt`, and a backup gate that refuses a guest with no backup archive of its own newer than 30 hours. It reads the archives on the node's backup storages, because a nightly `--all` job leaves no per-guest task. Vault (223) is exempt because `vault/vault-snapshot.yml` snapshots it, and staging (249) because git rebuilds it. Ollama (246) is on `skip`: pve01 has no backup job. The classifier grades every file the window runs tier 2, so a person reads a change before it merges. |
 | **Alerts** | One Discord message on failure, through `scripts/lab-window-notify.sh`. Success writes the run summary only. The Tuesday watch sends one message when a batch has no finished run in 8 days. |
 
 ## The windows
@@ -25,7 +25,7 @@ The nightly backup ends by 03:15, and Plex's weekly backup holds Sunday 04:00, s
 
 | Fault | Result |
 |---|---|
-| A chosen guest has no backup under 30 hours | The node refuses to patch. One message. |
+| A chosen guest has no archive under 30 hours | The node refuses to patch. One message. |
 | The patch step passes 28 minutes | It stops, because the runner certificate lasts 30 minutes. One message. |
 | A running guest on no line of `scripts/lab-window-batches.txt` | The play fails before any patch. Add the guest to the file. |
 | A chosen guest does not report, or one apt failure | `lab-window.py verify` fails and names the guest. One message. |

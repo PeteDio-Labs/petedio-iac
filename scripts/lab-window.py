@@ -2,7 +2,7 @@
 """lab-window: the logic behind the unattended maintenance windows. It reads files and text and
 touches no host.
 
-    lab-window.py plan --cron "M H1,H2 * * D" [--now ISO_UTC]
+    lab-window.py plan --cron "M H * * D" [--now ISO_UTC]
                                                    batch for a schedule entry, or "none" in the wrong DST hour
     lab-window.py vmids BATCH                      prints ONLY=<csv> and KNOWN=<csv>
     lab-window.py verify BATCH LOGFILE             exit 0 only when every batch guest reported
@@ -62,23 +62,20 @@ def parse_now(s):
 
 
 def plan(now, cron):
-    """The batch for one schedule entry. The entry, not the clock at run time, picks the batch, so
-    a run GitHub delays or a job that queued behind another still patches its own batch. The run's
-    nominal instant is today's UTC date at the cron's hour and minute. It is a slot only when that
-    instant is the slot's ET time, which drops the other DST hour."""
+    """The batch for one schedule entry. Each entry names ONE UTC hour, so the entry tells the two
+    firings of a slot apart however late GitHub starts a run. The run's nominal instant is the
+    UTC date of `now` at the entry's hour and minute. It is a slot only when that instant is the
+    slot's ET time, so the winter firing patches in winter and the summer firing in summer, and the
+    twin returns `none`."""
     parts = cron.split()
-    if len(parts) != 5 or not parts[0].isdigit() or not all(h.isdigit() for h in parts[1].split(",")):
-        raise Refused(f"unsupported schedule entry {cron!r}")
-    minute = int(parts[0])
-    seen = []
-    for h in (int(x) for x in parts[1].split(",")):
-        nominal = now.astimezone(timezone.utc).replace(hour=h, minute=minute, second=0, microsecond=0)
-        local = nominal.astimezone(ET)
-        for wd, sh, sm, batch in SLOTS:
-            if local.weekday() == wd and (local.hour, local.minute) == (sh, sm):
-                return batch, f"schedule '{cron}' at {h:02d}:{minute:02d} UTC is {local:%a %H:%M} ET, the {batch} slot"
-        seen.append(f"{local:%a %H:%M}")
-    return "none", f"schedule '{cron}' means {', '.join(seen)} ET today, which is no slot"
+    if len(parts) != 5 or not parts[0].isdigit() or not parts[1].isdigit():
+        raise Refused(f"unsupported schedule entry {cron!r}: one minute and one hour only")
+    nominal = now.astimezone(timezone.utc).replace(hour=int(parts[1]), minute=int(parts[0]), second=0, microsecond=0)
+    local = nominal.astimezone(ET)
+    for wd, sh, sm, batch in SLOTS:
+        if local.weekday() == wd and (local.hour, local.minute) == (sh, sm):
+            return batch, f"schedule '{cron}' is {local:%a %H:%M} ET today, the {batch} slot"
+    return "none", f"schedule '{cron}' is {local:%a %H:%M} ET today, which is no slot (the other DST hour fires too)"
 
 
 def vmids(batch, rows):
@@ -129,7 +126,8 @@ def verify(batch, rows, log):
             f"{hosts} of {expected} hosts clean; {len(gates)} backup gate lines")
 
 
-SCHEDULE_BATCH = {"30 8,9 * * 6": "apps", "0 9,10 * * 6": "platform", "30 8,9 * * 1": "plex"}
+SCHEDULE_BATCH = {"30 8 * * 6": "apps", "30 9 * * 6": "apps", "0 9 * * 6": "platform", "0 10 * * 6": "platform",
+                  "30 8 * * 1": "plex", "30 9 * * 1": "plex"}
 
 
 def watch(runs, now):

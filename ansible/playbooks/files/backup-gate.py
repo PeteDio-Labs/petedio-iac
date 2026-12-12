@@ -1,28 +1,48 @@
 #!/usr/bin/env python3
 """Backup gate for a maintenance window (read-only).
 
-    pvesh get /nodes/<node>/tasks --typefilter vzdump --limit 300 --output-format json \
-      | python3 backup-gate.py <max_age_hours> <vmid,vmid,...> [<exempt,vmid,...>] [now_epoch]
+    python3 backup-gate.py <node> <max_age_hours> <vmid,vmid,...> [<exempt,vmid,...>] [now_epoch]
 
-Every chosen guest needs its own vzdump task that ended with status OK within the age limit. A
-guest with no such task is stale, so a job that skipped one guest cannot hide behind a node that
-backed up the rest. Exempt VMIDs are not in the node's job and have their own snapshot. A task list
-with no finished task for a guest is stale, never ok. Prints one line, `GATE|ok|...` or
-`GATE|stale|...`, and exits 0 only for ok.
+Run on a Proxmox node. It lists the node's backup storages and the backup archives in each, with
+`pvesh get` only, and reads each guest's newest archive time. A multi-guest vzdump job (`--all`)
+leaves no per-guest task id, so the archives are the per-guest evidence. Every chosen guest needs
+an archive no older than the limit. Exempt VMIDs are not in the node's job and have their own
+snapshot or are rebuilt from git. A guest with no archive is stale, never ok. Prints one line,
+`GATE|ok|...` or `GATE|stale|...`, and exits 0 only for ok.
 """
 import json
+import subprocess
 import sys
 import time
 
 
-def judge(tasks, max_age_h, vmids, exempt, now):
+def pvesh(path, *extra):
+    out = subprocess.run(["pvesh", "get", path, *extra, "--output-format", "json"],
+                         capture_output=True, text=True, check=True).stdout
+    return json.loads(out)
+
+
+def read_archives(node):
+    """Every backup archive on every active backup storage of the node: [{"vmid", "ctime", "volid"}]."""
+    entries, storages = [], 0
+    for st in pvesh(f"/nodes/{node}/storage", "--content", "backup"):
+        if not st.get("active", 1) or not st.get("enabled", 1):
+            continue
+        storages += 1
+        entries += pvesh(f"/nodes/{node}/storage/{st['storage']}/content", "--content", "backup")
+    return entries, storages
+
+
+def judge(entries, storages, max_age_h, vmids, exempt, now):
     newest = {}
-    for t in tasks:
-        if t.get("status") == "OK" and t.get("endtime") and str(t.get("id", "")).isdigit():
-            vid = int(t["id"])
-            newest[vid] = max(newest.get(vid, 0), t["endtime"])
+    for e in entries:
+        if e.get("vmid") is not None and e.get("ctime"):
+            v = int(e["vmid"])
+            newest[v] = max(newest.get(v, 0), int(e["ctime"]))
     if not vmids:
         return False, "GATE|stale|no guest was chosen, so there is nothing to gate"
+    if storages == 0:
+        return False, "GATE|stale|no active backup storage was read, so no backup can be proved"
     missing, old = [], []
     for v in vmids:
         if v in exempt:
@@ -32,30 +52,29 @@ def judge(tasks, max_age_h, vmids, exempt, now):
         elif (now - newest[v]) / 3600.0 > max_age_h:
             old.append((v, round((now - newest[v]) / 3600.0, 1)))
     checked = [v for v in vmids if v not in exempt]
+    seen = f"read {len(entries)} archives on {storages} storages"
     if missing or old:
-        return False, (f"GATE|stale|no OK backup for {missing}; older than {max_age_h}h: {old}; "
-                       f"checked {len(checked)} guests in {len(tasks)} tasks")
-    return True, (f"GATE|ok|{len(checked)} guests each have an OK backup under {max_age_h}h "
-                  f"({len(vmids) - len(checked)} exempt), read {len(tasks)} tasks")
+        return False, f"GATE|stale|no archive for {missing}; older than {max_age_h}h: {old}; checked {len(checked)} guests, {seen}"
+    return True, f"GATE|ok|{len(checked)} guests each have an archive under {max_age_h}h ({len(vmids) - len(checked)} exempt), {seen}"
 
 
 def ints(csv):
     return [int(x) for x in csv.split(",") if x.strip()]
 
 
-def main(argv):
-    if len(argv) < 3:
-        print("GATE|stale|usage: backup-gate.py <max_age_hours> <vmids> [<exempt>] [now_epoch]")
+def main(argv, reader=read_archives):
+    if len(argv) < 4:
+        print("GATE|stale|usage: backup-gate.py <node> <max_age_hours> <vmids> [<exempt>] [now_epoch]")
         return 2
     try:
-        tasks = json.load(sys.stdin)
-        vmids = ints(argv[2])
-        exempt = set(ints(argv[3])) if len(argv) > 3 else set()
-    except ValueError:
-        print("GATE|stale|the task list or a VMID list was malformed")
+        vmids = ints(argv[3])
+        exempt = set(ints(argv[4])) if len(argv) > 4 else set()
+        entries, storages = reader(argv[1])
+    except (ValueError, OSError, subprocess.CalledProcessError) as e:
+        print(f"GATE|stale|could not read the backup storages: {type(e).__name__}")
         return 1
-    now = float(argv[4]) if len(argv) > 4 else time.time()
-    ok, line = judge(tasks, float(argv[1]), vmids, exempt, now)
+    now = float(argv[5]) if len(argv) > 5 else time.time()
+    ok, line = judge(entries, storages, float(argv[2]), vmids, exempt, now)
     print(line)
     return 0 if ok else 1
 
