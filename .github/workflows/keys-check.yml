@@ -54,3 +54,5 @@ jobs:
           grep -c '^ok' window-test.log
       - name: Drive the villain guard
         run: python3 scripts/test-villain-guard.py
+      - name: Drive the villain node scripts
+        run: python3 scripts/test-villain-node.py

@@ -4,7 +4,7 @@
 #   villain-strike [--check] <run-id> <deadman-minutes> <universe> <vmid:fault>...
 #
 # <universe> is the comma-separated VMIDs of the villain's whole group. Each <vmid:fault> is a
-# victim, and its fault is stop, restart or kill-service.
+# victim, and its fault is stop, restart, kill-service, leave-down, broken-apt, slow-apt or hold-lock.
 #
 # Under one kernel lock (flock on /run/lab-villains.lock), it proves every decoy in the universe
 # is a decoy (hostname and every NIC on vmbr66), runs, and has sshd active, proves no dead-man
@@ -63,7 +63,7 @@ for pair in "$@"; do
   v=${pair%%:*}; f=${pair#*:}
   digits "$v" || refuse "victim $v is not digits"
   case ",$universe," in *",$v,"*) ;; *) refuse "victim $v is not in the universe" ;; esac
-  case "$f" in stop|restart|kill-service) ;; *) refuse "fault $f is unknown" ;; esac
+  case "$f" in stop|restart|kill-service|leave-down|broken-apt|slow-apt|hold-lock) ;; *) refuse "fault $f is unknown" ;; esac
 done
 
 if [ "$check" = 1 ]; then
@@ -85,7 +85,13 @@ now=$(date -u +%Y-%m-%dT%H:%M:%SZ)
 for pair in "$@"; do
   v=${pair%%:*}; f=${pair#*:}
   case "$f" in
-    stop) pct stop "$v" ;;
+    stop|leave-down) pct stop "$v" ;;
+    broken-apt)
+      pct exec "$v" -- sh -c 'printf "%s\n" "APT::Update::Pre-Invoke { \"false\"; };" "DPkg::Pre-Invoke { \"false\"; };" > /etc/apt/apt.conf.d/99villain' ;;
+    slow-apt)
+      pct exec "$v" -- sh -c 'printf "%s\n" "Acquire::http::Proxy \"http://192.0.2.1:3128\";" "Acquire::https::Proxy \"http://192.0.2.1:3128\";" "Acquire::http::Timeout \"600\";" > /etc/apt/apt.conf.d/99villain' ;;
+    hold-lock)
+      pct exec "$v" -- sh -c 'nohup flock /var/lib/dpkg/lock-frontend sleep 1200 >/dev/null 2>&1 & echo $! > /run/villain-hold.pid' ;;
     restart) pct reboot "$v" ;;
     kill-service) pct exec "$v" -- systemctl stop ssh ;;
   esac

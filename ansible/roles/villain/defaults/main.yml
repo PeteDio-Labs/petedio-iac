@@ -1,5 +1,5 @@
 ---
-# Which villain runs. The playbook sets it: joker or thanos.
+# Which villain runs. The playbook sets it: joker, thanos, reverse-flash, clock-king or duo.
 villain_name: joker
 # Run the undo instead of a strike: put every decoy back, then cancel the dead-man timers.
 villain_undo: false

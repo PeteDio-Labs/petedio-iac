@@ -29,7 +29,10 @@ if ! pct status "$vmid" | grep -q "status: running"; then
 fi
 # A container that is still booting refuses pct exec. Retry for up to a minute.
 tries=0
-until pct exec "$vmid" -- systemctl start ssh && pct exec "$vmid" -- systemctl is-active --quiet ssh; do
+# Clean takes out the apt faults and the held package lock, so a decoy that was never stopped is
+# also put back.
+clean='rm -f /etc/apt/apt.conf.d/99villain; if [ -f /run/villain-hold.pid ]; then kill $(cat /run/villain-hold.pid) 2>/dev/null; rm -f /run/villain-hold.pid; fi; true'
+until pct exec "$vmid" -- sh -c "$clean" && pct exec "$vmid" -- systemctl start ssh && pct exec "$vmid" -- systemctl is-active --quiet ssh; do
   tries=$((tries + 1))
   if [ "$tries" -ge 12 ]; then
     echo "$(date -Is) undo $vmid FAILED: sshd not active after $tries tries" >> /var/log/villain.log

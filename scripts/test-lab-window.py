@@ -358,7 +358,7 @@ g = vg("reverse-flash")
 check(g.returncode == 0 and g.stdout.count("victim ") == 1 and "gotham-" in g.stdout and "titan-" not in g.stdout
       and ("broken-apt" in g.stdout or "leave-down" in g.stdout), f"Reverse-Flash picks one Gotham decoy and one fault:\n{g.stdout}")
 g = vg("clock-king")
-check(g.returncode == 0 and ("clock-skew" in g.stdout or "hold-lock" in g.stdout), "Clock King picks a time fault")
+check(g.returncode == 0 and ("slow-apt" in g.stdout or "hold-lock" in g.stdout), "Clock King picks a time fault")
 g = vg("duo")
 check(g.returncode == 0 and g.stdout.count("victim ") == 2 and "strike id duo-" in g.stdout,
       f"the duo strikes two different decoys under one strike ID:\n{g.stdout}")

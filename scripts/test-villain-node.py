@@ -22,6 +22,10 @@ case "$1" in
   start) rm -f "$S/$2.stopped";;
   reboot) ;;
   exec) v=$2; shift 3; case "$*" in
+    "sh -c rm -f /etc/apt/apt.conf.d/99villain"*) rm -f "$S/$v.brokenapt" "$S/$v.slowapt" "$S/$v.holdlock";;
+    "sh -c printf"*Pre-Invoke*) touch "$S/$v.brokenapt";;
+    "sh -c printf"*Proxy*) touch "$S/$v.slowapt";;
+    "sh -c nohup flock"*) touch "$S/$v.holdlock";;
     "systemctl is-active --quiet ssh") [ ! -e "$S/$v.sshoff" ] && [ ! -e "$S/$v.stopped" ];;
     "systemctl stop ssh") touch "$S/$v.sshoff";;
     "systemctl start ssh") rm -f "$S/$v.sshoff";;
@@ -81,6 +85,29 @@ class Node(unittest.TestCase):
         fault = min(i for i, c in enumerate(calls) if c in ("pct stop 211", "pct exec 213 -- systemctl stop ssh"))
         self.assertLess(arm, fault, "every dead-man arms before the first fault")
         self.assertIn("arming", p.stdout)
+        self.assertEqual(len((self.d / "log").read_text().splitlines()), 2)
+
+    def test_each_new_fault_lands_and_the_undo_clears_it(self):
+        for fault, marker in (("broken-apt", "brokenapt"), ("slow-apt", "slowapt"), ("hold-lock", "holdlock")):
+            p = self.strike(f"211:{fault}")
+            self.assertEqual(p.returncode, 0, p.stderr)
+            self.assertIn(f"211.{marker}", self.state(), fault)
+            self.assertNotIn("pct stop 211", (self.d / "calls").read_text())
+            u = self.run_script("villain-undo.sh", "211")
+            self.assertEqual(u.returncode, 0, u.stderr)
+            self.assertEqual(self.state(), [], f"{fault}: the undo cleared the fault and its timer")
+            (self.d / "calls").unlink()
+
+    def test_leave_down_stops_the_decoy_and_the_undo_starts_it(self):
+        self.assertEqual(self.strike("212:leave-down").returncode, 0)
+        self.assertIn("212.stopped", self.state())
+        self.assertEqual(self.run_script("villain-undo.sh", "212").returncode, 0)
+        self.assertEqual(self.state(), [])
+
+    def test_duo_strikes_two_decoys_under_one_run(self):
+        p = self.strike("211:broken-apt", "213:hold-lock")
+        self.assertEqual(p.returncode, 0, p.stderr)
+        self.assertEqual(self.state(), ["211.brokenapt", "213.holdlock", "timer.211", "timer.213"])
         self.assertEqual(len((self.d / "log").read_text().splitlines()), 2)
 
     def test_check_changes_nothing(self):
