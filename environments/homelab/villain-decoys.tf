@@ -30,11 +30,12 @@
 # The three fields that have each broken a container here, as staging.tf lists: datastore_id
 # "local", the bridge, and a template present on the node.
 
-# THE SWITCH. `villain_decoys_live` creates nothing while it is false. It lands false so the merge
-# that brings the Ansible can run before the bridge exists. Turn it true in a separate PR after
-# lab-action has applied configure-decoy-net.yml and configure-backup-store.yml from main.
+# THE SWITCH. `villain_decoys_live` creates nothing while it is false. It landed false so the merge
+# that brought the Ansible could run before the bridge existed. It turned true after lab-action
+# applied configure-decoy-net.yml (run 48945406716) and configure-backup-store.yml (run 48945419741)
+# from main on 2026-12-12. To retire the decoys, set it false: the apply destroys the nine guests.
 locals {
-  villain_decoys_live = false
+  villain_decoys_live = true
 
   villain_decoys_all = {
     "215" = { group = "dc" }
