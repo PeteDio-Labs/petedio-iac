@@ -60,7 +60,7 @@ BODY_MAX = 24 << 20     # bytes read of one answer from Loki
 MIN_PAGE = 30           # lines a page shrinks to when the lines are very large
 FIRST_WINDOW = 900      # seconds read on the first run, when there is no cursor
 LAG = 60                # a window ends this far behind now, so a line in flight is not skipped
-SPLIT_AT = 2000         # characters at which the journal on 223 cuts a line; the rules can override it
+SPLIT_AT = 2000         # the rules' split_at: 0 turns the joiner off, any other value leaves it on
 HOLD_NS = 1_000_000_000  # the parts of one line are stamped microseconds apart; past this a part is not a rest
 MAX_PARTS = 140         # Loki refuses a line over 256 KB, so no real line has more parts
 MAX_CANDS = 160         # rows after a first part that are tried as its next part; more than MAX_PARTS
@@ -267,8 +267,7 @@ class Joiner:
     """Judge the audit lines the journal cut, from their first parts.
 
     feed() takes Loki's rows oldest first and returns rows to judge as (timestamp, text, cut).
-    A first part is a line of exactly the cut length that opens an object and is not a whole
-    object.
+    A first part is a line that opens an object and is the start of one, cut short.
 
     Anyone on the LAN can push a row to Loki, so a pushed row can sit between two real parts, and
     no stamp or text tells a real rest from a pushed one. A join of parts can therefore be forged.
@@ -300,18 +299,16 @@ class Joiner:
         self.spent = False  # the read used its budget: from here on every row is returned as it is
         self.short = 0      # first parts not judged because the budget or the row limit ran out
 
-    def full(self, line, lead=0):
-        """True for a line of the cut length. `lead` is the length of a prefix that every part
-        carries: if the journal cuts the message and the shipper puts a tag before each part, the
-        part is the cut length after the tag."""
-        if not self.n:
-            return False
-        size = (len(line), len(line.encode("utf-8", "surrogatepass")))
-        return self.n in size or (lead > 0 and self.n + lead in size)
-
     def first(self, line):
+        """A first part: a line that opens an object and is the start of one, cut short.
+
+        The length is not part of the test. The first deploy showed that the parts Loki holds are
+        not the 2000 characters the journal showed on 223 (the shipper rewrites some text on the
+        way), and the watch read none of them. What makes a first part is its shape: text that
+        parses as far as it goes and stops inside the object.
+        """
         at = line.find("{")
-        return (0 <= at <= 40 and self.full(line, at) and '"' not in line[:at] and line[at:at + 2] == '{"' and not whole(line))
+        return 0 <= at <= 40 and '"' not in line[:at] and line[at:at + 2] == '{"' and fit(line) == "open"
 
     def feed(self, ts, line):
         # Paging repeats the rows at a page's last timestamp. A repeat must not reach the buffer,
@@ -375,7 +372,7 @@ class Joiner:
                 kind, rec = view(both)
                 if kind == "view":
                     out.append((ts, rec, True))
-                elif kind == "open" and self.full(cands[i][1], len(prefix)) and depth < MAX_DEPTH:
+                elif kind == "open" and depth < MAX_DEPTH:
                     look(both, i + 1, depth + 1)
                 elif kind == "bad" and whole(both):
                     out.append((ts, both, False))  # the line ended before any request: judge it whole
@@ -408,7 +405,7 @@ class Joiner:
                 for x in took + [r]:
                     x[3] = True
                 break
-            if kind == "open" and self.full(r[1], len(prefix)) and len(took) + 2 < MAX_PARTS:
+            if kind == "open" and len(took) + 2 < MAX_PARTS:
                 text = both
                 took.append(r)
         return out

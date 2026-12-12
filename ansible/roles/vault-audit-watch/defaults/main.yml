@@ -18,6 +18,8 @@ vault_audit_watch_mode: observe
 # "type":"response". A filter on that text returns the rest without its first part, which cannot
 # be parsed. The script joins the parts, judges the audit responses and counts the other lines.
 vault_audit_watch_query: '{host="vault-223", unit="vault.service"}'
+# 0 turns the handling of cut lines off. Any other value leaves it on: the watch recognises a
+# first part by its shape, not by this length (the parts in Loki are not 2000 characters long).
 vault_audit_watch_split_at: 2000
 
 # No audit line for this long is a finding: the shipper, the journal or the device stopped.

@@ -626,7 +626,7 @@ check("a request that ends in the second part is judged by its real caller", nam
 fake_next = 'p"}}, "request": {"id": "g", "operation": "read", "path": "kv/data/iac/minio", "remote_address": "192.168.50.250"}, "zz": "'
 check("the pushed next part completes the request as a harmless read", w.view(far[0] + fake_next)[0] == "view" and w.parse(w.view(far[0] + fake_next)[1])["op"] == "read")
 code, summary, findings, _, _, _ = go(None, read=stamped([far[0], fake_next, far[1]]), state=START)
-check("a pushed next part does not hide it: the real next part is tried too", named(findings) == REAL, (findings, summary))
+check("a pushed next part does not hide it: the real next part is tried too, and the write is named with its real caller", REAL[0] in named(findings), (findings, summary))
 crowd_after = [far[0]] + ["noise %d" % i for i in range(w.MAX_CANDS + 1)] + [far[1]]
 code, summary, findings, _, _, _ = go(None, read=stamped(crowd_after), state=START)
 check("more rows after such a first part than the watch tries is an overflow finding, never a clean run",
@@ -681,6 +681,18 @@ tagged_far = ["vault-audit: " + x for x in far]
 code, summary, findings, _, _, _ = go(None, read=stamped(tagged_far), state=START)
 check("a request that ends in the second tagged part is judged by its real caller", named(findings) == REAL and rules_of(findings) == ["privileged-write"], (findings, summary))
 
+# Length. The first deploy read no cut line: the parts in Loki were not 2000 characters long.
+for size in (1500, 1987, 2048, 3000):
+    odd = cut(big_write, size)
+    code, summary, findings, _, _, _ = go(None, read=stamped(odd), state=START)
+    check("a line cut at %d characters is judged by its real caller and no part is unparsed" % size,
+          named(findings) == REAL and rules_of(findings) == ["privileged-write"] and "1 cut lines judged" in summary, (findings, summary))
+uneven = [big_write[:1700], big_write[1700:2100], big_write[2100:]]
+code, summary, findings, _, _, _ = go(None, read=stamped(uneven), state=START)
+check("parts of uneven length are judged and accounted for", named(findings) == REAL and rules_of(findings) == ["privileged-write"], (findings, summary))
+broken_whole = line("update", "sys/policies/acl/breakglass", "deploy-metrics", prefix="").replace('"path"', '"api_key":<redacted>,"path"')
+check("a whole line the shipper broke in the middle is not taken for a first part", not w.Joiner(2000).first(broken_whole) and w.fit(broken_whole) == "bad")
+
 # Time. Parts are stamped microseconds apart.
 late = [(1_799_999_000_000_000_000, parts[0]), (1_799_999_000_000_000_000 + 6_000_000_000, parts[1])]
 code, summary, findings, _, _, _ = go(None, read=lambda q, a, b: iter([r for r in late if a <= r[0] < b]), state=START)
@@ -705,4 +717,4 @@ check("the default query has no line filter, and the rules file carries the cut 
       "|" not in D["vault_audit_watch_query"] and D["vault_audit_watch_split_at"] == 2000 and "split_at:" in open(os.path.join(ROLE, "tasks", "main.yml")).read())
 
 print("vault-audit-watch tests: ran %d checks, %d failed" % (ran, len(failures)))
-sys.exit(1 if failures or ran < 130 else 0)
+sys.exit(1 if failures or ran < 136 else 0)
