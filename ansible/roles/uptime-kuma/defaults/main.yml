@@ -553,7 +553,6 @@ uptime_kuma_maintenances:
       - prowlarr
       - bazarr
       - qbittorrent
-      - tracerr
       - media-stack
       - public-seer
   - title: patch-window-platform
