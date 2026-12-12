@@ -63,15 +63,22 @@ def refuses(fn, *a):
 
 
 # ---------------------------------------------------------------- the clock
-print("== plan: ET slots through DST")
-check(lw.plan(utc("2026-12-12T09:30:00Z"))[0] == "apps", "winter Sat 04:30 EST (09:30 UTC) is apps")
-check(lw.plan(utc("2026-12-12T08:30:00Z"))[0] == "none", "winter Sat 03:30 EST, the backup hour, is none")
-check(lw.plan(utc("2026-07-11T08:30:00Z"))[0] == "apps", "summer Sat 04:30 EDT (08:30 UTC) is apps")
-check(lw.plan(utc("2026-07-11T09:30:00Z"))[0] == "none", "summer Sat 05:30 EDT is none")
-check(lw.plan(utc("2026-12-12T10:00:00Z"))[0] == "platform", "Sat 05:00 EST is platform")
-check(lw.plan(utc("2026-12-14T09:31:00Z"))[0] == "plex", "Mon 04:31 EST is plex")
-check(lw.plan(utc("2026-12-13T09:30:00Z"))[0] == "none", "Sunday 04:30 is none: Plex's weekly backup holds 04:00")
-check(lw.plan(utc("2026-12-15T09:30:00Z"))[0] == "none", "Tuesday 04:30 is none")
+print("== plan: a schedule entry picks its batch, whatever the delay")
+APPS, PLAT, PLEX = "30 8,9 * * 6", "0 9,10 * * 6", "30 8,9 * * 1"
+check(lw.plan(utc("2026-12-12T09:31:00Z"), APPS)[0] == "apps", "winter Saturday: 09:30 UTC (04:30 EST) is apps")
+check(lw.plan(utc("2026-12-12T08:30:00Z"), APPS)[0] == "apps", "the 08:30 UTC entry is checked on its own nominal time")
+check(lw.plan(utc("2026-12-12T10:05:00Z"), PLAT)[0] == "platform", "winter platform entry is 10:00 UTC (05:00 EST)")
+check(lw.plan(utc("2026-07-11T08:30:00Z"), APPS)[0] == "apps", "summer Saturday: 08:30 UTC (04:30 EDT) is apps")
+check(lw.plan(utc("2026-07-11T09:00:00Z"), PLAT)[0] == "platform", "summer platform entry is 09:00 UTC (05:00 EDT)")
+check(lw.plan(utc("2026-12-14T09:30:00Z"), PLEX)[0] == "plex", "Monday 04:30 EST is plex")
+# A delayed run keeps its batch. The old clock-at-run-time rule gave `platform` or `none` here.
+check(lw.plan(utc("2026-12-12T09:52:00Z"), APPS)[0] == "apps", "an apps run delayed 22 minutes is still apps")
+check(lw.plan(utc("2026-12-12T10:48:00Z"), PLAT)[0] == "platform", "a platform run that queued 48 minutes is still platform")
+# Exactly one entry of each pair is a slot: the other hour is none.
+for cron, day in ((APPS, "2026-12-12"), (PLAT, "2026-12-12"), (PLEX, "2026-12-14"), (APPS, "2026-07-11"), (PLAT, "2026-07-11"), (PLEX, "2026-07-13")):
+    b_, _ = lw.plan(utc(f"{day}T09:00:00Z"), cron)
+    check(b_ != "none", f"{cron} on {day} resolves to a batch ({b_}) and not to none")
+check(refuses(lw.plan, utc("2026-12-12T09:30:00Z"), "*/5 * * * *"), "an unsupported schedule entry is refused")
 
 # ---------------------------------------------------------------- batches
 print("== the batches file")
@@ -87,37 +94,50 @@ with tempfile.NamedTemporaryFile("w", suffix=".txt", delete=False) as f:
 check(refuses(lw.read_batches, f.name), "an empty batches file is a refusal, not a clean run")
 
 # ---------------------------------------------------------------- backup gate
-print("== backup gate")
+print("== backup gate, per guest")
 now = 1_800_000_000
-tasks = [{"status": "OK", "endtime": now - 3600 * 5}, {"status": "ERROR", "endtime": now - 600}]
-check(backup_gate.judge(tasks, 30, now)[0], "a 5-hour-old OK backup passes a 30-hour gate")
-check(not backup_gate.judge([{"status": "OK", "endtime": now - 3600 * 40}], 30, now)[0], "a 40-hour-old backup is stale")
-check(not backup_gate.judge([{"status": "ERROR", "endtime": now - 60}], 30, now)[0], "a failed backup alone is stale")
-check(not backup_gate.judge([], 30, now)[0], "no task at all is stale, never ok")
+H = 3600
+tk = [{"id": "101", "status": "OK", "endtime": now - 5 * H}, {"id": "102", "status": "OK", "endtime": now - 6 * H},
+      {"id": "104", "status": "ERROR", "endtime": now - 600}]
+check(backup_gate.judge(tk, 30, [101, 102], set(), now)[0], "each chosen guest with its own OK backup passes")
+ok_, line = backup_gate.judge(tk, 30, [101, 102, 104], set(), now)
+check(not ok_ and "104" in line, f"one guest with only a failed backup fails the node and is named: {line}")
+check(not backup_gate.judge([{"id": "101", "status": "OK", "endtime": now - 40 * H}], 30, [101], set(), now)[0], "a 40-hour-old backup is stale")
+check(backup_gate.judge(tk, 30, [101, 223], {223}, now)[0], "an exempt guest (Vault's own snapshot) needs no task")
+check(not backup_gate.judge([], 30, [101], set(), now)[0], "no task at all is stale, never ok")
+check(not backup_gate.judge(tk, 30, [], set(), now)[0], "no chosen guest is not a pass")
 
 # ---------------------------------------------------------------- verify, with Scarecrow
 print("== verify: Reverse-Flash plants faults")
 
 
-def log_for(batch, fail=None, down=None, failed=0, unreach=0, rc=0):
+def log_for(batch, fail=None, down=None, failed=0, unreach=0, rc=0, gate="ok", skip_report=None):
     only_ids = [int(x) for x in lw.vmids(batch, rows)[0].split(",")]
-    rows_by = {v: "remaining=0|reboot=no" for v in only_ids if v != down}
+    chosen = [v for v in only_ids if v != down]
+    rows_by = {v: "remaining=0|reboot=no" for v in chosen if v != skip_report}
     if fail:
         rows_by[fail] = "RESULT|apt failed"
     blob = ", ".join(f"{k}: '{v}'" for k, v in rows_by.items())
-    return (f"msg: pve03: listed 12 guests, read {len(rows_by)} of {len(only_ids)} chosen. Rows by vmid: {{{blob}}}\n"
+    return (f"msg: pve03: Chosen: {chosen}. Not running on this node: []\n"
+            f"msg: GATE|{gate}|3 guests each have an OK backup under 30h\n"
+            f"msg: pve03: listed 12 guests, read {len(rows_by)} of {len(chosen)} chosen. Rows by vmid: {{{blob}}}\n"
             f"playbook apply base/patch-guests.yml: 3 of 3 hosts, changed=4, skipped=0, failed={failed}, "
             f"unreachable={unreach} (ansible exit {rc})\n")
 
 
 ok = lw.verify("apps", rows, log_for("apps"))
-check("11 of 11 guests reported" in ok, f"a clean apps run passes and says what it read: {ok}")
+check("10 of 10 chosen guests reported" in ok, f"a clean apps run passes and says what it read: {ok}")
 check(refuses(lw.verify, "apps", rows, log_for("apps", failed=1, rc=2)), "Reverse-Flash broken-apt: a failed host fails the batch")
-check(refuses(lw.verify, "apps", rows, log_for("apps", down=104)),
-      "Reverse-Flash leave-down: a guest with no report fails the batch and is named")
-check("104" in (refuses(lw.verify, "apps", rows, log_for("apps", down=104)) or ""), "the failure names guest 104")
+r = refuses(lw.verify, "apps", rows, log_for("apps", skip_report=104))
+check(r and "104" in r, f"a chosen guest that did not report fails and is named: {r}")
+d = lw.verify("apps", rows, log_for("apps", down=104))
+check("1 not running [104]" in d, f"Reverse-Flash leave-down: a stopped guest is listed, never dropped (Kuma alerts): {d}")
+check(refuses(lw.verify, "apps", rows, log_for("apps", gate="stale")), "a stale backup gate fails the batch")
+check(refuses(lw.verify, "apps", rows, log_for("apps").replace("GATE|ok", "GATE|skipped")), "no ok gate line at all fails the batch")
 check(refuses(lw.verify, "apps", rows, "nothing here"), "a log with no summary line fails: the run did not finish")
 check(refuses(lw.verify, "apps", rows, log_for("apps", unreach=1, rc=4)), "an unreachable node fails the batch")
+check(refuses(lw.verify, "apps", rows, log_for("apps").replace("Chosen: [", "Chosen: [9999] #[")),
+      "a node that chose none of the batch fails")
 
 # ---------------------------------------------------------------- alert path
 print("== the alert: exactly one message, no token")
@@ -160,18 +180,24 @@ check(p.returncode != 0, "an unreachable endpoint fails the step, so a lost aler
 # ---------------------------------------------------------------- watch
 print("== the watch: a missed window")
 now_t = utc("2026-12-15T17:00:00Z")
-runs = [{"conclusion": "success", "created": "2026-12-12T09:30:00Z"},
-        {"conclusion": "failure", "created": "2026-12-12T10:00:00Z"},
-        {"conclusion": "success", "created": "2026-12-14T09:30:00Z"},
-        {"conclusion": "success", "created": "2026-12-12T08:30:00Z"}]
+
+
+def run(cron, created, conclusion="success", patched=True):
+    return {"title": f"lab-window {cron}", "conclusion": conclusion, "created": created, "patched": patched}
+
+
+runs = [run(APPS, "2026-12-12T09:30:00Z"), run(PLAT, "2026-12-12T10:00:00Z", "failure"),
+        run(PLEX, "2026-12-14T09:30:00Z"), run(APPS, "2026-12-12T08:30:00Z", patched=False)]
 r = lw.watch(runs, now_t)
-check("every batch has a finished run" in r, f"a failed run counts as run, it already alerted: {r}")
-check("platform" in (refuses(lw.watch, runs[:1] + runs[2:], now_t) or ""), "platform never ran: the watch names it")
+check("every batch has a run that patched" in r, f"a failed run that patched counts, it already alerted: {r}")
+m = refuses(lw.watch, [x for x in runs if "0 9,10" not in x["title"]], now_t)
+check(m and "platform" in m, f"platform never ran: the watch names it: {m}")
 check(refuses(lw.watch, [], now_t) is not None, "no runs at all is a miss, never a clean result")
-check(refuses(lw.watch, [{"conclusion": "success", "created": "2026-12-01T09:30:00Z"}] * 3, now_t),
-      "runs older than 8 days do not count")
-check(refuses(lw.watch, [{"conclusion": "cancelled", "created": "2026-12-12T09:30:00Z"}], now_t),
-      "a cancelled run is not a finished window")
+check(refuses(lw.watch, [run(APPS, "2026-12-01T09:30:00Z")] * 3, now_t), "runs older than 8 days do not count")
+check(refuses(lw.watch, [run(APPS, "2026-12-12T09:30:00Z", "cancelled")], now_t), "a cancelled run is not a window")
+m = refuses(lw.watch, [run(APPS, "2026-12-12T09:30:00Z", patched=False), run(PLAT, "2026-12-12T10:00:00Z", patched=False),
+                       run(PLEX, "2026-12-14T09:30:00Z", patched=False)], now_t)
+check(m, "runs that planned none or never reached the nodes count for nothing (the wrong-hour twin cannot hide a miss)")
 
 # ---------------------------------------------------------------- Kuma
 print("== Kuma: mute and unmute per batch")
@@ -197,8 +223,8 @@ for b in lw.PATCH_BATCHES:
     check(w is not None, f"a Kuma window exists for batch {b}")
     if w:
         check(all(m in names for m in w["monitors"]), f"every {b} monitor is a declared monitor")
-check(not set(wins["patch-window-apps"]["monitors"]) & set(wins["patch-window-platform"]["monitors"]),
-      "apps and platform windows mute different monitors")
+shared = set(wins["patch-window-apps"]["monitors"]) & set(wins["patch-window-platform"]["monitors"])
+check(shared <= {"public-seer"}, f"apps and platform share only the tunnel-fed public-seer monitor: {shared}")
 check(set(wins["patch-window-plex"]["monitors"]) == {"plex-home", "plex-remote"}, "the plex window mutes Plex only")
 
 

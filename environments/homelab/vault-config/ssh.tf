@@ -320,3 +320,33 @@ resource "vault_jwt_auth_backend_role" "lab_window" {
   token_ttl      = 900
   token_max_ttl  = 900
 }
+
+# lab-window-watch: the Tuesday watch in lab-window.yml reads run history and sends one message. It
+# needs the notify token and nothing else, so it does not get the role that signs root certificates.
+resource "vault_policy" "lab_window_watch" {
+  name = "lab-window-watch"
+
+  policy = <<-EOT
+    path "kv/data/services/secrets-register" {
+      capabilities = ["read"]
+    }
+  EOT
+}
+
+resource "vault_jwt_auth_backend_role" "lab_window_watch" {
+  backend           = vault_jwt_auth_backend.github.path
+  role_name         = "lab-window-watch"
+  role_type         = "jwt"
+  user_claim        = "actor"
+  bound_audiences   = [var.github_oidc_audience]
+  bound_claims_type = "string"
+  bound_claims = {
+    repository   = var.github_repo
+    ref          = "refs/heads/main"
+    event_name   = "schedule"
+    workflow_ref = "${var.github_repo}/.github/workflows/lab-window.yml@refs/heads/main"
+  }
+  token_policies = [vault_policy.lab_window_watch.name]
+  token_ttl      = 600
+  token_max_ttl  = 600
+}

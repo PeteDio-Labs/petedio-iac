@@ -7,8 +7,8 @@ Source: `.github/workflows/lab-window.yml`
 | **Trigger** | `schedule` only: Saturday 04:30 and 05:00 ET, Monday 04:30 ET, and a watch on Tuesday 17:00 UTC. Each slot lists both UTC hours that can mean that ET time. |
 | **Runner** | Self-hosted LAN runner. |
 | **Touches** | `base/patch-guests.yml` on the batch's guests, through `scripts/lab-action.sh playbook_window`. No reboot, no autoremove, held packages stay held. |
-| **Vault** | Role `lab-window`, bound to this file, `main` and the `schedule` event (`vault-config/ssh.tf`). It signs the lab-runner certificate and reads one notify token. |
-| **Gates** | No tap. Three limits replace it: the Vault binding, a batch list in `scripts/lab-window-batches.txt`, and a backup gate that refuses a node whose newest finished backup is older than 30 hours. |
+| **Vault** | Role `lab-window`, bound to this file, `main` and the `schedule` event (`vault-config/ssh.tf`). It signs the lab-runner certificate and reads one notify token. The Tuesday watch uses `lab-window-watch`, which reads the notify token and signs nothing. |
+| **Gates** | No tap. Three limits replace it: the Vault binding, a batch list in `scripts/lab-window-batches.txt`, and a backup gate that refuses a guest with no finished backup of its own in the last 30 hours. Vault (223) is exempt because `vault/vault-snapshot.yml` snapshots it. The classifier grades every file the window runs tier 2, so a person reads a change before it merges. |
 | **Alerts** | One Discord message on failure, through `scripts/lab-window-notify.sh`. Success writes the run summary only. The Tuesday watch sends one message when a batch has no finished run in 8 days. |
 
 ## The windows
@@ -25,11 +25,13 @@ The nightly backup ends by 03:15, and Plex's weekly backup holds Sunday 04:00, s
 
 | Fault | Result |
 |---|---|
-| Backup older than 30 hours, or no finished backup | The node refuses to patch. One message. |
+| A chosen guest has no backup under 30 hours | The node refuses to patch. One message. |
+| The patch step passes 28 minutes | It stops, because the runner certificate lasts 30 minutes. One message. |
 | A running guest on no line of `scripts/lab-window-batches.txt` | The play fails before any patch. Add the guest to the file. |
-| A batch guest not running, or one apt failure | `lab-window.py verify` fails and names the guest. One message. |
+| A chosen guest does not report, or one apt failure | `lab-window.py verify` fails and names the guest. One message. |
+| A batch guest is not running | The result lists it under "not running". Kuma alerts for it when the window ends. |
 | A host unreachable | The playbook summary fails the run. One message. |
-| A window that never starts | The Tuesday watch sends one message. |
+| A window that never starts, or starts and patches nothing | The Tuesday watch sends one message. It counts only runs whose patch step ran. |
 
 A guest still down when its Kuma window ends alerts as usual.
 
@@ -43,4 +45,6 @@ Reverse-Flash and Clock King test the windows, alone or as a duo under one strik
 
 ## Apply path
 
-Adding the `lab-window` role is a Vault change that the CI guard refuses by design. `scripts/apply-vault-config.sh` applies it from the Mac, once.
+The batch comes from the schedule entry, never from the clock at run time, so a delayed or queued run still patches its own batch. 237 is never patched by a window, because it carries the failure message.
+
+Adding the `lab-window` and `lab-window-watch` roles is a Vault change that the CI guard refuses by design. `scripts/apply-vault-config.sh` applies it from the Mac, once.

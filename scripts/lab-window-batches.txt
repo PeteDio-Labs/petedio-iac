@@ -8,8 +8,8 @@
 # platform Saturday 05:00 ET           the platform tier. Vault goes last.
 # plex     Monday 04:30 ET             Plex alone, so a household stream never shares a window
 #
-# Never patched by a window: the runners (232, 233, 250) run the window itself, and claude-247 and
-# codex-248 hold sessions. They stay on `playbook_apply` with a tap.
+# Never patched by a window: the runners (232, 233, 250) run the window itself, 237 carries the
+# failure message, and claude-247 and codex-248 hold sessions. They stay on `playbook_apply` with a tap.
 apps     101  seerr
 apps     102  flaresolverr
 apps     104  sonarr
@@ -17,7 +17,6 @@ apps     105  radarr
 apps     109  prowlarr
 apps     110  qbittorrent-vpn
 apps     222  bazarr
-apps     237  lab-ops-237
 apps     240  metrics-240
 apps     246  ollama-246
 apps     249  staging-249
@@ -30,6 +29,7 @@ platform 245  minio-data-245
 platform 223  vault-223
 plex     236  plex-gpu
 plex     244  plex-remote
+skip     237  lab-ops-237
 skip     232  runner-232
 skip     233  runner-233
 skip     250  runner-write-250

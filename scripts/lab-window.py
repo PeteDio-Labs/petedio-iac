@@ -2,10 +2,11 @@
 """lab-window: the logic behind the unattended maintenance windows. It reads files and text and
 touches no host.
 
-    lab-window.py plan [--now ISO_UTC]            batch due at this moment (ET), or "none"
+    lab-window.py plan --cron "M H1,H2 * * D" [--now ISO_UTC]
+                                                   batch for a schedule entry, or "none" in the wrong DST hour
     lab-window.py vmids BATCH                      prints ONLY=<csv> and KNOWN=<csv>
     lab-window.py verify BATCH LOGFILE             exit 0 only when every batch guest reported
-    lab-window.py watch RUNS_JSON [--now ISO_UTC]  exit 1 when a batch missed its window
+    lab-window.py watch RUNS_JSON [--now ISO_UTC]  exit 1 when a batch never patched in 8 days
     lab-window.py message BATCH STATUS DETAIL      the one alert line (never a token or a query)
 
 Each command prints what it examined, so "ok" is never "read nothing". A failure exits non-zero.
@@ -22,11 +23,8 @@ BATCHES = HERE / "lab-window-batches.txt"
 ET = ZoneInfo("America/New_York")
 PATCH_BATCHES = ("apps", "platform", "plex")
 # (weekday Mon=0, hour, minute, batch). The workflow fires at both UTC hours that can mean this
-# ET time, so winter and summer both match. A run more than 20 minutes away from a slot is `none`.
+# ET time, so winter and summer both match, and plan() drops the wrong one. A run more than 20 minutes away from a slot is `none`.
 SLOTS = [(5, 4, 30, "apps"), (5, 5, 0, "platform"), (0, 4, 30, "plex")]
-SLACK_MIN = 20
-# The slot, in ET, after which a missed window counts as missed, and how long a run may take.
-GRACE = timedelta(hours=3)
 
 
 class Refused(Exception):
@@ -63,13 +61,24 @@ def parse_now(s):
     return datetime.fromisoformat(s.replace("Z", "+00:00")).astimezone(timezone.utc)
 
 
-def plan(now):
-    local = now.astimezone(ET)
-    for wd, h, m, batch in SLOTS:
-        slot = local.replace(hour=h, minute=m, second=0, microsecond=0)
-        if local.weekday() == wd and abs((local - slot).total_seconds()) <= SLACK_MIN * 60:
-            return batch, f"{local:%a %H:%M} ET is within {SLACK_MIN} minutes of the {batch} slot"
-    return "none", f"{local:%a %H:%M} ET is not within {SLACK_MIN} minutes of any slot"
+def plan(now, cron):
+    """The batch for one schedule entry. The entry, not the clock at run time, picks the batch, so
+    a run GitHub delays or a job that queued behind another still patches its own batch. The run's
+    nominal instant is today's UTC date at the cron's hour and minute. It is a slot only when that
+    instant is the slot's ET time, which drops the other DST hour."""
+    parts = cron.split()
+    if len(parts) != 5 or not parts[0].isdigit() or not all(h.isdigit() for h in parts[1].split(",")):
+        raise Refused(f"unsupported schedule entry {cron!r}")
+    minute = int(parts[0])
+    seen = []
+    for h in (int(x) for x in parts[1].split(",")):
+        nominal = now.astimezone(timezone.utc).replace(hour=h, minute=minute, second=0, microsecond=0)
+        local = nominal.astimezone(ET)
+        for wd, sh, sm, batch in SLOTS:
+            if local.weekday() == wd and (local.hour, local.minute) == (sh, sm):
+                return batch, f"schedule '{cron}' at {h:02d}:{minute:02d} UTC is {local:%a %H:%M} ET, the {batch} slot"
+        seen.append(f"{local:%a %H:%M}")
+    return "none", f"schedule '{cron}' means {', '.join(seen)} ET today, which is no slot"
 
 
 def vmids(batch, rows):
@@ -81,13 +90,16 @@ def vmids(batch, rows):
 
 
 ROWS = re.compile(r"Rows by vmid: (\{.*\})")
+CHOSEN = re.compile(r"Chosen: \[([0-9, ]*)\]")
 SUMMARY = re.compile(r"^playbook apply base/patch-guests\.yml: (\d+) of (\d+) hosts, changed=(\d+), skipped=(\d+), failed=(\d+), unreachable=(\d+) \(ansible exit (\d+)\)", re.M)
-GATE = re.compile(r"GATE\|(ok|stale)\|")
+GATE = re.compile(r"GATE\|(ok|stale|skipped)\|([^\n\"]*)")
 
 
 def verify(batch, rows, log):
-    """Every guest in the batch must appear in a 'Rows by vmid' line with remaining=0 or no-apt,
-    and the playbook summary must show no failed or unreachable host."""
+    """A batch passes only when the playbook finished clean, a backup gate said ok on every node
+    that had a chosen guest, and every guest a node chose reported. A batch guest no node chose is
+    not running: it is listed in the result, never silently dropped, and Kuma alerts for it. A batch
+    where no node chose any guest fails."""
     only, _ = vmids(batch, rows)
     want = {int(x) for x in only.split(",")}
     m = SUMMARY.search(log)
@@ -96,32 +108,48 @@ def verify(batch, rows, log):
     hosts, expected, _c, _s, failed, unreach, rc = (int(x) for x in m.groups())
     if failed or unreach or rc or hosts != expected or expected == 0:
         raise Refused(f"playbook summary: {hosts} of {expected} hosts, failed={failed}, unreachable={unreach}, exit {rc}")
-    got = set()
+    gates = GATE.findall(log)
+    if any(g[0] == "stale" for g in gates) or not any(g[0] == "ok" for g in gates):
+        raise Refused(f"backup gate: {[g[0] for g in gates] or 'no gate line'}; no node proved a fresh backup")
+    chosen = set()
+    for blob in CHOSEN.findall(log):
+        chosen |= {int(x) for x in blob.replace(" ", "").split(",") if x}
+    reported = set()
     for blob in ROWS.findall(log):
         for k in re.findall(r"(?:^\{|, )(\d+): '", blob):
-            got.add(int(k))
-    missing = sorted(want - got)
+            reported.add(int(k))
+    mine = want & chosen
+    if not mine:
+        raise Refused(f"batch {batch}: no node chose any of its {len(want)} guests")
+    missing = sorted(mine - reported)
     if missing:
-        raise Refused(f"batch {batch}: guests {missing} did not report ({len(want - set(missing))} of {len(want)} did)")
-    return f"batch {batch}: {len(want)} of {len(want)} guests reported; {hosts} of {expected} hosts clean"
+        raise Refused(f"batch {batch}: guests {missing} were chosen and did not report ({len(mine) - len(missing)} of {len(mine)} did)")
+    down = sorted(want - chosen)
+    return (f"batch {batch}: {len(mine)} of {len(mine)} chosen guests reported, {len(down)} not running {down}; "
+            f"{hosts} of {expected} hosts clean; {len(gates)} backup gate lines")
+
+
+SCHEDULE_BATCH = {"30 8,9 * * 6": "apps", "0 9,10 * * 6": "platform", "30 8,9 * * 1": "plex"}
 
 
 def watch(runs, now):
-    """runs: [{"conclusion": "success", "created": ISO}, ...] for this workflow. The batch of a run
-    is the one plan() gives for its start time. A batch is MISSED when no run of it finished
-    (success or failure) in the last 8 days. A failed run already sent its own alert, so the watch
-    stays quiet about it and sends one message only for silence."""
+    """runs: [{"title": "lab-window <cron>", "conclusion": ..., "created": ISO, "patched": bool}].
+    `patched` is true only when the run's "Patch the batch" step ran, so a run that planned `none`
+    or never reached the nodes counts for nothing. A batch is MISSED when no run of it patched in
+    the last 8 days. A run that patched and failed already sent its own alert, so it counts as
+    patched here and the watch sends one message only for silence."""
     seen = {b: 0 for b in PATCH_BATCHES}
     for r in runs:
+        cron = r.get("title", "").replace("lab-window ", "", 1)
+        batch = SCHEDULE_BATCH.get(cron)
         when = parse_now(r["created"])
-        batch, _ = plan(when)
-        if batch in seen and r.get("conclusion") in ("success", "failure") and now - when <= timedelta(days=8):
+        if batch and r.get("patched") and r.get("conclusion") in ("success", "failure") and now - when <= timedelta(days=8):
             seen[batch] += 1
     line = f"examined {len(runs)} runs for {len(seen)} batches; "
     missed = [b for b, n in seen.items() if n == 0]
     if missed:
-        raise Refused(line + "no finished run in 8 days for: " + ", ".join(missed))
-    return line + "every batch has a finished run in the last 8 days"
+        raise Refused(line + "no run that patched in 8 days for: " + ", ".join(missed))
+    return line + "every batch has a run that patched in the last 8 days"
 
 
 def message(batch, status, detail):
@@ -134,7 +162,7 @@ def main(argv):
         cmd = argv[1] if len(argv) > 1 else ""
         now = parse_now(argv[argv.index("--now") + 1]) if "--now" in argv else parse_now("")
         if cmd == "plan":
-            b, why = plan(now)
+            b, why = plan(now, argv[argv.index("--cron") + 1])
             print(f"batch={b}")
             print(f"plan: {why}", file=sys.stderr)
         elif cmd == "vmids":
