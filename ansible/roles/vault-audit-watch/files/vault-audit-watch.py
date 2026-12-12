@@ -300,12 +300,18 @@ class Joiner:
         self.spent = False  # the read used its budget: from here on every row is returned as it is
         self.short = 0      # first parts not judged because the budget or the row limit ran out
 
-    def full(self, line):
-        return bool(self.n) and (len(line) == self.n or len(line.encode("utf-8", "surrogatepass")) == self.n)
+    def full(self, line, lead=0):
+        """True for a line of the cut length. `lead` is the length of a prefix that every part
+        carries: if the journal cuts the message and the shipper puts a tag before each part, the
+        part is the cut length after the tag."""
+        if not self.n:
+            return False
+        size = (len(line), len(line.encode("utf-8", "surrogatepass")))
+        return self.n in size or (lead > 0 and self.n + lead in size)
 
     def first(self, line):
         at = line.find("{")
-        return self.full(line) and 0 <= at <= 40 and '"' not in line[:at] and line[at:at + 2] == '{"' and not whole(line)
+        return (0 <= at <= 40 and self.full(line, at) and '"' not in line[:at] and line[at:at + 2] == '{"' and not whole(line))
 
     def feed(self, ts, line):
         # Paging repeats the rows at a page's last timestamp. A repeat must not reach the buffer,
@@ -369,7 +375,7 @@ class Joiner:
                 kind, rec = view(both)
                 if kind == "view":
                     out.append((ts, rec, True))
-                elif kind == "open" and self.full(cands[i][1]) and depth < MAX_DEPTH:
+                elif kind == "open" and self.full(cands[i][1], len(prefix)) and depth < MAX_DEPTH:
                     look(both, i + 1, depth + 1)
                 elif kind == "bad" and whole(both):
                     out.append((ts, both, False))  # the line ended before any request: judge it whole
@@ -402,7 +408,7 @@ class Joiner:
                 for x in took + [r]:
                     x[3] = True
                 break
-            if kind == "open" and self.full(r[1]) and len(took) + 2 < MAX_PARTS:
+            if kind == "open" and self.full(r[1], len(prefix)) and len(took) + 2 < MAX_PARTS:
                 text = both
                 took.append(r)
         return out

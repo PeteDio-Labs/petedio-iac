@@ -77,6 +77,10 @@ line of the unit.
 - The probe prints the key order of one whole response. If it does not start with
   `auth,error,request` or `auth,request`, tell the thread: the watch's reading of first parts
   depends on it.
+- After a deploy, the probe's last line should show cut lines judged from their first part and an
+  unparsed count near zero. If it shows none judged and many unparsed, the parts are not the
+  length the watch expects: read one cut line's length in Grafana and set
+  `vault_audit_watch_split_at` to it.
 - To change the cut length, set `vault_audit_watch_split_at`. `0` turns joining off.
 
 ## Move from observe to page

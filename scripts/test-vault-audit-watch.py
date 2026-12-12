@@ -668,6 +668,19 @@ check("a crowd of fitting parts ends at the budget as an overflow finding, the w
       len(crowd_rows[0]) == 2000 and "overflow" in rules_of(findings) and named(findings) == REAL
       and new["cursor_ns"] > START["cursor_ns"], (rules_of(findings), summary))
 
+# A tag before every part. The author has not seen a live cut line, so both shapes must work: the
+# tag counted inside the 2000 characters, and the tag put before each part of a cut message.
+tagged_three = ["vault-audit: " + x for x in three]
+code, summary, findings, _, _, _ = go(None, read=stamped(tagged_three), state=START)
+check("parts that each carry a tag before the cut message are judged by the real caller, and no part is unparsed",
+      len(tagged_three[0]) == 2013 and named(findings) == REAL and rules_of(findings) == ["privileged-write"] and "1 cut lines judged" in summary, (findings, summary))
+inside = cut("vault-audit: " + big_write)
+code, summary, findings, _, _, _ = go(None, read=stamped(inside), state=START)
+check("a tag counted inside the cut length works too", len(inside[0]) == 2000 and named(findings) == REAL and rules_of(findings) == ["privileged-write"], (findings, summary))
+tagged_far = ["vault-audit: " + x for x in far]
+code, summary, findings, _, _, _ = go(None, read=stamped(tagged_far), state=START)
+check("a request that ends in the second tagged part is judged by its real caller", named(findings) == REAL and rules_of(findings) == ["privileged-write"], (findings, summary))
+
 # Time. Parts are stamped microseconds apart.
 late = [(1_799_999_000_000_000_000, parts[0]), (1_799_999_000_000_000_000 + 6_000_000_000, parts[1])]
 code, summary, findings, _, _, _ = go(None, read=lambda q, a, b: iter([r for r in late if a <= r[0] < b]), state=START)
@@ -692,4 +705,4 @@ check("the default query has no line filter, and the rules file carries the cut 
       "|" not in D["vault_audit_watch_query"] and D["vault_audit_watch_split_at"] == 2000 and "split_at:" in open(os.path.join(ROLE, "tasks", "main.yml")).read())
 
 print("vault-audit-watch tests: ran %d checks, %d failed" % (ran, len(failures)))
-sys.exit(1 if failures or ran < 127 else 0)
+sys.exit(1 if failures or ran < 130 else 0)
