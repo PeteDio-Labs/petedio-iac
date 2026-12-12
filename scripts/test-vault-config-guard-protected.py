@@ -144,10 +144,31 @@ check("the lab-window row grants nothing more: a second capability is refused",
       no(pol("lab-window", P(("ssh-client-signer/sign/lab-runner", ["update", "create"])))))
 check("the lab-window row grants nothing more: another sign path is refused",
       no(pol("lab-window", P(("ssh-client-signer/sign/pedro", ["update"])))))
-check("a role may gain the lab-window policy that main holds",
-      ok([jwt(before=None, token_policies=["lab-window"]), held("lab-window", P(("ssh-client-signer/sign/lab-runner", ["update"])))]))
+SIGN = P(("ssh-client-signer/sign/lab-runner", ["update"]))
+LW_CLAIMS = {"repository": IAC, "ref": "refs/heads/main", "event_name": "schedule",
+             "workflow_ref": IAC + "/.github/workflows/lab-window.yml@refs/heads/main"}
+LW_ROLE = dict(role_name="lab-window", token_policies=["lab-window"], bound_claims=LW_CLAIMS)
+check("the lab-window role, with its exact claims, may gain the lab-window policy",
+      ok([jwt(before=None, **LW_ROLE), held("lab-window", SIGN)]))
+check("a role of the right name with another workflow may not gain it",
+      no([jwt(before=None, **dict(LW_ROLE, bound_claims=dict(LW_CLAIMS, workflow_ref=IAC + "/.github/workflows/evil.yml@refs/heads/main"))), held("lab-window", SIGN)]))
+check("a role of the right name that drops event_name may not gain it",
+      no([jwt(before=None, **dict(LW_ROLE, bound_claims={k: v for k, v in LW_CLAIMS.items() if k != "event_name"})), held("lab-window", SIGN)]))
+check("a role of the right name on a push event may not gain it",
+      no([jwt(before=None, **dict(LW_ROLE, bound_claims=dict(LW_CLAIMS, event_name="push"))), held("lab-window", SIGN)]))
+check("another role name may not gain it", no([jwt(before=None, **dict(LW_ROLE, role_name="evil")), held("lab-window", SIGN)]))
+check("the terraform role may not gain it", no([jwt(before=None, token_policies=["lab-window"]), held("lab-window", SIGN)]))
+check("an update that adds it to the terraform role is refused",
+      no([jwt(token_policies=["terraform", "lab-window"]), held("lab-window", SIGN)]))
 check("a role may NOT gain a held policy that signs for lab-runner under another name",
-      no([jwt(before=None), held("terraform", P(("ssh-client-signer/sign/lab-runner", ["update"])))]))
+      no([jwt(before=None), held("terraform", SIGN)]))
+APP = {"role_name": "evil", "backend": "approle", "token_policies": ["lab-window"], "bind_secret_id": True, "token_ttl": 600, "token_max_ttl": 600,
+       "secret_id_ttl": 600, "secret_id_num_uses": 1, "token_num_uses": 1, "secret_id_bound_cidrs": ["192.168.50.0/24"], "token_bound_cidrs": ["192.168.50.0/24"]}
+check("an AppRole may not gain it",
+      no([rc("vault_approle_auth_backend_role.x", "vault_approle_auth_backend_role", ["create"], APP, None), held("lab-window", SIGN)]))
+check("a token role may not allow it",
+      no([rc("vault_token_auth_backend_role.x", "vault_token_auth_backend_role", ["create"],
+             {"role_name": "evil", "allowed_policies": ["lab-window"], "orphan": True, "renewable": False, "token_explicit_max_ttl": 600}, None), held("lab-window", SIGN)]))
 check("the watch policy is a plain kv read and passes", ok(pol("lab-window-watch", P((K + "data/services/secrets-register", ["read"])), actions=("create",))))
 
 # Grants that need a row and have none.
