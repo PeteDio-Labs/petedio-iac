@@ -529,6 +529,16 @@ PROTECTED_GRANTS = {
     "claude-ops-reissue": {"auth/token/create/claude-ops": {"update"}},
     "secrets-register": {"auth/token/lookup-accessor": {"update"}},
     "vault-snapshot": {"sys/storage/raft/snapshot": {"read"}},
+    # The unattended patch window signs the lab-runner certificate on a schedule (lab-window.yml).
+    # The tap on the vault-admin environment is what lets this row apply; it never applies untapped.
+    "lab-window": {"ssh-client-signer/sign/lab-runner": {"update"}},
+}
+# A policy a role may GAIN here although it grants more than reads, by exact name, path and
+# capability. Attaching is judged strictly, so a row in PROTECTED_GRANTS alone does not let a role
+# take the policy. Each row names the one role that may hold it in lab-window.tf's own comment, and
+# a reviewer reads a new row.
+ATTACH_GRANTS = {
+    "lab-window": {"ssh-client-signer/sign/lab-runner": {"update"}},
 }
 GITHUB_OWNERS = ("PeteDio-Labs", "petedillo")
 PROTECTED_MAX_TTL = 86400
@@ -703,7 +713,8 @@ def protected_policy_problems(text, name, attach=False):
             continue
         if attach:
             if (caps <= READ_CAPS and not any(overlaps(path, pre) for pre in DANGER_READS)) \
-                    or (SELF_GRANTS.get(path) and caps <= SELF_GRANTS[path]):
+                    or (SELF_GRANTS.get(path) and caps <= SELF_GRANTS[path]) \
+                    or ATTACH_GRANTS.get(str(name), {}).get(path) == caps:
                 continue
             p.append(f'policy path "{path}" grants {sorted(caps)} outside {sorted(SECRET_MOUNTS)}')
             continue

@@ -136,6 +136,20 @@ REISSUE = ('path "auth/token/create/claude-ops" {\n  capabilities = ["update"]\n
 check("a tabled grant passes for the policy that owns the row, with parameter attributes in the stanza", ok(pol("claude-ops-reissue", REISSUE)))
 check("the snapshot policy's tabled read passes", ok(pol("vault-snapshot", P(("sys/storage/raft/snapshot", ["read"]), ("kv/data/services/vault-snapshots", ["read"])))))
 
+# The patch window's two roles (lab-window.yml): the signing policy has a row, the watch's does not need one.
+WIN = P(("ssh-client-signer/sign/lab-runner", ["update"]), (K + "data/services/secrets-register", ["read"]))
+check("the lab-window policy may sign for lab-runner: it has a row", ok(pol("lab-window", P(("ssh-client-signer/sign/lab-runner", ["update"])))))
+check("another policy may not sign for lab-runner", no(pol("ci-cache", P(("ssh-client-signer/sign/lab-runner", ["update"])))))
+check("the lab-window row grants nothing more: a second capability is refused",
+      no(pol("lab-window", P(("ssh-client-signer/sign/lab-runner", ["update", "create"])))))
+check("the lab-window row grants nothing more: another sign path is refused",
+      no(pol("lab-window", P(("ssh-client-signer/sign/pedro", ["update"])))))
+check("a role may gain the lab-window policy that main holds",
+      ok([jwt(before=None, token_policies=["lab-window"]), held("lab-window", P(("ssh-client-signer/sign/lab-runner", ["update"])))]))
+check("a role may NOT gain a held policy that signs for lab-runner under another name",
+      no([jwt(before=None), held("terraform", P(("ssh-client-signer/sign/lab-runner", ["update"])))]))
+check("the watch policy is a plain kv read and passes", ok(pol("lab-window-watch", P((K + "data/services/secrets-register", ["read"])), actions=("create",))))
+
 # Grants that need a row and have none.
 for name, stanza in (
     ("a write on policies", ("sys/policies/acl/x", ["update"])),
