@@ -1,0 +1,22 @@
+---
+# Which villain runs. The playbook sets it: joker or thanos.
+villain_name: joker
+# Run the undo instead of a strike: put every decoy back, then cancel the dead-man timers.
+villain_undo: false
+# The strike flag. A strike refuses unless this is true. Pass -e villain_enabled=true on purpose.
+# It is not the kill switch: that is the repository variable VILLAINS_ENABLED, which Pedro sets in
+# the GitHub web UI and guard.py reads before the strike and during the hold.
+villain_enabled: false
+# Replay a pick. Empty means a random seed. The run prints the seed it used.
+villain_seed: ""
+# Narrow Thanos to one group. Empty uses his own universe (marvel).
+villain_group: ""
+# The node puts the decoys back by itself after this many minutes, even if the runner dies.
+villain_deadman_minutes: 15
+# How long the victims stay down before the play undoes them. Kuma checks every 20 s with one
+# retry, so 5 minutes leaves room to see the DOWN. Must be shorter than the dead-man.
+villain_hold_minutes: 5
+villain_guard: "{{ playbook_dir }}/../../../scripts/villain/guard.py"
+# Installed on the node. files/villain-strike.sh names this path for the dead-man, so keep them equal.
+villain_undo_script: /usr/local/sbin/villain-undo
+villain_strike_script: /usr/local/sbin/villain-strike

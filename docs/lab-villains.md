@@ -1,0 +1,87 @@
+# Lab Villains
+
+Lab Villains break decoy containers on purpose, so you learn whether detection and recovery
+work. Each villain has its own universe of decoys. No real service is a target.
+
+| Villain | Universe | Strike | Playbook |
+|---|---|---|---|
+| Joker | `dc`, VMIDs 215 to 218 | one random fault on one decoy: stop, restart, or stop sshd | `ansible/playbooks/villain/joker.yml` |
+| Thanos | `marvel`, VMIDs 210 to 213 | stops half the decoys, rounded down, never the last | `ansible/playbooks/villain/thanos.yml` |
+
+## Network
+
+The decoys sit on a private bridge, `vmbr66`, on `10.66.0.0/24`, with no router and no DHCP. Each decoy's
+address is `10.66.0.<vmid>`, set by Terraform, so a decoy never waits on a gateway to boot. `decoy-gw-214`
+is the gateway: one leg on the LAN (`192.168.50.214`), one on `vmbr66` (`10.66.0.1`). It forwards LAN
+port `10<vmid>` to a decoy's sshd, and it lets a decoy start no connection. A decoy has no internet and
+no route to any LAN host, Authentik and Vault included. Kuma monitors the forwarded ports. The gateway
+is on the denylist and never a target.
+
+Bring it up in this order. Only the last three steps need a host session, because the runner
+reaches the Proxmox nodes and nothing else.
+
+1. Merge the pull request that brings the decoys. They land switched off: `villain_decoys_live` in
+   `environments/homelab/villain-decoys.tf` is `false`, so the apply creates nothing.
+2. In lab-action, run `playbook_check` and then `playbook_apply` for
+   `proxmox/configure-decoy-net.yml` (the bridge) and `backup/configure-backup-store.yml` (the backup
+   exclude for 210 to 218). Each apply waits on Pedro's tap on the `lab-write` environment.
+3. Merge a pull request that sets `villain_decoys_live = true`. Terraform creates the gateway and the
+   eight decoys. Turned on before the bridge exists, the container creates fail.
+4. A host session runs `ansible/playbooks/services/configure-decoy-gw.yml`. The gateway is a guest,
+   so the runner cannot reach it.
+5. A host session runs the lxc-features play for pve03. It is not on the lab-action allowlist.
+6. A host session runs `scripts/deploy-uptime-kuma.sh` to add the monitors. Kuma runs on pete-pi-1,
+   which the runner skips.
+
+## Safety rules
+
+- **The kill switch is the repository variable `VILLAINS_ENABLED`** on `petedio-iac`, set in the
+  GitHub web UI under **Settings > Secrets and variables > Actions > Variables**. A strike runs only
+  while it reads exactly `true`. A missing variable is off, and a failed read is a refusal. The
+  striker does not pass it, so it is a second hand.
+- A strike also needs `-e villain_enabled=true`, so nobody strikes by running the play bare.
+- **Preflight** (`guard.py preflight`) refuses while the switch is off, during the 02:15 to 03:30
+  Eastern backup window, and while any non-decoy Kuma monitor is down or pending. A strike during a
+  real outage would hide it. It also refuses when Kuma returns no monitors.
+- `scripts/villain/targets.txt` is the allowlist. `scripts/villain/guard.py` also refuses a
+  denylisted VMID, a tier other than `decoy`, an empty list, and a `--group` other than `dc` or `marvel`.
+- Each play checks two things a typo cannot fake before it acts: the container's hostname is
+  `decoy-<group>-<vmid>`, and every NIC in its config sits on `vmbr66`. `villain-undo` checks both too.
+- **One locked step on the node.** `villain-strike` runs on the node as one process under a kernel
+  lock (`flock` on `/run/lab-villains.lock`). It checks every decoy in the universe, checks for an
+  armed dead-man, arms, strikes and logs, all inside the lock. `villain-undo` takes the same lock, so
+  a second strike or a manual undo waits and never lands in the middle. The kernel drops the lock
+  when the process exits, so a killed run leaves none behind.
+- **Live state.** Inside that step, a strike refuses while any decoy in the villain's universe is
+  stopped or has sshd inactive, or while any dead-man timer is armed. So Thanos' cap of half holds
+  across runs, not only within one.
+- A strike arms a systemd timer on the node first (`systemd-run --collect`, so a finished unit never
+  blocks the next arm). The timer runs `villain-undo` after `villain_deadman_minutes` (15), even if
+  the runner dies. `villain-undo` retries sshd for a minute while a container boots.
+- **The hold and the undo.** After the strike, the play holds for `villain_hold_minutes` (5) and reads
+  the switch every 30 seconds. Then, in an `always` block, it undoes every victim; `villain-undo` cancels each
+  victim's timer once the decoy is back. A refused strike never armed, so it undoes nothing. The undo runs when the hold ends, when you turn the switch off, and when any step fails.
+  A run killed outright (Ctrl-C, a cancelled job) skips `always`; the dead-man covers that case.
+- The decoys and the gateway are excluded from pve03's nightly backup. They are throwaway.
+- Vault 223 and Authentik 119 are on the denylist and never join a group.
+- The playbooks are not on `scripts/lab-playbooks.txt`. Adding them is a trust-boundary change
+  that needs Pedro's approval in plain words.
+
+## Run order
+
+1. `ansible-playbook playbooks/villain/joker.yml --check` prints the preflight verdict and the pick,
+   and touches nothing.
+2. Pedro sets `VILLAINS_ENABLED` to `true`.
+3. Run the play with `-e villain_enabled=true`. It strikes, holds, undoes, and prints the strike time
+   and the time the undo started, taken before any victim recovers.
+4. Run `scripts/villain/scorecard.py --since <struck at> --victims <vmids> --undo-at <undone at>`. It
+   reads Kuma and exits non-zero when a victim was never seen down or never came back.
+5. Pedro sets `VILLAINS_ENABLED` back to `false`.
+
+To end a strike early, turn `VILLAINS_ENABLED` off: the hold ends within 30 seconds and the undo
+runs. To put every decoy back by hand, run the play with `-e villain_undo=true`.
+
+Kuma checks each decoy's sshd through the gateway, at `192.168.50.214:10<vmid>` (`decoy-<group>-<vmid>`). To add them, a host session runs
+`scripts/deploy-uptime-kuma.sh` after the merge. Discord is not read by the scorecard; pass `--discord`.
+
+Round two, not built: Bane (capped synthetic load on one decoy) and Ultron (disk and memory exhaustion on a decoy).
