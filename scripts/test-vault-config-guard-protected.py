@@ -169,6 +169,12 @@ check("an AppRole may not gain it",
 check("a token role may not allow it",
       no([rc("vault_token_auth_backend_role.x", "vault_token_auth_backend_role", ["create"],
              {"role_name": "evil", "allowed_policies": ["lab-window"], "orphan": True, "renewable": False, "token_explicit_max_ttl": 600}, None), held("lab-window", SIGN)]))
+check("a later edit to lab-window that adds a deploy signing path is refused",
+      no(pol("lab-window", P(("ssh-client-signer/sign/lab-runner", ["update"]), ("ssh-client-signer/sign/deploy-x", ["update"])))))
+check("a later edit to lab-window that writes kv is refused",
+      no(pol("lab-window", P(("ssh-client-signer/sign/lab-runner", ["update"]), (K + "data/services/x", ["create", "update"])))))
+check("a later edit to lab-window that keeps the row and adds a kv read passes",
+      ok(pol("lab-window", P(("ssh-client-signer/sign/lab-runner", ["update"]), (K + "data/services/secrets-register", ["read"])))))
 check("the watch policy is a plain kv read and passes", ok(pol("lab-window-watch", P((K + "data/services/secrets-register", ["read"])), actions=("create",))))
 
 # Grants that need a row and have none.

@@ -1055,6 +1055,10 @@ def examine_protected(plan):
                 why += unread_problems(after, {"id", "name", "policy"}, unknown)
                 why += name_problems("policy name", [str(name or "")])
                 why += protected_policy_problems(after.get("policy"), name)
+                if name in ATTACH_GRANTS:
+                    # A role already holds this policy and signs with it on a schedule. A later edit
+                    # gets the strict reading too: reads plus the one pinned row, nothing else.
+                    why += protected_policy_problems(after.get("policy"), name, attach=True, role_ok=True)
         elif typ == "vault_jwt_auth_backend_role":
             why += protected_jwt_problems(after, before, unknown, create, texts)
         elif typ == "vault_approle_auth_backend_role":
