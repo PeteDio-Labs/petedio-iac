@@ -41,7 +41,7 @@ A guest still down when its Kuma window ends alerts as usual.
 
 ## Villains
 
-Reverse-Flash and Clock King test the windows, alone or as a duo under one strike ID (`scripts/villain/guard.py check duo`). They hit decoys only, hold, then undo. The live strike waits for the decoys in `scripts/villain/targets.txt`. The schedule is not a decoy, so the missed-window watch is proven by the offline test.
+Reverse-Flash and Clock King test the windows, alone or as a duo under one strike ID (`scripts/villain/guard.py check duo`). They hit decoys only, hold, then undo. The guard picks from the decoys in `scripts/villain/targets.txt`, but the strike playbooks for their faults (`broken-apt`, `clock-skew`, `hold-lock`) are not built, so no live strike runs yet. `leave-down` is the existing `stop` fault. The schedule is not a decoy, so the missed-window watch is proven by the offline test.
 
 ## Apply path
 

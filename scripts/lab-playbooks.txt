@@ -36,3 +36,6 @@ media/configure-tracerr-plex-remote.yml
 backup/configure-backup-plex-remote.yml
 # The backup store and each node's backup job (MED-11). Every check_mode: false task in its tree only reads.
 backup/configure-backup-store.yml
+# The isolated bridge vmbr66 on pve03 for the Lab Villains decoys (PET-954). It writes one
+# interfaces.d file and one nftables table, both its own, and runs `ifup vmbr66` only.
+proxmox/configure-decoy-net.yml
