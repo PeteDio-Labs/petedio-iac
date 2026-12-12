@@ -561,14 +561,11 @@ uptime_kuma_maintenances:
     duration_minutes: 90
     timezone: America/New_York
     monitors:
-      - authentik
       - plane
       - minio
       - minio-data
       - postgres
       - vault
-      - public-auth
-      - public-portfolio
       - public-seer
   - title: patch-window-plex
     description: "Monday 04:30 guest patch, batch plex (lab-window)."
