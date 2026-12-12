@@ -230,7 +230,10 @@ for f in ansible/playbooks/base/patch-guests.yml ansible/playbooks/files/securit
          ansible/requirements.yml ansible/inventory/hosts.yml ansible/inventory/pve03.yml ansible/inventory/group_vars/proxmox.yml; do
   check 2 "$f is tier-2: the scheduled patch runs it as root with no tap" "$REPO_ROOT" "$f"
 done
-check 1 "an unrelated inventory file stays tier-1" "$REPO_ROOT" ansible/inventory/media-storage.yml
+for f in ansible/inventory/media-storage.yml ansible/inventory/group_vars/minio_data.yml ansible/inventory/host_vars/new-host.yml ansible/inventory/new-group.yml; do
+  check 2 "$f is tier-2: the executor loads every file under inventory/" "$REPO_ROOT" "$f"
+done
+check 1 "an unrelated role stays tier-1" "$REPO_ROOT" ansible/roles/claude-code/defaults/main.yml
 
 echo
 echo "-----"

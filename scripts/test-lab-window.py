@@ -259,6 +259,8 @@ for b in lw.PATCH_BATCHES:
         check(all(m in names for m in w["monitors"]), f"every {b} monitor is a declared monitor")
 shared = set(wins["patch-window-apps"]["monitors"]) & set(wins["patch-window-platform"]["monitors"])
 check(shared <= {"public-seer"}, f"apps and platform share only the tunnel-fed public-seer monitor: {shared}")
+check(not ({"ollama", "search"} & {m for w in wins.values() if w["title"].startswith("patch-window-") for m in w["monitors"]}),
+      "no patch window mutes the monitors of 246, which is on skip and never patched")
 check(set(wins["patch-window-plex"]["monitors"]) == {"plex-home", "plex-remote"}, "the plex window mutes Plex only")
 
 

@@ -74,10 +74,9 @@ TIER2_PATTERNS = [
     ("scripts/lab-ansible-requirements.txt", "changes the Ansible the unattended patch window runs as root"),
     ("ansible/ansible.cfg", "changes how the unattended patch window runs Ansible"),
     ("ansible/requirements.yml", "changes the collections Ansible runs"),
-    ("ansible/inventory/hosts.yml", "changes which hosts the unattended patch window reaches"),
-    ("ansible/inventory/pve*.yml", "changes which hosts the unattended patch window reaches"),
-    ("ansible/inventory/group_vars/proxmox.yml", "changes the variables the unattended patch window reads"),
-    ("ansible/inventory/group_vars/pve_*.yml", "changes the variables the unattended patch window reads"),
+    # The executor runs `ansible-playbook -i inventory/`, which loads every file under it and merges
+    # repeated hosts, so any inventory file can change how the window reaches a node.
+    ("ansible/inventory/**", "changes inventory the unattended patch window loads as root"),
     # Vault roles, policies and auth mounts.
     ("vault-config/**", "changes Vault roles, policies or auth"),
     # Terraform inputs and state are content-sensitive in ways a comment test
