@@ -63,7 +63,6 @@
   register: decoy_node_gw_sum
   changed_when: false
   check_mode: false  # lab-action: read-only
-  failed_when: false
 
 - name: Decoy node — decide what to write
   ansible.builtin.set_fact:
@@ -87,7 +86,7 @@
 
 - name: Decoy node — check the ruleset inside the gateway
   ansible.builtin.command: >-
-    pct exec {{ decoy_node_gw_vmid }} -- nft -c -f /dev/stdin
+    pct exec {{ decoy_node_gw_vmid }} -- nft -c -f -
   args:
     stdin: "{{ lookup('ansible.builtin.template', role_path ~ '/../decoy-gw/templates/nftables.nft.j2') }}"
   changed_when: false

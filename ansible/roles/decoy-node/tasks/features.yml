@@ -1,7 +1,7 @@
 ---
-# nesting=1 on every decoy and the gateway (the features role declares the same values).
+# nesting=1 on 210 to 218, the gateway 214 included. The features role declares the same values.
 # Debian 13 guests need it for tmp.mount and friends. A guest reads a feature only at start, so a
-# guest this task changes is rebooted. The reboot holds the villain lock, so it never overlaps a
+# guest that runs without it is rebooted. The reboot holds the villain lock, so it never overlaps a
 # strike or an undo.
 
 - name: Decoy node — read each decoy's config
@@ -22,33 +22,63 @@
   loop_control:
     label: "{{ item.item }}"
 
+# The decoys are created with no features (villain-decoys.tf), and `pct set --features` replaces
+# the whole value. So a guest that holds any other feature is refused, not overwritten.
+- name: Decoy node — refuse a decoy with other features
+  ansible.builtin.assert:
+    that: >-
+      item.stdout is not regex('(?m)^features: ')
+      or item.stdout is regex('(?m)^features: nesting=1$')
+    fail_msg: "VMID {{ item.item }} holds features other than nesting=1; set them by hand."
+  loop: "{{ decoy_node_conf.results }}"
+  loop_control:
+    label: "{{ item.item }}"
+
 - name: Decoy node — list the guests that lack nesting
   ansible.builtin.set_fact:
     decoy_node_need_nesting: >-
       {{ decoy_node_conf.results
-         | rejectattr('stdout', 'regex', '(?m)^features: (.*,)?nesting=1(,|$)')
+         | rejectattr('stdout', 'regex', '(?m)^features: nesting=1$')
          | map(attribute='item') | list }}
 
-- name: Decoy node — say what it found
-  ansible.builtin.debug:
-    msg: >-
-      read {{ decoy_node_conf.results | length }} decoy configs;
-      {{ decoy_node_need_nesting | length }} lack nesting: {{ decoy_node_need_nesting }}
-
-# The decoys are created with no features (villain-decoys.tf), so this sets the whole value.
 - name: Decoy node — set nesting
   ansible.builtin.command: pct set {{ item }} --features nesting=1
   loop: "{{ decoy_node_need_nesting }}"
   changed_when: true
 
-- name: Decoy node — reboot each guest it changed, under the villain lock
+# A running guest takes a feature change as pending; it applies at the next start. `--current`
+# shows what the guest runs with, so a reboot that failed on an earlier run is retried here.
+- name: Decoy node — read what each decoy runs with
+  ansible.builtin.command: pct config {{ item }} --current
+  loop: "{{ decoy_gw_vmids + [decoy_node_gw_vmid] }}"
+  register: decoy_node_current
+  changed_when: false
+  check_mode: false  # lab-action: read-only
+
+- name: Decoy node — list the guests to reboot
+  ansible.builtin.set_fact:
+    # The union covers both ways Proxmox may store the change: as pending, which `--current`
+    # shows as missing until the reboot, or applied at once, which only this run's set reveals.
+    decoy_node_need_reboot: >-
+      {{ (decoy_node_need_nesting + (decoy_node_current.results
+         | rejectattr('stdout', 'regex', '(?m)^features: nesting=1$')
+         | map(attribute='item') | list)) | unique | list }}
+
+- name: Decoy node — say what it found
+  ansible.builtin.debug:
+    msg: >-
+      read {{ decoy_node_conf.results | length }} decoy configs;
+      {{ decoy_node_need_nesting | length }} lack nesting {{ decoy_node_need_nesting }};
+      {{ decoy_node_need_reboot | length }} run without it {{ decoy_node_need_reboot }}
+
+- name: Decoy node — reboot each guest that runs without nesting, under the villain lock
   ansible.builtin.command: flock -w 120 {{ decoy_node_lock }} pct reboot {{ item }}
-  loop: "{{ decoy_node_need_nesting }}"
+  loop: "{{ decoy_node_need_reboot }}"
   changed_when: true
 
 - name: Decoy node — read the result
   when: not ansible_check_mode
-  ansible.builtin.command: pct config {{ item }}
+  ansible.builtin.command: pct config {{ item }} --current
   loop: "{{ decoy_gw_vmids + [decoy_node_gw_vmid] }}"
   register: decoy_node_after
   changed_when: false
@@ -57,7 +87,7 @@
   when: not ansible_check_mode
   ansible.builtin.assert:
     that: >-
-      item.stdout is regex('(?m)^features: (.*,)?nesting=1(,|$)')
+      item.stdout is regex('(?m)^features: nesting=1$')
     fail_msg: "VMID {{ item.item }} still lacks nesting=1."
   loop: "{{ decoy_node_after.results }}"
   loop_control:

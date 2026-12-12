@@ -6,7 +6,7 @@
 #
 # Why this shape. lab-action reaches the nodes and nothing else, so this play works through `pct`
 # on pve03, the way base/patch-guests.yml does. It replaces two host-session steps:
-#   1. nesting=1 on 210 to 218 and 214, then a reboot of each guest it changed, under the villain
+#   1. nesting=1 on 210 to 218, then a reboot of each guest it changed, under the villain
 #      lock so no strike runs at the same time (roles/decoy-node/tasks/features.yml);
 #   2. the gateway's nftables table and its unit inside 214, from roles/decoy-gw's own templates
 #      and defaults (roles/decoy-node/tasks/gateway.yml).

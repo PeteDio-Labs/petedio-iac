@@ -29,7 +29,7 @@ and nothing else, so the guest steps run through `pct` on pve03.
    eight decoys. Turned on before the bridge exists, the container creates fail.
 4. Right after the apply, run lab-action `playbook_check` and then `playbook_apply` for
    `proxmox/configure-decoys.yml`, on Pedro's `lab-write` tap. From pve03 it sets `nesting=1` on 210
-   to 218 and 214 and reboots each guest it changed, holding the villain lock. Then it pushes the
+   to 218 and reboots each guest it changed, holding the villain lock. Then it pushes the
    gateway's nftables table and unit into 214 and reads back forwarding, the eight DNAT rules and
    `10.66.0.1/24`. Until it runs, the gateway has both legs and no table, and forwarding is off.
    `services/configure-decoy-gw.yml` writes the same files for a host that can SSH to 214.
