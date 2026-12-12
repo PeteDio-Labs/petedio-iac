@@ -262,7 +262,7 @@ ld = importlib.machinery.SourceFileLoader("watch", "/usr/local/sbin/vault-audit-
 spec = importlib.util.spec_from_loader("watch", ld); w = importlib.util.module_from_spec(spec); ld.exec_module(w)
 rules = json.load(open("/etc/vault-audit-watch/rules.json"))
 now = time.time(); start = int((now - H * 3600) * 1e9); end = int(now * 1e9)
-lines = 0; seen = set(); c = collections.Counter(); over = ""; bad = 0; other = 0; order = ""
+lines = 0; seen = set(); c = collections.Counter(); over = ""; bad = 0; other = 0; order = ""; shapes = collections.Counter()
 j = w.Joiner(rules.get("split_at") if isinstance(rules.get("split_at"), int) else w.SPLIT_AT)
 def pre(path):
     parts = path.split("/")
@@ -293,6 +293,10 @@ try:
             continue
         if not r:
             bad += 1
+            # The shape of a line the watch could not read, never its text: its length, whether it
+            # opens an object, how far it parses, and whether it ends one.
+            at = line.find("{")
+            shapes[(len(line), "opens" if 0 <= at <= 40 and line[at:at + 2] == "{\"" else "no-open", w.fit(line), "ends" if line.rstrip().endswith("}") else "no-end")] += 1
             continue
         if not cut and not order:
             # Key names only, never a value: the watch reads a cut line from its first part, which
@@ -319,7 +323,8 @@ try:
 except Exception as err:
     over += "; FINDINGS STOPPED EARLY: %s" % clean(err, 120)
 print("probe vault_audit: read %d lines of the Vault unit in the last %d hours, %d cut lines judged from their first part (%d with a rest found, %d not judged), %d distinct rows to judge, %d not audit responses, %d unparsed, %d distinct rows (60 shown at most), %d findings recorded (40 shown at most), watch mode %s%s" % (lines, H, j.viewed, j.joined, j.short, len(seen), other, bad, len(c), ev, rules.get("mode"), over))
-print("probe vault_audit: key order of one whole response: %s" % (order or "no whole response was read"))'
+print("probe vault_audit: key order of one whole response: %s" % (order or "no whole response was read"))
+print("probe vault_audit: shapes of the unparsed lines (length/opens/parses/ends x count, 12 at most): %s" % (", ".join("%d/%s/%s/%s x%d" % (k + (n,)) for k, n in shapes.most_common(12)) or "none"))'
 if [ "$PROBE" = vault_audit ]; then
   only hours
   HOURS="${KV[hours]:-1}"

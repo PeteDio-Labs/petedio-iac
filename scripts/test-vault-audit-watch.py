@@ -626,7 +626,18 @@ check("a request that ends in the second part is judged by its real caller", nam
 fake_next = 'p"}}, "request": {"id": "g", "operation": "read", "path": "kv/data/iac/minio", "remote_address": "192.168.50.250"}, "zz": "'
 check("the pushed next part completes the request as a harmless read", w.view(far[0] + fake_next)[0] == "view" and w.parse(w.view(far[0] + fake_next)[1])["op"] == "read")
 code, summary, findings, _, _, _ = go(None, read=stamped([far[0], fake_next, far[1]]), state=START)
-check("a pushed next part does not hide it: the real next part is tried too", named(findings) == REAL, (findings, summary))
+check("a pushed next part does not hide it: the real next part is tried too, and the real rest, which the pushed part displaced from the join, is reported as it is",
+      sorted(named(findings)) == sorted(REAL + [("privileged-write", "unreadable-line", "sys/policies/acl/breakglass")])
+      and [f["path"][:2] for f in findings if f["rule"] == "unparsed"] == ["2 "], (findings, summary))
+# A first part that ends inside its path, its real rest lost on the way, and a pushed row that
+# finishes the path as something harmless (the independent review of ef02db0).
+seal = line("update", "sys/seal", "deploy-metrics", prefix="")
+orphan = seal[:seal.index("sys/seal") + len("sys/seal")]
+pushed = '-not", "remote_address": "192.168.50.250"}, "type": "response"}'
+check("the pushed row does finish the request as a harmless path", w.view(orphan)[0] == "open" and w.parse(orphan + pushed)["path"] == "sys/seal-not")
+code, summary, findings, _, _, _ = go(None, read=stamped([orphan, pushed]), state=START)
+check("a first part that ends inside a privileged path is reported as it is, whatever row finishes it",
+      ("privileged-write", "unreadable-line", "sys/seal") in named(findings) and "unparsed" in rules_of(findings), (findings, summary))
 crowd_after = [far[0]] + ["noise %d" % i for i in range(w.MAX_CANDS + 1)] + [far[1]]
 code, summary, findings, _, _, _ = go(None, read=stamped(crowd_after), state=START)
 check("more rows after such a first part than the watch tries is an overflow finding, never a clean run",
@@ -681,6 +692,37 @@ tagged_far = ["vault-audit: " + x for x in far]
 code, summary, findings, _, _, _ = go(None, read=stamped(tagged_far), state=START)
 check("a request that ends in the second tagged part is judged by its real caller", named(findings) == REAL and rules_of(findings) == ["privileged-write"], (findings, summary))
 
+# Length. The first deploy read no cut line: the parts in Loki were not 2000 characters long.
+for size in (1500, 1987, 2048, 3000):
+    odd = cut(big_write, size)
+    code, summary, findings, _, _, _ = go(None, read=stamped(odd), state=START)
+    check("a line cut at %d characters is judged by its real caller and no part is unparsed" % size,
+          named(findings) == REAL and rules_of(findings) == ["privileged-write"] and "1 cut lines judged" in summary, (findings, summary))
+uneven = [big_write[:1700], big_write[1700:2100], big_write[2100:]]
+code, summary, findings, _, _, _ = go(None, read=stamped(uneven), state=START)
+check("parts of uneven length are judged and accounted for", named(findings) == REAL and rules_of(findings) == ["privileged-write"], (findings, summary))
+broken_whole = line("update", "sys/policies/acl/breakglass", "deploy-metrics", prefix="").replace('"path"', '"api_key":<redacted>,"path"')
+check("a whole line the shipper broke in the middle is not taken for a first part", not w.Joiner(2000).first(broken_whole) and w.fit(broken_whole) == "bad")
+
+# A crowd of two-character rows, each a first part (the independent review of ef02db0). The
+# budget counts a floor for every parse, so the crowd ends in an overflow finding in seconds.
+import time as _time
+tiny = ['{"'] * 1 + ['{"%x' % i for i in range(20000)]
+t0 = _time.time()
+code, summary, findings, new, _, _ = go(None, read=stamped(tiny + parts, step=10), state=START)
+took = _time.time() - t0
+check("20,000 tiny first parts end at the budget well inside the unit's 110 second limit, and the real cut write after them is judged",
+      took < 30 and "overflow" in rules_of(findings) and named(findings) == REAL and new["cursor_ns"] > START["cursor_ns"], (round(took, 1), rules_of(findings)))
+j = w.Joiner(2000)
+for i, text in enumerate(tiny[:3000]):
+    j.feed(1000 + i, text)
+j.flush()
+check("a short text is charged the floor", j.work >= w.PARSE_FLOOR * 100 and j.work % w.PARSE_FLOOR == 0, j.work)
+shared = [0]
+a1, a2 = w.Joiner(2000, shared), w.Joiner(2000, shared)
+a1.charge("x"); a2.charge("y")
+check("the forward read and the look-back share one budget", shared[0] == 2 * w.PARSE_FLOOR)
+
 # Time. Parts are stamped microseconds apart.
 late = [(1_799_999_000_000_000_000, parts[0]), (1_799_999_000_000_000_000 + 6_000_000_000, parts[1])]
 code, summary, findings, _, _, _ = go(None, read=lambda q, a, b: iter([r for r in late if a <= r[0] < b]), state=START)
@@ -705,4 +747,4 @@ check("the default query has no line filter, and the rules file carries the cut 
       "|" not in D["vault_audit_watch_query"] and D["vault_audit_watch_split_at"] == 2000 and "split_at:" in open(os.path.join(ROLE, "tasks", "main.yml")).read())
 
 print("vault-audit-watch tests: ran %d checks, %d failed" % (ran, len(failures)))
-sys.exit(1 if failures or ran < 130 else 0)
+sys.exit(1 if failures or ran < 141 else 0)

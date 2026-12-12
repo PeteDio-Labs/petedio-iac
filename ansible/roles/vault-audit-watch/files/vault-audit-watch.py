@@ -60,12 +60,13 @@ BODY_MAX = 24 << 20     # bytes read of one answer from Loki
 MIN_PAGE = 30           # lines a page shrinks to when the lines are very large
 FIRST_WINDOW = 900      # seconds read on the first run, when there is no cursor
 LAG = 60                # a window ends this far behind now, so a line in flight is not skipped
-SPLIT_AT = 2000         # characters at which the journal on 223 cuts a line; the rules can override it
+SPLIT_AT = 2000         # the rules' split_at: 0 turns the joiner off, any other value leaves it on
 HOLD_NS = 1_000_000_000  # the parts of one line are stamped microseconds apart; past this a part is not a rest
 MAX_PARTS = 140         # Loki refuses a line over 256 KB, so no real line has more parts
 MAX_CANDS = 160         # rows after a first part that are tried as its next part; more than MAX_PARTS
 MAX_NODES = 1024        # next parts tried for one first part whose request did not end in it
 MAX_DEPTH = 4           # parts a request may span before the watch stops looking
+PARSE_FLOOR = 2048      # bytes charged for one parse of a shorter text
 JOIN_BYTES = 256 << 20  # bytes parsed for cut lines in one read; past this the rows are judged as they are
 BUF_ROWS = 512          # rows held while their second passes; a flood past this closes the oldest early
 BUF_BYTES = 16 << 20
@@ -267,8 +268,7 @@ class Joiner:
     """Judge the audit lines the journal cut, from their first parts.
 
     feed() takes Loki's rows oldest first and returns rows to judge as (timestamp, text, cut).
-    A first part is a line of exactly the cut length that opens an object and is not a whole
-    object.
+    A first part is a line that opens an object and is the start of one, cut short.
 
     Anyone on the LAN can push a row to Loki, so a pushed row can sit between two real parts, and
     no stamp or text tells a real rest from a pushed one. A join of parts can therefore be forged.
@@ -289,8 +289,9 @@ class Joiner:
     refusal, so a refused privileged write whose request entry is cut is reported as a write.
     """
 
-    def __init__(self, split_at=SPLIT_AT):
+    def __init__(self, split_at=SPLIT_AT, budget=None):
         self.n = split_at
+        self.budget = budget if budget is not None else [0]  # shared by the reads of one run
         self.buf = []  # [timestamp, line, is a first part, accounted for by a join]
         self.size = 0
         self.raw = set()
@@ -300,18 +301,16 @@ class Joiner:
         self.spent = False  # the read used its budget: from here on every row is returned as it is
         self.short = 0      # first parts not judged because the budget or the row limit ran out
 
-    def full(self, line, lead=0):
-        """True for a line of the cut length. `lead` is the length of a prefix that every part
-        carries: if the journal cuts the message and the shipper puts a tag before each part, the
-        part is the cut length after the tag."""
-        if not self.n:
-            return False
-        size = (len(line), len(line.encode("utf-8", "surrogatepass")))
-        return self.n in size or (lead > 0 and self.n + lead in size)
-
     def first(self, line):
+        """A first part: a line that opens an object and is the start of one, cut short.
+
+        The length is not part of the test. The first deploy showed that the parts Loki holds are
+        not the 2000 characters the journal showed on 223 (the shipper rewrites some text on the
+        way), and the watch read none of them. What makes a first part is its shape: text that
+        parses as far as it goes and stops inside the object.
+        """
         at = line.find("{")
-        return (0 <= at <= 40 and self.full(line, at) and '"' not in line[:at] and line[at:at + 2] == '{"' and not whole(line))
+        return 0 <= at <= 40 and '"' not in line[:at] and line[at:at + 2] == '{"' and fit(line) == "open"
 
     def feed(self, ts, line):
         # Paging repeats the rows at a page's last timestamp. A repeat must not reach the buffer,
@@ -339,8 +338,12 @@ class Joiner:
         """Count the bytes about to be parsed. False once the read's budget is used up."""
         if self.spent:
             return False
-        self.work += len(text)
-        self.spent = self.work > JOIN_BYTES
+        # A parse costs time however short the text is, so a short text is charged a floor. Without
+        # it a crowd of two-character rows, each a first part, buys a thousand parses for six bytes.
+        cost = max(len(text), PARSE_FLOOR)
+        self.work += cost
+        self.budget[0] += cost
+        self.spent = self.budget[0] > JOIN_BYTES
         return not self.spent
 
     def close(self):
@@ -375,7 +378,7 @@ class Joiner:
                 kind, rec = view(both)
                 if kind == "view":
                     out.append((ts, rec, True))
-                elif kind == "open" and self.full(cands[i][1], len(prefix)) and depth < MAX_DEPTH:
+                elif kind == "open" and depth < MAX_DEPTH:
                     look(both, i + 1, depth + 1)
                 elif kind == "bad" and whole(both):
                     out.append((ts, both, False))  # the line ended before any request: judge it whole
@@ -390,11 +393,17 @@ class Joiner:
                 state["cut"] = True
             else:
                 look(line, 0, 1)
+            if out and damaged(line[line.find("{"):]):
+                # The first part ends inside its request and already names a write. A later row
+                # finished the request, and that row may be a pushed one. If the real rest was
+                # lost on the way, nothing else would name this write, so the part is judged as it
+                # is too: unparsed, and the write reported with no trusted caller.
+                out.append((ts, line, False))
         if out:
             self.viewed += 1
         if state["cut"]:
             self.short += 1
-        if not out or state["cut"]:
+        if (not out or state["cut"]) and (ts, line, False) not in out:
             out.append((ts, line, False))  # not judged, or not every next part tried: unparsed, and a write it names is reported
         # Join for the count only: take each later row that still fits, skip one that does not.
         text, took = line, []
@@ -408,7 +417,7 @@ class Joiner:
                 for x in took + [r]:
                     x[3] = True
                 break
-            if kind == "open" and self.full(r[1], len(prefix)) and len(took) + 2 < MAX_PARTS:
+            if kind == "open" and len(took) + 2 < MAX_PARTS:
                 text = both
                 took.append(r)
         return out
@@ -760,7 +769,8 @@ def run(rules, state, now, mode, read=loki_range, post_fn=post, event_fn=push_ev
         # Forward first: the lines since the last run. This part always gets further than the
         # last run did, whatever else is in Loki.
         last_ts = cursor
-        fwd = Joiner(split_at)
+        budget = [0]
+        fwd = Joiner(split_at, budget)
         crowded = False
         try:
             for ts, line in read(rules["query"], cursor, end_ns):
@@ -794,7 +804,7 @@ def run(rules, state, now, mode, read=loki_range, post_fn=post, event_fn=push_ev
         # says so once and keeps going forward.
         if not first_run:
             try:
-                back = Joiner(split_at)
+                back = Joiner(split_at, budget)
                 try:
                     for ts, line in read(rules["query"], max(0, cursor - overlap_ns), cursor):
                         lines += 1
