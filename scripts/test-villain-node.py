@@ -22,6 +22,10 @@ case "$1" in
   start) rm -f "$S/$2.stopped";;
   reboot) ;;
   exec) v=$2; shift 3; case "$*" in
+    "sh -c rm -f /etc/apt/apt.conf.d/99villain"*) rm -f "$S/$v.brokenapt" "$S/$v.slowapt" "$S/$v.holdlock";;
+    "sh -c printf"*Pre-Invoke*) touch "$S/$v.brokenapt";;
+    "sh -c printf"*Proxy*) touch "$S/$v.slowapt";;
+    "sh -c rm -f \"\$2\"; nohup perl"*) touch "$S/$v.holdlock";;
     "systemctl is-active --quiet ssh") [ ! -e "$S/$v.sshoff" ] && [ ! -e "$S/$v.stopped" ];;
     "systemctl stop ssh") touch "$S/$v.sshoff";;
     "systemctl start ssh") rm -f "$S/$v.sshoff";;
@@ -83,6 +87,29 @@ class Node(unittest.TestCase):
         self.assertIn("arming", p.stdout)
         self.assertEqual(len((self.d / "log").read_text().splitlines()), 2)
 
+    def test_each_new_fault_lands_and_the_undo_clears_it(self):
+        for fault, marker in (("broken-apt", "brokenapt"), ("slow-apt", "slowapt"), ("hold-lock", "holdlock")):
+            p = self.strike(f"211:{fault}")
+            self.assertEqual(p.returncode, 0, p.stderr)
+            self.assertIn(f"211.{marker}", self.state(), fault)
+            self.assertNotIn("pct stop 211", (self.d / "calls").read_text())
+            u = self.run_script("villain-undo.sh", "211")
+            self.assertEqual(u.returncode, 0, u.stderr)
+            self.assertEqual(self.state(), [], f"{fault}: the undo cleared the fault and its timer")
+            (self.d / "calls").unlink()
+
+    def test_leave_down_stops_the_decoy_and_the_undo_starts_it(self):
+        self.assertEqual(self.strike("212:leave-down").returncode, 0)
+        self.assertIn("212.stopped", self.state())
+        self.assertEqual(self.run_script("villain-undo.sh", "212").returncode, 0)
+        self.assertEqual(self.state(), [])
+
+    def test_duo_strikes_two_decoys_under_one_run(self):
+        p = self.strike("211:broken-apt", "213:hold-lock")
+        self.assertEqual(p.returncode, 0, p.stderr)
+        self.assertEqual(self.state(), ["211.brokenapt", "213.holdlock", "timer.211", "timer.213"])
+        self.assertEqual(len((self.d / "log").read_text().splitlines()), 2)
+
     def test_check_changes_nothing(self):
         p = self.strike("211:stop", check=True)
         self.assertEqual(p.returncode, 0, p.stderr); self.assertIn("nothing changed", p.stdout)
@@ -138,6 +165,44 @@ class Node(unittest.TestCase):
         (self.d / "state" / "210.notdecoy").touch()
         p = self.run_script("villain-undo.sh", "210")
         self.assertEqual(p.returncode, 2); self.assertNotIn("pct start", (self.d / "calls").read_text())
+
+class RealHold(unittest.TestCase):
+    """The lock holder and its cleanup run for real here, not through the fake pct."""
+
+    def setUp(self):
+        self.d = Path(tempfile.mkdtemp())
+        self.strike = (FILES / "villain-strike.sh").read_text()
+        line = next(l for l in self.strike.splitlines() if l.strip().startswith("'use Fcntl"))
+        self.perl = line.strip().rstrip("\\").strip()[1:-1]
+
+    def tearDown(self):
+        shutil.rmtree(self.d)
+
+    def test_the_holder_blocks_an_fcntl_lock_and_the_cleanup_frees_it(self):
+        import fcntl
+        lock, pidf = self.d / "lock", self.d / "hold.pid"
+        proc = subprocess.Popen(["perl", "-e", self.perl, str(lock), str(pidf)])
+        threading.Thread(target=proc.wait, daemon=True).start()  # init reaps the holder in a decoy
+        for _ in range(100):
+            if pidf.exists() and pidf.read_text().strip():
+                break
+            time.sleep(0.05)
+        pid = int(pidf.read_text())
+        f = open(lock, "a")
+        with self.assertRaises(OSError):  # apt's own kind of lock cannot be taken
+            fcntl.lockf(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        undo = (FILES / "villain-undo.sh").read_text()
+        clean = next(l for l in undo.splitlines() if l.startswith("clean='"))[len("clean='"):-1]
+        clean = clean.replace("/run/villain-hold.pid", str(pidf)).replace("/etc/apt/apt.conf.d/99villain", str(self.d / "x"))
+        r = subprocess.run(["sh", "-c", clean], capture_output=True, text=True)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertFalse(pidf.exists())
+        fcntl.lockf(f, fcntl.LOCK_EX | fcntl.LOCK_NB)  # free now
+        self.assertFalse(os.path.exists(f"/proc/{pid}"))
+
+    def test_the_strike_does_not_use_flock_for_the_package_lock(self):
+        self.assertNotIn("flock /var/lib/dpkg", self.strike)
+        self.assertIn("F_SETLK", self.strike)
 
 
 if __name__ == "__main__":

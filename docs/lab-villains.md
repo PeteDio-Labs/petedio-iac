@@ -7,6 +7,11 @@ work. Each villain has its own universe of decoys. No real service is a target.
 |---|---|---|---|
 | Joker | `dc`, VMIDs 215 to 218 | one random fault on one decoy: stop, restart, or stop sshd | `ansible/playbooks/villain/joker.yml` |
 | Thanos | `marvel`, VMIDs 210 to 213 | stops half the decoys, rounded down, never the last | `ansible/playbooks/villain/thanos.yml` |
+| Reverse-Flash | `dc` | `broken-apt` makes apt fail, or `leave-down` stops the decoy; tests that a patch window stops and alerts | `ansible/playbooks/villain/reverse-flash.yml` |
+| Clock King | `dc` | `slow-apt` points apt at a proxy that never answers, or `hold-lock` holds the package lock; tests that a patch times out | `ansible/playbooks/villain/clock-king.yml` |
+| Duo | `dc` | Reverse-Flash and Clock King on two different decoys under one run id | `ansible/playbooks/villain/duo.yml` |
+
+The patch faults last as long as the hold. To make `slow-apt` or `hold-lock` outlast a patch step, raise `-e villain_hold_minutes=N`. It must stay shorter than the dead-man (15 minutes by default). The undo removes the apt file and ends the held lock, even on a decoy that was never stopped.
 
 ## Network
 

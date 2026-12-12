@@ -24,7 +24,7 @@
 - name: Validate the inputs
   ansible.builtin.assert:
     that:
-      - villain_name in ['joker', 'thanos']
+      - villain_name in ['joker', 'thanos', 'reverse-flash', 'clock-king', 'duo']
       - villain_seed | string is match('^[0-9]{0,10}$')
       - villain_group in ['', 'dc', 'marvel']
       - villain_hold_minutes | int >= 1

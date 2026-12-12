@@ -71,12 +71,13 @@ JOKER_FAULTS = ("stop", "restart", "kill-service")
 #  Reverse-Flash breaks a decoy in the middle of a window. `broken-apt` makes its package manager
 #  fail, so the batch must stop and send one alert. `leave-down` stops it, so it must still be
 #  down when its Kuma window ends and alert.
-#  Clock King attacks time. `clock-skew` sets a decoy's clock a day ahead, which apt refuses as
-#  "not valid yet". `hold-lock` holds the package lock past the window, so the patch must time
-#  out and not hang the next batch. The schedule itself is not a decoy and is never touched: the
+#  Clock King attacks time. `slow-apt` points apt at a proxy that never answers, with a 10 minute
+#  timeout, so the patch hangs. `hold-lock` holds the package lock past the window. Either way the
+#  patch must time out and not hang the next batch. A container shares the node's clock, so a
+#  skewed clock is not a fault a decoy can carry. The schedule itself is not a decoy and is never touched: the
 #  missed-window watch is proven offline by scripts/test-lab-window.py.
 REVERSE_FLASH_FAULTS = ("broken-apt", "leave-down")
-CLOCK_KING_FAULTS = ("clock-skew", "hold-lock")
+CLOCK_KING_FAULTS = ("slow-apt", "hold-lock")
 
 
 class Refused(Exception):

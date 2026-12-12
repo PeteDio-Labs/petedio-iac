@@ -4,7 +4,7 @@
 #   villain-strike [--check] <run-id> <deadman-minutes> <universe> <vmid:fault>...
 #
 # <universe> is the comma-separated VMIDs of the villain's whole group. Each <vmid:fault> is a
-# victim, and its fault is stop, restart or kill-service.
+# victim, and its fault is stop, restart, kill-service, leave-down, broken-apt, slow-apt or hold-lock.
 #
 # Under one kernel lock (flock on /run/lab-villains.lock), it proves every decoy in the universe
 # is a decoy (hostname and every NIC on vmbr66), runs, and has sshd active, proves no dead-man
@@ -63,7 +63,7 @@ for pair in "$@"; do
   v=${pair%%:*}; f=${pair#*:}
   digits "$v" || refuse "victim $v is not digits"
   case ",$universe," in *",$v,"*) ;; *) refuse "victim $v is not in the universe" ;; esac
-  case "$f" in stop|restart|kill-service) ;; *) refuse "fault $f is unknown" ;; esac
+  case "$f" in stop|restart|kill-service|leave-down|broken-apt|slow-apt|hold-lock) ;; *) refuse "fault $f is unknown" ;; esac
 done
 
 if [ "$check" = 1 ]; then
@@ -85,7 +85,18 @@ now=$(date -u +%Y-%m-%dT%H:%M:%SZ)
 for pair in "$@"; do
   v=${pair%%:*}; f=${pair#*:}
   case "$f" in
-    stop) pct stop "$v" ;;
+    stop|leave-down) pct stop "$v" ;;
+    broken-apt)
+      pct exec "$v" -- sh -c 'printf "%s\n" "APT::Update::Pre-Invoke { \"false\"; };" "DPkg::Pre-Invoke { \"false\"; };" > /etc/apt/apt.conf.d/99villain' ;;
+    slow-apt)
+      pct exec "$v" -- sh -c 'printf "%s\n" "Acquire::http::Proxy \"http://192.0.2.1:3128\";" "Acquire::https::Proxy \"http://192.0.2.1:3128\";" "Acquire::http::Timeout \"600\";" > /etc/apt/apt.conf.d/99villain' ;;
+    hold-lock)
+      # apt and dpkg lock with fcntl record locks, which a flock lock never blocks. perl takes the
+      # same kind of lock, writes its pid once it holds it, and sleeps. The step fails when the
+      # pid file never appears, so a strike never reports a lock it does not hold.
+      pct exec "$v" -- sh -c 'rm -f "$2"; nohup perl -e "$0" "$1" "$2" >/dev/null 2>&1 & i=0; while [ "$i" -lt 10 ]; do [ -s "$2" ] && exit 0; i=$((i+1)); sleep 1; done; exit 1' \
+        'use Fcntl; open(my $fh, ">>", $ARGV[0]) or die "open: $!"; my $s = pack("s s x4 q q l x4", F_WRLCK, 0, 0, 0, 0); fcntl($fh, F_SETLK, $s) or die "lock: $!"; open(my $p, ">", $ARGV[1]) or die; print $p $$; close $p; sleep 1200;' \
+        /var/lib/dpkg/lock-frontend /run/villain-hold.pid ;;
     restart) pct reboot "$v" ;;
     kill-service) pct exec "$v" -- systemctl stop ssh ;;
   esac

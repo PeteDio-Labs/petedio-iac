@@ -1,0 +1,21 @@
+---
+# duo.yml — Duo: Reverse-Flash and Clock King strike two different dc decoys under one run id. Tests the patch windows end to end.
+#
+# Targets pve02 and delegates to the node that holds each decoy. Operator-run only: it is not on
+# scripts/lab-playbooks.txt, so lab-action cannot run it until a PR that Pedro approves in plain words.
+#
+#   ansible-playbook playbooks/villain/duo.yml --check                     # print the pick, touch nothing
+#   ansible-playbook playbooks/villain/duo.yml -e villain_enabled=true    # strike, hold, undo; needs VILLAINS_ENABLED=true
+#   ansible-playbook playbooks/villain/duo.yml -e villain_undo=true        # put the decoys back now
+#
+# A strike runs only while Pedro's repository variable VILLAINS_ENABLED reads true and Kuma shows no
+# real monitor down. It arms a dead-man timer on the node first, holds villain_hold_minutes, then
+# always undoes. Turning VILLAINS_ENABLED off ends the hold early. -e villain_seed=N replays a pick. See docs/lab-villains.md.
+- name: Run duo against the decoys
+  hosts: pve02
+  become: false
+  gather_facts: false
+  vars:
+    villain_name: duo
+  roles:
+    - villain

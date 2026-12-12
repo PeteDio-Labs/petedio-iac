@@ -29,11 +29,16 @@ if ! pct status "$vmid" | grep -q "status: running"; then
 fi
 # A container that is still booting refuses pct exec. Retry for up to a minute.
 tries=0
-until pct exec "$vmid" -- systemctl start ssh && pct exec "$vmid" -- systemctl is-active --quiet ssh; do
+# Clean takes out the apt faults and the held package lock, so a decoy that was never stopped is
+# also put back.
+# The lock holder is one perl process. It ends only when it is gone, so cleanup waits for that and
+# fails when the process outlives ten seconds, and the retry loop below tries again.
+clean='rm -f /etc/apt/apt.conf.d/99villain; if [ -f /run/villain-hold.pid ]; then p=$(cat /run/villain-hold.pid); if grep -qa perl "/proc/$p/cmdline" 2>/dev/null; then kill "$p"; i=0; while [ -d "/proc/$p" ]; do i=$((i+1)); [ "$i" -ge 10 ] && exit 1; sleep 1; done; fi; rm -f /run/villain-hold.pid; fi; true'
+until pct exec "$vmid" -- sh -c "$clean" && pct exec "$vmid" -- systemctl start ssh && pct exec "$vmid" -- systemctl is-active --quiet ssh; do
   tries=$((tries + 1))
   if [ "$tries" -ge 12 ]; then
-    echo "$(date -Is) undo $vmid FAILED: sshd not active after $tries tries" >> /var/log/villain.log
-    echo "villain-undo: FAILED: sshd on $vmid not active after $tries tries" >&2
+    echo "$(date -Is) undo $vmid FAILED: cleanup or sshd not done after $tries tries" >> /var/log/villain.log
+    echo "villain-undo: FAILED: cleanup or sshd on $vmid failed after $tries tries" >&2
     exit 1
   fi
   sleep 5
