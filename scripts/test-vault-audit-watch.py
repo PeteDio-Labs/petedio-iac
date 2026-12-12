@@ -512,9 +512,10 @@ check("the rules file carries the announce list", "announce:" in open(os.path.jo
 
 # Cut lines. The journal on 223 cuts a line longer than 2000 characters, and Vault 2.0.1 writes
 # "type" last, so only the last part holds it.
-def long_line(op, path, role="", fill=2600, kind="response", **kw):
+def long_line(op, path, role="", fill=2600, kind="response", vary=False, **kw):
     e = json.loads(line(op, path, role, prefix="", **kw))
-    e["response"] = {"data": {"filler": "f" * fill}}
+    # vary: no two parts of the line read alike
+    e["response"] = {"data": {"filler": "".join("%07d " % i for i in range(fill // 8 + 1))[:fill] if vary else "f" * fill}}
     e.pop("type")
     e["type"] = kind  # last, as Vault writes it
     return json.dumps(e)
@@ -530,40 +531,50 @@ def stamped(rows, start=1_799_999_000_000_000_000, step=1000):
     return read
 
 
-RULES_S = dict(RULES, split_at=2000)
-big_write = long_line("update", "sys/policies/acl/breakglass", "deploy-metrics")
-parts = cut(big_write)
-check("the fixture is cut the way the journal cuts it", len(parts) == 2 and len(parts[0]) == 2000 and '"type"' not in parts[0] and w.parse(parts[1]) is None)
-code, summary, findings, _, _, _ = go(None, read=stamped(parts), state={"cursor_ns": 1_799_998_000_000_000_000})
-check("a privileged write cut in two is joined and judged by its real caller",
-      [(f["rule"], f.get("caller")) for f in findings] == [("privileged-write", "role:deploy-metrics")] and "1 cut lines joined" in summary, (findings, summary))
-three = cut(long_line("update", "sys/policies/acl/breakglass", "deploy-metrics", fill=4700))
-code, summary, findings, _, _, _ = go(None, read=stamped(three), state={"cursor_ns": 1_799_998_000_000_000_000})
-check("a line cut in three is joined too", len(three) == 3 and [f["rule"] for f in findings] == ["privileged-write"] and "0 of those unparsed" in summary, (findings, summary))
-ok_read = cut(long_line("read", "kv/data/iac/minio", "deploy-metrics"))
-mixed = [line("read", "kv/data/x", "deploy-metrics", kind="request", prefix="")] + ok_read + ["2026-12-11T16:00:00.000Z [INFO]  core: vault is unsealed"] + cut(long_line("read", "kv/data/x", "deploy-metrics", kind="request"))
-code, summary, findings, new, _, _ = go(None, read=stamped(mixed), state={"cursor_ns": 1_799_998_000_000_000_000})
-check("request entries and Vault's own log lines are counted and raise nothing, and a cut read is one clean request",
-      code == 0 and not findings and "2 cut lines joined" in summary and "judged 1 requests" in summary, (findings, summary))
-code, summary, findings, _, _, _ = go(None, read=stamped([parts[1]]), state={"cursor_ns": 1_799_998_000_000_000_000})
-check("a rest with no first part is unparsed", [f["rule"] for f in findings] == ["unparsed"], findings)
-code, summary, findings, _, _, _ = go(None, read=stamped([parts[0], line("read", "kv/data/x", "deploy-metrics", prefix="")]), state={"cursor_ns": 1_799_998_000_000_000_000})
-check("a first part with no rest is unparsed, its write is reported with no trusted caller, and the line after it is judged",
-      sorted((f["rule"], f.get("caller", "")) for f in findings) == [("privileged-write", "unreadable-line"), ("unparsed", "")] and "judged 2 requests" in summary, (findings, summary))
-fake_rest = 'f"}}, "request": {"id": "f", "operation": "read", "path": "kv/data/iac/minio", "remote_address": "192.168.50.250"}, "type": "response"}'
-check("the fake rest does join and does parse as a harmless read", w.parse(parts[0] + fake_rest)["op"] == "read")
-START = {"cursor_ns": 1_799_998_000_000_000_000}
-REAL = [("privileged-write", "role:deploy-metrics", "sys/policies/acl/breakglass")]
-
-
 def named(findings):
     return [(f["rule"], f.get("caller"), f.get("path")) for f in findings if f["rule"] == "privileged-write"]
 
 
+def rules_of(findings):
+    return sorted(f["rule"] for f in findings)
+
+
+START = {"cursor_ns": 1_799_998_000_000_000_000}
+REAL = [("privileged-write", "role:deploy-metrics", "sys/policies/acl/breakglass")]
+big_write = long_line("update", "sys/policies/acl/breakglass", "deploy-metrics")
+parts = cut(big_write)
+check("the fixture is cut the way the journal cuts it", len(parts) == 2 and len(parts[0]) == 2000 and '"type"' not in parts[0] and w.parse(parts[1]) is None)
+check("a first part says who asked and what, on its own", w.view(parts[0])[0] == "view" and w.parse(w.view(parts[0])[1])["path"] == "sys/policies/acl/breakglass")
+check("view reads only the start of a cut object", [w.view(t)[0] for t in ('{"auth":{"a":1},"request":{"operation":"read","pa', '{"auth":{"a":1}', '{"a":1}', "x", '{"a" 1,"b":"cccccccccccccc',
+                                                                          '{"auth":{},"request":{"operation":"read","path":"p","remote_address":"a","zz":"cut')]
+      == ["open", "open", "bad", "bad", "bad", "view"])
+check("fit tells a cut line from a broken one", [w.fit(t) for t in ('{"a":"b', '{"a":tru', '{"a":1', '{"a":1}', '{"a":1}}', '{"a" 1,"b":"cccccccccccc', "x")]
+      == ["open", "open", "open", "whole", "bad", "bad", "bad"])
+code, summary, findings, _, _, _ = go(None, read=stamped(parts), state=START)
+check("a privileged write cut in two is judged by its real caller, and its rest is not reported",
+      named(findings) == REAL and rules_of(findings) == ["privileged-write"] and "1 cut lines judged from their first part" in summary, (findings, summary))
+three = cut(long_line("update", "sys/policies/acl/breakglass", "deploy-metrics", fill=4700))
+code, summary, findings, _, _, _ = go(None, read=stamped(three), state=START)
+check("a line cut in three is one finding and no part is unparsed", len(three) == 3 and rules_of(findings) == ["privileged-write"] and "0 of those unparsed" in summary, (findings, summary))
+ok_read = cut(long_line("read", "kv/data/iac/minio", "deploy-metrics"))
+mixed = [line("read", "kv/data/x", "deploy-metrics", kind="request", prefix="")] + ok_read + ["2026-12-11T16:00:00.000Z [INFO]  core: vault is unsealed"] + cut(long_line("read", "kv/data/x", "deploy-metrics", kind="request"))
+code, summary, findings, new, _, _ = go(None, read=stamped(mixed), state=START)
+check("whole request entries and Vault's own log lines are counted and raise nothing, and cut reads are clean",
+      code == 0 and not findings and "2 cut lines judged from their first part, 2 not audit responses); judged 2 requests" in summary, (findings, summary))
+code, summary, findings, _, _, _ = go(None, read=stamped([parts[1]]), state=START)
+check("a rest with no first part is unparsed", rules_of(findings) == ["unparsed"], findings)
+code, summary, findings, _, _, _ = go(None, read=stamped([parts[0], line("read", "kv/data/x", "deploy-metrics", prefix="")]), state=START)
+check("a first part with no rest is still judged by its real caller, and the line after it is judged",
+      named(findings) == REAL and rules_of(findings) == ["privileged-write"] and "judged 2 requests" in summary, (findings, summary))
+
+# Pushed parts. Loki takes a push from any host, so a row can sit between two real parts.
+fake_rest = 'f"}}, "request": {"id": "f", "operation": "read", "path": "kv/data/iac/minio", "remote_address": "192.168.50.250"}, "type": "response"}'
+check("the fake rest does join and does parse as a harmless read", w.parse(parts[0] + fake_rest)["op"] == "read")
 code, summary, findings, _, _, _ = go(None, read=stamped([parts[0], fake_rest, parts[1]]), state=START)
-check("a fake rest pushed between two parts does not hide the write: the real join is judged too", named(findings) == REAL and "1 extra joins judged" in summary, (findings, summary))
+check("a fake rest pushed between two parts does not change what the first part says, and the real rest is left over as unparsed",
+      named(findings) == REAL and "unparsed" in rules_of(findings), (findings, summary))
 as_request = 'f"}}, "type": "request"}'
-check("the fake rest does turn the response into a request entry", w.sort_line(parts[0] + as_request)[0] == "request")
+check("the fake rest does turn the joined line into a request entry", w.sort_line(parts[0] + as_request)[0] == "request")
 code, summary, findings, _, _, _ = go(None, read=stamped([parts[0], as_request, parts[1]]), state=START)
 check("a fake rest that turns a cut response into a request entry does not hide the write or its caller", named(findings) == REAL, (findings, summary))
 # Two forgeries (Codex on petedio-iac#896): a rest that says Vault refused the write, then a first
@@ -574,63 +585,111 @@ check("the two forged parts have the shape of real ones",
       len(read_head) == 2000 and w.parse(parts[0] + denied_tail)["error"] and w.parse(read_head + parts[1])["op"] == "read")
 code, summary, findings, _, _, _ = go(None, read=stamped([parts[0], denied_tail, read_head, parts[1]]), state=START)
 check("a forged refusal and a forged first part together do not hide the write", named(findings) == REAL, (findings, summary))
+# A whole real line of exactly the cut length, wrapped by two pushed rows so that a join uses it
+# as a middle part (the independent review of eb21d20).
+exact = None
+for fill in range(1500, 2100):
+    t = long_line("update", "sys/policies/acl/breakglass", "deploy-metrics", fill=fill)
+    if len(t) == 2000:
+        exact = t
+        break
+wrap_a = '{"pad":"' + "a" * (2000 - 14) + '","k":'
+check("the wrapping rows have the shape the attack needs", exact and len(wrap_a) == 2000 and w.fit(wrap_a + exact + "}") == "whole" and w.sort_line(wrap_a + exact + "}")[0] == "other")
+code, summary, findings, _, _, _ = go(None, read=stamped([wrap_a, exact, "}"]), state=START)
+check("a whole line that a pushed join uses as a middle part is still judged", named(findings) == REAL, (findings, summary))
+code, summary, findings, _, _, _ = go(None, read=stamped([exact, line("read", "kv/data/x", "deploy-metrics", prefix="")]), state=START)
+check("a whole line of exactly the cut length is judged as it is", named(findings) == REAL and "0 cut lines judged" in summary, (findings, summary))
+
+# Request entries. Vault writes one before each response, and a cut one has the same first part.
 N[0] = 5000
 pair = cut(long_line("update", "sys/policies/acl/breakglass", "deploy-metrics", kind="request"))
 N[0] = 5000  # the same request id in both entries, as Vault writes them
 pair += cut(long_line("update", "sys/policies/acl/breakglass", "deploy-metrics"))
 code, summary, findings, _, _, _ = go(None, read=stamped(pair), state=START)
-check("a cut request entry and its cut response are one finding line", named(findings) == REAL and "2 cut lines joined" in summary, (findings, summary))
+check("a cut request entry and its cut response are judged once", named(findings) == REAL and findings[0]["count"] == 1 and "judged 1 requests" in summary, (findings, summary))
 refused = cut(long_line("update", "sys/policies/acl/breakglass", "deploy-metrics", error="permission denied"))
+check("the refusal is in the first part of the fixture", '"error"' in refused[0])
 code, summary, findings, _, _, _ = go(None, read=stamped(refused), state=START)
 check("a refused write that was cut stays no finding", code == 0 and not findings, findings)
-# Paging repeats the rows at a page's last timestamp. A repeated part must not break the join.
+N[0] = 5001
+both_cut = cut(long_line("update", "sys/policies/acl/breakglass", "deploy-metrics", kind="request"))
+N[0] = 5001
+both_cut += refused[:0] + cut(long_line("update", "sys/policies/acl/breakglass", "deploy-metrics", error="permission denied"))
+code, summary, findings, _, _, _ = go(None, read=stamped(both_cut), state=START)
+check("the stated cost: a refused write whose request entry is cut too is reported, because a request entry carries no refusal", named(findings) == REAL, findings)
+
+# A request that does not end in the first part: every later row that completes it is judged.
+far = cut(long_line("update", "sys/policies/acl/breakglass", "deploy-metrics", fill=300, meta={"role": "deploy-metrics", "pad": "p" * 2100}))
+check("the fixture's request starts in the second part", len(far) == 2 and w.view(far[0])[0] == "open" and '"path"' not in far[0])
+code, summary, findings, _, _, _ = go(None, read=stamped(far), state=START)
+check("a request that ends in the second part is judged by its real caller", named(findings) == REAL and rules_of(findings) == ["privileged-write"], (findings, summary))
+fake_next = 'p"}}, "request": {"id": "g", "operation": "read", "path": "kv/data/iac/minio", "remote_address": "192.168.50.250"}, "zz": "'
+check("the pushed next part completes the request as a harmless read", w.view(far[0] + fake_next)[0] == "view" and w.parse(w.view(far[0] + fake_next)[1])["op"] == "read")
+code, summary, findings, _, _, _ = go(None, read=stamped([far[0], fake_next, far[1]]), state=START)
+check("a pushed next part does not hide it: the real next part is tried too", named(findings) == REAL, (findings, summary))
+crowd_after = [far[0]] + ["noise %d" % i for i in range(w.MAX_CANDS + 1)] + [far[1]]
+code, summary, findings, _, _, _ = go(None, read=stamped(crowd_after), state=START)
+check("more rows after such a first part than the watch tries is an overflow finding, never a clean run",
+      "overflow" in rules_of(findings) and "unparsed" in rules_of(findings), (findings, summary))
+
+# The joiner itself.
 j = w.Joiner(2000)
 rows = []
 for ts, text in [(10, parts[0]), (10, parts[0]), (11, parts[1]), (11, parts[1])]:
     rows += j.feed(ts, text)
 rows += j.flush()
-check("a part that paging repeats is fed once, so the line joins once and nothing is left over", rows == [(10, big_write)] and j.joined == 1, [(t, len(x)) for t, x in rows])
+check("a part that paging repeats is fed once: one judged row, one join, nothing left over",
+      len(rows) == 1 and rows[0][0] == 10 and rows[0][2] and j.joined == 1 and j.viewed == 1, [(r[0], r[2]) for r in rows])
 j = w.Joiner(2000)
 rows = j.feed(10, parts[1]) + j.feed(10, parts[0]) + j.flush()
-check("a rest that sorts before its first part at one timestamp still joins", rows == [(10, big_write)], [(t, len(x)) for t, x in rows])
-j = w.Joiner(2000)
-rows = j.feed(10, parts[0])
-for i in range(w.MAX_CANDS + 1):
-    rows += j.feed(11 + i, "noise %d" % i)
-rows += j.feed(500, parts[1]) + j.flush()
-check("a first part with more rows after it than the joiner tries is also judged alone, so its write is still named",
-      (10, parts[0]) in rows and (10, big_write) not in rows and w.parse(parts[0])["damaged"], len(rows))
+check("a rest that sorts before its first part at one timestamp is still accounted for", len(rows) == 1 and rows[0][2] and j.joined == 1, [(r[0], r[2]) for r in rows])
 j = w.Joiner(0)
-check("a cut length of 0 turns joining off", j.feed(10, parts[0]) + j.feed(11, parts[1]) == [(10, parts[0]), (11, parts[1])])
+check("a cut length of 0 turns the joiner off", j.feed(10, parts[0]) + j.feed(11, parts[1]) == [(10, parts[0], False), (11, parts[1], False)])
+eight = cut(long_line("read", "kv/data/iac/minio", "deploy-metrics", fill=14000, vary=True))
+busy = eight + [line("read", "kv/data/iac/minio", "deploy-metrics", prefix="") for _ in range(31)]
+code, summary, findings, _, _, _ = go(None, read=stamped(busy), state=START)
+check("a real line of eight parts followed by 31 ordinary lines is one clean request", len(eight) == 8 and code == 0 and not findings
+      and "0 of those unparsed; 1 cut lines judged" in summary and "judged 32 requests" in summary, (findings, summary))
+# A crowd of rows that are each a first part and a fitting rest of every other: only a push makes
+# this. The budget ends the work, says so, and the write behind the crowd is still found.
+crowd_rows = ['{"%s":' % (("%04d" % i) + "k" * 1992) for i in range(300)]
+keep_budget = w.JOIN_BYTES
+w.JOIN_BYTES = 2 << 20
+code, summary, findings, new, _, _ = go(None, read=stamped(crowd_rows + [line("update", "sys/policies/acl/breakglass", "deploy-metrics", prefix="")], step=10), state=START)
+code2, summary2, findings2, _, _, _ = go(None, read=stamped(crowd_rows + parts, step=10), state=START)
+check("past the budget a real cut write is still judged by its real caller", "overflow" in rules_of(findings2) and named(findings2) == REAL, (rules_of(findings2), summary2))
+j = w.Joiner(2000)
+for i, text in enumerate(crowd_rows):
+    j.feed(1000 + i, text)
+j.flush()
+check("the work of one read on cut lines is bounded", j.spent and j.work <= w.JOIN_BYTES + 2000 * (w.MAX_PARTS + 2), j.work)
+w.JOIN_BYTES = keep_budget
+check("a crowd of fitting parts ends at the budget as an overflow finding, the write after it is judged, and the cursor moves",
+      len(crowd_rows[0]) == 2000 and "overflow" in rules_of(findings) and named(findings) == REAL
+      and new["cursor_ns"] > START["cursor_ns"], (rules_of(findings), summary))
+
+# Time. Parts are stamped microseconds apart.
 late = [(1_799_999_000_000_000_000, parts[0]), (1_799_999_000_000_000_000 + 6_000_000_000, parts[1])]
-code, summary, findings, _, _, _ = go(None, read=lambda q, a, b: iter([r for r in late if a <= r[0] < b]), state={"cursor_ns": 1_799_998_000_000_000_000})
-check("a part that comes more than a second later is not a rest", "0 cut lines joined" in summary and "unparsed" in [f["rule"] for f in findings], (findings, summary))
-# The window ends between the two parts: the cursor waits at the first part and the next run joins them.
+code, summary, findings, _, _, _ = go(None, read=lambda q, a, b: iter([r for r in late if a <= r[0] < b]), state=START)
+check("a part that comes more than a second later is not a rest: the first part is judged and the late part is unparsed",
+      named(findings) == REAL and "unparsed" in rules_of(findings), (findings, summary))
+# The window ends between the two parts: the cursor waits at the first part and the next run reads both.
 edge_now = 1_800_000_000.0
 edge_end = int((edge_now - w.LAG) * 1e9)
 edge = [(edge_end - 1000, parts[0]), (edge_end + 1000, parts[1])]
 edge_read = lambda q, a, b: iter([r for r in edge if a <= r[0] < b])  # noqa: E731
 code, summary, findings, st, _, _ = go(None, read=edge_read, state={"cursor_ns": edge_end - 10**9}, now=edge_now)
-check("a first part at the very end of the window is held for the next run, not judged alone",
-      not findings and st["cursor_ns"] == edge_end - 1000, (findings, st.get("cursor_ns")))
+check("a first part at the very end of the window is held for the next run", not findings and st["cursor_ns"] == edge_end - 1000, (findings, st.get("cursor_ns")))
 code, summary, findings, st2, _, _ = go(None, read=edge_read, state=st, now=edge_now + 120)
-check("the next run joins it and judges it once", [(f["rule"], f.get("caller")) for f in findings] == [("privileged-write", "role:deploy-metrics")], findings)
+check("the next run judges it once, and its rest is not reported", named(findings) == REAL and rules_of(findings) == ["privileged-write"], findings)
 code, summary, findings, _, _, _ = go(None, read=edge_read, state=st2, now=edge_now + 240)
-check("the look-back joins the same parts again and raises nothing twice", code == 0 and not findings, findings)
+check("the look-back reads the same parts again and raises nothing twice", code == 0 and not findings, findings)
 quiet = ["2026-12-11T16:00:00.000Z [INFO]  core: something"]
 now = 1_800_000_000.0
 code, _, findings, new, _, _ = go(None, read=stamped(quiet, start=int((now - 300) * 1e9)), state={"cursor_ns": int((now - 400) * 1e9), "last_line": now - 4000, "silent": False}, now=now)
-check("Vault's own log lines do not reset the silence clock", [f["rule"] for f in findings] == ["silence"], findings)
-whole2000 = None
-for fill in range(1500, 2100):
-    t = long_line("update", "sys/policies/acl/breakglass", "deploy-metrics", fill=fill)
-    if len(t) == 2000:
-        whole2000 = t
-        break
-code, summary, findings, _, _, _ = go(None, read=stamped([whole2000, line("read", "kv/data/x", "deploy-metrics", prefix="")]), state={"cursor_ns": 1_799_998_000_000_000_000})
-check("a whole line of exactly the cut length is judged as it is", whole2000 and [f.get("caller") for f in findings] == ["role:deploy-metrics"] and "0 cut lines joined" in summary, (findings, summary))
+check("Vault's own log lines do not reset the silence clock", rules_of(findings) == ["silence"], findings)
 check("the default query has no line filter, and the rules file carries the cut length",
       "|" not in D["vault_audit_watch_query"] and D["vault_audit_watch_split_at"] == 2000 and "split_at:" in open(os.path.join(ROLE, "tasks", "main.yml")).read())
 
 print("vault-audit-watch tests: ran %d checks, %d failed" % (ran, len(failures)))
-sys.exit(1 if failures or ran < 112 else 0)
+sys.exit(1 if failures or ran < 127 else 0)

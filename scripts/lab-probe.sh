@@ -262,7 +262,7 @@ ld = importlib.machinery.SourceFileLoader("watch", "/usr/local/sbin/vault-audit-
 spec = importlib.util.spec_from_loader("watch", ld); w = importlib.util.module_from_spec(spec); ld.exec_module(w)
 rules = json.load(open("/etc/vault-audit-watch/rules.json"))
 now = time.time(); start = int((now - H * 3600) * 1e9); end = int(now * 1e9)
-lines = 0; seen = set(); c = collections.Counter(); over = ""; bad = 0; other = 0
+lines = 0; seen = set(); c = collections.Counter(); over = ""; bad = 0; other = 0; order = ""
 j = w.Joiner(rules.get("split_at") if isinstance(rules.get("split_at"), int) else w.SPLIT_AT)
 def pre(path):
     parts = path.split("/")
@@ -282,7 +282,7 @@ try:
                 yield row
         for row in j.flush():
             yield row
-    for ts, line in rows():
+    for ts, line, cut in rows():
         k = w.line_key(ts, line)
         if k in seen:
             continue
@@ -294,6 +294,10 @@ try:
         if not r:
             bad += 1
             continue
+        if not cut and not order:
+            # Key names only, never a value: the watch reads a cut line from its first part, which
+            # holds the caller and the request only while Vault writes auth, error and request first.
+            order = ",".join(clean(x, 20) for x in list(json.loads(line[line.find("{"):]))[:12])
         c[(w.caller(r), r["op"], pre(r["path"]), r["addr"], "refused" if r["error"] else "ok")] += 1
 except (OverflowError, w.Crowd) as err:
     over = "; STOPPED EARLY: %s" % err
@@ -314,7 +318,8 @@ try:
                 print("finding (unparseable event)")
 except Exception as err:
     over += "; FINDINGS STOPPED EARLY: %s" % clean(err, 120)
-print("probe vault_audit: read %d lines of the Vault unit in the last %d hours, joined %d cut lines (%d extra joins), %d distinct after joining, %d not audit responses, %d unparsed, %d distinct rows (60 shown at most), %d findings recorded (40 shown at most), watch mode %s%s" % (lines, H, j.joined, j.extra, len(seen), other, bad, len(c), ev, rules.get("mode"), over))'
+print("probe vault_audit: read %d lines of the Vault unit in the last %d hours, %d cut lines judged from their first part (%d with a rest found, %d not judged), %d distinct rows to judge, %d not audit responses, %d unparsed, %d distinct rows (60 shown at most), %d findings recorded (40 shown at most), watch mode %s%s" % (lines, H, j.viewed, j.joined, j.short, len(seen), other, bad, len(c), ev, rules.get("mode"), over))
+print("probe vault_audit: key order of one whole response: %s" % (order or "no whole response was read"))'
 if [ "$PROBE" = vault_audit ]; then
   only hours
   HOURS="${KV[hours]:-1}"
