@@ -1,0 +1,25 @@
+---
+# configure-decoys.yml — finish the Lab Villains decoys from their node, pve03 (PET-954).
+#
+#   scripts/lab-action.sh playbook_check proxmox/configure-decoys.yml   # reads only
+#   scripts/lab-action.sh playbook_apply proxmox/configure-decoys.yml   # Pedro's lab-write tap
+#
+# Why this shape. lab-action reaches the nodes and nothing else, so this play works through `pct`
+# on pve03, the way base/patch-guests.yml does. It replaces two host-session steps:
+#   1. nesting=1 on 210 to 218, then a reboot of each guest it changed, under the villain
+#      lock so no strike runs at the same time (roles/decoy-node/tasks/features.yml);
+#   2. the gateway's nftables table and its unit inside 214, from roles/decoy-gw's own templates
+#      and defaults (roles/decoy-node/tasks/gateway.yml).
+# services/configure-decoy-gw.yml stays for a host that can SSH to 214; both write the same files.
+#
+# Fences. Every task names a VMID from roles/decoy-gw defaults or 214, and refuses a guest whose
+# hostname is not the decoy's. It never touches another guest, the node's network or Vault.
+
+- name: Finish the Lab Villains decoys on pve03
+  hosts: pve03
+  become: false
+  gather_facts: false
+  vars_files:
+    - ../../roles/decoy-gw/defaults/main.yml
+  roles:
+    - decoy-node

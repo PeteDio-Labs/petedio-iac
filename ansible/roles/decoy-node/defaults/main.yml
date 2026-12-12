@@ -1,0 +1,8 @@
+---
+# roles/decoy-node (PET-954). The decoy VMIDs come from roles/decoy-gw defaults (decoy_gw_vmids).
+decoy_node_gw_vmid: 214
+decoy_node_gw_hostname: decoy-gw-214
+# Where the node renders the gateway's files before `pct push`. Root only.
+decoy_node_stage_dir: /var/lib/villain-decoy-stage
+# The lock villain-strike.sh and villain-undo.sh hold (roles/villain/files).
+decoy_node_lock: /run/lab-villains.lock
