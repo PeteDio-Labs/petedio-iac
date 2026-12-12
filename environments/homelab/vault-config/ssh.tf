@@ -274,3 +274,79 @@ output "ssh_ca_public_key" {
   description = "The CA public key roles/ssh-ca installs. Hosts read it from Vault, not from here."
   value       = vault_ssh_secret_backend_ca.client_signer.public_key
 }
+
+# lab-window policy and role: the unattended weekly guest patch (lab-window.yml).
+#
+# ⚠ THIS ROLE APPLIES A WRITE WITH NO TAP. lab-action-read signs the lab-runner certificate for
+# `workflow_dispatch` only, and the apply behind it waits for Pedro on the lab-write environment.
+# This role signs the same certificate for the `schedule` event, so a scheduled run reaches the
+# nodes with root. Three limits hold it:
+#   1. workflow_ref pins lab-window.yml on main and event_name pins `schedule`, so a push, a
+#      dispatch, a pull request or another workflow mints nothing.
+#   2. lab-window.yml runs `scripts/lab-action.sh playbook_window`, which can run only
+#      base/patch-guests.yml with VMIDs from scripts/lab-window-batches.txt, and refuses any run
+#      whose GITHUB_WORKFLOW_REF is another file.
+#   3. A change to lab-window.yml, lab-window-batches.txt, lab-action.sh or patch-guests.yml is a
+#      trust-boundary change and needs a clean high review before it merges.
+# The policy also reads one KV path, for the failure message's notify token. It lists nothing.
+resource "vault_policy" "lab_window" {
+  name = "lab-window"
+
+  policy = <<-EOT
+    path "${vault_mount.ssh_client_signer.path}/sign/${vault_ssh_secret_backend_role.lab_runner.name}" {
+      capabilities = ["update"]
+    }
+
+    path "kv/data/services/secrets-register" {
+      capabilities = ["read"]
+    }
+  EOT
+}
+
+resource "vault_jwt_auth_backend_role" "lab_window" {
+  backend           = vault_jwt_auth_backend.github.path
+  role_name         = "lab-window"
+  role_type         = "jwt"
+  user_claim        = "actor"
+  bound_audiences   = [var.github_oidc_audience]
+  bound_claims_type = "string"
+  bound_claims = {
+    repository   = var.github_repo
+    ref          = "refs/heads/main"
+    event_name   = "schedule"
+    workflow_ref = "${var.github_repo}/.github/workflows/lab-window.yml@refs/heads/main"
+  }
+  token_policies = [vault_policy.lab_window.name]
+  token_ttl      = 900
+  token_max_ttl  = 900
+}
+
+# lab-window-watch: the Tuesday watch in lab-window.yml reads run history and sends one message. It
+# needs the notify token and nothing else, so it does not get the role that signs root certificates.
+resource "vault_policy" "lab_window_watch" {
+  name = "lab-window-watch"
+
+  policy = <<-EOT
+    path "kv/data/services/secrets-register" {
+      capabilities = ["read"]
+    }
+  EOT
+}
+
+resource "vault_jwt_auth_backend_role" "lab_window_watch" {
+  backend           = vault_jwt_auth_backend.github.path
+  role_name         = "lab-window-watch"
+  role_type         = "jwt"
+  user_claim        = "actor"
+  bound_audiences   = [var.github_oidc_audience]
+  bound_claims_type = "string"
+  bound_claims = {
+    repository   = var.github_repo
+    ref          = "refs/heads/main"
+    event_name   = "schedule"
+    workflow_ref = "${var.github_repo}/.github/workflows/lab-window.yml@refs/heads/main"
+  }
+  token_policies = [vault_policy.lab_window_watch.name]
+  token_ttl      = 600
+  token_max_ttl  = 600
+}

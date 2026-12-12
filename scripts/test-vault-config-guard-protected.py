@@ -136,6 +136,47 @@ REISSUE = ('path "auth/token/create/claude-ops" {\n  capabilities = ["update"]\n
 check("a tabled grant passes for the policy that owns the row, with parameter attributes in the stanza", ok(pol("claude-ops-reissue", REISSUE)))
 check("the snapshot policy's tabled read passes", ok(pol("vault-snapshot", P(("sys/storage/raft/snapshot", ["read"]), ("kv/data/services/vault-snapshots", ["read"])))))
 
+# The patch window's two roles (lab-window.yml): the signing policy has a row, the watch's does not need one.
+WIN = P(("ssh-client-signer/sign/lab-runner", ["update"]), (K + "data/services/secrets-register", ["read"]))
+check("the lab-window policy may sign for lab-runner: it has a row", ok(pol("lab-window", P(("ssh-client-signer/sign/lab-runner", ["update"])))))
+check("another policy may not sign for lab-runner", no(pol("ci-cache", P(("ssh-client-signer/sign/lab-runner", ["update"])))))
+check("the lab-window row grants nothing more: a second capability is refused",
+      no(pol("lab-window", P(("ssh-client-signer/sign/lab-runner", ["update", "create"])))))
+check("the lab-window row grants nothing more: another sign path is refused",
+      no(pol("lab-window", P(("ssh-client-signer/sign/pedro", ["update"])))))
+SIGN = P(("ssh-client-signer/sign/lab-runner", ["update"]))
+LW_CLAIMS = {"repository": IAC, "ref": "refs/heads/main", "event_name": "schedule",
+             "workflow_ref": IAC + "/.github/workflows/lab-window.yml@refs/heads/main"}
+LW_ROLE = dict(role_name="lab-window", token_policies=["lab-window"], bound_claims=LW_CLAIMS)
+check("the lab-window role, with its exact claims, may gain the lab-window policy",
+      ok([jwt(before=None, **LW_ROLE), held("lab-window", SIGN)]))
+check("a role of the right name with another workflow may not gain it",
+      no([jwt(before=None, **dict(LW_ROLE, bound_claims=dict(LW_CLAIMS, workflow_ref=IAC + "/.github/workflows/evil.yml@refs/heads/main"))), held("lab-window", SIGN)]))
+check("a role of the right name that drops event_name may not gain it",
+      no([jwt(before=None, **dict(LW_ROLE, bound_claims={k: v for k, v in LW_CLAIMS.items() if k != "event_name"})), held("lab-window", SIGN)]))
+check("a role of the right name on a push event may not gain it",
+      no([jwt(before=None, **dict(LW_ROLE, bound_claims=dict(LW_CLAIMS, event_name="push"))), held("lab-window", SIGN)]))
+check("another role name may not gain it", no([jwt(before=None, **dict(LW_ROLE, role_name="evil")), held("lab-window", SIGN)]))
+check("the terraform role may not gain it", no([jwt(before=None, token_policies=["lab-window"]), held("lab-window", SIGN)]))
+check("an update that adds it to the terraform role is refused",
+      no([jwt(token_policies=["terraform", "lab-window"]), held("lab-window", SIGN)]))
+check("a role may NOT gain a held policy that signs for lab-runner under another name",
+      no([jwt(before=None), held("terraform", SIGN)]))
+APP = {"role_name": "evil", "backend": "approle", "token_policies": ["lab-window"], "bind_secret_id": True, "token_ttl": 600, "token_max_ttl": 600,
+       "secret_id_ttl": 600, "secret_id_num_uses": 1, "token_num_uses": 1, "secret_id_bound_cidrs": ["192.168.50.0/24"], "token_bound_cidrs": ["192.168.50.0/24"]}
+check("an AppRole may not gain it",
+      no([rc("vault_approle_auth_backend_role.x", "vault_approle_auth_backend_role", ["create"], APP, None), held("lab-window", SIGN)]))
+check("a token role may not allow it",
+      no([rc("vault_token_auth_backend_role.x", "vault_token_auth_backend_role", ["create"],
+             {"role_name": "evil", "allowed_policies": ["lab-window"], "orphan": True, "renewable": False, "token_explicit_max_ttl": 600}, None), held("lab-window", SIGN)]))
+check("a later edit to lab-window that adds a deploy signing path is refused",
+      no(pol("lab-window", P(("ssh-client-signer/sign/lab-runner", ["update"]), ("ssh-client-signer/sign/deploy-x", ["update"])))))
+check("a later edit to lab-window that writes kv is refused",
+      no(pol("lab-window", P(("ssh-client-signer/sign/lab-runner", ["update"]), (K + "data/services/x", ["create", "update"])))))
+check("a later edit to lab-window that keeps the row and adds a kv read passes",
+      ok(pol("lab-window", P(("ssh-client-signer/sign/lab-runner", ["update"]), (K + "data/services/secrets-register", ["read"])))))
+check("the watch policy is a plain kv read and passes", ok(pol("lab-window-watch", P((K + "data/services/secrets-register", ["read"])), actions=("create",))))
+
 # Grants that need a row and have none.
 for name, stanza in (
     ("a write on policies", ("sys/policies/acl/x", ["update"])),

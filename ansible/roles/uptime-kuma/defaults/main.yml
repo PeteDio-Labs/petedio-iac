@@ -535,6 +535,47 @@ uptime_kuma_maintenances:
     monitors:
       - plex-remote    # 244
 
+  # Unattended weekly patch windows (scripts/lab-window.py, .github/workflows/lab-window.yml).
+  # Each window opens five minutes before its batch and ends with room for a slow apt run. A guest
+  # still down at the end alerts as usual, because Kuma sends MAINTENANCE -> DOWN. Keep each
+  # `monitors` list matched to the batch of the same name in scripts/lab-window-batches.txt. A guest on
+  # `skip` there (ollama 246, which hosts `ollama` and `search`) is never muted: nothing patches it.
+  - title: patch-window-apps
+    description: "Saturday 04:30 guest patch, batch apps (lab-window)."
+    cron: "25 4 * * 6"
+    duration_minutes: 60
+    timezone: America/New_York
+    monitors:
+      - seerr
+      - flaresolverr
+      - sonarr
+      - radarr
+      - prowlarr
+      - bazarr
+      - qbittorrent
+      - media-stack
+      - public-seer
+  - title: patch-window-platform
+    description: "Saturday 05:00 guest patch, batch platform (lab-window)."
+    cron: "55 4 * * 6"
+    duration_minutes: 90
+    timezone: America/New_York
+    monitors:
+      - plane
+      - minio
+      - minio-data
+      - postgres
+      - vault
+      - public-seer
+  - title: patch-window-plex
+    description: "Monday 04:30 guest patch, batch plex (lab-window)."
+    cron: "25 4 * * 1"
+    duration_minutes: 60
+    timezone: America/New_York
+    monitors:
+      - plex-home
+      - plex-remote
+
 # ------------------------------------------------------- backup to the HDD --
 # The database lives on an SD card (mmcblk0p2) and this box has no local disk —
 # no USB device is attached. At 18 monitors x 20s that is ~78k row writes a day,

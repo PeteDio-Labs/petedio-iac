@@ -1,0 +1,38 @@
+# Maintenance window batches (the unattended weekly guest patch). One guest per line: batch vmid name
+#
+# lab-window.py reads this file. A running guest that is on no line fails the window, so a new
+# guest cannot go unpatched without anyone noticing. Add it here when you create it.
+#
+# batch    window                      what
+# apps     Saturday 04:30 ET           media apps, tooling, staging and runners' neighbours
+# platform Saturday 05:00 ET           the platform tier. Vault goes last.
+# plex     Monday 04:30 ET             Plex alone, so a household stream never shares a window
+#
+# Never patched by a window: 246 has no backup job on pve01, and the backup gate needs one.
+# Add a pve01 job and move it to `apps` to patch it here. Also never patched: the runners (232, 233, 250) run the window itself, 237 carries the
+# failure message, and claude-247 and codex-248 hold sessions. They stay on `playbook_apply` with a tap.
+apps     101  seerr
+apps     102  flaresolverr
+apps     104  sonarr
+apps     105  radarr
+apps     109  prowlarr
+apps     110  qbittorrent-vpn
+apps     222  bazarr
+apps     240  metrics-240
+apps     249  staging-249
+platform 112  cloud-flare-main
+platform 119  authentik
+platform 221  minio-221
+platform 231  postgres-rds-231
+platform 235  plane-235
+platform 245  minio-data-245
+platform 223  vault-223
+plex     236  plex-gpu
+plex     244  plex-remote
+skip     246  ollama-246
+skip     237  lab-ops-237
+skip     232  runner-232
+skip     233  runner-233
+skip     250  runner-write-250
+skip     247  claude-247
+skip     248  codex-248

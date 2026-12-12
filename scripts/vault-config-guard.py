@@ -59,7 +59,7 @@ POLICY_NAME_WRITABLE = re.compile(r"(plane-ci|secrets-register|pete-bot-cd|deplo
 SSH_ROLE_NAME = re.compile(r"deploy-[a-z0-9-]+\Z")
 PRIVILEGED_POLICIES = {
     "vault-config-apply", "vault-config-plan", "vault-config-watch", "breakglass-247", "terraform", "ansible", "ansible-247",
-    "ci-read", "claude-ops", "claude-247-deploy", "lab-action-read", "root",
+    "ci-read", "claude-ops", "claude-247-deploy", "lab-action-read", "lab-window", "lab-window-watch", "root",
 }
 ROLE_BIND_KEYS = ("repository", "sub", "workflow_ref")
 # A policy this path may write can grant only these. Everything else (kv/admin, kv/iac, any other
@@ -529,6 +529,27 @@ PROTECTED_GRANTS = {
     "claude-ops-reissue": {"auth/token/create/claude-ops": {"update"}},
     "secrets-register": {"auth/token/lookup-accessor": {"update"}},
     "vault-snapshot": {"sys/storage/raft/snapshot": {"read"}},
+    # The unattended patch window signs the lab-runner certificate on a schedule (lab-window.yml).
+    # The tap on the vault-admin environment is what lets this row apply; it never applies untapped.
+    "lab-window": {"ssh-client-signer/sign/lab-runner": {"update"}},
+}
+# A policy a role may GAIN here although it grants more than reads, by exact name, path and
+# capability. Attaching is judged strictly, so a row in PROTECTED_GRANTS alone does not let a role
+# take the policy. Each row names the one role that may hold it in lab-window.tf's own comment, and
+# a reviewer reads a new row.
+ATTACH_GRANTS = {
+    "lab-window": {"ssh-client-signer/sign/lab-runner": {"update"}},
+}
+# Who may gain such a policy: one JWT role, by name, with these exact claims. A name alone is not
+# enough, because the guard judges a policy by its name and would otherwise hand root signing to any
+# role that attached it. An AppRole, a token role or a JWT role with other claims is refused.
+ATTACH_ROLES = {
+    "lab-window": ("lab-window", {
+        "repository": "PeteDio-Labs/petedio-iac",
+        "ref": "refs/heads/main",
+        "event_name": "schedule",
+        "workflow_ref": "PeteDio-Labs/petedio-iac/.github/workflows/lab-window.yml@refs/heads/main",
+    }),
 }
 GITHUB_OWNERS = ("PeteDio-Labs", "petedillo")
 PROTECTED_MAX_TTL = 86400
@@ -675,7 +696,7 @@ def read_policy(text, limits=None):
     return out, ""
 
 
-def protected_policy_problems(text, name, attach=False):
+def protected_policy_problems(text, name, attach=False, role_ok=False):
     """Why a policy's text is refused. With attach, the stricter reading for a policy a role gains:
     secrets and plain reads only, with no row and no certificate signing."""
     stanzas, refused = read_policy(text)
@@ -703,7 +724,8 @@ def protected_policy_problems(text, name, attach=False):
             continue
         if attach:
             if (caps <= READ_CAPS and not any(overlaps(path, pre) for pre in DANGER_READS)) \
-                    or (SELF_GRANTS.get(path) and caps <= SELF_GRANTS[path]):
+                    or (SELF_GRANTS.get(path) and caps <= SELF_GRANTS[path]) \
+                    or (role_ok and ATTACH_GRANTS.get(str(name), {}).get(path) == caps):
                 continue
             p.append(f'policy path "{path}" grants {sorted(caps)} outside {sorted(SECRET_MOUNTS)}')
             continue
@@ -728,7 +750,16 @@ def _names(v):
     return [str(x) for x in v] if isinstance(v, list) else ([] if v in (None, "") else [str(v)])
 
 
-def attach_problems(gained, texts):
+def attach_role_ok(policy, role):
+    """True when `role` is the one role ATTACH_ROLES names for `policy`. role is (kind, name, claims)."""
+    want = ATTACH_ROLES.get(policy)
+    if not want or not role:
+        return False
+    kind, name, claims = role
+    return kind == "jwt" and name == want[0] and claims == want[1]
+
+
+def attach_problems(gained, texts, role=None):
     """Why a role may not gain these policies here.
 
     A policy's text is judged when the policy changes. A role that attaches a policy main already
@@ -741,7 +772,7 @@ def attach_problems(gained, texts):
         if n not in texts:
             p.append(f"attached policy {n!r} is not a vault_policy in this plan, so the guard cannot read what the role would gain")
             continue
-        why = protected_policy_problems(texts[n], n, attach=True)
+        why = protected_policy_problems(texts[n], n, attach=True, role_ok=attach_role_ok(n, role))
         if why:
             p.append(f"the role gains policy {n!r}, which grants more than secrets and reads ({why[0]}); "
                      "handing that to a caller is a Mac step")
@@ -821,7 +852,8 @@ def protected_jwt_problems(after, before, unknown, create, texts):
     if after.get("bound_claims_type") != "string":
         p.append("bound_claims_type is not string, so a claim could match by pattern")
     p += _fixed_ttl_problems(after, before, create, ("token_ttl", "token_max_ttl"))
-    p += attach_problems(set(pols) - set(_names((before or {}).get("token_policies"))), texts)
+    p += attach_problems(set(pols) - set(_names((before or {}).get("token_policies"))), texts,
+                         ("jwt", str(after.get("role_name") or ""), after.get("bound_claims")))
     claims = after.get("bound_claims") if isinstance(after.get("bound_claims"), dict) else {}
     was = (before or {}).get("bound_claims") or {}
     for k in P_IDENTITY:
@@ -1023,6 +1055,10 @@ def examine_protected(plan):
                 why += unread_problems(after, {"id", "name", "policy"}, unknown)
                 why += name_problems("policy name", [str(name or "")])
                 why += protected_policy_problems(after.get("policy"), name)
+                if name in ATTACH_GRANTS:
+                    # A role already holds this policy and signs with it on a schedule. A later edit
+                    # gets the strict reading too: reads plus the one pinned row, nothing else.
+                    why += protected_policy_problems(after.get("policy"), name, attach=True, role_ok=True)
         elif typ == "vault_jwt_auth_backend_role":
             why += protected_jwt_problems(after, before, unknown, create, texts)
         elif typ == "vault_approle_auth_backend_role":

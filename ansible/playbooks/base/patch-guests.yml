@@ -27,6 +27,19 @@
   vars:
     # VMIDs to leave alone, for a guest that needs a person present.
     security_patch_skip_vmids: []
+    # A maintenance window (scripts/lab-window.py) sets these three through lab-playbook.sh.
+    # only_vmids: patch these guests and no others. Empty means every running guest.
+    # known_vmids: every guest a batch names. A running guest outside it fails the run before any
+    #   patching, so a new guest cannot go unpatched without anyone noticing. Empty skips the check.
+    # require_fresh_backup: refuse to patch a node whose newest finished backup is older than
+    #   security_patch_backup_max_age_h.
+    security_patch_only_vmids: []
+    security_patch_known_vmids: []
+    security_patch_require_fresh_backup: false
+    security_patch_backup_max_age_h: 30
+    # Guests the node's backup job does not cover. 223 (Vault) has its own snapshot job. 249 (staging)
+    # is excluded from the nightly job and rebuilt from git (roles/backup-store/defaults/main.yml).
+    security_patch_no_backup_ok_vmids: [223, 249]
 
   tasks:
     - name: List running guests on this node
@@ -36,9 +49,24 @@
       changed_when: false
       check_mode: false  # lab-action: read-only
 
+    - name: Fail on a running guest no batch names
+      ansible.builtin.assert:
+        that:
+          - >-
+            security_patch_known_vmids | length == 0
+            or (security_patch_list.stdout_lines[1:] | map('split')
+                | selectattr('1', 'equalto', 'running') | map(attribute='0') | map('int')
+                | reject('in', security_patch_known_vmids) | list | length == 0)
+        fail_msg: >-
+          A running guest on {{ inventory_hostname }} is on no line of scripts/lab-window-batches.txt.
+          Add it there, as a batch or as skip, and no guest is patched on this node until you do.
+        success_msg: Every running guest on {{ inventory_hostname }} belongs to a batch or to skip.
+
+    # Order follows security_patch_only_vmids when it is set, so a batch file that lists Vault last
+    # patches Vault last. With no list the order is `pct list`'s.
     - name: Choose the guests to patch
       ansible.builtin.set_fact:
-        security_patch_ids: >-
+        security_patch_running: >-
           {{ security_patch_list.stdout_lines[1:]
              | map('split')
              | selectattr('1', 'equalto', 'running')
@@ -46,6 +74,39 @@
              | map('int')
              | reject('in', security_patch_skip_vmids)
              | list }}
+    - name: Order the chosen guests
+      ansible.builtin.set_fact:
+        security_patch_ids: >-
+          {{ (security_patch_only_vmids | select('in', security_patch_running) | list)
+             if security_patch_only_vmids | length > 0 else security_patch_running }}
+
+    - name: Say which guests this node chose and which batch guests are not running here
+      ansible.builtin.debug:
+        msg: >-
+          {{ inventory_hostname }}: Chosen: {{ security_patch_ids }}. Not running on this node:
+          {{ security_patch_only_vmids | reject('in', security_patch_running) | list }}
+
+    # Each chosen guest needs its own backup archive, because a multi-guest job leaves no per-guest
+    # task. The gate lists the node's backup storages with `pvesh get` and reads nothing else. A guest
+    # named in security_patch_no_backup_ok_vmids is not in the node's job.
+    - name: Refuse to patch a guest that has no fresh backup
+      ansible.builtin.command:
+        argv:
+          - python3
+          - -c
+          - "{{ lookup('ansible.builtin.file', playbook_dir ~ '/../files/backup-gate.py') }}"
+          - "{{ inventory_hostname_short }}"
+          - "{{ security_patch_backup_max_age_h }}"
+          - "{{ security_patch_ids | join(',') }}"
+          - "{{ security_patch_no_backup_ok_vmids | join(',') }}"
+      register: security_patch_gate
+      changed_when: false
+      check_mode: false  # lab-action: read-only
+      when: security_patch_require_fresh_backup | bool and security_patch_ids | length > 0
+
+    - name: Say what the backup gate read
+      ansible.builtin.debug:
+        msg: "{{ security_patch_gate.stdout | default('GATE|skipped|no backup gate on this run, or no chosen guest on this node') }}"
 
     - name: Simulate the security upgrade in each guest
       ansible.builtin.command:

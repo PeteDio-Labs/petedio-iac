@@ -45,3 +45,12 @@ jobs:
         run: bash scripts/test-upgrade-vault.sh
       - name: Drive the internal-callers reader against a fake Vault
         run: bash scripts/test-internal-callers.sh
+      - name: Drive the maintenance windows, the alert and the Kuma mute against fakes
+        shell: bash
+        run: |
+          set -o pipefail
+          python3 scripts/test-lab-window.py | tee window-test.log
+          ! grep -q '^FAIL' window-test.log
+          grep -c '^ok' window-test.log
+      - name: Drive the villain guard
+        run: python3 scripts/test-villain-guard.py

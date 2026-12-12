@@ -59,6 +59,24 @@ TIER2_PATTERNS = [
     # runner holding which credential; it is the single most consequential file
     # class in these repos and the one PET-460 was opened for.
     (".github/**", "edits the trust boundary (workflow or action definition)"),
+    # The unattended patch window runs these as root on a schedule with no tap (lab-window.yml). A
+    # merge here changes what the next Saturday run does, so a person reads it first.
+    ("ansible/playbooks/base/patch-guests.yml", "changes what the unattended patch window runs"),
+    ("ansible/playbooks/files/security-patch.sh", "changes what the unattended patch window runs"),
+    ("ansible/playbooks/files/backup-gate.py", "changes the backup gate of the unattended patch window"),
+    ("scripts/lab-window*", "changes the unattended patch window"),
+    ("scripts/lab-action.sh", "changes what a scheduled or dispatched lab action may run"),
+    ("scripts/lab-playbook.sh", "changes how lab playbooks run on the nodes"),
+    ("scripts/lab-playbook-guard.py", "changes which playbooks lab actions may run"),
+    ("scripts/lab-playbooks.txt", "changes which playbooks lab actions may run"),
+    # Everything the scheduled patch executor is built from or reads before it holds the runner's
+    # root certificate: the pinned Ansible and its collections, the config, and the node groups.
+    ("scripts/lab-ansible-requirements.txt", "changes the Ansible the unattended patch window runs as root"),
+    ("ansible/ansible.cfg", "changes how the unattended patch window runs Ansible"),
+    ("ansible/requirements.yml", "changes the collections Ansible runs"),
+    # The executor runs `ansible-playbook -i inventory/`, which loads every file under it and merges
+    # repeated hosts, so any inventory file can change how the window reaches a node.
+    ("ansible/inventory/**", "changes inventory the unattended patch window loads as root"),
     # Vault roles, policies and auth mounts.
     ("vault-config/**", "changes Vault roles, policies or auth"),
     # Terraform inputs and state are content-sensitive in ways a comment test
