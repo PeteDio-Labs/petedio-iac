@@ -1,0 +1,13 @@
+---
+# base/patch-plex.yml — install pending security updates in plex-home (236) and plex-remote (244) only.
+#
+#   scripts/lab-action.sh playbook_check base/patch-plex.yml
+#   scripts/lab-action.sh playbook_apply base/patch-plex.yml
+#
+# This runs base/patch-guests.yml with `security_patch_only_vmids` set, so it keeps the same
+# hold list, never reboots, and reads each guest's result. A node that hosts neither guest
+# reports zero chosen guests.
+
+- ansible.builtin.import_playbook: patch-guests.yml
+  vars:
+    security_patch_only_vmids: [236, 244]

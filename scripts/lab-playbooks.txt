@@ -22,6 +22,8 @@ backup/restore-test-backup.yml
 backup/grant-iac-backup-storage.yml
 observability/audit-cloudflared-112.yml
 base/patch-guests.yml
+# patch-guests.yml limited to the two Plex guests, 236 and 244.
+base/patch-plex.yml
 services/upgrade-authentik.yml
 # The standby restore inside LXC 119. Every check_mode: false task in its tree only reads; it places no credential.
 services/configure-authentik-standby.yml
