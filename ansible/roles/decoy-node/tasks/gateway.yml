@@ -54,7 +54,8 @@
   register: decoy_node_stage_sum
   changed_when: false
   check_mode: false  # lab-action: read-only
-  failed_when: false
+  # A check run writes no stage files, so only a check may find them missing.
+  failed_when: decoy_node_stage_sum.rc != 0 and not ansible_check_mode
 
 - name: Decoy node — hash the gateway's files
   ansible.builtin.command: >-
@@ -82,6 +83,10 @@
   ansible.builtin.command: >-
     pct exec {{ decoy_node_gw_vmid }} -- env DEBIAN_FRONTEND=noninteractive
     sh -c 'apt-get update -q && apt-get install -y -q --no-install-recommends nftables'
+  register: decoy_node_apt
+  until: decoy_node_apt.rc == 0
+  retries: 3
+  delay: 20  # the gateway may have rebooted a moment ago
   changed_when: true
 
 - name: Decoy node — check the ruleset inside the gateway
