@@ -27,7 +27,7 @@ anyone on that host can edit it, and the file device on 223 stays as the record 
 | `admin-apply` | The protected apply wrote a policy, a role, an audit device or a quota. Expected after a `vault-admin` tap: compare it with the plan job's list ([vault-protected-apply.md](vault-protected-apply.md)). With no tap, treat it as a `privileged-write`. |
 | `silence` | No audit line reached Loki for an hour. The device, the journal or the shipper stopped. |
 | `overflow` | More than 50,000 lines in one window. The watch judges what it read and resumes there on the next run. |
-| `unparsed` | Lines matched the query and did not parse as audit JSON, so nobody checked them. The shipper's redaction can break a line. |
+| `unparsed` | Lines looked like audit entries and did not parse as audit JSON, so nobody checked them. The shipper's redaction can break a line. So can a cut line that arrives without its other part. |
 
 A refused write is not a finding, because it changed nothing. A root token and an unlisted
 address are findings even when Vault refused the request.
@@ -47,7 +47,41 @@ caller, operation, path prefix and address, then the findings. The last line say
 lines it read.
 
 In Grafana, the findings are `{job="events", kind="vault-audit"}` and the raw lines are
-`{host="vault-223", unit="vault.service"} |= "\"type\":\"response\""`.
+`{host="vault-223", unit="vault.service"}`.
+
+## Cut lines
+
+The journal on 223 cuts an audit line longer than 2000 characters into two or more entries.
+Vault writes `"type"` last, so only the last entry holds `"type":"response"`. On 2026-12-11 the
+Mac counted 276 of 613 response lines cut this way (`PET-1027`). The watch therefore reads every
+line of the unit.
+
+- The watch judges a cut line from its first part alone. Vault 2.0.1 writes an entry's keys in
+  the order auth, error, request, response, time, type. The first 2000 characters hold who asked,
+  whether Vault refused, and what was asked. The part that gets cut is the response.
+- Loki takes pushes with no credential, so a host on the LAN can push a fake part between two
+  real ones, and no stamp tells them apart. A push cannot change a first part that is already in
+  Loki. That is why the watch does not judge the joined line.
+- When the request does not end in the first part, the watch tries each line stamped within one
+  second after it as the next part, and judges every one that completes the request.
+- The watch still joins the parts, only to count them. A rest that no first part accounts for is
+  `unparsed`.
+- The summary line counts the cut lines judged from their first part and the lines that are not
+  audit responses (Vault's own log lines and the whole audit request entries).
+- A cut request entry reads the same as its response, and the watch judges the pair once. The
+  cost: a request entry carries no refusal. A refused privileged write whose request entry is
+  cut is reported as a write. Read the line in Grafana before you act on such a finding.
+- The `overflow` finding `cut lines were not judged from their first part` means a crowd of
+  part-shaped lines used up the watch's limit. Only a push makes that. The write in such a line
+  is named without its caller.
+- The probe prints the key order of one whole response. If it does not start with
+  `auth,error,request` or `auth,request`, tell the thread: the watch's reading of first parts
+  depends on it.
+- After a deploy, the probe's last line should show cut lines judged from their first part and an
+  unparsed count near zero. If it shows none judged and many unparsed, the parts are not the
+  length the watch expects: read one cut line's length in Grafana and set
+  `vault_audit_watch_split_at` to it.
+- To change the cut length, set `vault_audit_watch_split_at`. `0` turns joining off.
 
 ## Move from observe to page
 

@@ -17,6 +17,15 @@ at all. A finding is one line: the rule, the caller, the operation, the path and
 MODES. `observe` pushes each finding to Loki as an event and prints it. `page` also sends one
 Discord DM per run. Start in observe, read a day of findings, add the rows the lab needs, then page.
 
+SPLIT LINES. The journal on 223 cuts an audit line longer than 2000 characters into two or more
+entries, and nearly half of Vault's responses are that long. So the query asks for every line of
+the unit. A cut line is judged from its first part alone: Vault writes the caller, the refusal
+and the request before the response, so the first 2000 characters hold everything the rules
+read, and a line pushed to Loki cannot change a first part that is already there (see Joiner).
+A first part that cannot be read, and a rest that no first part accounts for, each count as
+unparsed. Vault's own log lines and its audit request entries share the unit: the watch counts
+them and judges neither, except a cut request entry, which reads the same as its response.
+
 WHAT IT CANNOT SEE. Loki takes pushes with no authentication, so another host could add fake
 lines. Every distinct line is judged, so a fake line can raise a finding and cannot stand in for
 a real one. The syslog copy is best effort: journald drops lines above its rate limit, and Vault
@@ -26,7 +35,7 @@ lose lines from this copy, and the file on 223 still holds them. A stopped shipp
 Loki takes pushes without a credential, and any fresh line resets the silence clock.
 
 THE LAST LINE SAYS WHAT WAS EXAMINED: the window, the lines read, how many were new and how many
-did not parse, the requests judged, the privileged writes among them and the findings. An hour
+did not parse, the cut lines judged, the lines that are not audit responses, the requests judged, the privileged writes among them and the findings. An hour
 with no line is the `silence` finding. A first run that reads no line proves nothing yet.
 """
 import fnmatch
@@ -51,6 +60,15 @@ BODY_MAX = 24 << 20     # bytes read of one answer from Loki
 MIN_PAGE = 30           # lines a page shrinks to when the lines are very large
 FIRST_WINDOW = 900      # seconds read on the first run, when there is no cursor
 LAG = 60                # a window ends this far behind now, so a line in flight is not skipped
+SPLIT_AT = 2000         # characters at which the journal on 223 cuts a line; the rules can override it
+HOLD_NS = 1_000_000_000  # the parts of one line are stamped microseconds apart; past this a part is not a rest
+MAX_PARTS = 140         # Loki refuses a line over 256 KB, so no real line has more parts
+MAX_CANDS = 160         # rows after a first part that are tried as its next part; more than MAX_PARTS
+MAX_NODES = 1024        # next parts tried for one first part whose request did not end in it
+MAX_DEPTH = 4           # parts a request may span before the watch stops looking
+JOIN_BYTES = 256 << 20  # bytes parsed for cut lines in one read; past this the rows are judged as they are
+BUF_ROWS = 512          # rows held while their second passes; a flood past this closes the oldest early
+BUF_BYTES = 16 << 20
 JWT_NAME = "jwt-github-"  # Vault names a JWT login "<mount path>-<user claim>"
 
 
@@ -113,10 +131,352 @@ def loki_range(query, start_ns, end_ns, opener=urllib.request.urlopen):
         limit = min(PAGE_SIZE, limit * 2)  # grow back after a page that fit
 
 
+def whole(text):
+    """True when the text from its first brace on is one JSON object."""
+    start = text.find("{")
+    if start < 0:
+        return False
+    try:
+        return isinstance(json.loads(text[start:]), dict)
+    except (ValueError, RecursionError):
+        return False
+
+
+def fit(text):
+    """"whole": one JSON object. "open": the start of one, cut short. "bad": neither.
+
+    A text is open when the parser's only complaint is that the text ended: more text could still
+    complete it. A complaint further back cannot be mended by more text.
+    """
+    start = text.find("{")
+    if start < 0:
+        return "bad"
+    body = text[start:]
+    try:
+        return "whole" if isinstance(json.loads(body), dict) else "bad"
+    except json.JSONDecodeError as err:
+        return "open" if cut_short(err, len(body)) else "bad"
+    except (ValueError, RecursionError):
+        return "bad"
+
+
+def cut_short(err, length):
+    # "Unterminated string" names where the string began. A literal or an escape cut short
+    # (tru, \u00) is reported at its own start, a few characters before the end.
+    if err.msg.startswith("Extra data"):
+        return False
+    return err.msg.startswith("Unterminated string") or err.pos >= length - 8
+
+
+DECODER = json.JSONDecoder()
+SPACE = " \t\r\n"
+
+
+def pairs(text, at):
+    """Read the pairs of the object that opens at text[at], as far as they are complete.
+
+    Returns (pairs, state, key, value_at). The state is "closed" (the object ends), "cut" (the
+    text ends inside it) or "bad". When the text ends inside a value, key and value_at name that
+    value, so the caller can read into it.
+    """
+    out, n = {}, len(text)
+    i = at + 1
+    while True:
+        while i < n and text[i] in SPACE:
+            i += 1
+        if i >= n:
+            return out, "cut", None, None
+        if text[i] == "}" and not out:
+            return out, "closed", None, None
+        if text[i] != '"':
+            return out, "bad", None, None
+        try:
+            key, i = json.decoder.scanstring(text, i + 1)
+        except json.JSONDecodeError as err:
+            return out, ("cut" if cut_short(err, n) else "bad"), None, None
+        while i < n and text[i] in SPACE:
+            i += 1
+        if i >= n:
+            return out, "cut", None, None
+        if text[i] != ":":
+            return out, "bad", None, None
+        i += 1
+        while i < n and text[i] in SPACE:
+            i += 1
+        if i >= n:
+            return out, "cut", None, None
+        try:
+            value, end = DECODER.raw_decode(text, i)
+        except json.JSONDecodeError as err:
+            return out, ("cut" if cut_short(err, n) else "bad"), key, i
+        except (ValueError, RecursionError):
+            return out, "bad", None, None
+        out.setdefault(key, value)  # Vault writes a key once; of a pushed line's two, the first counts
+        i = end
+        while i < n and text[i] in SPACE:
+            i += 1
+        if i >= n:
+            return out, "cut", None, None
+        if text[i] == "}":
+            return out, "closed", None, None
+        if text[i] != ",":
+            return out, "bad", None, None
+        i += 1
+
+
+NEEDED = ("operation", "path", "remote_address")
+
+
+def view(text):
+    """What the start of a cut audit line says on its own.
+
+    Returns ("view", line) when the text holds the caller and the request: `line` is an audit
+    response made of the complete pairs, which parse() reads like any other. Returns ("open",
+    None) when the text ends before the request does, and ("bad", None) when it is not the start
+    of an object.
+
+    Vault 2.0.1 writes an entry's keys in this order: auth, error, request, response, time, type.
+    So the first 2000 characters hold who asked, whether Vault refused, and what was asked, and
+    the long part that gets cut is the response. If a later Vault moves "error" behind "response",
+    a refused write that is cut reads as a done one here, which is a false finding and never a
+    missed one.
+    """
+    start = text.find("{")
+    if start < 0:
+        return "bad", None
+    top, state, key, value_at = pairs(text, start)
+    if state != "cut":
+        return "bad", None  # a whole line is judged as a whole line, not here
+    req = top.get("request")
+    if req is None and key == "request" and text[value_at:value_at + 1] == "{":
+        req, inner, _, _ = pairs(text, value_at)
+        if inner == "bad":
+            return "bad", None
+        if not all(k in req for k in NEEDED):
+            return "open", None
+    if not isinstance(req, dict):
+        return ("open", None) if req is None else ("bad", None)
+    entry = dict(top, request=req, type="response")
+    try:
+        return "view", json.dumps(entry)
+    except (TypeError, ValueError):
+        return "bad", None
+
+
+class Joiner:
+    """Judge the audit lines the journal cut, from their first parts.
+
+    feed() takes Loki's rows oldest first and returns rows to judge as (timestamp, text, cut).
+    A first part is a line of exactly the cut length that opens an object and is not a whole
+    object.
+
+    Anyone on the LAN can push a row to Loki, so a pushed row can sit between two real parts, and
+    no stamp or text tells a real rest from a pushed one. A join of parts can therefore be forged.
+    A real first part cannot: it is in Loki, and a push cannot change it. So a cut line is judged
+    from what its first part says alone (view): the caller, the refusal and the request. The row
+    returned for it has cut=True. Nothing a later row says changes that judgement.
+
+    When the first part ends before the request does, the watch tries each row stamped within
+    HOLD_NS after it as the next part, and judges every one that completes the request. The real
+    next part is among them, so the real request is among the rows judged.
+
+    Parts are still joined, only to count: a rest that some first part accounts for is not
+    reported, and a rest that none accounts for is returned as it is, which the caller counts as
+    unparsed. A row that is a whole line is always returned, whatever join used it.
+
+    What this costs: Vault writes a request entry before each response, and a cut request entry
+    has the same first part as its response. The caller drops the twin. A request entry carries no
+    refusal, so a refused privileged write whose request entry is cut is reported as a write.
+    """
+
+    def __init__(self, split_at=SPLIT_AT):
+        self.n = split_at
+        self.buf = []  # [timestamp, line, is a first part, accounted for by a join]
+        self.size = 0
+        self.raw = set()
+        self.joined = 0     # first parts whose rest was found
+        self.viewed = 0     # first parts judged
+        self.work = 0       # bytes parsed for views and joins so far
+        self.spent = False  # the read used its budget: from here on every row is returned as it is
+        self.short = 0      # first parts not judged because the budget or the row limit ran out
+
+    def full(self, line, lead=0):
+        """True for a line of the cut length. `lead` is the length of a prefix that every part
+        carries: if the journal cuts the message and the shipper puts a tag before each part, the
+        part is the cut length after the tag."""
+        if not self.n:
+            return False
+        size = (len(line), len(line.encode("utf-8", "surrogatepass")))
+        return self.n in size or (lead > 0 and self.n + lead in size)
+
+    def first(self, line):
+        at = line.find("{")
+        return (0 <= at <= 40 and self.full(line, at) and '"' not in line[:at] and line[at:at + 2] == '{"' and not whole(line))
+
+    def feed(self, ts, line):
+        # Paging repeats the rows at a page's last timestamp. A repeat must not reach the buffer,
+        # where it would read as a second part.
+        key = line_key(ts, line)
+        if key in self.raw:
+            return []
+        self.raw.add(key)
+        if not self.n:
+            return [(ts, line, False)]
+        row = [ts, line, self.first(line), False]
+        at = len(self.buf)
+        if row[2]:
+            # Rows that share a timestamp come sorted by text, so a rest can sort before its first part.
+            while at and self.buf[at - 1][0] == ts and not self.buf[at - 1][2]:
+                at -= 1
+        self.buf.insert(at, row)
+        self.size += len(line)
+        out = []
+        while self.buf and (self.buf[0][0] + HOLD_NS < ts or len(self.buf) > BUF_ROWS or self.size > BUF_BYTES):
+            out += self.close()
+        return out
+
+    def charge(self, text):
+        """Count the bytes about to be parsed. False once the read's budget is used up."""
+        if self.spent:
+            return False
+        self.work += len(text)
+        self.spent = self.work > JOIN_BYTES
+        return not self.spent
+
+    def close(self):
+        """Take the oldest row out of the buffer and return what there is to judge of it."""
+        row = self.buf.pop(0)
+        self.size -= len(row[1])
+        ts, line, is_first, used = row
+        if not is_first:
+            # A row that is a whole line is always judged, whatever join counted it as a part: a
+            # pushed first part and a pushed "}" around a real line of the cut length must not
+            # take that line out of the rows judged.
+            return [] if used and not whole(line) else [(ts, line, False)]
+        prefix = line[:line.find("{")]
+        near = [r for r in self.buf if r[0] <= ts + HOLD_NS]
+        cands = near[:MAX_CANDS]
+
+        def rest_of(r):
+            return r[1][len(prefix):] if prefix and r[1].startswith(prefix) else r[1]
+
+        out, state = [], {"nodes": 0, "cut": False}
+
+        def look(text, start, depth):
+            # The request did not end in `text`: try each later row as the next part.
+            if len(near) > MAX_CANDS:
+                state["cut"] = True
+            for i in range(start, len(cands)):
+                state["nodes"] += 1
+                both = text + rest_of(cands[i])
+                if state["nodes"] > MAX_NODES or not self.charge(both):
+                    state["cut"] = True
+                    return
+                kind, rec = view(both)
+                if kind == "view":
+                    out.append((ts, rec, True))
+                elif kind == "open" and self.full(cands[i][1], len(prefix)) and depth < MAX_DEPTH:
+                    look(both, i + 1, depth + 1)
+                elif kind == "bad" and whole(both):
+                    out.append((ts, both, False))  # the line ended before any request: judge it whole
+
+        # Reading the first part itself is never budgeted: it is one parse of one line, and it is
+        # what keeps a real write judged by its real caller in the middle of a crowd.
+        kind, rec = view(line)
+        if kind == "view":
+            out.append((ts, rec, True))
+        elif kind == "open":
+            if self.spent:
+                state["cut"] = True
+            else:
+                look(line, 0, 1)
+        if out:
+            self.viewed += 1
+        if state["cut"]:
+            self.short += 1
+        if not out or state["cut"]:
+            out.append((ts, line, False))  # not judged, or not every next part tried: unparsed, and a write it names is reported
+        # Join for the count only: take each later row that still fits, skip one that does not.
+        text, took = line, []
+        for r in cands:
+            both = text + rest_of(r)
+            if not self.charge(both):
+                break
+            kind = fit(both)
+            if kind == "whole":
+                self.joined += 1
+                for x in took + [r]:
+                    x[3] = True
+                break
+            if kind == "open" and self.full(r[1], len(prefix)) and len(took) + 2 < MAX_PARTS:
+                text = both
+                took.append(r)
+        return out
+
+    def flush(self):
+        out = []
+        while self.buf:
+            out += self.close()
+        return out
+
+    def finish(self, reached, floor):
+        """End a read at `reached`. Returns (rows to judge, new end or None, keys to remember).
+
+        A first part stamped within HOLD_NS of the end may have its rest past the end. Nothing
+        from that part on is judged: the read ends at that part, and the next run reads it again
+        with what follows. Rows after it that an earlier first part already accounted for are
+        remembered, so the next run does not report them as rows with no first part. The end only
+        moves back to a part newer than `floor`, so every run still gets further than the last.
+        """
+        cut = next((i for i, r in enumerate(self.buf) if r[2] and reached - r[0] < HOLD_NS and r[0] > floor), None)
+        if cut is None:
+            return self.flush(), None, []
+        end = self.buf[cut][0]
+        out = []
+        for _ in range(cut):
+            out += self.close()
+        keep = [line_key(r[0], r[1]) for r in self.buf if r[3] and not r[2] and not whole(r[1])]
+        self.buf, self.size = [], 0
+        return out, end, keep
+
+
+AUDIT_MARK = re.compile(r'"type"\s*:\s*"(?:request|response)"|"(?:auth|request|response)"\s*:\s*\{|"operation"\s*:')
+
+
+def sort_line(text):
+    """("other" | "request" | "audit", parsed). Only an "audit" row is judged.
+
+    The query returns every line of Vault's unit. "other" is Vault's own log line. "request" is the
+    audit entry Vault writes before it answers: the response entry carries the same fields and the
+    outcome, so the watch judges that one. Anything else that looks like an audit entry is "audit",
+    and a parsed value of None means it could not be read, which the caller counts as unparsed.
+    """
+    start = text.find("{")
+    entry = False  # False: not JSON, which a rest with no brace in it is too
+    if start >= 0:
+        try:
+            entry = json.loads(text[start:])
+        except (ValueError, RecursionError):
+            entry = False
+    if entry is False and not AUDIT_MARK.search(text):
+        return "other", None
+    if entry is not False:
+        if not isinstance(entry, dict):
+            return "other", None
+        if entry.get("type") == "request" and isinstance(entry.get("request"), dict):
+            return "request", None
+        if entry.get("type") != "response" and "request" not in entry and "auth" not in entry:
+            return "other", None
+    try:
+        return "audit", parse(text)
+    except Exception:  # noqa: BLE001 - one hostile line must not stop the lines behind it
+        return "audit", None
+
+
 def parse(line):
     """One audit response as a flat dict, or None for a line that does not parse as one.
 
-    The query asks Loki for response entries only, so the caller counts a None as unparsed.
+    sort_line() passes only lines that look like an audit entry, so the caller counts a None as unparsed.
     """
     start = line.find("{")
     if start < 0:
@@ -362,13 +722,16 @@ def run(rules, state, now, mode, read=loki_range, post_fn=post, event_fn=push_ev
     cursor = int(state.get("cursor_ns") or (now - LAG - FIRST_WINDOW) * 1e9)
     old = state.get("seen") or {}
     lines, fresh, unparsed, requests, seen = 0, 0, 0, [], {}
+    cut_judged, short, not_audit, audit_fresh = 0, 0, 0, 0
+    twins = set()  # cut lines already judged in this run: a cut request entry and its response read the same
     findings = []
     reached = end_ns
     overlap_blind = False
+    split_at = rules.get("split_at")
+    split_at = split_at if isinstance(split_at, int) and not isinstance(split_at, bool) and split_at >= 0 else SPLIT_AT
 
-    def take(ts, line):
-        nonlocal lines, fresh, unparsed
-        lines += 1
+    def take(ts, line, cut=False):
+        nonlocal fresh, unparsed, not_audit, audit_fresh
         key = line_key(ts, line)
         if key in seen:
             return
@@ -376,12 +739,20 @@ def run(rules, state, now, mode, read=loki_range, post_fn=post, event_fn=push_ev
         if key in old:
             return
         fresh += 1
-        try:
-            r = parse(line)
-        except Exception:  # noqa: BLE001 - one hostile line must not stop the lines behind it
-            r = None
+        kind, r = sort_line(line)
+        if kind != "audit":
+            # Vault's own log lines must not reset the silence clock: only audit entries prove the device works.
+            audit_fresh += kind == "request"
+            not_audit += 1
+            return
+        audit_fresh += 1
         if r is None or r.get("damaged"):
             unparsed += 1
+        if r is not None and cut and r["id"]:
+            twin = (r["id"], r["op"], r["path"], r["addr"], r["name"], r["role"], r["role_name"], tuple(r["policies"]), r["error"])
+            if twin in twins:
+                return
+            twins.add(twin)
         if r is not None:
             requests.append(r)
 
@@ -389,10 +760,14 @@ def run(rules, state, now, mode, read=loki_range, post_fn=post, event_fn=push_ev
         # Forward first: the lines since the last run. This part always gets further than the
         # last run did, whatever else is in Loki.
         last_ts = cursor
+        fwd = Joiner(split_at)
+        crowded = False
         try:
             for ts, line in read(rules["query"], cursor, end_ns):
                 last_ts = max(last_ts, ts)
-                take(ts, line)
+                lines += 1
+                for row in fwd.feed(ts, line):
+                    take(*row)
         except OverflowError as err:
             # Judge what was read and resume from there. The cursor must not pass the unread tail.
             reached = last_ts
@@ -400,15 +775,36 @@ def run(rules, state, now, mode, read=loki_range, post_fn=post, event_fn=push_ev
         except Crowd as err:
             # The rows past the page at this timestamp cannot be read. Say so and step past them.
             reached = err.ts + 1
+            crowded = True
             findings.append({"rule": "overflow", "path": "%s at %s UTC, and the ones past the first page were NOT checked; "
                                                          "read that second in Grafana" % (err, time.strftime("%H:%M:%S", time.gmtime(err.ts / 1e9)))})
+        # A first part read in the last second of the window may have its rest just past the end.
+        # finish() stops the read at that part, so the next run reads both.
+        rows, back_to, keep = (fwd.flush(), None, []) if crowded else fwd.finish(reached, cursor)
+        for row in rows:
+            take(*row)
+        if back_to is not None:
+            reached = back_to
+            for key in keep:
+                seen[key] = reached
+        cut_judged += fwd.viewed
+        short += fwd.short
         # Then the look-back, for a line the shipper delivered late with its original timestamp.
         # It is a second look at lines already judged, so when it is too large to read, the watch
         # says so once and keeps going forward.
         if not first_run:
             try:
-                for ts, line in read(rules["query"], max(0, cursor - overlap_ns), cursor):
-                    take(ts, line)
+                back = Joiner(split_at)
+                try:
+                    for ts, line in read(rules["query"], max(0, cursor - overlap_ns), cursor):
+                        lines += 1
+                        for row in back.feed(ts, line):
+                            take(*row)
+                finally:
+                    for row in back.flush():
+                        take(*row)
+                    cut_judged += back.viewed
+                    short += back.short
             except (OverflowError, Crowd) as err:
                 said = state.get("overlap_blind")
                 said = float(said) if isinstance(said, (int, float)) and not isinstance(said, bool) else 0.0
@@ -429,25 +825,30 @@ def run(rules, state, now, mode, read=loki_range, post_fn=post, event_fn=push_ev
     if state.get("state_lost"):
         findings.append({"rule": "overflow", "path": "the watch's state file was unreadable, so it started again from the last "
                                                      "%d minutes; anything older and unread is NOT checked" % (FIRST_WINDOW // 60)})
+    if short:
+        # Normal traffic does not get here: a first part is judged on its own. This is a crowd of
+        # rows shaped like parts, which only a push makes.
+        findings.append({"rule": "overflow", "path": "%d cut lines were not judged from their first part, because the watch's limit on that work ran out; "
+                                                     "a write in them is named without its caller; read this window in Grafana" % short})
     if unparsed:
         # The shipper rewrites credential-shaped text before a line leaves 223, which can break
         # the JSON. A line nobody could read is not a line that was checked.
-        findings.append({"rule": "unparsed", "path": "%d audit lines matched the query and did not parse, so they were not checked" % unparsed})
+        findings.append({"rule": "unparsed", "path": "%d audit lines did not parse, so they were not checked" % unparsed})
 
     # Silence. Vault answers requests all day (renewals, CI logins), so an empty stretch means the
     # shipper, the journal or the audit device stopped. One finding when it starts, not one a run.
     # A first run with no line starts the clock: it does not prove the pipeline works.
-    last_line = now if fresh else float(state.get("last_line") or now)
+    last_line = now if audit_fresh else float(state.get("last_line") or now)
     silent_for = now - last_line
     limit = int(rules.get("silence_seconds") or 3600)
     silent = silent_for >= limit
     if silent and not state.get("silent"):
         findings.append({"rule": "silence", "path": "no Vault audit line reached Loki for %d minutes" % (silent_for // 60)})
 
-    summary = ("vault-audit-watch: read %d lines from %s to %s UTC (%d not seen before, %d of those unparsed); "
-               "judged %d requests, %d privileged writes; %d findings; mode %s"
+    summary = ("vault-audit-watch: read %d lines from %s to %s UTC (%d not seen before, %d of those unparsed; "
+               "%d cut lines judged from their first part, %d not audit responses); judged %d requests, %d privileged writes; %d findings; mode %s"
                % (lines, time.strftime("%H:%M:%S", time.gmtime((cursor if first_run else max(0, cursor - overlap_ns)) / 1e9)),
-                  time.strftime("%H:%M:%S", time.gmtime(reached / 1e9)), fresh, unparsed, len(requests),
+                  time.strftime("%H:%M:%S", time.gmtime(reached / 1e9)), fresh, unparsed, cut_judged, not_audit, len(requests),
                   privileged, len(findings), mode))
     keep_from = reached - overlap_ns
     kept = {k: ts for k, ts in list(old.items()) + list(seen.items()) if ts >= keep_from}
