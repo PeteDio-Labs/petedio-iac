@@ -27,11 +27,14 @@ reaches the Proxmox nodes and nothing else.
    exclude for 210 to 218). Each apply waits on Pedro's tap on the `lab-write` environment.
 3. Merge a pull request that sets `villain_decoys_live = true`. Terraform creates the gateway and the
    eight decoys. Turned on before the bridge exists, the container creates fail.
-4. A host session runs `ansible/playbooks/services/configure-decoy-gw.yml`. The gateway is a guest,
-   so the runner cannot reach it.
-5. A host session runs the lxc-features play for pve03. It is not on the lab-action allowlist.
-6. A host session runs `scripts/deploy-uptime-kuma.sh` to add the monitors. Kuma runs on pete-pi-1,
-   which the runner skips.
+4. Right after the apply, a host session runs the lxc-features play for pve03, then `pct reboot`
+   for 210 to 218. The guests start without nesting, and the play reports RESTART PENDING until
+   each one reboots. The play is not on the lab-action allowlist.
+5. A host session reads `sysctl net.ipv4.ip_forward` on 214, then runs
+   `ansible/playbooks/services/configure-decoy-gw.yml`. Until it runs, the gateway has both legs and
+   no nftables table. The gateway is a guest, so the runner cannot reach it.
+6. Last, a host session runs `scripts/deploy-uptime-kuma.sh` to add the monitors. Run before step 5,
+   it sends eight down alerts. Kuma runs on pete-pi-1, which the runner skips.
 
 ## Safety rules
 
