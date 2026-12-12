@@ -47,8 +47,12 @@
              | map(attribute='0')
              | map('int')
              | reject('in', security_patch_skip_vmids)
-             | select('in', security_patch_only_vmids if security_patch_only_vmids | length > 0 else (security_patch_list.stdout_lines[1:] | map('split') | map(attribute='0') | map('int') | list))
              | list }}
+
+    - name: Keep only the requested guests
+      ansible.builtin.set_fact:
+        security_patch_ids: "{{ security_patch_ids | select('in', security_patch_only_vmids) | list }}"
+      when: security_patch_only_vmids | length > 0
 
     - name: Simulate the security upgrade in each guest
       ansible.builtin.command:

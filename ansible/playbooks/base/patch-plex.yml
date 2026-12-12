@@ -8,6 +8,7 @@
 # hold list, never reboots, and reads each guest's result. A node that hosts neither guest
 # reports zero chosen guests.
 
-- ansible.builtin.import_playbook: patch-guests.yml
+- name: Patch the Plex guests only
+  ansible.builtin.import_playbook: patch-guests.yml
   vars:
     security_patch_only_vmids: [236, 244]
