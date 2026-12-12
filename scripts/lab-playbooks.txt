@@ -39,3 +39,6 @@ backup/configure-backup-store.yml
 # The isolated bridge vmbr66 on pve03 for the Lab Villains decoys (PET-954). It writes one
 # interfaces.d file and one nftables table, both its own, and runs `ifup vmbr66` only.
 proxmox/configure-decoy-net.yml
+# The decoys' last steps from pve03 (PET-954): nesting=1 and a locked reboot for 210 to 218 and 214,
+# then the gateway's nftables table pushed into 214 with `pct push`. It fences every VMID by hostname.
+proxmox/configure-decoys.yml

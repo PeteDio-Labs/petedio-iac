@@ -17,8 +17,8 @@ port `10<vmid>` to a decoy's sshd, and it lets a decoy start no connection. A de
 no route to any LAN host, Authentik and Vault included. Kuma monitors the forwarded ports. The gateway
 is on the denylist and never a target.
 
-Bring it up in this order. Only the last three steps need a host session, because the runner
-reaches the Proxmox nodes and nothing else.
+Bring it up in this order. No step needs a host session. The runner reaches the Proxmox nodes
+and nothing else, so the guest steps run through `pct` on pve03.
 
 1. Merge the pull request that brings the decoys. They land switched off: `villain_decoys_live` in
    `environments/homelab/villain-decoys.tf` is `false`, so the apply creates nothing.
@@ -27,14 +27,14 @@ reaches the Proxmox nodes and nothing else.
    exclude for 210 to 218). Each apply waits on Pedro's tap on the `lab-write` environment.
 3. Merge a pull request that sets `villain_decoys_live = true`. Terraform creates the gateway and the
    eight decoys. Turned on before the bridge exists, the container creates fail.
-4. Right after the apply, a host session runs the lxc-features play for pve03, then `pct reboot`
-   for 210 to 218. The guests start without nesting, and the play reports RESTART PENDING until
-   each one reboots. The play is not on the lab-action allowlist.
-5. A host session reads `sysctl net.ipv4.ip_forward` on 214, then runs
-   `ansible/playbooks/services/configure-decoy-gw.yml`. Until it runs, the gateway has both legs and
-   no nftables table. The gateway is a guest, so the runner cannot reach it.
-6. Last, a host session runs `scripts/deploy-uptime-kuma.sh` to add the monitors. Run before step 5,
-   it sends eight down alerts. Kuma runs on pete-pi-1, which the runner skips.
+4. Right after the apply, run lab-action `playbook_check` and then `playbook_apply` for
+   `proxmox/configure-decoys.yml`, on Pedro's `lab-write` tap. From pve03 it sets `nesting=1` on 210
+   to 218 and 214 and reboots each guest it changed, holding the villain lock. Then it pushes the
+   gateway's nftables table and unit into 214 and reads back forwarding, the eight DNAT rules and
+   `10.66.0.1/24`. Until it runs, the gateway has both legs and no table, and forwarding is off.
+   `services/configure-decoy-gw.yml` writes the same files for a host that can SSH to 214.
+5. Last, dispatch `deploy-uptime-kuma.yml` to add the monitors, on its own `lab-write` tap. Run
+   before step 4, it sends eight down alerts.
 
 ## Safety rules
 
@@ -84,7 +84,7 @@ reaches the Proxmox nodes and nothing else.
 To end a strike early, turn `VILLAINS_ENABLED` off: the hold ends within 30 seconds and the undo
 runs. To put every decoy back by hand, run the play with `-e villain_undo=true`.
 
-Kuma checks each decoy's sshd through the gateway, at `192.168.50.214:10<vmid>` (`decoy-<group>-<vmid>`). To add them, a host session runs
-`scripts/deploy-uptime-kuma.sh` after the merge. Discord is not read by the scorecard; pass `--discord`.
+Kuma checks each decoy's sshd through the gateway, at `192.168.50.214:10<vmid>` (`decoy-<group>-<vmid>`). To add them, dispatch
+`deploy-uptime-kuma.yml` after step 4. Discord is not read by the scorecard; pass `--discord`.
 
 Round two, not built: Bane (capped synthetic load on one decoy) and Ultron (disk and memory exhaustion on a decoy).

@@ -20,7 +20,7 @@
 # pve03, and a merge applies Terraform without running Ansible. So the decoys land switched off
 # (`villain_decoys_live` below), lab-action applies the bridge play from main, and a second PR turns
 # them on. Turned on before the bridge exists, the container creates fail. After the apply, run
-# `ansible/playbooks/services/configure-decoy-gw.yml` and the lxc-features play for pve03.
+# lab-action's `proxmox/configure-decoys.yml` (nesting, reboots and the gateway's table, from pve03).
 #
 # WHY THESE NUMBERS. VMID = last address octet, as everywhere here, on the private /24 for the
 # decoys and the LAN for the gateway. 214 and 215 to 218 were absent from `lab_list_guests` on

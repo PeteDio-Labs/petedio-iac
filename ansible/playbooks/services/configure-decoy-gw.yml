@@ -7,8 +7,8 @@
 #   ansible-playbook playbooks/services/configure-decoy-gw.yml --check --diff
 #   ansible-playbook playbooks/services/configure-decoy-gw.yml
 #
-# Run `playbooks/proxmox/configure-lxc-features.yml` for pve03 once after the container exists, so its
-# declared features converge. Not on scripts/lab-playbooks.txt: a Mac or 247 session runs it.
+# lab-action cannot SSH to 214, so it runs `playbooks/proxmox/configure-decoys.yml` instead. That
+# play sets the container's nesting from pve03 and pushes these same files with `pct push`.
 
 - name: Configure the decoy gateway
   hosts: decoy_gw

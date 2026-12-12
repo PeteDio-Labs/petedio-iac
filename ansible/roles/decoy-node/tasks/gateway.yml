@@ -1,0 +1,143 @@
+---
+# The gateway's nftables table and its unit, written into 214 from the node with `pct push`. The
+# files come from roles/decoy-gw's own templates, so this and services/configure-decoy-gw.yml
+# write the same bytes. The unit turns forwarding on only after the default-drop table loads.
+
+- name: Decoy node — read the gateway's config
+  ansible.builtin.command: pct config {{ decoy_node_gw_vmid }}
+  register: decoy_node_gw_conf
+  changed_when: false
+  check_mode: false  # lab-action: read-only
+
+# The gateway is the one guest with a leg on each bridge: the LAN (eth0) and the decoys (eth1).
+- name: Decoy node — refuse a gateway with the wrong name or legs
+  ansible.builtin.assert:
+    that:
+      - >-
+        decoy_node_gw_conf.stdout is regex('(?m)^hostname: ' ~ decoy_node_gw_hostname ~ '$')
+      - >-
+        decoy_node_gw_conf.stdout is regex('(?m)^net0: (?=(.*,)?name=' ~ decoy_gw_lan_if ~ '(,|$))(?=(.*,)?bridge=vmbr0(,|$))')
+      - >-
+        decoy_node_gw_conf.stdout is regex('(?m)^net1: (?=(.*,)?name=' ~ decoy_gw_decoy_if ~ '(,|$))(?=(.*,)?bridge=vmbr66(,|$))')
+    fail_msg: "{{ decoy_node_gw_vmid }} is not the decoy gateway as declared; nothing was changed."
+
+- name: Decoy node — create the staging directory
+  ansible.builtin.file:
+    path: "{{ decoy_node_stage_dir }}"
+    state: directory
+    owner: root
+    group: root
+    mode: "0700"
+
+- name: Decoy node — render the ruleset
+  ansible.builtin.template:
+    src: "{{ role_path }}/../decoy-gw/templates/nftables.nft.j2"
+    dest: "{{ decoy_node_stage_dir }}/nftables-decoys.nft"
+    owner: root
+    group: root
+    mode: "0644"
+    validate: nft -c -f %s
+
+- name: Decoy node — render the unit
+  ansible.builtin.template:
+    src: "{{ role_path }}/../decoy-gw/templates/nft.service.j2"
+    dest: "{{ decoy_node_stage_dir }}/{{ decoy_gw_nft_unit }}.service"
+    owner: root
+    group: root
+    mode: "0644"
+
+# Compare by hash, so a run with nothing to change pushes nothing and restarts nothing.
+- name: Decoy node — hash the staged files
+  ansible.builtin.command: >-
+    sha256sum {{ decoy_node_stage_dir }}/nftables-decoys.nft
+    {{ decoy_node_stage_dir }}/{{ decoy_gw_nft_unit }}.service
+  register: decoy_node_stage_sum
+  changed_when: false
+  check_mode: false  # lab-action: read-only
+  failed_when: false
+
+- name: Decoy node — hash the gateway's files
+  ansible.builtin.command: >-
+    pct exec {{ decoy_node_gw_vmid }} -- sh -c 'sha256sum {{ decoy_gw_nft_file }}
+    /etc/systemd/system/{{ decoy_gw_nft_unit }}.service 2>/dev/null; command -v nft || true'
+  register: decoy_node_gw_sum
+  changed_when: false
+  check_mode: false  # lab-action: read-only
+  failed_when: false
+
+- name: Decoy node — decide what to write
+  ansible.builtin.set_fact:
+    decoy_node_hashes: "{{ decoy_node_stage_sum.stdout_lines | map('split') | map('first') | list }}"
+    decoy_node_gw_hashes: "{{ decoy_node_gw_sum.stdout_lines | select('match', '^[0-9a-f]{64} ') | map('split') | map('first') | list }}"
+    decoy_node_has_nft: "{{ decoy_node_gw_sum.stdout_lines | select('match', '^/') | list | length > 0 }}"
+
+- name: Decoy node — say what it found
+  ansible.builtin.debug:
+    msg: >-
+      gateway {{ decoy_node_gw_vmid }}: nft {{ 'present' if decoy_node_has_nft else 'missing' }};
+      ruleset {{ 'current' if decoy_node_hashes[0] | default('a') in decoy_node_gw_hashes else 'to write' }};
+      unit {{ 'current' if decoy_node_hashes[1] | default('a') in decoy_node_gw_hashes else 'to write' }}
+
+- name: Decoy node — install nftables in the gateway
+  when: not decoy_node_has_nft
+  ansible.builtin.command: >-
+    pct exec {{ decoy_node_gw_vmid }} -- env DEBIAN_FRONTEND=noninteractive
+    sh -c 'apt-get update -q && apt-get install -y -q --no-install-recommends nftables'
+  changed_when: true
+
+- name: Decoy node — check the ruleset inside the gateway
+  ansible.builtin.command: >-
+    pct exec {{ decoy_node_gw_vmid }} -- nft -c -f /dev/stdin
+  args:
+    stdin: "{{ lookup('ansible.builtin.template', role_path ~ '/../decoy-gw/templates/nftables.nft.j2') }}"
+  changed_when: false
+
+- name: Decoy node — push the ruleset
+  when: decoy_node_hashes[0] | default('a') not in decoy_node_gw_hashes
+  ansible.builtin.command: >-
+    pct push {{ decoy_node_gw_vmid }} {{ decoy_node_stage_dir }}/nftables-decoys.nft
+    {{ decoy_gw_nft_file }} --user 0 --group 0 --perms 0644
+  register: decoy_node_push_rules
+  changed_when: true
+
+- name: Decoy node — push the unit
+  when: decoy_node_hashes[1] | default('a') not in decoy_node_gw_hashes
+  ansible.builtin.command: >-
+    pct push {{ decoy_node_gw_vmid }} {{ decoy_node_stage_dir }}/{{ decoy_gw_nft_unit }}.service
+    /etc/systemd/system/{{ decoy_gw_nft_unit }}.service --user 0 --group 0 --perms 0644
+  register: decoy_node_push_unit
+  changed_when: true
+
+# A changed file restarts the unit: ExecStop turns forwarding off and drops the table, ExecStart
+# loads the new table, then turns forwarding on. An unchanged gateway gets `enable --now` only.
+- name: Decoy node — load the table
+  ansible.builtin.command: >-
+    pct exec {{ decoy_node_gw_vmid }} -- sh -c 'systemctl daemon-reload &&
+    systemctl enable {{ decoy_gw_nft_unit }} &&
+    systemctl {{ "restart" if (decoy_node_push_rules is changed or decoy_node_push_unit is changed) else "start" }}
+    {{ decoy_gw_nft_unit }}'
+  changed_when: decoy_node_push_rules is changed or decoy_node_push_unit is changed
+
+# Prove it from the gateway's kernel, not the files. A check run wrote nothing, so these run on
+# a real run only.
+- name: Decoy node — read forwarding, the table and the decoy leg
+  when: not ansible_check_mode
+  ansible.builtin.command: >-
+    pct exec {{ decoy_node_gw_vmid }} -- sh -c 'sysctl -n net.ipv4.ip_forward;
+    echo ---; nft list table inet villain_decoys; echo ---;
+    ip -4 -o addr show dev {{ decoy_gw_decoy_if }}'
+  register: decoy_node_gw_live
+  changed_when: false
+
+- name: Decoy node — assert the gateway forwards only through its table
+  when: not ansible_check_mode
+  ansible.builtin.assert:
+    that:
+      - >-
+        (decoy_node_gw_live.stdout.split('---')[0] | trim) == '1'
+      - >-
+        (decoy_node_gw_live.stdout | regex_findall('dnat ip to 10\.66\.0\.[0-9]+:' ~ decoy_gw_ssh_port))
+        | length == decoy_gw_vmids | length
+      - >-
+        '10.66.0.1/24' in decoy_node_gw_live.stdout.split('---')[2]
+    fail_msg: "{{ decoy_node_gw_live.stdout }}"

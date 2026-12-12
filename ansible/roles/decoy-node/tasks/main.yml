@@ -1,0 +1,6 @@
+---
+- name: Decoy node — nesting and reboots
+  ansible.builtin.import_tasks: features.yml
+
+- name: Decoy node — the gateway's table
+  ansible.builtin.import_tasks: gateway.yml
