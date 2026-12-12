@@ -3,7 +3,7 @@
 touches no host.
 
     lab-window.py plan --cron "M H * * D" [--now ISO_UTC]
-                                                   batch for a schedule entry, or "none" in the wrong DST hour
+                                                   batch for a schedule entry, "none" in the wrong DST hour, and late=true past 20 minutes
     lab-window.py vmids BATCH                      prints ONLY=<csv> and KNOWN=<csv>
     lab-window.py verify BATCH LOGFILE             exit 0 only when every batch guest reported
     lab-window.py watch RUNS_JSON [--now ISO_UTC]  exit 1 when a batch never patched in 8 days
@@ -25,6 +25,10 @@ PATCH_BATCHES = ("apps", "platform", "plex")
 # (weekday Mon=0, hour, minute, batch). The workflow fires at both UTC hours that can mean this
 # ET time, so winter and summer both match, and plan() drops the wrong one. A run more than 20 minutes away from a slot is `none`.
 SLOTS = [(5, 4, 30, "apps"), (5, 5, 0, "platform"), (0, 4, 30, "plex")]
+# A run that starts later than this after its slot is refused, not patched, because its Kuma window
+# would be closing. 20 minutes late plus the 28-minute patch step must end inside each window
+# (uptime_kuma_maintenances: apps and plex 04:25 for 60 minutes, platform 04:55 for 90).
+MAX_LATE_MIN = 20
 
 
 class Refused(Exception):
@@ -74,8 +78,10 @@ def plan(now, cron):
     local = nominal.astimezone(ET)
     for wd, sh, sm, batch in SLOTS:
         if local.weekday() == wd and (local.hour, local.minute) == (sh, sm):
-            return batch, f"schedule '{cron}' is {local:%a %H:%M} ET today, the {batch} slot"
-    return "none", f"schedule '{cron}' is {local:%a %H:%M} ET today, which is no slot (the other DST hour fires too)"
+            late = (now - nominal).total_seconds() / 60.0
+            why = f"schedule '{cron}' is {local:%a %H:%M} ET today, the {batch} slot; started {late:.0f} minutes after it"
+            return batch, why, late > MAX_LATE_MIN
+    return "none", f"schedule '{cron}' is {local:%a %H:%M} ET today, which is no slot (the other DST hour fires too)", False
 
 
 def vmids(batch, rows):
@@ -160,8 +166,9 @@ def main(argv):
         cmd = argv[1] if len(argv) > 1 else ""
         now = parse_now(argv[argv.index("--now") + 1]) if "--now" in argv else parse_now("")
         if cmd == "plan":
-            b, why = plan(now, argv[argv.index("--cron") + 1])
+            b, why, late = plan(now, argv[argv.index("--cron") + 1])
             print(f"batch={b}")
+            print(f"late={'true' if late else 'false'}")
             print(f"plan: {why}", file=sys.stderr)
         elif cmd == "vmids":
             only, known = vmids(argv[2], read_batches())

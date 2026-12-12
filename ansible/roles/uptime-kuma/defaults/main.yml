@@ -542,7 +542,7 @@ uptime_kuma_maintenances:
   - title: patch-window-apps
     description: "Saturday 04:30 guest patch, batch apps (lab-window)."
     cron: "25 4 * * 6"
-    duration_minutes: 40
+    duration_minutes: 60
     timezone: America/New_York
     monitors:
       - seerr
@@ -560,7 +560,7 @@ uptime_kuma_maintenances:
   - title: patch-window-platform
     description: "Saturday 05:00 guest patch, batch platform (lab-window)."
     cron: "55 4 * * 6"
-    duration_minutes: 65
+    duration_minutes: 90
     timezone: America/New_York
     monitors:
       - authentik
@@ -575,7 +575,7 @@ uptime_kuma_maintenances:
   - title: patch-window-plex
     description: "Monday 04:30 guest patch, batch plex (lab-window)."
     cron: "25 4 * * 1"
-    duration_minutes: 40
+    duration_minutes: 60
     timezone: America/New_York
     monitors:
       - plex-home

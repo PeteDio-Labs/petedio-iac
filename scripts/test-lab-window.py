@@ -76,7 +76,13 @@ check(lw.plan(utc("2026-07-11T09:02:00Z"), P9)[0] == "platform" and lw.plan(utc(
       "summer platform: 09:00 UTC is platform, its 10:00 twin is none")
 check(lw.plan(utc("2026-12-14T09:30:00Z"), X9)[0] == "plex" and lw.plan(utc("2026-12-14T08:30:00Z"), X8)[0] == "none", "Monday plex, winter")
 # A late run keeps its entry's answer, whatever the clock says.
-check(lw.plan(utc("2026-12-12T10:40:00Z"), A9)[0] == "apps", "an apps run delayed 70 minutes is still apps")
+b_, _, late_ = lw.plan(utc("2026-12-12T09:45:00Z"), A9)
+check(b_ == "apps" and not late_, "an apps run 15 minutes late still patches, inside its Kuma window")
+b_, _, late_ = lw.plan(utc("2026-12-12T10:40:00Z"), A9)
+check(b_ == "apps" and late_, "an apps run 70 minutes late keeps its batch and is marked late: the workflow refuses and alerts")
+b_, _, late_ = lw.plan(utc("2026-12-12T09:51:00Z"), A9)
+check(late_, "21 minutes late is late; the limit is 20")
+check(lw.plan(utc("2026-12-12T09:50:00Z"), A8)[0] == "none" and not lw.plan(utc("2026-12-12T09:50:00Z"), A8)[2], "a none run is never late, never refused")
 check(lw.plan(utc("2026-12-12T09:50:00Z"), A8)[0] == "none", "the winter twin delayed into the real hour is still none: no double patch")
 for day, entries in (("2026-12-12", (A8, A9, P9, P10)), ("2026-07-11", (A8, A9, P9, P10)), ("2026-12-14", (X8, X9)), ("2026-07-13", (X8, X9))):
     live = [c for c in entries if lw.plan(utc(f"{day}T11:00:00Z"), c)[0] != "none"]
@@ -90,6 +96,11 @@ crons = [e["cron"] for e in sched[True]["schedule"]]
 check(all(len(c.split()[1].split(",")) == 1 for c in crons), f"every cron in the workflow names one hour: {crons}")
 check(set(crons) - {"0 17 * * 2"} == set(lw.SCHEDULE_BATCH), "the watch's map and the workflow's crons list the same entries")
 check(sched["defaults"]["run"]["shell"] == "bash", "the workflow runs bash, so every `| tee` keeps pipefail")
+late_step = next((s_ for s_ in sched["jobs"]["patch"]["steps"] if "started after its Kuma window" in s_.get("name", "")), None)
+patch_step = next(s_ for s_ in sched["jobs"]["patch"]["steps"] if s_.get("name") == "Patch the batch")
+steps_ = sched["jobs"]["patch"]["steps"]
+check(late_step is not None and "late == 'true'" in late_step["if"] and "exit 1" in late_step["run"], "the workflow refuses a late run with a red step")
+check(steps_.index(late_step) < steps_.index(patch_step), "the late check runs before the patch step")
 kc = yaml.safe_load((ROOT / ".github/workflows/keys-check.yml").read_text())
 step = next(s_ for s_ in kc["jobs"]["check"]["steps"] if "maintenance windows" in s_.get("name", ""))
 check(step.get("shell") == "bash" and "pipefail" in step["run"], "the CI step for this test keeps the test's exit status")
@@ -256,8 +267,12 @@ def minutes(w):
     return int(dow), int(h) * 60 + int(mi), int(h) * 60 + int(mi) + w["duration_minutes"]
 
 
-check(minutes(wins["patch-window-apps"])[2] <= minutes(wins["patch-window-platform"])[1] + 10,
-      "the apps window ends about when platform's opens")
+for b in lw.PATCH_BATCHES:
+    wd, sh_, sm_, _b = next(x for x in lw.SLOTS if x[3] == b)
+    slot_min = sh_ * 60 + sm_
+    start, end = minutes(wins[f"patch-window-{b}"])[1], minutes(wins[f"patch-window-{b}"])[2]
+    check(start <= slot_min and slot_min + lw.MAX_LATE_MIN + 28 <= end,
+          f"{b}: a run {lw.MAX_LATE_MIN} minutes late plus the 28-minute patch step still ends inside its Kuma window ({start // 60:02d}:{start % 60:02d} to {end // 60:02d}:{end % 60:02d})")
 check(all(minutes(wins[f"patch-window-{b}"])[1] >= 4 * 60 + 15 for b in lw.PATCH_BATCHES),
       "no patch window opens before 04:15, after the nightly backup (ends 03:15)")
 check(all(minutes(wins[f"patch-window-{b}"])[0] != 0 for b in lw.PATCH_BATCHES),

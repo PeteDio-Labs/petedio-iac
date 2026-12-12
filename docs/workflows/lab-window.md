@@ -15,9 +15,9 @@ Source: `.github/workflows/lab-window.yml`
 
 | Batch | When (ET) | Guests | Kuma window |
 |---|---|---|---|
-| `apps` | Saturday 04:30 | media apps, tooling, staging | `patch-window-apps`, 04:25 for 40 minutes |
-| `platform` | Saturday 05:00 | Postgres, MinIO, Plane, Authentik, Vault last | `patch-window-platform`, 04:55 for 50 minutes |
-| `plex` | Monday 04:30 | plex-gpu, plex-remote | `patch-window-plex`, 04:25 for 40 minutes |
+| `apps` | Saturday 04:30 | media apps, tooling, staging | `patch-window-apps`, 04:25 for 60 minutes |
+| `platform` | Saturday 05:00 | Postgres, MinIO, Plane, Authentik, Vault last | `patch-window-platform`, 04:55 for 90 minutes |
+| `plex` | Monday 04:30 | plex-gpu, plex-remote | `patch-window-plex`, 04:25 for 60 minutes |
 
 The nightly backup ends by 03:15, and Plex's weekly backup holds Sunday 04:00, so no patch window touches either.
 
@@ -26,6 +26,7 @@ The nightly backup ends by 03:15, and Plex's weekly backup holds Sunday 04:00, s
 | Fault | Result |
 |---|---|
 | A chosen guest has no archive under 30 hours | The node refuses to patch. One message. |
+| A run starts more than 20 minutes after its slot | It patches nothing, fails red and sends one message: its Kuma mute would be closing. GitHub can delay a schedule by hours. |
 | The patch step passes 28 minutes | It stops, because the runner certificate lasts 30 minutes. One message. |
 | A running guest on no line of `scripts/lab-window-batches.txt` | The play fails before any patch. Add the guest to the file. |
 | A chosen guest does not report, or one apt failure | `lab-window.py verify` fails and names the guest. One message. |

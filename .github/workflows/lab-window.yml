@@ -92,6 +92,12 @@ jobs:
           secrets: |
             kv/data/services/secrets-register notify_bearer_token | NOTIFY_TOKEN
 
+      - name: Refuse a window that started after its Kuma window could cover it
+        if: steps.plan.outputs.batch != 'none' && steps.plan.outputs.late == 'true'
+        run: |
+          echo "::error title=lab-window::The run started more than 20 minutes after its slot, so the batch was not patched and its Kuma mute would be closing."
+          exit 1
+
       - name: Patch the batch
         if: steps.plan.outputs.batch != 'none'
         id: run

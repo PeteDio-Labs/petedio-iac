@@ -223,6 +223,16 @@ else
 fi
 
 echo
+echo "The unattended patch window's executor and its inputs"
+for f in ansible/playbooks/base/patch-guests.yml ansible/playbooks/files/security-patch.sh ansible/playbooks/files/backup-gate.py \
+         scripts/lab-window.py scripts/lab-window-batches.txt scripts/lab-window-notify.sh scripts/lab-action.sh scripts/lab-playbook.sh \
+         scripts/lab-playbook-guard.py scripts/lab-playbooks.txt scripts/lab-ansible-requirements.txt ansible/ansible.cfg \
+         ansible/requirements.yml ansible/inventory/hosts.yml ansible/inventory/pve03.yml ansible/inventory/group_vars/proxmox.yml; do
+  check 2 "$f is tier-2: the scheduled patch runs it as root with no tap" "$REPO_ROOT" "$f"
+done
+check 1 "an unrelated inventory file stays tier-1" "$REPO_ROOT" ansible/inventory/media-storage.yml
+
+echo
 echo "-----"
 printf '%d passed, %d failed\n' "$pass" "$fail"
 [ "$fail" -eq 0 ]

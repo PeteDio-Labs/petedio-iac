@@ -69,6 +69,15 @@ TIER2_PATTERNS = [
     ("scripts/lab-playbook.sh", "changes how lab playbooks run on the nodes"),
     ("scripts/lab-playbook-guard.py", "changes which playbooks lab actions may run"),
     ("scripts/lab-playbooks.txt", "changes which playbooks lab actions may run"),
+    # Everything the scheduled patch executor is built from or reads before it holds the runner's
+    # root certificate: the pinned Ansible and its collections, the config, and the node groups.
+    ("scripts/lab-ansible-requirements.txt", "changes the Ansible the unattended patch window runs as root"),
+    ("ansible/ansible.cfg", "changes how the unattended patch window runs Ansible"),
+    ("ansible/requirements.yml", "changes the collections Ansible runs"),
+    ("ansible/inventory/hosts.yml", "changes which hosts the unattended patch window reaches"),
+    ("ansible/inventory/pve*.yml", "changes which hosts the unattended patch window reaches"),
+    ("ansible/inventory/group_vars/proxmox.yml", "changes the variables the unattended patch window reads"),
+    ("ansible/inventory/group_vars/pve_*.yml", "changes the variables the unattended patch window reads"),
     # Vault roles, policies and auth mounts.
     ("vault-config/**", "changes Vault roles, policies or auth"),
     # Terraform inputs and state are content-sensitive in ways a comment test
