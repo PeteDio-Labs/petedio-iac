@@ -1,0 +1,147 @@
+# lab-window — the unattended weekly guest patch, and the watch that notices a missed one.
+#
+# WHY. Pedro (2026-12-12): patching runs on its own and he hears only when it breaks. This is the one
+# workflow that applies a write with no tap.
+#
+#   Sat 04:30 ET  batch apps      Sat 05:00 ET  batch platform      Mon 04:30 ET  batch plex
+#   Tue 17:00 UTC the watch: a batch with no finished run in 8 days sends one message
+#
+# GitHub cron is UTC, so each slot lists the two UTC hours that can mean that ET time. The `plan`
+# step turns the clock into a batch, or `none` in the wrong hour, and a `none` run says so and
+# passes. The watch reads its own run history, so a window that never started cannot hide.
+#
+# TRUST BOUNDARY. This runs `scripts/lab-action.sh playbook_window`, which can run only
+# base/patch-guests.yml, on guests named in scripts/lab-window-batches.txt, with a fresh backup on
+# the node first, no reboot and the package hold list. The Vault role `lab-window` binds this file,
+# `main` and the `schedule` event (vault-config/ssh.tf), so nothing else mints it. A change to this
+# file, the batches file, lab-action.sh or patch-guests.yml needs a clean high review.
+# Destroys, credential scripts, node upgrades and any run outside a slot stay behind the tap.
+#
+# ALERTS. One message, only on failure: the Discord notify endpoint, through the token the
+# vault-config-watch job also uses. Success writes the run summary and nothing else.
+name: lab-window
+
+on:
+  schedule:
+    - cron: "30 8,9 * * 6"
+    - cron: "0 9,10 * * 6"
+    - cron: "30 8,9 * * 1"
+    - cron: "0 17 * * 2"
+
+permissions:
+  contents: read
+  actions: read
+  id-token: write
+
+env:
+  VAULT_ADDR: https://192.168.50.223:8200
+  VAULT_CACERT: ${{ github.workspace }}/environments/homelab/vault-ca.crt
+
+jobs:
+  patch:
+    if: github.ref == 'refs/heads/main' && github.event.schedule != '0 17 * * 2'
+    runs-on: [self-hosted, linux, x64, homelab]
+    timeout-minutes: 75
+    # Two windows never overlap, and a newer one never cancels a running patch.
+    concurrency:
+      group: lab-window-patch
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
+        with:
+          persist-credentials: false
+
+      - name: Choose the batch for this hour
+        id: plan
+        run: python3 scripts/lab-window.py plan | tee -a "$GITHUB_OUTPUT"
+
+      - name: Say when this is the other hour
+        if: steps.plan.outputs.batch == 'none'
+        run: echo "No window is due at this hour. The same slot fires at the other UTC hour. Nothing ran."
+
+      - name: Encode Vault CA
+        if: steps.plan.outputs.batch != 'none'
+        id: vault_ca
+        run: echo "b64=$(base64 -w0 environments/homelab/vault-ca.crt)" >> "$GITHUB_OUTPUT"
+
+      - name: Vault, mint lab-window via OIDC
+        if: steps.plan.outputs.batch != 'none'
+        uses: hashicorp/vault-action@892a26828f195e65540a40b4768ae4571f51ebfc # v4.0.0
+        with:
+          url: https://192.168.50.223:8200
+          method: jwt
+          path: jwt-github
+          role: lab-window
+          jwtGithubAudience: https://github.com/PeteDio-Labs
+          caCertificate: ${{ steps.vault_ca.outputs.b64 }}
+          exportToken: true
+          ignoreNotFound: true
+          secrets: |
+            kv/data/services/secrets-register notify_bearer_token | NOTIFY_TOKEN
+
+      - name: Patch the batch
+        if: steps.plan.outputs.batch != 'none'
+        id: run
+        shell: bash
+        env:
+          BATCH: ${{ steps.plan.outputs.batch }}
+        run: |
+          set -o pipefail
+          scripts/lab-action.sh playbook_window "$BATCH" | tee window.log
+
+      - name: Check every guest in the batch reported
+        if: steps.plan.outputs.batch != 'none'
+        env:
+          BATCH: ${{ steps.plan.outputs.batch }}
+        run: |
+          result="$(python3 scripts/lab-window.py verify "$BATCH" window.log)"
+          echo "$result"
+          { echo "### lab-window $BATCH"; echo "$result"; } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Tell Pedro once, only on failure
+        if: failure() && steps.plan.outputs.batch != 'none'
+        shell: bash
+        env:
+          BATCH: ${{ steps.plan.outputs.batch }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: scripts/lab-window-notify.sh "$BATCH" failed "$RUN_URL" window.log
+
+  watch:
+    if: github.ref == 'refs/heads/main' && github.event.schedule == '0 17 * * 2'
+    runs-on: [self-hosted, linux, x64, homelab]
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
+        with:
+          persist-credentials: false
+      - name: Encode Vault CA
+        id: vault_ca
+        run: echo "b64=$(base64 -w0 environments/homelab/vault-ca.crt)" >> "$GITHUB_OUTPUT"
+      - name: Vault, mint lab-window via OIDC
+        uses: hashicorp/vault-action@892a26828f195e65540a40b4768ae4571f51ebfc # v4.0.0
+        with:
+          url: https://192.168.50.223:8200
+          method: jwt
+          path: jwt-github
+          role: lab-window
+          jwtGithubAudience: https://github.com/PeteDio-Labs
+          caCertificate: ${{ steps.vault_ca.outputs.b64 }}
+          exportToken: true
+          ignoreNotFound: true
+          secrets: |
+            kv/data/services/secrets-register notify_bearer_token | NOTIFY_TOKEN
+      - name: Read this workflow's runs
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh api "repos/${GITHUB_REPOSITORY}/actions/workflows/lab-window.yml/runs?per_page=100&event=schedule" \
+            --jq '[.workflow_runs[] | {conclusion, created: .run_started_at}]' > runs.json
+          echo "read $(python3 -c 'import json;print(len(json.load(open("runs.json"))))') runs"
+      - name: Check no window was missed
+        id: watch
+        run: python3 scripts/lab-window.py watch runs.json | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: Tell Pedro once, only on a miss
+        if: failure() && steps.watch.conclusion == 'failure'
+        env:
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: scripts/lab-window-notify.sh watch missed "$RUN_URL" runs.json

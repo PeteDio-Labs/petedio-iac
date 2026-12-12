@@ -59,7 +59,7 @@ POLICY_NAME_WRITABLE = re.compile(r"(plane-ci|secrets-register|pete-bot-cd|deplo
 SSH_ROLE_NAME = re.compile(r"deploy-[a-z0-9-]+\Z")
 PRIVILEGED_POLICIES = {
     "vault-config-apply", "vault-config-plan", "vault-config-watch", "breakglass-247", "terraform", "ansible", "ansible-247",
-    "ci-read", "claude-ops", "claude-247-deploy", "lab-action-read", "root",
+    "ci-read", "claude-ops", "claude-247-deploy", "lab-action-read", "lab-window", "root",
 }
 ROLE_BIND_KEYS = ("repository", "sub", "workflow_ref")
 # A policy this path may write can grant only these. Everything else (kv/admin, kv/iac, any other

@@ -57,6 +57,17 @@ if python3 -c 'import yaml' 2>/dev/null; then
   python3 "$REPO_ROOT/scripts/lab-playbook-guard.py" "$NAME" || exit 2
 fi
 
+# WINDOW VARIABLES. Only lab-window sets these, and only for base/patch-guests.yml. Each value is a
+# comma list of VMIDs and nothing else, so no value reaches Ansible as anything but integers.
+EXTRA=
+if [ -n "${LAB_PATCH_ONLY:-}${LAB_PATCH_KNOWN:-}" ]; then
+  [ "$NAME" = base/patch-guests.yml ] || { echo "REFUSED: window variables apply only to base/patch-guests.yml." >&2; exit 2; }
+  for v in "${LAB_PATCH_ONLY:-1}" "${LAB_PATCH_KNOWN:-1}"; do
+    [[ "$v" =~ ^[0-9]+(,[0-9]+)*$ ]] || { echo "REFUSED: window variables must be comma-separated VMIDs." >&2; exit 2; }
+  done
+  EXTRA="{\"security_patch_only_vmids\":[${LAB_PATCH_ONLY:-}],\"security_patch_known_vmids\":[${LAB_PATCH_KNOWN:-}],\"security_patch_require_fresh_backup\":true}"
+fi
+
 for f in "$HOME/.ssh/config" "$HOME/.ssh/lab_runner" "$HOME/.ssh/lab_runner-cert.pub" "$KNOWN_HOSTS"; do
   [ -r "$f" ] || { echo "ABORT: $f is missing; run this through scripts/lab-action.sh." >&2; exit 1; }
 done
@@ -90,7 +101,7 @@ echo "--- lab-playbook targets ---"
 ansible-playbook -i inventory/ "playbooks/$1" --limit "$LIMIT" --list-hosts || exit 2
 echo "--- lab-playbook targets end ---"
 exec ansible-playbook -i inventory/ "playbooks/$1" --limit "$LIMIT" \
-  -e ansible_user=root -e "ansible_ssh_private_key_file=$2" ${3:+"$3"}'
+  -e ansible_user=root -e "ansible_ssh_private_key_file=$2" ${3:+"$3"} ${4:+-e "$4"}'
 set +e
 docker run --rm --network host --cap-drop ALL --cap-add DAC_OVERRIDE --security-opt no-new-privileges \
   -v "$REPO_ROOT:/repo:ro" \
@@ -102,7 +113,7 @@ docker run --rm --network host --cap-drop ALL --cap-add DAC_OVERRIDE --security-
   -e ANSIBLE_TRANSFORM_INVALID_GROUP_CHARS=ignore \
   -e ANSIBLE_NOCOLOR=1 \
   -e ANSIBLE_LOCAL_TEMP=/tmp/ansible-local \
-  "$TAG" sh -c "$INNER" sh "$NAME" "$HOME/.ssh/lab_runner" "$FLAGS" \
+  "$TAG" sh -c "$INNER" sh "$NAME" "$HOME/.ssh/lab_runner" "$FLAGS" "$EXTRA" \
   2>&1 | tee "$OUT"
 RC=${PIPESTATUS[0]}
 set -e

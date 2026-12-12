@@ -27,14 +27,58 @@
   vars:
     # VMIDs to leave alone, for a guest that needs a person present.
     security_patch_skip_vmids: []
+    # A maintenance window (scripts/lab-window.py) sets these three through lab-playbook.sh.
+    # only_vmids: patch these guests and no others. Empty means every running guest.
+    # known_vmids: every guest a batch names. A running guest outside it fails the run before any
+    #   patching, so a new guest cannot go unpatched without anyone noticing. Empty skips the check.
+    # require_fresh_backup: refuse to patch a node whose newest finished backup is older than
+    #   security_patch_backup_max_age_h.
+    security_patch_only_vmids: []
+    security_patch_known_vmids: []
+    security_patch_require_fresh_backup: false
+    security_patch_backup_max_age_h: 30
 
   tasks:
+    - name: Read the node's newest backups
+      ansible.builtin.command:
+        argv: [pvesh, get, "/nodes/{{ inventory_hostname_short }}/tasks", --typefilter, vzdump, --limit, "30", --output-format, json]
+      register: security_patch_backups
+      changed_when: false
+      check_mode: false  # lab-action: read-only
+      when: security_patch_require_fresh_backup | bool
+
+    - name: Refuse to patch without a fresh backup
+      ansible.builtin.command:
+        argv:
+          - python3
+          - -c
+          - "{{ lookup('ansible.builtin.file', playbook_dir ~ '/../files/backup-gate.py') }}"
+          - "{{ security_patch_backup_max_age_h }}"
+        stdin: "{{ security_patch_backups.stdout }}"
+      register: security_patch_gate
+      changed_when: false
+      check_mode: false  # lab-action: read-only
+      when: security_patch_require_fresh_backup | bool
+
     - name: List running guests on this node
       ansible.builtin.command:
         argv: [pct, list]
       register: security_patch_list
       changed_when: false
       check_mode: false  # lab-action: read-only
+
+    - name: Fail on a running guest no batch names
+      ansible.builtin.assert:
+        that:
+          - >-
+            security_patch_known_vmids | length == 0
+            or (security_patch_list.stdout_lines[1:] | map('split')
+                | selectattr('1', 'equalto', 'running') | map(attribute='0') | map('int')
+                | reject('in', security_patch_known_vmids) | list | length == 0)
+        fail_msg: >-
+          A running guest on {{ inventory_hostname }} is on no line of scripts/lab-window-batches.txt.
+          Add it there, as a batch or as skip, and no guest is patched on this node until you do.
+        success_msg: Every running guest on {{ inventory_hostname }} belongs to a batch or to skip.
 
     - name: Choose the guests to patch
       ansible.builtin.set_fact:
@@ -45,6 +89,7 @@
              | map(attribute='0')
              | map('int')
              | reject('in', security_patch_skip_vmids)
+             | select('in', security_patch_only_vmids if security_patch_only_vmids | length > 0 else security_patch_list.stdout_lines[1:] | map('split') | map(attribute='0') | map('int') | list)
              | list }}
 
     - name: Simulate the security upgrade in each guest
