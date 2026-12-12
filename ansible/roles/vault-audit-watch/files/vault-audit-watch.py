@@ -66,6 +66,7 @@ MAX_PARTS = 140         # Loki refuses a line over 256 KB, so no real line has m
 MAX_CANDS = 160         # rows after a first part that are tried as its next part; more than MAX_PARTS
 MAX_NODES = 1024        # next parts tried for one first part whose request did not end in it
 MAX_DEPTH = 4           # parts a request may span before the watch stops looking
+PARSE_FLOOR = 2048      # bytes charged for one parse of a shorter text
 JOIN_BYTES = 256 << 20  # bytes parsed for cut lines in one read; past this the rows are judged as they are
 BUF_ROWS = 512          # rows held while their second passes; a flood past this closes the oldest early
 BUF_BYTES = 16 << 20
@@ -288,8 +289,9 @@ class Joiner:
     refusal, so a refused privileged write whose request entry is cut is reported as a write.
     """
 
-    def __init__(self, split_at=SPLIT_AT):
+    def __init__(self, split_at=SPLIT_AT, budget=None):
         self.n = split_at
+        self.budget = budget if budget is not None else [0]  # shared by the reads of one run
         self.buf = []  # [timestamp, line, is a first part, accounted for by a join]
         self.size = 0
         self.raw = set()
@@ -336,8 +338,12 @@ class Joiner:
         """Count the bytes about to be parsed. False once the read's budget is used up."""
         if self.spent:
             return False
-        self.work += len(text)
-        self.spent = self.work > JOIN_BYTES
+        # A parse costs time however short the text is, so a short text is charged a floor. Without
+        # it a crowd of two-character rows, each a first part, buys a thousand parses for six bytes.
+        cost = max(len(text), PARSE_FLOOR)
+        self.work += cost
+        self.budget[0] += cost
+        self.spent = self.budget[0] > JOIN_BYTES
         return not self.spent
 
     def close(self):
@@ -387,11 +393,17 @@ class Joiner:
                 state["cut"] = True
             else:
                 look(line, 0, 1)
+            if out and damaged(line[line.find("{"):]):
+                # The first part ends inside its request and already names a write. A later row
+                # finished the request, and that row may be a pushed one. If the real rest was
+                # lost on the way, nothing else would name this write, so the part is judged as it
+                # is too: unparsed, and the write reported with no trusted caller.
+                out.append((ts, line, False))
         if out:
             self.viewed += 1
         if state["cut"]:
             self.short += 1
-        if not out or state["cut"]:
+        if (not out or state["cut"]) and (ts, line, False) not in out:
             out.append((ts, line, False))  # not judged, or not every next part tried: unparsed, and a write it names is reported
         # Join for the count only: take each later row that still fits, skip one that does not.
         text, took = line, []
@@ -757,7 +769,8 @@ def run(rules, state, now, mode, read=loki_range, post_fn=post, event_fn=push_ev
         # Forward first: the lines since the last run. This part always gets further than the
         # last run did, whatever else is in Loki.
         last_ts = cursor
-        fwd = Joiner(split_at)
+        budget = [0]
+        fwd = Joiner(split_at, budget)
         crowded = False
         try:
             for ts, line in read(rules["query"], cursor, end_ns):
@@ -791,7 +804,7 @@ def run(rules, state, now, mode, read=loki_range, post_fn=post, event_fn=push_ev
         # says so once and keeps going forward.
         if not first_run:
             try:
-                back = Joiner(split_at)
+                back = Joiner(split_at, budget)
                 try:
                     for ts, line in read(rules["query"], max(0, cursor - overlap_ns), cursor):
                         lines += 1
