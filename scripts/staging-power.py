@@ -83,9 +83,13 @@ def pending_from_files(files: list[dict]) -> bool:
     return len(files) >= PAGE
 
 
-def newest_ui_commit(commits: list[dict]) -> dict | None:
-    """The newest commit the sync bot did not write. `commits` is newest first."""
+def newest_ui_commit(commits: list[dict], on_main: frozenset[str] = frozenset()) -> dict | None:
+    """The newest commit on staging that is a UI push: not the sync bot's, and not one already on
+    main. `commits` is newest first. The sync merges main into staging, which puts main's own
+    commits in the staging history. Counting them let any merge to main start a fresh clock."""
     for c in commits:
+        if c.get("sha") in on_main:
+            continue
         author = (c.get("author") or {}).get("login", "")
         subject = c.get("commit", {}).get("message", "").splitlines()[0] if c.get("commit") else ""
         if author == SYNC_BOT or subject.startswith(SYNC_SUBJECT):
@@ -272,7 +276,8 @@ def read_branch_state(token: str, repo: str, branch: str) -> tuple[bool, dt.date
     cmp_ = github("GET", f"/repos/{repo}/compare/main...{branch}?per_page={PAGE}", token)
     pending = pending_from_files(cmp_.get("files", []))
     commits = github("GET", f"/repos/{repo}/commits?sha={branch}&per_page=30", token)
-    ui = newest_ui_commit(commits)
+    main_log = github("GET", f"/repos/{repo}/commits?sha=main&per_page={PAGE}", token)
+    ui = newest_ui_commit(commits, frozenset(c["sha"] for c in main_log))
     when = None
     sha = "none in the last 30"
     if ui:
