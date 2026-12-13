@@ -89,6 +89,9 @@ log = [
 ]
 eq(sp.newest_ui_commit(log)["sha"], "c" * 40, "skips bot and sync-subject commits")
 eq(sp.newest_ui_commit(log[:1]), None, "only sync commits: none")
+# A commit already on main is not a UI push, even when the sync put it in staging's history.
+eq(sp.newest_ui_commit(log, frozenset({"c" * 40}))["sha"], "d" * 40, "skips a commit that is on main")
+eq(sp.newest_ui_commit(log, frozenset({"c" * 40, "d" * 40})), None, "every commit is on main: no UI push")
 eq(sp.newest_ui_commit([]), None, "empty log")
 eq(sp.newest_ui_commit([{"sha": "e" * 40, "author": None, "commit": {"message": "UI fix"}}])["sha"], "e" * 40, "author may be null")
 
