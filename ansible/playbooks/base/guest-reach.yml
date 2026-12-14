@@ -10,7 +10,7 @@
 # because the recap holds fewer hosts than --list-hosts named.
 
 - name: Read each guest through its node
-  hosts: runner:runner_write:vault:postgres:plane:minio:minio_data:ollama
+  hosts: runner:runner_write:vault:postgres:plane:minio:ollama
   become: false
   gather_facts: false
   tasks:
