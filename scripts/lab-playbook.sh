@@ -65,6 +65,10 @@ fi
 # playbook. A malformed group list refuses the run, and a playbook with no line reaches nodes only.
 GUEST_GROUPS=
 if [ -r "$GUEST_FILE" ]; then
+  # One line per playbook with exactly two fields; anything else refuses, so a typo never reads as "nodes only".
+  if sed -e 's/#.*//' "$GUEST_FILE" | awk -v n="$NAME" '$1 == n && NF != 2 {bad=1} END {exit !bad}'; then
+    echo "REFUSED: scripts/lab-guest-playbooks.txt needs '<playbook> <groups>' for $NAME." >&2; exit 2
+  fi
   GUEST_GROUPS="$(sed -e 's/#.*//' "$GUEST_FILE" | awk -v n="$NAME" '$1 == n {print $2}')"
   if [ -n "$GUEST_GROUPS" ]; then
     [[ "$GUEST_GROUPS" =~ ^[a-z0-9_]+(:[a-z0-9_]+)*$ ]] \
@@ -159,6 +163,7 @@ docker run --rm --network host --cap-drop ALL --cap-add DAC_OVERRIDE --security-
   -e ANSIBLE_SSH_ARGS="-F $HOME/.ssh/config -o ControlMaster=auto -o ControlPersist=60s" \
   -e ANSIBLE_TRANSFORM_INVALID_GROUP_CHARS=ignore \
   -e ANSIBLE_PARAMIKO_LOOK_FOR_KEYS=false \
+  -e ANSIBLE_HOST_KEY_CHECKING=true \
   -e ANSIBLE_NOCOLOR=1 \
   -e ANSIBLE_LOCAL_TEMP=/tmp/ansible-local \
   "$TAG" sh -c "$INNER" sh "$NAME" "$HOME/.ssh/lab_runner" "$FLAGS" "$EXTRA" \
