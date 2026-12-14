@@ -86,14 +86,21 @@ class Refused(Exception):
 
 
 # lab-action.yml reads the variable at job start through the `vars` context, because the job's
-# token cannot read variables through the API, and passes it here. A snapshot cannot change during a
-# hold, so in that workflow the way to end a hold early is to cancel the run: its last step undoes.
+# token cannot read variables through the API, and lab-playbook.sh passes it here with the marker
+# LAB_ACTION_VILLAIN=1. The snapshot counts only with that marker, so a stray export on a host
+# does not replace the API read. A snapshot cannot change during a hold, so in that workflow the way
+# to end a hold early is to cancel the run: the job then stops the play and undoes.
 SNAPSHOT_ENV = "VILLAINS_SWITCH_SNAPSHOT"
+SNAPSHOT_MARKER = "LAB_ACTION_VILLAIN"
+
+
+def use_snapshot():
+    return os.environ.get(SNAPSHOT_MARKER) == "1" and SNAPSHOT_ENV in os.environ
 
 
 def read_switch():
     """Return the switch's raw value, '' when the variable does not exist. Raise Refused on a failed read."""
-    if SNAPSHOT_ENV in os.environ:
+    if use_snapshot():
         return os.environ[SNAPSHOT_ENV].strip()
     try:
         p = subprocess.run(["gh", "api", f"repos/{SWITCH_REPO}/actions/variables/{SWITCH_VAR}", "--jq", ".value"],
@@ -108,7 +115,7 @@ def read_switch():
 
 
 def switch_source():
-    return "the job-start snapshot" if SNAPSHOT_ENV in os.environ else "the GitHub API"
+    return "the job-start snapshot" if use_snapshot() else "the GitHub API"
 
 
 def switch_on():

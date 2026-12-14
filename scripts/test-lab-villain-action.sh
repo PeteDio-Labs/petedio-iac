@@ -7,11 +7,13 @@ cd "$(dirname "$0")/.." || exit 1
 PASS=0; FAIL=0
 check(){ if [ "$2" = "$3" ]; then PASS=$((PASS+1)); else FAIL=$((FAIL+1)); printf 'FAIL %s: want [%s] got [%s]\n' "$1" "$3" "$2"; fi; }
 T="$(mktemp -d)"; trap 'rm -rf "$T"' EXIT
-clean(){ env -u GITHUB_JOB -u LAB_VILLAIN -u LAB_VILLAIN_SEED -u VILLAINS_SWITCH_SNAPSHOT -u VAULT_ADDR -u VAULT_CACERT -u VAULT_TOKEN "$@"; }
+clean(){ env -u GITHUB_RUN_ID -u GITHUB_RUN_ATTEMPT -u GITHUB_JOB -u LAB_VILLAIN -u LAB_VILLAIN_SEED -u VILLAINS_SWITCH_SNAPSHOT -u VAULT_ADDR -u VAULT_CACERT -u VAULT_TOKEN "$@"; }
 
 # lab-action.sh: refusals before anything is signed (exit 2), and a valid strike reaching the Vault check (exit 1).
-clean scripts/lab-action.sh villain_strike joker >/dev/null 2>&1; check "strike outside the apply job is refused" "$?" 2
-clean GITHUB_JOB=run scripts/lab-action.sh villain_undo joker >/dev/null 2>&1; check "undo in the run job is refused" "$?" 2
+clean scripts/lab-action.sh villain_strike joker >/dev/null 2>&1; check "a strike outside lab-action's jobs is refused" "$?" 2
+clean GITHUB_JOB=build scripts/lab-action.sh villain_undo joker >/dev/null 2>&1; check "a villain in another job is refused" "$?" 2
+clean GITHUB_JOB=run scripts/lab-action.sh villain_strike joker "seed=x" >/dev/null 2>&1; check "a bad seed is refused in the run job, before the tap" "$?" 2
+OUT="$(clean GITHUB_JOB=run scripts/lab-action.sh villain_strike joker "seed=7" 2>&1)"; check "a valid check reaches the Vault check" "$(grep -c 'VAULT_ADDR is not set' <<<"$OUT")" 1
 clean GITHUB_JOB=apply scripts/lab-action.sh villain_strike ../joker >/dev/null 2>&1; check "a path as the villain is refused" "$?" 2
 clean GITHUB_JOB=apply scripts/lab-action.sh villain_strike vault >/dev/null 2>&1; check "a non-villain name is refused" "$?" 2
 clean GITHUB_JOB=apply scripts/lab-action.sh villain_strike duo >/dev/null 2>&1; check "a villain not on the allowlist is refused" "$?" 2
@@ -34,7 +36,6 @@ run_pb(){ local mode="$1" name="$2"; shift 2
 
 run_pb apply villain/joker.yml >/dev/null; check "a plain apply of a villain playbook is refused" "$?" 2
 run_pb apply base/patch-guests.yml LAB_VILLAIN=strike >/dev/null; check "villain variables on another playbook are refused" "$?" 2
-run_pb check villain/joker.yml LAB_VILLAIN=strike >/dev/null; check "villain variables in check mode are refused" "$?" 2
 run_pb apply villain/joker.yml LAB_VILLAIN=nuke >/dev/null; check "an unknown villain mode is refused" "$?" 2
 run_pb apply villain/joker.yml LAB_VILLAIN=strike LAB_VILLAIN_SEED=1x >/dev/null; check "a bad seed is refused" "$?" 2
 run_pb apply villain/joker.yml LAB_VILLAIN=undo LAB_VILLAIN_SEED=1 >/dev/null; check "an undo seed is refused" "$?" 2
@@ -50,9 +51,20 @@ OUT="$(run_pb apply villain/joker.yml LAB_VILLAIN=undo)"
 check "an undo passes villain_undo" "$(grep -cxF '{"villain_undo":true}' <<<"$OUT")" 1
 check "an undo never passes villain_enabled" "$(grep -c 'villain_enabled' <<<"$OUT")" 0
 OUT="$(run_pb check villain/joker.yml)"
-check "a check passes no villain variable" "$(grep -c 'villain_enabled\|villain_undo' <<<"$OUT")" 0
+check "a bare check passes no villain variable" "$(grep -c 'villain_enabled\|villain_undo' <<<"$OUT")" 0
+OUT="$(run_pb check villain/joker.yml LAB_VILLAIN=strike LAB_VILLAIN_SEED=42 GITHUB_RUN_ID=9)"
+check "a strike check passes the seed only" "$(grep -cxF '{"villain_seed":"42"}' <<<"$OUT")" 1
+check "a strike check never passes villain_enabled" "$(grep -c 'villain_enabled' <<<"$OUT")" 0
+check "a check runs no named container" "$(grep -c '^lab-villain-' <<<"$OUT")" 0
+OUT="$(run_pb check villain/joker.yml LAB_VILLAIN=strike)"
+check "a strike check with no seed passes no extra variables" "$(grep -c 'villain_' <<<"$OUT")" 0
+OUT="$(run_pb check villain/thanos.yml LAB_VILLAIN=undo)"
+check "an undo check checks the undo path" "$(grep -cxF '{"villain_undo":true}' <<<"$OUT")" 1
+OUT="$(run_pb apply villain/joker.yml LAB_VILLAIN=strike GITHUB_RUN_ID=123 GITHUB_RUN_ATTEMPT=2)"
+check "a strike apply runs a container the cancel step can name" "$(grep -cxF 'lab-villain-123-2-strike' <<<"$OUT")" 1
+check "a villain play gets the snapshot marker" "$(grep -cxF 'LAB_ACTION_VILLAIN=1' <<<"$OUT")" 1
 OUT="$(run_pb check proxmox/configure-decoys.yml VILLAINS_SWITCH_SNAPSHOT=true)"
-check "a non-villain playbook never gets the switch" "$(grep -c 'VILLAINS_SWITCH_SNAPSHOT' <<<"$OUT")" 0
+check "a non-villain playbook never gets the switch" "$(grep -c 'VILLAINS_SWITCH_SNAPSHOT\|LAB_ACTION_VILLAIN' <<<"$OUT")" 0
 
 echo "test-lab-villain-action: $PASS passed, $FAIL failed"
 [ "$FAIL" -eq 0 ]

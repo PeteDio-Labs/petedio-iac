@@ -49,6 +49,8 @@ and nothing else, so the guest steps run through `pct` on pve03.
   striker does not pass it, so it is a second hand. Run by hand, `guard.py` reads it through the
   GitHub API. In `lab-action.yml` it reads the job's snapshot, `VILLAINS_SWITCH_SNAPSHOT`, taken from
   the `vars` context when the job starts, because the job's token cannot read variables.
+  `lab-playbook.sh` passes the snapshot with the marker `LAB_ACTION_VILLAIN=1`, and `guard.py`
+  ignores a snapshot without it.
 - A strike also needs `-e villain_enabled=true`, so nobody strikes by running the play bare.
 - **Preflight** (`guard.py preflight`) refuses while the switch is off, during the 02:15 to 03:30
   Eastern backup window, and while any non-decoy Kuma monitor is down or pending. A strike during a
@@ -71,8 +73,11 @@ and nothing else, so the guest steps run through `pct` on pve03.
 - **The hold and the undo.** After the strike, the play holds for `villain_hold_minutes` (5) and reads
   the switch every 30 seconds. Then, in an `always` block, it undoes every victim; `villain-undo` cancels each
   victim's timer once the decoy is back. A refused strike never armed, so it undoes nothing. The undo runs when the hold ends, when you turn the switch off, and when any step fails.
-  A run killed outright (Ctrl-C, a cancelled job) skips `always`. In `lab-action.yml`, the apply job's
-  last step runs `villain_undo` after a cancelled or failed strike, and the dead-man covers the rest.
+  A run killed outright (Ctrl-C, a cancelled job) skips `always`. In `lab-action.yml`, a cancel
+  signals only the step's shell, so the apply job's last steps stop the action's process group and
+  the play's container, then run `villain_undo`. That undo puts every decoy back, including one a
+  hand-run strike holds down. A failed strike runs none of these steps: the play's `always` block
+  undoes what it armed. The dead-man covers the rest.
 - The decoys and the gateway are excluded from pve03's nightly backup. They are throwaway.
 - Vault 223 and Authentik 119 are on the denylist and never join a group.
 - Only `villain/joker.yml` and `villain/thanos.yml` are on `scripts/lab-playbooks.txt` (round 1).
@@ -86,8 +91,10 @@ and nothing else, so the guest steps run through `pct` on pve03.
 
 1. Pedro sets `VILLAINS_ENABLED` to `true` in the GitHub web UI.
 2. A thread dispatches `lab-action.yml` with `action=villain_strike`, `target=joker` or `thanos`,
-   and, to replay a pick, `args=seed=<digits>`. The `run` job checks the playbook in check mode and
-   prints the preflight and the pick. The `apply` job waits for Pedro's tap on `lab-write`.
+   and, to replay a pick, `args=seed=<digits>`. The `run` job runs the same action in check mode and
+   prints the preflight and the pick. With a seed, that pick is the one the strike makes; without
+   one, the strike picks again. A bad seed fails here, before the tap. The `apply` job waits for
+   Pedro's tap on `lab-write`.
 3. After the tap, the job strikes, holds 5 minutes and undoes. The play reads the switch snapshot
    from step 1 only, so to end the hold early, cancel the run: the job's last step puts the decoys
    back. A strike the preflight refuses, for example in quiet hours, fails and changes nothing.
