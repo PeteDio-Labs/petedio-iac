@@ -6,6 +6,8 @@
 #   scripts/lab-action.sh playbook_check <playbook.yml>   # scripts/lab-playbook.sh check
 #   scripts/lab-action.sh playbook_apply <playbook.yml>   # only in the lab-write job
 #   scripts/lab-action.sh lab_probe <journal|mtrace|media_ask|guests|health|backup_jobs|vzdump_log|ollama_ps|prometheus|guest_unit|schedule|gateway|vault_audit|loki_hosts> "<key=value ...>"   # read-only, on 237
+#   scripts/lab-action.sh villain_strike <joker|thanos> ["seed=N"]   # check in the run job, strike in the lab-write job
+#   scripts/lab-action.sh villain_undo <joker|thanos>                # check in the run job, undo in the lab-write job
 #   scripts/lab-action.sh repo_vars     # prints the allowlisted repo variables from $REPO_VARS_JSON; reaches no node
 #
 # .github/workflows/lab-action.yml calls this on a homelab runner when a thread dispatches it, so
@@ -38,6 +40,8 @@ ACTION="${1:-}"
 TARGET="${2:-}"
 PROBE_ARGS="${3:-}"
 REPO_ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+# Only the villain branch below sets these; an inherited value never reaches lab-playbook.sh.
+unset LAB_VILLAIN LAB_VILLAIN_SEED
 
 # repo_vars (PET-884) reads the repository variables the workflow passes in. It reaches no node and
 # signs nothing, so it runs before the Vault and SSH setup. The allowlist is a file of names, and
@@ -79,13 +83,44 @@ case "$ACTION" in
     export LAB_PATCH_ONLY LAB_PATCH_KNOWN
     CMD=("$REPO_ROOT/scripts/lab-playbook.sh" apply base/patch-guests.yml)
     SUMMARY='^playbook apply base/patch-guests\.yml: [0-9]+ of [0-9]+ hosts' ;;
+  # A Lab Villains strike or undo (PET-954), against the decoys on vmbr66 only. lab-action.yml runs
+  # the same action twice: in the `run` job it checks (check mode strikes nothing), and in the `apply`
+  # job, after Pedro approves the lab-write environment, it applies. The job name decides which, and
+  # any other job is refused. The target is a villain's name, never a path, and the only extra input
+  # is a replay seed of digits, validated here in both jobs, so a bad seed fails before the tap.
+  # lab-playbook.sh turns LAB_VILLAIN into the play's own variables and refuses a villain playbook in
+  # any other apply. The play still runs guard.py preflight: the kill switch, quiet hours and Kuma.
+  villain_strike|villain_undo)
+    case "${GITHUB_JOB:-}" in
+      run) VILLAIN_MODE=check ;;
+      apply) VILLAIN_MODE=apply ;;
+      *) echo "REFUSED: $ACTION runs only in lab-action.yml's run or apply job." >&2; exit 2 ;;
+    esac
+    [[ "$TARGET" =~ ^(joker|thanos|reverse-flash|clock-king|duo)$ ]] \
+      || { echo "REFUSED: '$TARGET' is not a villain (joker, thanos, reverse-flash, clock-king, duo)." >&2; exit 2; }
+    LAB_VILLAIN="${ACTION#villain_}"
+    LAB_VILLAIN_SEED=
+    if [ -n "$PROBE_ARGS" ]; then
+      [ "$LAB_VILLAIN" = strike ] && [[ "$PROBE_ARGS" =~ ^seed=([0-9]{1,10})$ ]] \
+        || { echo "REFUSED: the only argument a villain takes is seed=<digits>, and only on a strike." >&2; exit 2; }
+      LAB_VILLAIN_SEED="${BASH_REMATCH[1]}"
+    fi
+    export LAB_VILLAIN LAB_VILLAIN_SEED
+    TARGET="villain/$TARGET.yml"
+    sed -e 's/#.*//' -e 's/[[:space:]]//g' "$REPO_ROOT/scripts/lab-playbooks.txt" | grep -qxF "$TARGET" \
+      || { echo "REFUSED: '$TARGET' is not in scripts/lab-playbooks.txt." >&2; exit 2; }
+    if python3 -c 'import yaml' 2>/dev/null; then
+      python3 "$REPO_ROOT/scripts/lab-playbook-guard.py" "$TARGET" || exit 2
+    fi
+    CMD=("$REPO_ROOT/scripts/lab-playbook.sh" "$VILLAIN_MODE" "$TARGET")
+    SUMMARY="^playbook $VILLAIN_MODE villain/[a-z-]+\\.yml: [0-9]+ of [0-9]+ hosts" ;;
   # A read-only probe inside LXC 237 (PET-878, PET-879). scripts/lab-probe.sh validates each value against a
   # strict pattern and reads lab-agent's own token inside 237; nothing is placed.
   lab_probe)
     [[ "$TARGET" =~ ^(journal|mtrace|media_ask|guests|health|backup_jobs|vzdump_log|ollama_ps|prometheus|guest_unit|schedule|gateway|vault_audit|loki_hosts)$ ]] || { echo "REFUSED: '$TARGET' is not a probe (journal, mtrace, media_ask, guests, health, backup_jobs, vzdump_log, ollama_ps, prometheus, guest_unit, schedule, gateway, vault_audit, loki_hosts)." >&2; exit 2; }
     CMD=("$REPO_ROOT/scripts/lab-probe.sh" "$TARGET" "$PROBE_ARGS")
     SUMMARY='^probe (journal|mtrace|media_ask|guests|health|backup_jobs|vzdump_log|ollama_ps|prometheus|guest_unit|schedule|gateway|vault_audit|loki_hosts):' ;;
-  *) echo "REFUSED: '$ACTION' is not an allowlisted action (lab_verify, lab_updates, lab_probe, repo_vars, playbook_check, playbook_apply)." >&2; exit 2 ;;
+  *) echo "REFUSED: '$ACTION' is not an allowlisted action (lab_verify, lab_updates, lab_probe, repo_vars, playbook_check, playbook_apply, villain_strike, villain_undo)." >&2; exit 2 ;;
 esac
 
 for v in VAULT_ADDR VAULT_CACERT VAULT_TOKEN; do
@@ -103,7 +138,9 @@ for h in 192.168.50.10 192.168.50.11 192.168.50.12; do
 done
 
 umask 077
-WORK="$(mktemp -d)"
+# Under RUNNER_TEMP in a job, which the runner empties when the job ends, so the key and certificate
+# go even when a cancel kills this process before its trap runs.
+WORK="$(mktemp -d "${RUNNER_TEMP:-${TMPDIR:-/tmp}}/lab-action.XXXXXX")"
 trap 'rm -rf "$WORK"' EXIT
 export HOME="$WORK/home"
 mkdir -p "$HOME/.ssh"

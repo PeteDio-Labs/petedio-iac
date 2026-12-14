@@ -10,6 +10,8 @@
 #   repo_vars       the allowlisted repo variables, set or unset   no approval
 #   playbook_check  ansible-playbook --check on the nodes          no approval
 #   playbook_apply  a check, then the real run after Pedro's tap   lab-write environment
+#   villain_strike  a check, then one Lab Villains strike           lab-write environment
+#   villain_undo    a check, then every decoy put back              lab-write environment
 #
 # lab_verify also creates and deletes temporary files to prove storage works; scripts/lab-action.sh
 # lists them. A playbook must be in scripts/lab-playbooks.txt and pass
@@ -41,13 +43,15 @@ on:
           - repo_vars
           - playbook_check
           - playbook_apply
+          - villain_strike
+          - villain_undo
       target:
-        description: "playbook actions: a file name from scripts/lab-playbooks.txt. lab_probe: journal, mtrace, media_ask, guests, health, backup_jobs, vzdump_log, schedule, vault_audit or loki_hosts"
+        description: "villain actions: joker or thanos (round 1; scripts/lab-playbooks.txt lists them). playbook actions: a file name from scripts/lab-playbooks.txt. lab_probe: journal, mtrace, media_ask, guests, health, backup_jobs, vzdump_log, schedule, vault_audit or loki_hosts"
         required: false
         type: string
         default: ""
       args:
-        description: "lab_probe only: key=value pairs, for example: unit=lab-agent since=2026-11-07T08:12:00 until=2026-11-07T08:16:00 mode=callers"
+        description: "villain_strike: optional seed=N to replay a pick. lab_probe: key=value pairs, for example: unit=lab-agent since=2026-11-07T08:12:00 until=2026-11-07T08:16:00 mode=callers"
         required: false
         type: string
         default: ""
@@ -61,8 +65,8 @@ permissions:
   contents: read
   id-token: write
 
-# No concurrency group: both actions only read, and a shared group lets a newer queued dispatch
-# cancel an older one, which a thread would read as a result.
+# No concurrency group on the run job: it only reads and checks, and a shared group lets a newer
+# queued dispatch cancel an older one, which a thread would read as a result. The apply job has one.
 
 env:
   VAULT_ADDR: https://192.168.50.223:8200
@@ -112,12 +116,17 @@ jobs:
       - name: Run the action
         shell: bash
         env:
-          # playbook_apply checks here first; the apply job runs only after this job passes.
+          # playbook_apply checks here first; the apply job runs only after this job passes. The
+          # villain actions keep their name: in this job lab-action.sh runs them in check mode, which
+          # strikes nothing, with the same seed. With a seed, the check's pick is the strike's pick.
           ACTION: ${{ inputs.action == 'playbook_apply' && 'playbook_check' || inputs.action }}
           TARGET: ${{ inputs.target }}
           PROBE_ARGS: ${{ inputs.args }}
           # repo_vars prints only the names in scripts/lab-repo-vars.txt. Variables are not secrets.
           REPO_VARS_JSON: ${{ toJSON(vars) }}
+          # Pedro's Lab Villains kill switch, as this job reads it at start. lab-playbook.sh passes it
+          # only to a villain playbook. Missing reads as empty, which is off.
+          VILLAINS_SWITCH_SNAPSHOT: ${{ vars.VILLAINS_ENABLED }}
           # lab-verify.sh reads the org's runners with gh. This token can't list them, so that
           # check reports the refusal rather than a dead runner (PET-500).
           GH_TOKEN: ${{ github.token }}
@@ -129,7 +138,9 @@ jobs:
     # on a runner, as any self-hosted job can. Vault refuses that run, because ref is not main.
     # Waits for Pedro's approval of the lab-write environment, after a clean check in `run`.
     needs: run
-    if: github.ref == 'refs/heads/main' && inputs.action == 'playbook_apply'
+    if: >-
+      github.ref == 'refs/heads/main' &&
+      (inputs.action == 'playbook_apply' || inputs.action == 'villain_strike' || inputs.action == 'villain_undo')
     environment: lab-write
     # Two applies never run on the nodes at once. A newer apply that queues behind a pending one
     # cancels it, and the thread reads that run as cancelled, never as applied.
@@ -172,8 +183,65 @@ jobs:
           exportToken: true
 
       - name: Run the action
+        id: act
         shell: bash
         env:
-          ACTION: playbook_apply
+          ACTION: ${{ inputs.action }}
           TARGET: ${{ inputs.target }}
-        run: scripts/lab-action.sh "$ACTION" "$TARGET"
+          ARGS: ${{ inputs.action == 'villain_strike' && inputs.args || '' }}
+          # A strike's hold reads this every 30 seconds. It cannot change during the job, so to end a
+          # hold early, cancel the run: the steps below stop the play and put the decoys back.
+          VILLAINS_SWITCH_SNAPSHOT: ${{ vars.VILLAINS_ENABLED }}
+        # The action runs in its own process group, and the group's id goes to a file, so a cancel
+        # can stop every process under it. A cancel signals only this step's shell.
+        # The new session's leader writes its own pid, which is the group id, before it becomes
+        # lab-action.sh. -w makes setsid wait and return the action's exit code.
+        run: |
+          # shellcheck disable=SC2016 # $$ and $@ belong to the inner shell
+          setsid -w bash -c 'echo "$$" > "$RUNNER_TEMP/lab-action.pgid" || exit 1; exec scripts/lab-action.sh "$@"' \
+            lab-action "$ACTION" "$TARGET" "$ARGS"
+
+      # A cancelled strike may stop between the strike and its own undo, because a killed play skips
+      # its `always` block, and a cancel alone leaves the play running. These steps stop the action's
+      # process group and the play's container, log in again (lab-action.sh revoked the first
+      # token), and run villain_undo, which puts every decoy back. A failed strike needs none of
+      # this: the play's own `always` block undoes what it armed, and a refused strike armed
+      # nothing. The node's dead-man timer is the backstop if these steps cannot run.
+      - name: Stop the strike after a cancel
+        if: cancelled() && inputs.action == 'villain_strike' && steps.act.outcome != 'skipped'
+        shell: bash
+        run: |
+          # The action buffers the play's output and prints it at the end, so a cancel would lose
+          # the pick and the strike time. Print it first, masked as lab-action.sh masks it.
+          for f in "$RUNNER_TEMP"/lab-action.*/out.txt; do
+            [ -f "$f" ] || continue
+            echo "--- play output so far ($f) ---"
+            sed -E -e 's/\x1b\[[0-9;]*m//g' -e 's/\b[A-Za-z0-9_-]{32,}\b/[masked]/g' "$f"
+          done
+          PG="$(cat "$RUNNER_TEMP/lab-action.pgid" 2>/dev/null || true)"
+          if [[ "$PG" =~ ^[0-9]+$ ]] && [ "$PG" -gt 1 ]; then
+            kill -TERM -- "-$PG" 2>/dev/null || true
+            for _ in $(seq 20); do kill -0 -- "-$PG" 2>/dev/null || break; sleep 1; done
+            kill -KILL -- "-$PG" 2>/dev/null || true
+          fi
+          docker rm -f "lab-villain-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT-strike" >/dev/null 2>&1 || true
+          echo "stopped process group ${PG:-none} and container lab-villain-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT-strike"
+
+      - name: Vault — lab-action-read via OIDC, for the undo
+        if: cancelled() && inputs.action == 'villain_strike' && steps.act.outcome != 'skipped'
+        uses: hashicorp/vault-action@892a26828f195e65540a40b4768ae4571f51ebfc # v4.0.0
+        with:
+          url: https://192.168.50.223:8200
+          method: jwt
+          path: jwt-github
+          role: lab-action-read
+          jwtGithubAudience: https://github.com/PeteDio-Labs
+          caCertificate: ${{ steps.vault_ca.outputs.b64 }}
+          exportToken: true
+
+      - name: Put the decoys back after a cancelled strike
+        if: cancelled() && inputs.action == 'villain_strike' && steps.act.outcome != 'skipped'
+        shell: bash
+        env:
+          TARGET: ${{ inputs.target }}
+        run: scripts/lab-action.sh villain_undo "$TARGET"

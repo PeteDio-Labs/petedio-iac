@@ -45,3 +45,9 @@ proxmox/configure-decoy-net.yml
 proxmox/configure-decoys.yml
 # The guest path through each node's pct (PET-898). It reads each guest's OS release and uptime, and changes nothing.
 base/guest-reach.yml
+# Lab Villains (PET-954). A check of these strikes nothing. An apply runs only through lab-action's
+# villain_strike or villain_undo, which lab-playbook.sh enforces, and each strike passes the play's own
+# guard: the kill switch VILLAINS_ENABLED, quiet hours, Kuma, and a decoy fence on every victim.
+# Round 1 only: Joker and Thanos. A later villain joins this list in its own PR.
+villain/joker.yml
+villain/thanos.yml

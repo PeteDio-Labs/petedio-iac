@@ -95,6 +95,49 @@ if [ -n "${LAB_PATCH_ONLY:-}${LAB_PATCH_KNOWN:-}" ]; then
   EXTRA="{\"security_patch_only_vmids\":[${LAB_PATCH_ONLY:-}],\"security_patch_known_vmids\":[${LAB_PATCH_KNOWN:-}],\"security_patch_require_fresh_backup\":true}"
 fi
 
+# VILLAIN VARIABLES (PET-954). Only lab-action.sh's villain_strike and villain_undo set LAB_VILLAIN,
+# and only for a villain playbook. A villain playbook in any other apply is refused, so
+# playbook_apply cannot run one. The seed is digits only. In check mode a strike gets only its seed,
+# so the check prints the pick the strike will make, and an undo gets villain_undo, so its own path
+# is the one checked. Only an apply of a strike gets villain_enabled.
+VILLAIN_PLAY=
+[[ "$NAME" =~ ^villain/ ]] && VILLAIN_PLAY=1
+if [ -n "${LAB_VILLAIN:-}" ]; then
+  [ -n "$VILLAIN_PLAY" ] && [ -z "$EXTRA" ] \
+    || { echo "REFUSED: villain variables apply only to a villain playbook." >&2; exit 2; }
+  if [ -n "${LAB_VILLAIN_SEED:-}" ]; then
+    [ "$LAB_VILLAIN" = strike ] && [[ "$LAB_VILLAIN_SEED" =~ ^[0-9]{1,10}$ ]] \
+      || { echo "REFUSED: the villain seed must be digits, on a strike only." >&2; exit 2; }
+  fi
+  SEED_JSON=
+  [ -n "${LAB_VILLAIN_SEED:-}" ] && SEED_JSON="\"villain_seed\":\"$LAB_VILLAIN_SEED\""
+  case "$LAB_VILLAIN:$MODE" in
+    strike:apply) EXTRA="{\"villain_enabled\":true${SEED_JSON:+,$SEED_JSON}}" ;;
+    strike:check) [ -n "$SEED_JSON" ] && EXTRA="{$SEED_JSON}" ;;
+    undo:apply|undo:check) EXTRA='{"villain_undo":true}' ;;
+    *) echo "REFUSED: LAB_VILLAIN must be strike or undo." >&2; exit 2 ;;
+  esac
+elif [ -n "$VILLAIN_PLAY" ] && [ "$MODE" = apply ]; then
+  echo "REFUSED: a villain playbook applies only through villain_strike or villain_undo." >&2
+  exit 2
+fi
+# The kill switch as the job read it at start (lab-action.yml passes vars.VILLAINS_ENABLED). Only a
+# villain playbook gets it, with LAB_ACTION_VILLAIN=1, and guard.py honours the snapshot only with
+# that marker. Unset or empty means off, and guard.py accepts only the exact word true.
+SWITCH_ENV=()
+if [ -n "$VILLAIN_PLAY" ]; then
+  SWITCH_ENV=(-e "VILLAINS_SWITCH_SNAPSHOT=${VILLAINS_SWITCH_SNAPSHOT:-}" -e LAB_ACTION_VILLAIN=1)
+fi
+# A villain apply runs in a container with a fixed name, so lab-action.yml's cancel step can remove
+# it: a cancel signals only the step's own process, and the container belongs to dockerd.
+NAME_ARGS=()
+CNAME=
+if [ -n "$VILLAIN_PLAY" ] && [ "$MODE" = apply ] && [ -n "${GITHUB_RUN_ID:-}" ]; then
+  CNAME="lab-villain-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT:-1}-${LAB_VILLAIN}"
+  [[ "$CNAME" =~ ^lab-villain-[0-9]+-[0-9]+-(strike|undo)$ ]] || { echo "REFUSED: bad run id for the container name." >&2; exit 2; }
+  NAME_ARGS=(--name "$CNAME")
+fi
+
 for f in "$HOME/.ssh/config" "$HOME/.ssh/lab_runner" "$HOME/.ssh/lab_runner-cert.pub" "$KNOWN_HOSTS"; do
   [ -r "$f" ] || { echo "ABORT: $f is missing; run this through scripts/lab-action.sh." >&2; exit 1; }
 done
@@ -102,7 +145,14 @@ done
 OUT="$(mktemp)"
 LIVE=
 TAG="lab-ansible:$(git -C "$REPO_ROOT" rev-parse --short HEAD 2>/dev/null || echo local)-$$"
-trap 'rm -f "$OUT" "$LIVE"; docker image rm -f "$TAG" >/dev/null 2>&1 || true' EXIT
+cleanup() {
+  [ -z "$CNAME" ] || docker rm -f "$CNAME" >/dev/null 2>&1 || true
+  rm -f "$OUT" "$LIVE"; docker image rm -f "$TAG" >/dev/null 2>&1 || true
+}
+trap cleanup EXIT
+# A TERM or INT ends the run here, and the EXIT trap removes the container with it.
+trap 'exit 143' TERM
+trap 'exit 130' INT
 
 # The live guest list, read before the container starts, from the first node that answers over the
 # pinned host keys. An empty or unreadable list stops the run: a guest with no node cannot be reached.
@@ -154,7 +204,7 @@ echo "--- lab-playbook targets end ---"
 exec ansible-playbook -i inventory/ ${OVERLAY:+-i "$OVERLAY"} "playbooks/$1" --limit "$LIMIT" \
   -e ansible_user=root -e "ansible_ssh_private_key_file=$2" -e ansible_host_key_checking=true ${3:+"$3"} ${4:+-e "$4"}'
 set +e
-docker run --rm --network host --cap-drop ALL --cap-add DAC_OVERRIDE --security-opt no-new-privileges \
+docker run --rm ${NAME_ARGS[@]+"${NAME_ARGS[@]}"} --network host --cap-drop ALL --cap-add DAC_OVERRIDE --security-opt no-new-privileges \
   -v "$REPO_ROOT:/repo:ro" \
   -v "$HOME/.ssh:$HOME/.ssh:ro" \
   -v "$KNOWN_HOSTS:$KNOWN_HOSTS:ro" \
@@ -169,6 +219,7 @@ docker run --rm --network host --cap-drop ALL --cap-add DAC_OVERRIDE --security-
   -e ANSIBLE_PARAMIKO_PTY=false \
   -e ANSIBLE_NOCOLOR=1 \
   -e ANSIBLE_LOCAL_TEMP=/tmp/ansible-local \
+  ${SWITCH_ENV[@]+"${SWITCH_ENV[@]}"} \
   "$TAG" sh -c "$INNER" sh "$NAME" "$HOME/.ssh/lab_runner" "$FLAGS" "$EXTRA" \
   2>&1 | tee "$OUT"
 RC=${PIPESTATUS[0]}

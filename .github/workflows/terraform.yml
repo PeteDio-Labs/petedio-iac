@@ -164,6 +164,7 @@ jobs:
           python3 scripts/test-villain-guard.py
           python3 scripts/test-villain-scorecard.py
           python3 scripts/test-villain-node.py
+          scripts/test-lab-villain-action.sh
           scripts/test-authentik-sync.sh
           scripts/test-seed-authentik-aws.sh
           scripts/test-authentik-standby.sh

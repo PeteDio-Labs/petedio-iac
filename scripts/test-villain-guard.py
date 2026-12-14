@@ -165,6 +165,51 @@ class Live(unittest.TestCase):
             rc = m.main(["preflight", "--now", "2026-11-19T02:45:00-05:00"])
         self.assertEqual(rc, 1); self.assertIn("quiet hours", out.getvalue())
 
+    def snapshot(self, value, monitors, marker="1"):
+        import os
+        from unittest import mock
+        m = load_guard()
+        m.read_kuma = lambda: kuma(*monitors)
+        env = dict(os.environ)
+        env.pop("VILLAINS_SWITCH_SNAPSHOT", None); env.pop("LAB_ACTION_VILLAIN", None)
+        if value is not None:
+            env["VILLAINS_SWITCH_SNAPSHOT"] = value
+        if marker is not None:
+            env["LAB_ACTION_VILLAIN"] = marker
+        def no_gh(*a, **k):
+            raise AssertionError("the guard called gh while a snapshot was set")
+        with mock.patch.dict(os.environ, env, clear=True), mock.patch.object(m.subprocess, "run", no_gh if (value is not None and marker == "1") else self.fake_gh):
+            return self.call(m, "preflight")
+
+    def fake_gh(self, argv, **k):
+        self.gh_calls.append(argv)
+        from types import SimpleNamespace
+        return SimpleNamespace(returncode=0, stdout="false\n", stderr="")
+
+    def setUp(self):
+        self.gh_calls = []
+
+    def test_snapshot_without_the_marker_is_ignored(self):
+        rc, out = self.snapshot("true", [(1, "vault", 1)], marker=None)
+        self.assertEqual(rc, 1); self.assertIn("kill switch is off", out)
+        self.assertEqual(len(self.gh_calls), 1); self.assertIn("gh", self.gh_calls[0][0])
+
+    def test_snapshot_true_passes_without_calling_gh(self):
+        rc, out = self.snapshot("true", [(1, "vault", 1)])
+        self.assertEqual(rc, 0); self.assertIn("from the job-start snapshot", out)
+
+    def test_snapshot_empty_means_off(self):
+        rc, out = self.snapshot("", [(1, "vault", 1)])
+        self.assertEqual(rc, 1); self.assertIn("kill switch is off", out); self.assertIn("(not set)", out)
+
+    def test_snapshot_must_be_exact_true(self):
+        for v in ("True", "TRUE", "yes", "1", "true-ish"):
+            rc, out = self.snapshot(v, [(1, "vault", 1)])
+            self.assertEqual(rc, 1, v); self.assertIn("kill switch is off", out)
+
+    def test_snapshot_trims_whitespace(self):
+        self.assertEqual(self.snapshot(" true\n", [(1, "vault", 1)])[0], 0)
+
     def test_check_json_names_the_universe(self):
         import json
         rc, out = run(GOTHAM + MARVEL, "thanos", "--seed", "2", "--json")
