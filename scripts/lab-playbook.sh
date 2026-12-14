@@ -149,7 +149,7 @@ echo "--- lab-playbook targets ---"
 ansible-playbook -i inventory/ ${OVERLAY:+-i "$OVERLAY"} "playbooks/$1" --limit "$LIMIT" --list-hosts || exit 2
 echo "--- lab-playbook targets end ---"
 exec ansible-playbook -i inventory/ ${OVERLAY:+-i "$OVERLAY"} "playbooks/$1" --limit "$LIMIT" \
-  -e ansible_user=root -e "ansible_ssh_private_key_file=$2" ${3:+"$3"} ${4:+-e "$4"}'
+  -e ansible_user=root -e "ansible_ssh_private_key_file=$2" -e ansible_host_key_checking=true ${3:+"$3"} ${4:+-e "$4"}'
 set +e
 docker run --rm --network host --cap-drop ALL --cap-add DAC_OVERRIDE --security-opt no-new-privileges \
   -v "$REPO_ROOT:/repo:ro" \
@@ -163,7 +163,6 @@ docker run --rm --network host --cap-drop ALL --cap-add DAC_OVERRIDE --security-
   -e ANSIBLE_SSH_ARGS="-F $HOME/.ssh/config -o ControlMaster=auto -o ControlPersist=60s" \
   -e ANSIBLE_TRANSFORM_INVALID_GROUP_CHARS=ignore \
   -e ANSIBLE_PARAMIKO_LOOK_FOR_KEYS=false \
-  -e ANSIBLE_HOST_KEY_CHECKING=true \
   -e ANSIBLE_NOCOLOR=1 \
   -e ANSIBLE_LOCAL_TEMP=/tmp/ansible-local \
   "$TAG" sh -c "$INNER" sh "$NAME" "$HOME/.ssh/lab_runner" "$FLAGS" "$EXTRA" \
