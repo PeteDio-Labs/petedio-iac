@@ -1,0 +1,14 @@
+# Playbooks that lab-action.yml may point at guests, with the inventory groups each may reach (PET-898).
+# One line each: `<playbook name> <group>[:<group>...]`. The name must also be in scripts/lab-playbooks.txt,
+# so the guard, the check with no approval and the lab-write tap for apply all apply as before.
+#
+# A guest is reached through its node: the runner's lab-runner certificate opens SSH to the node as
+# root, and the community.proxmox.proxmox_pct_remote connection runs `pct exec <vmid>` there. No guest
+# SSH key and no guest certificate is involved (scripts/lab-guest-inventory.py builds the connection).
+# Only LXC containers that run are reachable. A group may hold only hosts named `<name>-<vmid>`.
+#
+# Before you add a line, read each task in the playbook's tree as a guest task: a check is free of
+# approval, and it reads the guest. A task that needs a Vault token, an AppRole file or a
+# secret on the runner cannot run here, because the runner holds none.
+# authentik is left off: its static connection in inventory/hosts.yml already uses pct, and its plays target pve03.
+base/guest-reach.yml runner:runner_write:vault:postgres:plane:minio:minio_data:ollama
