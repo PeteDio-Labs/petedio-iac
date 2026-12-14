@@ -9,6 +9,8 @@
 # Discord bot API. It shares fate with the metrics host, which lab-watchdog does not watch: the
 # script posts when the store itself stops answering.
 
+# backup_hold: true keeps a page back while the pve03 backup job runs (02:40-03:20 ET, guests stop). The
+# run after the window pages if the series still fires.
 # severity (default digest): page = its own DM now; digest = one DM per run, held in the quiet window
 # (02:30-03:30 ET, the backup window); log = the Loki event only. A series that resolved under six
 # hours ago does not notify again when it fires. See the "Alert digest" mock, option B (PET digest).
@@ -19,12 +21,14 @@ metric_alerts_interval: "5min"
 metric_alerts_rules:
   - name: coverage
     severity: page
+    backup_hold: true
     summary: "Fewer than 15 node exporters answer, so the other rules may be reading an empty store"
     # `or vector(0)` matters: with no node targets, count() returns nothing and the rule would read green.
     expr: '(count(up{job="node"} == 1) or vector(0)) < 15'
     for_runs: 2
   - name: host-down
     severity: page
+    backup_hold: true
     summary: "A node exporter does not answer"
     expr: 'up{job="node"} == 0'
     for_runs: 3
