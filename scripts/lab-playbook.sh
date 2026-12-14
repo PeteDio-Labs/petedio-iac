@@ -158,6 +158,7 @@ docker run --rm --network host --cap-drop ALL --cap-add DAC_OVERRIDE --security-
   -e GUEST_GROUPS="$GUEST_GROUPS" \
   -e ANSIBLE_SSH_ARGS="-F $HOME/.ssh/config -o ControlMaster=auto -o ControlPersist=60s" \
   -e ANSIBLE_TRANSFORM_INVALID_GROUP_CHARS=ignore \
+  -e ANSIBLE_PARAMIKO_LOOK_FOR_KEYS=false \
   -e ANSIBLE_NOCOLOR=1 \
   -e ANSIBLE_LOCAL_TEMP=/tmp/ansible-local \
   "$TAG" sh -c "$INNER" sh "$NAME" "$HOME/.ssh/lab_runner" "$FLAGS" "$EXTRA" \
