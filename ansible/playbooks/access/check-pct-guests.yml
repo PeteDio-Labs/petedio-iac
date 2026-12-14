@@ -1,0 +1,26 @@
+---
+# access/check-pct-guests.yml — prove a run reaches each guest in `pct_guests` with no SSH into it. (PET-898)
+#
+#   scripts/lab-action.sh playbook_check access/check-pct-guests.yml   (lab-action.yml, no approval)
+#
+# WHAT IT PROVES. Each guest answers over `community.proxmox.proxmox_pct_remote`: the lab-runner
+# certificate opens root on the guest's node, and `pct exec` runs the command inside the guest. The
+# guest's own sshd is not involved, so a guest with `PermitRootLogin no` answers too.
+#
+# WHAT IT CHANGES. Nothing. Both tasks read. The command task runs in a check as well, so a check
+# is a real reach test, not a skipped one. It prints the guest's name and its uid, never a file.
+- name: Reach each pct guest through its node
+  hosts: pct_guests
+  gather_facts: false
+  tasks:
+    - name: Read the user the guest runs this as
+      ansible.builtin.command: id -u
+      register: guest_uid
+      changed_when: false
+      check_mode: false  # lab-action: read-only
+
+    - name: Fail unless the guest answered as root
+      ansible.builtin.assert:
+        that: guest_uid.stdout | trim == '0'
+        success_msg: "{{ inventory_hostname }} answered through pct exec as uid 0."
+        fail_msg: "{{ inventory_hostname }} answered as uid {{ guest_uid.stdout | trim }}, not root."

@@ -10,7 +10,10 @@
 # clean check at the same commit.
 #
 # SCOPE. The certificate opens root on pve01, pve02 and pve03 only, so every run is limited to the
-# node groups. scripts/lab-playbook-guard.py refuses a playbook that is not in
+# node groups and to `pct_guests`. A pct guest is reached with no SSH into it: the
+# community.proxmox.proxmox_pct_remote connection opens SSH to the guest's node with the same
+# certificate and runs `pct exec`. That grants no reach beyond node root, which already includes
+# every guest on the node (PET-898). scripts/lab-playbook-guard.py refuses a playbook that is not in
 # scripts/lab-playbooks.txt, or whose tree has an unmarked `check_mode` that is not true, because
 # such a task runs for real inside a check.
 #
@@ -21,6 +24,10 @@
 # that missed a host it should have reached, or had any failed or unreachable host, exits
 # non-zero, and so does a playbook that targets no node. A check skips command and shell tasks,
 # which is where most guest steps live, so a check's changed=0 is not a promise.
+#
+# GUEST HOST KEYS. The plugin uses paramiko, which reads /etc/ssh/ssh_known_hosts. The container
+# mounts the pinned node file there read-only, and the plugin refuses an unpinned node key rather than
+# adding it. Paramiko reads the certificate next to the key (lab_runner-cert.pub) by itself.
 #
 # PINS. The image starts from python:3.12-slim by digest and installs
 # scripts/lab-ansible-requirements.txt with hashes. The `ansible` package there bundles the
@@ -39,7 +46,7 @@ MODE="${1:-}"
 NAME="${2:-}"
 REPO_ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 KNOWN_HOSTS="${LAB_KNOWN_HOSTS:-/etc/ssh/lab-node-known-hosts}"
-LIMIT='proxmox:pve_new:pve_gpu'
+LIMIT='proxmox:pve_new:pve_gpu:pct_guests'
 
 case "$MODE" in
   check) FLAGS=--check ;;
@@ -107,11 +114,14 @@ docker run --rm --network host --cap-drop ALL --cap-add DAC_OVERRIDE --security-
   -v "$REPO_ROOT:/repo:ro" \
   -v "$HOME/.ssh:$HOME/.ssh:ro" \
   -v "$KNOWN_HOSTS:$KNOWN_HOSTS:ro" \
+  -v "$KNOWN_HOSTS:/etc/ssh/ssh_known_hosts:ro" \
   -w /repo/ansible \
   -e LIMIT="$LIMIT" \
   -e ANSIBLE_SSH_ARGS="-F $HOME/.ssh/config -o ControlMaster=auto -o ControlPersist=60s" \
   -e ANSIBLE_TRANSFORM_INVALID_GROUP_CHARS=ignore \
   -e ANSIBLE_NOCOLOR=1 \
+  -e ANSIBLE_PARAMIKO_LOOK_FOR_KEYS=false \
+  -e ANSIBLE_HOST_KEY_CHECKING=true \
   -e ANSIBLE_LOCAL_TEMP=/tmp/ansible-local \
   "$TAG" sh -c "$INNER" sh "$NAME" "$HOME/.ssh/lab_runner" "$FLAGS" "$EXTRA" \
   2>&1 | tee "$OUT"
