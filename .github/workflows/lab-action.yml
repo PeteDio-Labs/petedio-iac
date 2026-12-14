@@ -118,7 +118,7 @@ jobs:
         env:
           # playbook_apply checks here first; the apply job runs only after this job passes. The
           # villain actions keep their name: in this job lab-action.sh runs them in check mode, which
-          # strikes nothing, with the same seed, so the check prints the pick the strike will make.
+          # strikes nothing, with the same seed. With a seed, the check's pick is the strike's pick.
           ACTION: ${{ inputs.action == 'playbook_apply' && 'playbook_check' || inputs.action }}
           TARGET: ${{ inputs.target }}
           PROBE_ARGS: ${{ inputs.args }}
@@ -198,7 +198,7 @@ jobs:
         # lab-action.sh. -w makes setsid wait and return the action's exit code.
         run: |
           # shellcheck disable=SC2016 # $$ and $@ belong to the inner shell
-          setsid -w bash -c 'echo "$$" > "$RUNNER_TEMP/lab-action.pgid"; exec scripts/lab-action.sh "$@"' \
+          setsid -w bash -c 'echo "$$" > "$RUNNER_TEMP/lab-action.pgid" || exit 1; exec scripts/lab-action.sh "$@"' \
             lab-action "$ACTION" "$TARGET" "$ARGS"
 
       # A cancelled strike may stop between the strike and its own undo, because a killed play skips
@@ -211,6 +211,13 @@ jobs:
         if: cancelled() && inputs.action == 'villain_strike' && steps.act.outcome != 'skipped'
         shell: bash
         run: |
+          # The action buffers the play's output and prints it at the end, so a cancel would lose
+          # the pick and the strike time. Print it first, masked as lab-action.sh masks it.
+          for f in "$RUNNER_TEMP"/lab-action.*/out.txt; do
+            [ -f "$f" ] || continue
+            echo "--- play output so far ($f) ---"
+            sed -E -e 's/\x1b\[[0-9;]*m//g' -e 's/\b[A-Za-z0-9_-]{32,}\b/[masked]/g' "$f"
+          done
           PG="$(cat "$RUNNER_TEMP/lab-action.pgid" 2>/dev/null || true)"
           if [[ "$PG" =~ ^[0-9]+$ ]] && [ "$PG" -gt 1 ]; then
             kill -TERM -- "-$PG" 2>/dev/null || true

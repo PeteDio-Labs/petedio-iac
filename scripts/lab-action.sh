@@ -40,6 +40,8 @@ ACTION="${1:-}"
 TARGET="${2:-}"
 PROBE_ARGS="${3:-}"
 REPO_ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+# Only the villain branch below sets these; an inherited value never reaches lab-playbook.sh.
+unset LAB_VILLAIN LAB_VILLAIN_SEED
 
 # repo_vars (PET-884) reads the repository variables the workflow passes in. It reaches no node and
 # signs nothing, so it runs before the Vault and SSH setup. The allowlist is a file of names, and
