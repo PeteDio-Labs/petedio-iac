@@ -46,7 +46,9 @@ and nothing else, so the guest steps run through `pct` on pve03.
 - **The kill switch is the repository variable `VILLAINS_ENABLED`** on `petedio-iac`, set in the
   GitHub web UI under **Settings > Secrets and variables > Actions > Variables**. A strike runs only
   while it reads exactly `true`. A missing variable is off, and a failed read is a refusal. The
-  striker does not pass it, so it is a second hand.
+  striker does not pass it, so it is a second hand. Run by hand, `guard.py` reads it through the
+  GitHub API. In `lab-action.yml` it reads the job's snapshot, `VILLAINS_SWITCH_SNAPSHOT`, taken from
+  the `vars` context when the job starts, because the job's token cannot read variables.
 - A strike also needs `-e villain_enabled=true`, so nobody strikes by running the play bare.
 - **Preflight** (`guard.py preflight`) refuses while the switch is off, during the 02:15 to 03:30
   Eastern backup window, and while any non-decoy Kuma monitor is down or pending. A strike during a
@@ -69,13 +71,30 @@ and nothing else, so the guest steps run through `pct` on pve03.
 - **The hold and the undo.** After the strike, the play holds for `villain_hold_minutes` (5) and reads
   the switch every 30 seconds. Then, in an `always` block, it undoes every victim; `villain-undo` cancels each
   victim's timer once the decoy is back. A refused strike never armed, so it undoes nothing. The undo runs when the hold ends, when you turn the switch off, and when any step fails.
-  A run killed outright (Ctrl-C, a cancelled job) skips `always`; the dead-man covers that case.
+  A run killed outright (Ctrl-C, a cancelled job) skips `always`. In `lab-action.yml`, the apply job's
+  last step runs `villain_undo` after a cancelled or failed strike, and the dead-man covers the rest.
 - The decoys and the gateway are excluded from pve03's nightly backup. They are throwaway.
 - Vault 223 and Authentik 119 are on the denylist and never join a group.
-- The playbooks are not on `scripts/lab-playbooks.txt`. Adding them is a trust-boundary change
-  that needs Pedro's approval in plain words.
+- Only `villain/joker.yml` and `villain/thanos.yml` are on `scripts/lab-playbooks.txt` (round 1).
+  Adding another villain is a trust-boundary change that needs Pedro's approval in plain words.
+- `lab-playbook.sh` refuses a villain playbook in a plain `playbook_apply`. Only `villain_strike`
+  and `villain_undo` apply one, and only in the `apply` job, behind the `lab-write` tap.
 
 ## Run order
+
+### From lab-action, the usual way
+
+1. Pedro sets `VILLAINS_ENABLED` to `true` in the GitHub web UI.
+2. A thread dispatches `lab-action.yml` with `action=villain_strike`, `target=joker` or `thanos`,
+   and, to replay a pick, `args=seed=<digits>`. The `run` job checks the playbook in check mode and
+   prints the preflight and the pick. The `apply` job waits for Pedro's tap on `lab-write`.
+3. After the tap, the job strikes, holds 5 minutes and undoes. The play reads the switch snapshot
+   from step 1 only, so to end the hold early, cancel the run: the job's last step puts the decoys
+   back. A strike the preflight refuses, for example in quiet hours, fails and changes nothing.
+4. The thread reads Kuma for the victims, or runs the scorecard below from a host that reaches Kuma.
+5. `action=villain_undo` puts every decoy back, behind the same tap. It takes no seed.
+
+### By hand, from a host
 
 1. `ansible-playbook playbooks/villain/joker.yml --check` prints the preflight verdict and the pick,
    and touches nothing.
@@ -86,8 +105,8 @@ and nothing else, so the guest steps run through `pct` on pve03.
    reads Kuma and exits non-zero when a victim was never seen down or never came back.
 5. Pedro sets `VILLAINS_ENABLED` back to `false`.
 
-To end a strike early, turn `VILLAINS_ENABLED` off: the hold ends within 30 seconds and the undo
-runs. To put every decoy back by hand, run the play with `-e villain_undo=true`.
+To end a hand-run strike early, turn `VILLAINS_ENABLED` off: the hold ends within 30 seconds and the
+undo runs. To put every decoy back by hand, run the play with `-e villain_undo=true`.
 
 Kuma checks each decoy's sshd through the gateway, at `192.168.50.214:10<vmid>` (`decoy-<group>-<vmid>`). To add them, dispatch
 `deploy-uptime-kuma.yml` after step 4. Discord is not read by the scorecard; pass `--discord`.

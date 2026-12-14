@@ -35,6 +35,7 @@ Refusals exit non-zero. An empty allowlist is a refusal, not a clean result.
 """
 import argparse
 import json
+import os
 import random
 import subprocess
 import sys
@@ -84,8 +85,16 @@ class Refused(Exception):
     pass
 
 
+# lab-action.yml reads the variable at job start through the `vars` context, because the job's
+# token cannot read variables through the API, and passes it here. A snapshot cannot change during a
+# hold, so in that workflow the way to end a hold early is to cancel the run: its last step undoes.
+SNAPSHOT_ENV = "VILLAINS_SWITCH_SNAPSHOT"
+
+
 def read_switch():
     """Return the switch's raw value, '' when the variable does not exist. Raise Refused on a failed read."""
+    if SNAPSHOT_ENV in os.environ:
+        return os.environ[SNAPSHOT_ENV].strip()
     try:
         p = subprocess.run(["gh", "api", f"repos/{SWITCH_REPO}/actions/variables/{SWITCH_VAR}", "--jq", ".value"],
                            capture_output=True, text=True, timeout=30)
@@ -96,6 +105,10 @@ def read_switch():
             return ""
         raise Refused(f"could not read {SWITCH_VAR}: gh exited {p.returncode}")
     return p.stdout.strip()
+
+
+def switch_source():
+    return "the job-start snapshot" if SNAPSHOT_ENV in os.environ else "the GitHub API"
 
 
 def switch_on():
@@ -219,7 +232,7 @@ def main(argv=None):
         except Refused as e:
             print(f"villain-guard: REFUSED: {e}", file=sys.stderr)
             return 1
-        print(f"villain-guard: read {SWITCH_VAR}={value}: kill switch {'ON' if on else 'OFF'}")
+        print(f"villain-guard: read {SWITCH_VAR}={value} from {switch_source()}: kill switch {'ON' if on else 'OFF'}")
         return 0 if on else 1
     if a.mode == "preflight":
         try:
@@ -236,7 +249,7 @@ def main(argv=None):
         except Refused as e:
             print(f"villain-guard: REFUSED: {e}", file=sys.stderr)
             return 1
-        print(f"villain-guard: preflight ok: {SWITCH_VAR}=true; Kuma read {read} monitors, "
+        print(f"villain-guard: preflight ok: {SWITCH_VAR}=true from {switch_source()}; Kuma read {read} monitors, "
               f"{examined} non-decoy, 0 down")
         return 0
     if a.mode == "undo-list":

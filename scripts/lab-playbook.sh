@@ -68,6 +68,38 @@ if [ -n "${LAB_PATCH_ONLY:-}${LAB_PATCH_KNOWN:-}" ]; then
   EXTRA="{\"security_patch_only_vmids\":[${LAB_PATCH_ONLY:-}],\"security_patch_known_vmids\":[${LAB_PATCH_KNOWN:-}],\"security_patch_require_fresh_backup\":true}"
 fi
 
+# VILLAIN VARIABLES (PET-954). Only lab-action.sh's villain_strike and villain_undo set LAB_VILLAIN,
+# and only for an apply of a villain playbook. A villain playbook in any other apply is refused, so
+# playbook_apply cannot run one. The seed is digits only. A check of a villain playbook needs no
+# variable: check mode strikes nothing.
+VILLAIN_PLAY=
+[[ "$NAME" =~ ^villain/ ]] && VILLAIN_PLAY=1
+if [ -n "${LAB_VILLAIN:-}" ]; then
+  [ -n "$VILLAIN_PLAY" ] && [ "$MODE" = apply ] && [ -z "$EXTRA" ] \
+    || { echo "REFUSED: villain variables apply only to an apply of a villain playbook." >&2; exit 2; }
+  case "$LAB_VILLAIN" in
+    strike)
+      if [ -n "${LAB_VILLAIN_SEED:-}" ]; then
+        [[ "$LAB_VILLAIN_SEED" =~ ^[0-9]{1,10}$ ]] || { echo "REFUSED: the villain seed must be digits." >&2; exit 2; }
+        EXTRA="{\"villain_enabled\":true,\"villain_seed\":\"$LAB_VILLAIN_SEED\"}"
+      else
+        EXTRA='{"villain_enabled":true}'
+      fi ;;
+    undo) [ -z "${LAB_VILLAIN_SEED:-}" ] || { echo "REFUSED: an undo takes no seed." >&2; exit 2; }
+          EXTRA='{"villain_undo":true}' ;;
+    *) echo "REFUSED: LAB_VILLAIN must be strike or undo." >&2; exit 2 ;;
+  esac
+elif [ -n "$VILLAIN_PLAY" ] && [ "$MODE" = apply ]; then
+  echo "REFUSED: a villain playbook applies only through villain_strike or villain_undo." >&2
+  exit 2
+fi
+# The kill switch as the job read it at start (lab-action.yml passes vars.VILLAINS_ENABLED). Only a
+# villain playbook gets it. Unset or empty means off, and guard.py accepts only the exact word true.
+SWITCH_ENV=()
+if [ -n "$VILLAIN_PLAY" ]; then
+  SWITCH_ENV=(-e "VILLAINS_SWITCH_SNAPSHOT=${VILLAINS_SWITCH_SNAPSHOT:-}")
+fi
+
 for f in "$HOME/.ssh/config" "$HOME/.ssh/lab_runner" "$HOME/.ssh/lab_runner-cert.pub" "$KNOWN_HOSTS"; do
   [ -r "$f" ] || { echo "ABORT: $f is missing; run this through scripts/lab-action.sh." >&2; exit 1; }
 done
@@ -113,6 +145,7 @@ docker run --rm --network host --cap-drop ALL --cap-add DAC_OVERRIDE --security-
   -e ANSIBLE_TRANSFORM_INVALID_GROUP_CHARS=ignore \
   -e ANSIBLE_NOCOLOR=1 \
   -e ANSIBLE_LOCAL_TEMP=/tmp/ansible-local \
+  ${SWITCH_ENV[@]+"${SWITCH_ENV[@]}"} \
   "$TAG" sh -c "$INNER" sh "$NAME" "$HOME/.ssh/lab_runner" "$FLAGS" "$EXTRA" \
   2>&1 | tee "$OUT"
 RC=${PIPESTATUS[0]}
