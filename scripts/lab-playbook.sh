@@ -28,6 +28,9 @@
 # PARAMIKO. The guest connection plugin uses paramiko, not ssh, so it ignores the generated ssh config.
 # It reads host keys from /etc/ssh/ssh_known_hosts, which receives the same pinned file, and it loads
 # the certificate that sits beside the private key as lab_runner-cert.pub. Host-key checking stays on.
+# The certificate has no pty extension (ssh.tf, "No pty"), and the plugin asks for one by default, which
+# the node refuses with "Channel closed" (first live run, 49237883273). PTY=false drops the request. A
+# guest play then needs no sudo, which wants a pty: `pct exec` already runs as root.
 #
 # PINS. The image starts from python:3.12-slim by digest and installs
 # scripts/lab-ansible-requirements.txt with hashes. The `ansible` package there bundles the
@@ -163,6 +166,7 @@ docker run --rm --network host --cap-drop ALL --cap-add DAC_OVERRIDE --security-
   -e ANSIBLE_SSH_ARGS="-F $HOME/.ssh/config -o ControlMaster=auto -o ControlPersist=60s" \
   -e ANSIBLE_TRANSFORM_INVALID_GROUP_CHARS=ignore \
   -e ANSIBLE_PARAMIKO_LOOK_FOR_KEYS=false \
+  -e ANSIBLE_PARAMIKO_PTY=false \
   -e ANSIBLE_NOCOLOR=1 \
   -e ANSIBLE_LOCAL_TEMP=/tmp/ansible-local \
   "$TAG" sh -c "$INNER" sh "$NAME" "$HOME/.ssh/lab_runner" "$FLAGS" "$EXTRA" \
