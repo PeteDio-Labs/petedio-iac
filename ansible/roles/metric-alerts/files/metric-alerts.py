@@ -74,18 +74,29 @@ def post(text, severity="page"):
 # seals Vault around 02:45 ET). A series that resolved less than FLAP_HOLD ago does not notify again.
 QUIET = os.environ.get("METRIC_ALERTS_QUIET", "02:30-03:30")
 QUIET_TZ = os.environ.get("METRIC_ALERTS_QUIET_TZ", "America/New_York")
+# The pve03 backup job stops guests from 02:40 to 03:20 ET, so a rule marked backup_hold (host-down,
+# coverage) cannot page inside that window. The run after the window pages if the host is still down.
+BACKUP = os.environ.get("METRIC_ALERTS_BACKUP", "02:40-03:20")
 FLAP_HOLD = int(os.environ.get("METRIC_ALERTS_FLAP_HOLD", str(6 * 3600)))
 
 
-def in_quiet(ts):
-    """True when ts falls inside the quiet window. An empty QUIET turns the window off."""
-    if not QUIET:
+def in_window(ts, window):
+    """True when ts falls inside window ("HH:MM-HH:MM" in QUIET_TZ). An empty window is off."""
+    if not window:
         return False
     from datetime import datetime
     from zoneinfo import ZoneInfo
-    start, end = [int(h) * 60 + int(mm) for h, mm in (x.split(":") for x in QUIET.split("-"))]
+    start, end = [int(h) * 60 + int(mm) for h, mm in (x.split(":") for x in window.split("-"))]
     t = datetime.fromtimestamp(ts, ZoneInfo(QUIET_TZ))
     return start <= t.hour * 60 + t.minute < end
+
+
+def in_quiet(ts):
+    return in_window(ts, QUIET)
+
+
+def in_backup(ts):
+    return in_window(ts, BACKUP)
 
 
 def event_id(key, since):
@@ -128,20 +139,23 @@ def digest_post(text):
     return post(text, "digest")
 
 
-def evaluate(rules, state, query_fn=query, post_fn=post, mode="run", event_fn=push_event, now=time.time, quiet_fn=in_quiet, digest_fn=None):
+def evaluate(rules, state, query_fn=query, post_fn=post, mode="run", event_fn=push_event, now=time.time, quiet_fn=in_quiet, digest_fn=None, backup_fn=in_backup):
     """Run every rule once. Returns (exit_code, lines_printed)."""
     rc, lines = 0, []
     new_state = {}
     failed = 0
     outbox = []  # (severity, text, revert): flushed after the rules, so one run is one digest DM
     quiet = quiet_fn(now())
+    backup = backup_fn(now())
     old_holds = {k: v for k, v in state.get("holds{}", {}).items() if now() - v < FLAP_HOLD}
     holds = dict(old_holds)
 
-    def notify(sev, text, revert):
+    def notify(sev, text, revert, rule=None):
         """True: queued. None: held back this run, the next run tries again. A queued message that
         later fails to post calls revert, so its marker is not left set for a post that never arrived."""
         if sev != "page" and quiet:
+            return None
+        if backup and rule and rule.get("backup_hold"):
             return None
         outbox.append((sev, text, revert))
         return True
@@ -186,7 +200,7 @@ def evaluate(rules, state, query_fn=query, post_fn=post, mode="run", event_fn=pu
                         lines.append("rule %s: %s held, it resolved less than %d hours ago" % (rule["name"], key, FLAP_HOLD // 3600))
                     else:
                         res = notify(sev, "FIRING: %s." % describe(rule, series),
-                                     lambda k=key: new_state[k].update(posted=False))
+                                     lambda k=key: new_state[k].update(posted=False), rule)
                         posted = res is True
             new_state[key] = {"runs": runs, "posted": posted, "since": since, "logged": logged,
                               "decoy": decoy, "host": series["metric"].get("host", ""),
