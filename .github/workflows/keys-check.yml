@@ -52,6 +52,13 @@ jobs:
           python3 scripts/test-lab-window.py | tee window-test.log
           ! grep -q '^FAIL' window-test.log
           grep -c '^ok' window-test.log
+      - name: Drive the guest inventory overlay against a fake cluster
+        shell: bash
+        run: |
+          set -o pipefail
+          python3 scripts/test-lab-guest-inventory.py | tee guest-inv-test.log
+          ! grep -q '^FAIL' guest-inv-test.log
+          grep -c '^ok' guest-inv-test.log
       - name: Drive the villain guard
         run: python3 scripts/test-villain-guard.py
       - name: Drive the villain node scripts

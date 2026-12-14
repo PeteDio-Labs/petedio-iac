@@ -13,3 +13,13 @@ Source: `.github/workflows/lab-action.yml`
 | **Run it** | `gh workflow run lab-action.yml --ref main -f action=lab_verify -f pet=PET-<n>`, then read the run log. For `playbook_apply`, post the run link and Pedro taps approve. |
 
 A check cannot see `command` and `shell` tasks, because Ansible skips them in check mode. Read the check's skipped count, not only its changed count, before you approve an apply.
+
+## Guest playbooks (PET-898)
+
+A playbook reaches guests when `scripts/lab-guest-playbooks.txt` names it with the inventory groups it may reach. It must also be in `scripts/lab-playbooks.txt`, so the guard, the free check and the `lab-write` tap for apply all apply.
+
+No guest SSH key or certificate is involved. `scripts/lab-playbook.sh` reads the live guest list from a node over the pinned host keys. `scripts/lab-guest-inventory.py` then gives each guest in those groups the `community.proxmox.proxmox_pct_remote` connection: SSH to the guest's node as root with the `lab-runner` certificate, then `pct exec <vmid>`. The plugin uses paramiko, so the image pins `paramiko`, `bcrypt`, `pynacl` and `invoke`, and the pinned host-key file is also mounted at `/etc/ssh/ssh_known_hosts`.
+
+The run stops, with the host named, when a guest has no `-<vmid>` suffix, is not in the cluster list, is stopped or is a QEMU VM. A guest play that needs a Vault token or an AppRole file cannot run here, because the runner holds neither.
+
+To prove the path, dispatch `action=playbook_check`, `target=base/guest-reach.yml`. Read the recap: every guest in the groups must appear, with `failed=0` and `unreachable=0`.
