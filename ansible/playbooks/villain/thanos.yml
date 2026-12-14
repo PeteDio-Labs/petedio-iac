@@ -10,7 +10,8 @@
 #
 # A strike runs only while Pedro's repository variable VILLAINS_ENABLED reads true and Kuma shows no
 # real monitor down. It arms a dead-man timer on the node first, holds villain_hold_minutes, then
-# always undoes. Turning VILLAINS_ENABLED off ends a hand-run hold early; in lab-action, cancel the run. -e villain_seed=N replays a pick. See docs/lab-villains.md.
+# always undoes. Turning VILLAINS_ENABLED off ends a hand-run hold early; in lab-action, cancel the run.
+# -e villain_seed=N replays a pick. See docs/lab-villains.md.
 - name: Run thanos against the decoys
   hosts: pve02
   become: false

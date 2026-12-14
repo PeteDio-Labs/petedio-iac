@@ -118,7 +118,8 @@
       {{ 'undo' if villain_undo | bool else villain_name }}: {{ villain_victims | length }} victim(s),
       seed {{ villain_seed_used }}, {{ ansible_check_mode | ternary('check mode, nothing runs', 'live') }}.
       {% for v in villain_victims %}{{ v.vmid }} {{ v.name }} {{ v.fault | default('undo') }}{{ '; ' if not loop.last }}{% endfor %}
-      {{ '' if villain_undo | bool else 'Hold ' ~ villain_hold_minutes ~ ' min, then the undo runs. To end it early, cancel the lab-action run, or turn VILLAINS_ENABLED off for a hand run.' }}
+      {{ '' if villain_undo | bool else 'Hold ' ~ villain_hold_minutes ~ ' min, then the undo runs.' }}
+      {{ '' if villain_undo | bool else 'To end it early, cancel the lab-action run, or turn VILLAINS_ENABLED off for a hand run.' }}
   run_once: true
 
 # A dry run reads what a strike would read, under the same lock, and changes nothing. It copies the
