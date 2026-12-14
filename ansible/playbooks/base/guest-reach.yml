@@ -1,0 +1,33 @@
+---
+# base/guest-reach.yml — read each guest's OS and uptime through its node, to prove the guest path (PET-898).
+#
+#   scripts/lab-action.sh playbook_check base/guest-reach.yml
+#
+# lab-action.yml reaches a guest with no SSH to it: the runner's certificate opens its node, and
+# the community.proxmox.proxmox_pct_remote connection runs `pct exec` there. This play changes nothing.
+# It reads the OS release and the uptime from every guest in the groups that scripts/lab-guest-playbooks.txt
+# names for it, and fails a host that reports no OS. A run that reaches no guest fails in lab-playbook.sh,
+# because the recap holds fewer hosts than --list-hosts named.
+
+- name: Read each guest through its node
+  hosts: runner:runner_write:vault:postgres:plane:minio:minio_data:ollama
+  become: false
+  gather_facts: false
+  tasks:
+    - name: Read the OS release
+      ansible.builtin.command: cat /etc/os-release
+      register: guest_os
+      changed_when: false
+      check_mode: false  # lab-action: read-only
+
+    - name: Read the uptime
+      ansible.builtin.command: cat /proc/uptime
+      register: guest_uptime
+      changed_when: false
+      check_mode: false  # lab-action: read-only
+
+    - name: Check the guest reported an OS
+      ansible.builtin.assert:
+        that: guest_os.stdout is search('^ID=', multiline=True)
+        success_msg: "{{ inventory_hostname }} answered through its node, up {{ (guest_uptime.stdout.split()[0] | float / 3600) | round(1) }} hours"
+        fail_msg: "{{ inventory_hostname }} returned no OS release"
