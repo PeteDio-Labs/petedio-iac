@@ -277,6 +277,19 @@ check("window parser reads 02:40-03:20 ET", m.in_window(__import__("calendar").t
 check("host-down and coverage carry backup_hold",
       all([r for r in rules_yaml if r["name"] == n][0].get("backup_hold") for n in ("host-down", "coverage")))
 
+# PET-1004 review: the store-down page also waits out the backup window and the run says so.
+posts.clear()
+def boom(expr):
+    raise RuntimeError("down")
+st = {"store{}": {"runs": 1, "posted": False}}
+rc, lines, st2 = m.evaluate(RULES, st, query_fn=boom, post_fn=fake_post, mode="run", quiet_fn=lambda ts: False,
+                            backup_fn=lambda ts: True, event_fn=lambda *a: True)
+check("a store-down page waits inside the backup window", posts == [] and st2["store{}"]["posted"] is False, str(st2))
+check("a held page shows in the run output", any("backup window: 1 page held (store)" in l for l in lines), str(lines))
+rc, lines, st3 = m.evaluate(RULES, st2, query_fn=boom, post_fn=fake_post, mode="run", quiet_fn=lambda ts: False,
+                            backup_fn=lambda ts: False, event_fn=lambda *a: True)
+check("the store-down page goes out after the window", len(posts) == 1 and "answers no query" in posts[0], str(posts))
+
 server.shutdown()
 
 print("\n%d failure(s)" % len(failures))

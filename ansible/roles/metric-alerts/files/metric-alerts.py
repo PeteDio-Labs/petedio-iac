@@ -147,6 +147,7 @@ def evaluate(rules, state, query_fn=query, post_fn=post, mode="run", event_fn=pu
     outbox = []  # (severity, text, revert): flushed after the rules, so one run is one digest DM
     quiet = quiet_fn(now())
     backup = backup_fn(now())
+    backup_held = []
     old_holds = {k: v for k, v in state.get("holds{}", {}).items() if now() - v < FLAP_HOLD}
     holds = dict(old_holds)
 
@@ -156,6 +157,7 @@ def evaluate(rules, state, query_fn=query, post_fn=post, mode="run", event_fn=pu
         if sev != "page" and quiet:
             return None
         if backup and rule and rule.get("backup_hold"):
+            backup_held.append(rule["name"])
             return None
         outbox.append((sev, text, revert))
         return True
@@ -229,7 +231,9 @@ def evaluate(rules, state, query_fn=query, post_fn=post, mode="run", event_fn=pu
     prev = state.get("store{}", {"runs": 0, "posted": False})
     if rules and failed == len(rules):
         runs, posted = prev["runs"] + 1, prev["posted"]
-        if mode == "run" and runs >= 2 and not posted:
+        if mode == "run" and runs >= 2 and not posted and backup:
+            backup_held.append("store")  # the backup job may have stopped this host: the next run decides
+        elif mode == "run" and runs >= 2 and not posted:
             posted = True
             outbox.append(("page", "FIRING: the metrics store at %s answers no query." % PROM,
                            lambda: new_state.__setitem__("store{}", {"runs": runs, "posted": False})))
@@ -254,6 +258,9 @@ def evaluate(rules, state, query_fn=query, post_fn=post, mode="run", event_fn=pu
         lines.append("sent %d page, %d digest line%s%s" % (
             len([o for o in outbox if o[0] == "page"]), len(digest), "" if len(digest) == 1 else "s",
             " (quiet window: digest held)" if quiet else ""))
+        if backup_held:
+            lines.append("backup window: %d page%s held (%s)" % (
+                len(backup_held), "" if len(backup_held) == 1 else "s", ", ".join(sorted(set(backup_held)))))
         if holds:
             new_state["holds{}"] = holds
     return rc, lines, new_state
