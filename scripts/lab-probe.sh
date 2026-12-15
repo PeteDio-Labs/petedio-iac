@@ -374,7 +374,7 @@ fi
 # Without host=, it prints the 30 largest (host, unit, level) series in the window with a count each. With
 # host=<name>, it reads up to 5000 of that host's newest lines, replaces digits and hex runs with N, and prints
 # the 25 most common line shapes with a count, each cut to 160 characters and with token-shaped strings
-# replaced by [redacted]. The last line says how many series or lines were read and whether the line cap
+# replaced by [redacted] before the digits are masked. The last line says how many series or lines were read and whether the line cap
 # cut the read, so an empty answer reads as "0", exits 1, and never passes. Label values and text print with
 # control characters replaced and ":" broken, so a pushed fake line cannot forge a summary.
 REMOTE_LOKI_TOP='import collections, json, re, sys, time, urllib.parse, urllib.request
@@ -397,7 +397,7 @@ tok = re.compile(r"[A-Za-z0-9_\-]{32,}")
 for st in res:
     for ts, line in st["values"]:
         n += 1
-        shapes[tok.sub("[redacted]", re.sub(r"0x[0-9a-fA-F]+|[0-9a-fA-F]{8,}|\d+", "N", line))[:160]] += 1
+        shapes[re.sub(r"0x[0-9a-fA-F]+|[0-9a-fA-F]{8,}|\d+", "N", tok.sub("[redacted]", line))[:160]] += 1
 for k, c in shapes.most_common(25):
     print("%6d  %s" % (c, clean(k, 160)))
 print("probe loki_top: read %d lines of host %s in the last %d hours, %d shapes, %s" % (n, clean(HOST), H, len(shapes), "CAPPED at %d, the oldest lines are not counted" % CAP if n >= CAP else "whole window read"))
