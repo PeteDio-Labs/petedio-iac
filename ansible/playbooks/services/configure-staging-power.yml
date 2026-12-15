@@ -41,3 +41,27 @@
         that: staging_power_status.stdout.startswith('staging-249:')
         success_msg: "{{ staging_power_status.stdout }}"
       when: not (ansible_check_mode and staging_power_install is changed)
+
+    # staging-reap.timer stops the box within about 2 minutes of its last site clock running out, so a
+    # late GitHub schedule run no longer leaves it up. It uses no credential and no network: it reads
+    # the clock markers this script keeps on the node.
+    - name: Install the reap units
+      ansible.builtin.copy:
+        src: "{{ playbook_dir | dirname }}/files/{{ item }}"
+        dest: "/etc/systemd/system/{{ item }}"
+        owner: root
+        group: root
+        mode: "0644"
+      loop:
+        - staging-reap.service
+        - staging-reap.timer
+      register: staging_reap_units
+
+    - name: Enable the reap timer
+      ansible.builtin.systemd_service:
+        name: staging-reap.timer
+        enabled: true
+        state: started
+        daemon_reload: "{{ staging_reap_units is changed }}"
+      # A check run cannot install the units, so the timer does not exist for it to enable.
+      when: not (ansible_check_mode and staging_reap_units is changed)

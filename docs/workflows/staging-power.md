@@ -13,3 +13,14 @@ Source: `.github/workflows/staging-power.yml`
 | **Run it** | `gh workflow run staging-power.yml --ref main -f mode=start`. |
 
 
+
+## The node timer
+
+`staging-reap.timer` runs on pve03 every 2 minutes. It calls the node command's `reap` word, which stops CT 249 when no site's clock has time left. It reads only the clock markers in `/var/lib/staging-power`, so it needs no credential and no network, and it does not wait for a GitHub schedule run. GitHub delays scheduled runs by hours, which let the box run past its limit.
+
+- A site's clock has time left while its marker is under 24 hours old. A missing or unreadable marker counts as no time.
+- A box started in the last 10 minutes is kept, because `staging-power` writes the marker just after it starts the box.
+- A running box with no readable start time is kept and `reap` exits 5.
+- Each run prints how many clocks it examined. Read the journal with `journalctl -u staging-reap` on pve03.
+
+To install the timer, apply `services/configure-staging-power.yml` through `lab-action` (`playbook_apply`, `lab-write` tap).

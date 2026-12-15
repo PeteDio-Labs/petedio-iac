@@ -1,0 +1,10 @@
+[Unit]
+Description=Check every 2 minutes whether staging-249 has run out its clocks
+
+[Timer]
+OnBootSec=3min
+OnUnitActiveSec=2min
+AccuracySec=15s
+
+[Install]
+WantedBy=timers.target
