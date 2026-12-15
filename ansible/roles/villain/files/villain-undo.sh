@@ -39,7 +39,9 @@ clean='rm -f /etc/apt/apt.conf.d/99villain /var/villain-fill; if [ -f /run/villa
 # kill-service stops ssh.socket as well as ssh, because the decoys socket-activate sshd. Start the
 # socket again where it is enabled, then the service, which takes the socket's descriptor.
 sshup='if systemctl is-enabled --quiet ssh.socket 2>/dev/null; then systemctl start ssh.socket || exit 1; fi; systemctl start ssh'
-until pct exec "$vmid" -- sh -c "$clean" && pct exec "$vmid" -- sh -c "$sshup" && pct exec "$vmid" -- systemctl is-active --quiet ssh; do
+# Each pct exec gets 60 s: a starved decoy can hang one, and the restart below must still be reached.
+until timeout 60 pct exec "$vmid" -- sh -c "$clean" && timeout 60 pct exec "$vmid" -- sh -c "$sshup" \
+      && timeout 60 pct exec "$vmid" -- systemctl is-active --quiet ssh; do
   tries=$((tries + 1))
   # A decoy starved by Bane or Ultron can refuse pct exec. A throwaway decoy is cheaper to restart
   # than to wait on: after three failed tries, stop and start it once, which ends every process.

@@ -121,12 +121,16 @@ for pair in "$@"; do
     restart) pct reboot "$v" ;;
     # Bane and Ultron (round 2). Each load runs as one process group named villain-load, so the
     # undo can find it by name and end it. The container's limits cap the harm: 1 core and 256 MiB,
-    # no swap. The step fails when the load is not running a second later.
+    # no swap. The step fails when the load is not running a second later. Each body ends in `:` so no
+    # shell tail-execs its last command and the leader keeps the villain-load name. The perl sizes
+    # are computed at run time: a constant `x` expression folds at compile time and the copy doubles
+    # it. mem-exhaust waits 20 s between OOM kills, so the node's kernel log gets about 15 cgroup
+    # OOM reports per 5-minute hold, not 100.
     cpu-burn|mem-squeeze|mem-exhaust)
       case "$f" in
-        cpu-burn) body='while :; do :; done' ;;
-        mem-squeeze) body='perl -e "\$x = q(x) x (200*1024*1024); sleep 1200"' ;;
-        mem-exhaust) body='while :; do perl -e "\$x = q(x) x (400*1024*1024); sleep 1200"; sleep 2; done' ;;
+        cpu-burn) body='while :; do :; done; :' ;;
+        mem-squeeze) body='perl -e "\$n = 200*1024*1024; \$x = q(x) x \$n; sleep 1200"; :' ;;
+        mem-exhaust) body='while :; do perl -e "\$n = 400*1024*1024; \$x = q(x) x \$n; sleep 1200"; sleep 20; done; :' ;;
       esac
       pct exec "$v" -- sh -c 'rm -f /run/villain-load.pid; setsid sh -c "$0" villain-load </dev/null >/dev/null 2>&1 & echo $! > /run/villain-load.pid; sleep 1; p=$(cat /run/villain-load.pid); kill -0 "$p"' "$body" ;;
     disk-fill)

@@ -5,7 +5,7 @@ Offline. Each test copies the scripts into a temporary directory, points their l
 paths there, and puts fake `pct`, `systemctl` and `systemd-run` first on PATH. The fakes keep each
 decoy's state in files. Run: python3 scripts/test-villain-node.py
 """
-import os, shutil, subprocess, tempfile, threading, time, unittest
+import os, re, shutil, subprocess, tempfile, threading, time, unittest
 from pathlib import Path
 
 FILES = Path(__file__).resolve().parent.parent / "ansible" / "roles" / "villain" / "files"
@@ -147,6 +147,11 @@ class Node(unittest.TestCase):
         p = self.strike("211:disk-fill", env=dict(self.env, FREE_G="22"))
         self.assertEqual(p.returncode, 0, p.stderr)
 
+    def test_check_mode_runs_the_disk_checks_too(self):
+        (self.d / "state" / "211.bigdisk").touch()
+        p = self.strike("211:disk-fill", check=True)
+        self.assertEqual(p.returncode, 2); self.assertIn("over the 2G cap", p.stderr)
+
     def test_other_faults_skip_the_disk_checks(self):
         p = self.strike("211:cpu-burn", env=dict(self.env, FREE_G="1"))
         self.assertEqual(p.returncode, 0, p.stderr)
@@ -246,40 +251,52 @@ class RealLoad(unittest.TestCase):
     def tearDown(self):
         shutil.rmtree(self.d)
 
-    def test_the_launcher_starts_a_named_group_and_the_cleanup_ends_all_of_it(self):
-        import re
-        strike = (FILES / "villain-strike.sh").read_text()
-        launch = re.search(r"pct exec \"\$v\" -- sh -c '(rm -f /run/villain-load.pid; setsid[^']*)' \"\$body\"", strike).group(1)
-        pidf = self.d / "load.pid"
-        launch = launch.replace("/run/villain-load.pid", str(pidf))
-        # cpu-burn's body with a child, so the test proves the whole group ends, not only the leader.
-        body = "sleep 300 & while :; do sleep 1; done"
-        r = subprocess.run(["sh", "-c", launch, body], capture_output=True, text=True, timeout=20)
-        self.assertEqual(r.returncode, 0, r.stderr)
-        pid = int(pidf.read_text())
-        self.assertIn(b"villain-load", Path(f"/proc/{pid}/cmdline").read_bytes())
-        self.assertEqual(os.getpgid(pid), pid, "the load leads its own process group")
-        members = [int(x) for x in os.listdir("/proc") if x.isdigit() and self._pgid(int(x)) == pid]
-        self.assertGreaterEqual(len(members), 2)
+    def _clean(self, pidf):
         undo = (FILES / "villain-undo.sh").read_text()
         clean = next(l for l in undo.splitlines() if l.startswith("clean='"))[len("clean='"):-1]
-        clean = (clean.replace("/run/villain-load.pid", str(pidf)).replace("/run/villain-hold.pid", str(self.d / "h"))
-                 .replace("/etc/apt/apt.conf.d/99villain", str(self.d / "x")).replace("/var/villain-fill", str(self.d / "f")))
-        r = subprocess.run(["sh", "-c", clean], capture_output=True, text=True, timeout=30)
-        self.assertEqual(r.returncode, 0, r.stderr)
-        time.sleep(0.5)
-        self.assertFalse(pidf.exists())
-        alive = [m for m in members if Path(f"/proc/{m}").exists() and "Z" not in self._state(m)]
-        self.assertEqual(alive, [], "every process in the group ended")
+        return (clean.replace("/run/villain-load.pid", str(pidf)).replace("/run/villain-hold.pid", str(self.d / "h"))
+                .replace("/etc/apt/apt.conf.d/99villain", str(self.d / "x")).replace("/var/villain-fill", str(self.d / "f")))
+
+    def test_each_real_body_runs_as_a_named_group_and_the_cleanup_ends_all_of_it(self):
+        strike = (FILES / "villain-strike.sh").read_text()
+        launch = re.search(r"pct exec \"\$v\" -- sh -c '(rm -f /run/villain-load.pid; setsid[^']*)' \"\$body\"", strike).group(1)
+        bodies = dict(re.findall(r"^\s+(cpu-burn|mem-squeeze|mem-exhaust)\) body='(.*)' ;;$", strike, re.M))
+        self.assertEqual(sorted(bodies), ["cpu-burn", "mem-exhaust", "mem-squeeze"])
+        pidf = self.d / "load.pid"
+        for shell in ("sh", "bash"):  # the name must survive a shell that tail-execs its last command
+            for fault, body in bodies.items():
+                with self.subTest(shell=shell, fault=fault):
+                    small = body.replace("200*1024*1024", "2*1024*1024").replace("400*1024*1024", "4*1024*1024")
+                    run_launch = launch.replace("/run/villain-load.pid", str(pidf)).replace("setsid sh -c", f"setsid {shell} -c")
+                    r = subprocess.run(["sh", "-c", run_launch, small], capture_output=True, text=True, timeout=20)
+                    self.assertEqual(r.returncode, 0, r.stderr)
+                    pid = int(pidf.read_text())
+                    time.sleep(0.5)
+                    self.assertIn(b"villain-load", Path(f"/proc/{pid}/cmdline").read_bytes(), "the leader keeps its name")
+                    self.assertEqual(os.getpgid(pid), pid, "the load leads its own process group")
+                    members = [int(x) for x in os.listdir("/proc") if x.isdigit() and self._pgid(int(x)) == pid]
+                    r = subprocess.run(["sh", "-c", self._clean(pidf)], capture_output=True, text=True, timeout=30)
+                    self.assertEqual(r.returncode, 0, r.stderr)
+                    time.sleep(0.5)
+                    self.assertFalse(pidf.exists())
+                    alive = [m for m in members if Path(f"/proc/{m}").exists() and self._state(m) not in ("Z", "gone")]
+                    self.assertEqual(alive, [], "every process in the group ended")
+
+    def test_mem_squeeze_holds_about_its_size_not_double(self):
+        strike = (FILES / "villain-strike.sh").read_text()
+        body = re.search(r"mem-squeeze\) body='(.*)' ;;", strike).group(1).replace("200*1024*1024", "20*1024*1024")
+        p = subprocess.Popen(["sh", "-c", body.replace("sleep 1200", "sleep 3")])
+        time.sleep(1.5)
+        kids = [int(x) for x in os.listdir("/proc") if x.isdigit() and self._ppid(int(x)) == p.pid]
+        hwm = max(int(next(l for l in Path(f"/proc/{k}/status").read_text().splitlines() if l.startswith("VmHWM")).split()[1])
+                  for k in kids)
+        p.wait()
+        self.assertLess(hwm, 34 * 1024, f"20 MiB asked, {hwm} kB held: the string must not be copied")
 
     def test_the_cleanup_leaves_a_process_not_named_villain_load(self):
         p = subprocess.Popen(["sleep", "30"])
         pidf = self.d / "load.pid"; pidf.write_text(str(p.pid))
-        undo = (FILES / "villain-undo.sh").read_text()
-        clean = next(l for l in undo.splitlines() if l.startswith("clean='"))[len("clean='"):-1]
-        clean = (clean.replace("/run/villain-load.pid", str(pidf)).replace("/run/villain-hold.pid", str(self.d / "h"))
-                 .replace("/etc/apt/apt.conf.d/99villain", str(self.d / "x")).replace("/var/villain-fill", str(self.d / "f")))
-        r = subprocess.run(["sh", "-c", clean], capture_output=True, text=True, timeout=30)
+        r = subprocess.run(["sh", "-c", self._clean(pidf)], capture_output=True, text=True, timeout=30)
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertIsNone(p.poll(), "a reused pid that is not the load is never killed")
         p.kill(); p.wait()
@@ -290,6 +307,10 @@ class RealLoad(unittest.TestCase):
             return Path(f"/proc/{pid}/stat").read_text().rsplit(")", 1)[1].split()
         except OSError:
             return None
+
+    def _ppid(self, pid):
+        st = self._stat(pid)
+        return int(st[1]) if st else None
 
     def _pgid(self, pid):
         st = self._stat(pid)
