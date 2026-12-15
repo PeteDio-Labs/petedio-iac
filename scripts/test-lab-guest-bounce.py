@@ -244,7 +244,20 @@ class T(unittest.TestCase):
                 m.G.read_kuma = preflight_crash
             rc, out = run(m, mode, "222")
             last = [l for l in out.splitlines() if l.startswith("bounce ")][-1]
-            self.assertRegex(last, rf"^bounce {mode} [0-9]+{tail}", msg=last)
+            self.assertRegex(last, rf"^bounce {mode} {tail}", msg=last)
+
+    def test_a_dropped_ssh_exit_255_reads_unknown_not_no(self):
+        m = load(); lab = Lab(m, start_fails=True)
+        real = lab.ssh
+        def ssh(node, cmd, check=True):
+            if cmd.startswith(("pct status", "systemctl is-active")) and not lab.running:
+                lab.calls.append((node, cmd))
+                return SimpleNamespace(returncode=255, stdout="", stderr="Connection closed")
+            return real(node, cmd, check)
+        m.ssh = ssh
+        rc, out = run(m, "apply", "222")
+        self.assertEqual(rc, 1); self.assertTrue(lab.timer)
+        self.assertIn("bounce apply 222: failed; guest running: unknown; dead-man armed: unknown", out)
 
 
 if __name__ == "__main__":

@@ -116,14 +116,26 @@ def stamp():
 
 def safe_state(node, vmid):
     """Read the guest and the dead-man without ever raising: yes, no or unknown for each."""
-    def ask(cmd, ok):
+    def ask(cmd, judge):
         try:
             p = ssh(node, cmd, check=False)
         except Exception:  # noqa: BLE001 -- a hung or dropped ssh is "unknown", never a crash
             return "unknown"
-        return "yes" if ok(p) else "no"
-    running = ask(f"pct status {vmid}", lambda p: "status: running" in p.stdout)
-    armed = ask(f"systemctl is-active --quiet lab-bounce-{vmid}.timer", lambda p: p.returncode == 0)
+        return judge(p)
+
+    def guest(p):
+        if p.returncode != 0:
+            return "unknown"  # ssh exits 255 on a dropped connection; that is not "stopped"
+        if "status: running" in p.stdout:
+            return "yes"
+        return "no" if "status: stopped" in p.stdout else "unknown"
+
+    def timer(p):
+        # is-active: 0 active, 3 inactive, 4 no such unit; anything else (255 from ssh) is unknown.
+        return {0: "yes", 3: "no", 4: "no"}.get(p.returncode, "unknown")
+
+    running = ask(f"pct status {vmid}", guest)
+    armed = ask(f"systemctl is-active --quiet lab-bounce-{vmid}.timer", timer)
     return f"guest running: {running}; dead-man armed: {armed}"
 
 
