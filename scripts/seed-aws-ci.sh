@@ -138,7 +138,6 @@ cat > "$TMP/portfolio-apply.json" <<JSON
  {"Sid":"Certificates","Effect":"Allow","Action":"acm:*","Resource":"arn:aws:acm:us-east-1:$ACCT:certificate/*"},
  {"Sid":"StudiesTable","Effect":"Allow","Action":"dynamodb:*","Resource":["arn:aws:dynamodb:us-east-2:$ACCT:table/petedio-portfolio-studies","arn:aws:dynamodb:us-east-2:$ACCT:table/petedio-portfolio-studies/*"]},
  {"Sid":"StudiesTableRead","Effect":"Allow","Action":["dynamodb:Describe*","dynamodb:List*"],"Resource":"*"},
- {"Sid":"DeployUserStudiesPolicy","Effect":"Allow","Action":["iam:PutUserPolicy","iam:DeleteUserPolicy"],"Resource":"arn:aws:iam::$ACCT:user/petedio-portfolio-deploy"},
  {"Sid":"NoDeletes","Effect":"Deny","Action":["s3:DeleteBucket","cloudfront:DeleteDistribution","acm:DeleteCertificate","iam:DeleteUser","dynamodb:DeleteTable"],"Resource":"*"}
 ]}
 JSON
@@ -183,6 +182,16 @@ cat > "$TMP/authentik-apply.json" <<JSON
  {"Sid":"NoDeletes","Effect":"Deny","Action":["iam:DeleteRole","iam:DeleteInstanceProfile","s3:DeleteBucket","ec2:TerminateInstances","ec2:DeleteVpc","ec2:DeleteVolume","ec2:DeleteSnapshot"],"Resource":"*"}
 ]}
 JSON
+
+# The portfolio deploy user seeds and reads the case-study table. The grant is placed here, in trusted bootstrap,
+# and not by the portfolio apply user: a key that could write policies on the deploy user could grant it anything.
+step "Case-study table policy on petedio-portfolio-deploy"
+if aws_ iam get-user --user-name petedio-portfolio-deploy >/dev/null 2>&1; then
+  aws_ iam put-user-policy --user-name petedio-portfolio-deploy --policy-name studies-table --policy-document "{\"Version\":\"2012-10-17\",\"Statement\":[{\"Effect\":\"Allow\",\"Action\":[\"dynamodb:GetItem\",\"dynamodb:Scan\",\"dynamodb:PutItem\",\"dynamodb:DeleteItem\"],\"Resource\":\"arn:aws:dynamodb:us-east-2:$ACCT:table/petedio-portfolio-studies\"}]}"
+  echo "  put"
+else
+  echo "  petedio-portfolio-deploy does not exist yet; skipped"
+fi
 
 step "Boundary policy petedio-authentik-boundary"
 if aws_ iam get-policy --policy-arn "$ABND" >/dev/null 2>&1; then

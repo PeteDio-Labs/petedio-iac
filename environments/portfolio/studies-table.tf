@@ -24,19 +24,7 @@ locals {
   studies_name = "petedio-portfolio-studies"
 }
 
-# The deploy user seeds and reads this one table and nothing else in DynamoDB. Terraform never makes its key.
-data "aws_iam_policy_document" "studies" {
-  statement {
-    sid       = "SeedAndReadStudies"
-    actions   = ["dynamodb:GetItem", "dynamodb:Scan", "dynamodb:PutItem", "dynamodb:DeleteItem"]
-    resources = [aws_dynamodb_table.studies.arn]
-  }
-}
-
-resource "aws_iam_user_policy" "studies" {
-  name   = "studies-table"
-  user   = module.portfolio.deploy_user_name
-  policy = data.aws_iam_policy_document.studies.json
-}
+# The deploy user's access to this table is placed by scripts/seed-aws-ci.sh (policy "studies-table"), not here.
+# A Terraform grant would need the apply identity to write policies on the deploy user, which lets it grant anything.
 
 output "studies_table" { value = aws_dynamodb_table.studies.name }
