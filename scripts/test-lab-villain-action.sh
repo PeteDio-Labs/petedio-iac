@@ -38,8 +38,8 @@ check "the bounce summary regex is found" "$([ -n "$RE" ] && echo y)" y
 for line in "bounce check 222 bazarr: preflight ok; nothing changed" \
             "bounce apply 222 bazarr: down 2026-12-19T10:31:00Z, started 2026-12-19T10:32:20Z, Kuma saw it down: yes, up again" \
             "bounce apply 222: refused, nothing changed" \
-            "bounce apply 222: failed after arming; guest running: no" \
-            "bounce check 222: failed before arming, nothing changed"; do
+            "bounce apply 222: failed; guest running: unknown; dead-man armed: yes" \
+            "bounce check 222: failed in the preflight, nothing changed"; do
   mode="$(cut -d' ' -f2 <<<"$line")"
   check "the summary regex matches: $line" "$(grep -cE "^bounce $mode $RE" <<<"$line")" 1
 done

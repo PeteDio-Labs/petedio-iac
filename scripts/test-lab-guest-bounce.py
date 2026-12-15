@@ -4,12 +4,15 @@ Run: python3 scripts/test-lab-guest-bounce.py"""
 import contextlib
 import importlib.util
 import io
+import re
+import subprocess
 import unittest
 from datetime import datetime, timezone
 from pathlib import Path
 from types import SimpleNamespace
 
-P = Path(__file__).resolve().parent / "lab-guest-bounce.py"
+HERE = str(Path(__file__).resolve().parent)
+P = Path(HERE) / "lab-guest-bounce.py"
 NOON = datetime(2026, 12, 19, 17, 0, tzinfo=timezone.utc)
 
 
@@ -145,10 +148,6 @@ class T(unittest.TestCase):
         rc, out = run(m, "apply", "222")
         self.assertEqual(rc, 1); self.assertIn("already armed", out)
 
-    def test_a_failed_start_keeps_the_timer_and_fails(self):
-        m = load(); lab = Lab(m, start_fails=True)
-        rc, out = run(m, "apply", "222")
-        self.assertEqual(rc, 1); self.assertTrue(lab.timer); self.assertIn("the timer stays armed", out)
 
     def test_refuses_a_kuma_name_that_matches_twice_or_never(self):
         m = load(); lab = Lab(m, others=[(2, "bazarr", [("2026-12-19 16:59:00", 1)])])
@@ -170,13 +169,13 @@ class T(unittest.TestCase):
         m = load(); lab = Lab(m, shutdown_times_out=True)
         rc, out = run(m, "apply", "222")
         self.assertEqual(rc, 1); self.assertTrue(lab.timer)
-        self.assertIn("bounce apply 222: failed after arming; guest running: yes", out)
+        self.assertIn("bounce apply 222: failed; guest running: yes; dead-man armed: yes", out)
         self.assertNotIn("started 222", out)
 
     def test_a_failed_start_says_the_guest_is_down(self):
         m = load(); Lab(m, start_fails=True)
         rc, out = run(m, "apply", "222")
-        self.assertIn("bounce apply 222: failed after arming; guest running: no", out)
+        self.assertIn("bounce apply 222: failed; guest running: no; dead-man armed: yes", out)
         self.assertNotIn("started 222", out)
 
     def test_kuma_never_up_again_fails_after_arming(self):
@@ -184,7 +183,7 @@ class T(unittest.TestCase):
         rc, out = run(m, "apply", "222")
         self.assertEqual(rc, 1); self.assertFalse(lab.timer); self.assertTrue(lab.running)
         self.assertIn("was not up in Kuma", out)
-        self.assertIn("bounce apply 222: failed after arming; guest running: yes", out)
+        self.assertIn("bounce apply 222: failed; guest running: yes; dead-man armed: no", out)
 
     def test_the_dead_man_is_armed_with_one_second_accuracy(self):
         m = load(); lab = Lab(m)
@@ -196,6 +195,56 @@ class T(unittest.TestCase):
         m = load(); Lab(m, timer=True)
         rc, out = run(m, "apply", "222")
         self.assertIn("bounce apply 222: refused, nothing changed", out)
+
+    def test_a_hung_ssh_after_the_shutdown_reports_unknown_not_nothing_changed(self):
+        m = load(); lab = Lab(m)
+        real = lab.ssh
+        def ssh(node, cmd, check=True):
+            if cmd.startswith(("pct start", "pct status", "systemctl is-active")) and not lab.running:
+                lab.calls.append((node, cmd))
+                raise subprocess.TimeoutExpired(cmd, 180)
+            return real(node, cmd, check)
+        m.ssh = ssh
+        rc, out = run(m, "apply", "222")
+        self.assertEqual(rc, 1); self.assertFalse(lab.running); self.assertTrue(lab.timer)
+        self.assertIn("bounce apply 222: failed; guest running: unknown; dead-man armed: unknown", out)
+        self.assertNotIn("nothing changed", out)
+
+    def test_a_failed_arm_reads_the_state_back(self):
+        m = load(); lab = Lab(m)
+        real = lab.ssh
+        def ssh(node, cmd, check=True):
+            if cmd.startswith("systemd-run"):
+                real(node, cmd, check)  # the timer was made, then the connection dropped
+                raise subprocess.TimeoutExpired(cmd, 180)
+            return real(node, cmd, check)
+        m.ssh = ssh
+        rc, out = run(m, "apply", "222")
+        self.assertEqual(rc, 1); self.assertTrue(lab.running)
+        self.assertIn("bounce apply 222: failed; guest running: yes; dead-man armed: yes", out)
+        self.assertFalse(any(c.startswith("pct shutdown") for _, c in lab.calls))
+
+    def test_a_preflight_crash_says_nothing_changed(self):
+        m = load(); Lab(m)
+        def boom():
+            raise OSError("Kuma unreachable")
+        m.G.read_kuma = boom
+        rc, out = run(m, "check", "222")
+        self.assertEqual(rc, 1); self.assertIn("bounce check 222: failed in the preflight, nothing changed", out)
+
+    def test_every_real_ending_matches_lab_action_summary_regex(self):
+        src = Path(HERE, "lab-action.sh").read_text()
+        tail = re.search(r'SUMMARY="\^bounce \$BOUNCE_MODE (.*)" ;;', src).group(1)
+        cases = [("check", {}), ("apply", {}), ("apply", {"timer": True}), ("apply", {"start_fails": True})]
+        def preflight_crash():
+            raise OSError("x")
+        for mode, kw in cases + [("check", "crash")]:
+            m = load(); Lab(m, **(kw if isinstance(kw, dict) else {}))
+            if kw == "crash":
+                m.G.read_kuma = preflight_crash
+            rc, out = run(m, mode, "222")
+            last = [l for l in out.splitlines() if l.startswith("bounce ")][-1]
+            self.assertRegex(last, rf"^bounce {mode} [0-9]+{tail}", msg=last)
 
 
 if __name__ == "__main__":

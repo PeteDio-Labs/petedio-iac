@@ -134,8 +134,9 @@ which is Bazarr 222 alone. Adding a guest is a trust-boundary change that needs 
    shuts the guest down, holds 75 seconds and starts it. It stops the dead-man only after a start
    that exited 0 and a guest that reads running.
 4. The summary line names the down and start times and whether Kuma saw the guest down. A refusal
-   says nothing changed. A failure after arming says whether the guest is running; the dead-man
-   stays armed unless the start succeeded.
+   or a preflight failure says nothing changed. Any failure from the arm on reads the node back and
+   names `guest running` and `dead-man armed`, each `yes`, `no` or `unknown`. The dead-man stays
+   armed unless the start succeeded.
 
 Cancelling the run during the hold leaves the guest stopped until the dead-man fires, about
 10 minutes after it was armed.
