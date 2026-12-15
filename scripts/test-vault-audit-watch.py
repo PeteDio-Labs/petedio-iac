@@ -307,7 +307,7 @@ except w.Crowd as err:
 check("a full page of one timestamp raises, and never steps past in silence", crowded == 5000, crowded)
 
 # The defaults themselves.
-check("the default mode is observe", D["vault_audit_watch_mode"] == "observe")
+check("the default mode is page", D["vault_audit_watch_mode"] == "page")
 check("no row allows a root token or a wildcard-only path",
       "root" not in D["vault_audit_watch_allowed"] and all(p.strip("*") for v in D["vault_audit_watch_allowed"].values() for p in v))
 REAL = ("vault-audit-watch: read 99999 lines from 00:00:00 to 23:59:59 UTC (99999 not seen before, 99999 of those unparsed); "

@@ -9,9 +9,11 @@ vault_audit_watch_interval: "2min"
 
 # observe: findings go to Loki as events (job="events", kind="vault-audit") and to the journal.
 # page: one Discord DM per run that has findings, through metric-alerts' bot config.
-# Stay in observe until a day of findings has been read and the rows below cover the lab's own
-# traffic. A watch that pages on routine traffic gets muted, and a muted watch protects nothing.
-vault_audit_watch_mode: observe
+# Go back to observe when the rows below stop covering the lab's own traffic. A watch that pages
+# on routine traffic gets muted, and a muted watch protects nothing.
+# Set to page on 2026-12-15 (PET-1027): a 24-hour read of 4,426 lines held two findings, both a
+# root token from the Mac, which is always worth a line.
+vault_audit_watch_mode: page
 
 # Every line of Vault's unit, with no filter. The journal on 223 cuts a line longer than
 # vault_audit_watch_split_at characters into two or more entries, and only the last one holds

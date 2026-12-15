@@ -88,7 +88,9 @@ line of the unit.
 
 ## Move from observe to page
 
-The role starts in `observe`: findings go to Loki and the journal, and no DM is sent.
+The role ran in `observe` until 2026-12-15: findings went to Loki and the journal, and no DM was
+sent. It runs in `page` since a 24-hour read showed only root token findings. To take it back to
+`observe`, set the mode and dispatch `deploy-metrics.yml`. The steps that moved it:
 
 1. Read a day of findings with the probe.
 2. For each routine write, add the narrowest row to `vault_audit_watch_allowed` in
