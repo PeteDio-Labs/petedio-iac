@@ -118,6 +118,11 @@ resource "proxmox_virtual_environment_container" "this" {
       operating_system[0].template_file_id,
       initialization[0].user_account,
       features,
+      # started is the run state at creation only. An apply that sees a guest stopped on purpose
+      # (staging-power's shutdown, a villain strike, a backup stop) would otherwise start it again,
+      # because a `started = true` plan restarts any stopped container. Terraform has no per-guest
+      # ignore_changes, so every guest of this module is covered. See docs/GOTCHAS.md.
+      started,
       # device_passthrough (e.g. /dev/net/tun for faasd's CNI on the openfaas LXC) is set
       # out-of-band like features (scripts/lxc-features-*.sh, `pct set <id> -dev0 ...`) —
       # ignore it so a later apply never strips a manually-added device. See docs/GOTCHAS.md.
