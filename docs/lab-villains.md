@@ -10,6 +10,8 @@ work. Each villain has its own universe of decoys. No real service is a target.
 | Reverse-Flash | `dc` | `broken-apt` makes apt fail, or `leave-down` stops the decoy; tests that a patch window stops and alerts | `ansible/playbooks/villain/reverse-flash.yml` |
 | Clock King | `dc` | `slow-apt` points apt at a proxy that never answers, or `hold-lock` holds the package lock; tests that a patch times out | `ansible/playbooks/villain/clock-king.yml` |
 | Duo | `dc` | Reverse-Flash and Clock King on two different decoys under one run id | `ansible/playbooks/villain/duo.yml` |
+| Bane | `dc` | load on one decoy: `cpu-burn` spins its one core, or `mem-squeeze` holds 200 of its 256 MiB | `ansible/playbooks/villain/bane.yml` |
+| Ultron | `marvel` | exhaustion on one decoy: `disk-fill` fills its 2 GB disk image, or `mem-exhaust` keeps its OOM killer firing | `ansible/playbooks/villain/ultron.yml` |
 
 The patch faults last as long as the hold. To make `slow-apt` or `hold-lock` outlast a patch step, raise `-e villain_hold_minutes=N`. It must stay shorter than the dead-man (15 minutes by default). The undo removes the apt file and ends the held lock, even on a decoy that was never stopped.
 
@@ -80,7 +82,8 @@ and nothing else, so the guest steps run through `pct` on pve03.
   undoes what it armed. The dead-man covers the rest.
 - The decoys and the gateway are excluded from pve03's nightly backup. They are throwaway.
 - Vault 223 and Authentik 119 are on the denylist and never join a group.
-- Only `villain/joker.yml` and `villain/thanos.yml` are on `scripts/lab-playbooks.txt` (round 1).
+- Only `villain/joker.yml`, `villain/thanos.yml`, `villain/bane.yml` and `villain/ultron.yml` are on
+  `scripts/lab-playbooks.txt` (rounds 1 and 2).
   Adding another villain is a trust-boundary change that needs Pedro's approval in plain words.
 - `lab-playbook.sh` refuses a villain playbook in a plain `playbook_apply`. Only `villain_strike`
   and `villain_undo` apply one, and only in the `apply` job, behind the `lab-write` tap.
@@ -141,4 +144,25 @@ which is Bazarr 222 alone. Adding a guest is a trust-boundary change that needs 
 Cancelling the run during the hold leaves the guest stopped until the dead-man fires, about
 10 minutes after it was armed.
 
-Round two, not built: Bane (capped synthetic load on one decoy) and Ultron (disk and memory exhaustion on a decoy).
+## Round two: Bane and Ultron
+
+Bane and Ultron each hit one decoy and hold for the usual 5 minutes, and the undo always runs.
+
+What caps the harm:
+
+- Each decoy has 1 core, 256 MiB and no swap, so a load stays inside the container's own limits.
+- Each load runs as one process group whose leader's command line names `villain-load`. The undo
+  ends that group and only that group, then removes `/var/villain-fill`.
+- The decoys' disks are 2 GB raw images on pve03's `local` store, which is the node's root disk.
+  Pedro chose to cap the fill rather than move the decoys (2026-12-15). Before a `disk-fill`,
+  `villain-strike` refuses unless the victim's root disk is a raw image on `local` of at most 2 GB,
+  the decoy has no mount point, and `/var/lib/vz` has at least 20 GB free beyond the image.
+- After the cleanup, the undo runs `pct fstrim <vmid>` to hand the freed blocks back to the node. A
+  failed trim is logged and leaves the space inside the capped image.
+- A decoy starved by a load can refuse `pct exec`. After three failed cleanups, the undo stops and
+  starts the decoy once.
+
+What Kuma can see: Kuma checks only that each decoy's sshd answers through the gateway. It is
+unlikely to see `cpu-burn`, `mem-squeeze` or `disk-fill`, and it sees `mem-exhaust` only if the OOM
+killer takes sshd. A scorecard that reports a victim never seen down is a finding about the
+monitoring, not a failed strike: the lab has no per-guest CPU, memory or disk alert for decoys.

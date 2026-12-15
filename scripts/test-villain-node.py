@@ -16,13 +16,20 @@ case "$1" in
   config) [ -e "$S/$2.notdecoy" ] && { echo "hostname: vault-$2"; echo "net0: name=eth0,bridge=vmbr0"; exit 0; }
           echo "hostname: decoy-$( [ "$2" -lt 214 ] && echo marvel || echo dc )-$2"
           echo "net0: name=eth0,bridge=vmbr66,ip=10.66.0.$2/24"
-          [ -e "$S/$2.lan" ] && echo "net1: name=eth1,bridge=vmbr0"; exit 0;;
+          [ -e "$S/$2.lan" ] && echo "net1: name=eth1,bridge=vmbr0"
+          [ -e "$S/$2.mp" ] && echo "mp0: /mnt/media,mp=/mnt/media"
+          if [ -e "$S/$2.bigdisk" ]; then echo "rootfs: local:$2/vm-$2-disk-0.raw,size=8G"
+          else echo "rootfs: local:$2/vm-$2-disk-0.raw,size=2G"; fi; exit 0;;
   status) [ -e "$S/$2.stopped" ] && echo "status: stopped" || echo "status: running";;
   stop) [ -n "${SLOW_STOP:-}" ] && sleep "$SLOW_STOP"; touch "$S/$2.stopped";;
-  start) rm -f "$S/$2.stopped";;
+  start) rm -f "$S/$2.stopped" "$S/$2.stuck";;
   reboot) ;;
+  fstrim) [ -e "$S/fstrimfail" ] && exit 1; exit 0;;
   exec) v=$2; shift 3; case "$*" in
-    "sh -c rm -f /etc/apt/apt.conf.d/99villain"*) rm -f "$S/$v.brokenapt" "$S/$v.slowapt" "$S/$v.holdlock";;
+    "sh -c rm -f /etc/apt/apt.conf.d/99villain"*) [ -e "$S/$v.stuck" ] && [ -e "$S/$v.load" ] && exit 1
+                                                 rm -f "$S/$v.brokenapt" "$S/$v.slowapt" "$S/$v.holdlock" "$S/$v.load" "$S/$v.fill";;
+    "sh -c rm -f /run/villain-load.pid; setsid"*) touch "$S/$v.load"; echo "$*" > "$S/$v.loadcmd";;
+    "sh -c a=\$(df"*) touch "$S/$v.fill";;
     "sh -c if systemctl is-enabled --quiet ssh.socket"*"systemctl start ssh.socket"*"systemctl start ssh") rm -f "$S/$v.sockoff" "$S/$v.sshoff";;
     "sh -c printf"*Pre-Invoke*) touch "$S/$v.brokenapt";;
     "sh -c printf"*Proxy*) touch "$S/$v.slowapt";;
@@ -48,6 +55,11 @@ echo "systemd-run $*" >> "$SIM/calls"
 for a in "$@"; do case "$a" in --unit=*) touch "$SIM/state/timer.${a#--unit=villain-deadman-}";; esac; done
 '''
 
+DF = r'''#!/bin/sh
+echo "df $*" >> "$SIM/calls"
+echo " Avail"; echo " ${FREE_G:-100}G"
+'''
+
 UNIVERSE = "210,211,212,213"
 
 
@@ -55,7 +67,7 @@ class Node(unittest.TestCase):
     def setUp(self):
         self.d = Path(tempfile.mkdtemp())
         (self.d / "state").mkdir(); (self.d / "bin").mkdir()
-        for name, body in (("pct", PCT), ("systemctl", SYSTEMCTL), ("systemd-run", SYSTEMD_RUN)):
+        for name, body in (("pct", PCT), ("systemctl", SYSTEMCTL), ("systemd-run", SYSTEMD_RUN), ("df", DF)):
             p = self.d / "bin" / name; p.write_text(body); p.chmod(0o755)
         for name in ("villain-strike.sh", "villain-undo.sh"):
             text = (FILES / name).read_text()
@@ -100,6 +112,62 @@ class Node(unittest.TestCase):
             self.assertEqual(u.returncode, 0, u.stderr)
             self.assertEqual(self.state(), [], f"{fault}: the undo cleared the fault and its timer")
             (self.d / "calls").unlink()
+
+    def test_round_two_faults_land_and_the_undo_clears_them(self):
+        for fault, marker in (("cpu-burn", "load"), ("mem-squeeze", "load"), ("mem-exhaust", "load"),
+                              ("disk-fill", "fill")):
+            p = self.strike(f"211:{fault}")
+            self.assertEqual(p.returncode, 0, p.stderr)
+            self.assertIn(f"211.{marker}", self.state(), fault)
+            self.assertNotIn("pct stop 211", (self.d / "calls").read_text())
+            u = self.run_script("villain-undo.sh", "211")
+            self.assertEqual(u.returncode, 0, u.stderr)
+            self.assertEqual([x for x in self.state() if not x.endswith("loadcmd")], [], fault)
+            self.assertIn("pct fstrim 211", (self.d / "calls").read_text(), "the undo hands the space back")
+            (self.d / "calls").unlink()
+
+    def test_each_load_runs_as_a_named_group(self):
+        for fault in ("cpu-burn", "mem-squeeze", "mem-exhaust"):
+            self.assertEqual(self.strike(f"212:{fault}").returncode, 0)
+            cmd = (self.d / "state" / "212.loadcmd").read_text()
+            self.assertIn("setsid sh -c", cmd); self.assertIn("villain-load", cmd)
+            self.run_script("villain-undo.sh", "212")
+
+    def test_disk_fill_refuses_a_big_image_a_mount_point_or_a_full_node(self):
+        (self.d / "state" / "211.bigdisk").touch()
+        p = self.strike("211:disk-fill")
+        self.assertEqual(p.returncode, 2); self.assertIn("over the 2G cap", p.stderr)
+        (self.d / "state" / "211.bigdisk").unlink(); (self.d / "state" / "211.mp").touch()
+        p = self.strike("211:disk-fill")
+        self.assertEqual(p.returncode, 2); self.assertIn("mount point", p.stderr)
+        (self.d / "state" / "211.mp").unlink()
+        p = self.strike("211:disk-fill", env=dict(self.env, FREE_G="21"))
+        self.assertEqual(p.returncode, 2); self.assertIn("needs 22G", p.stderr)
+        self.assertEqual(self.state(), [], "a refused disk-fill arms nothing and fills nothing")
+        p = self.strike("211:disk-fill", env=dict(self.env, FREE_G="22"))
+        self.assertEqual(p.returncode, 0, p.stderr)
+
+    def test_other_faults_skip_the_disk_checks(self):
+        p = self.strike("211:cpu-burn", env=dict(self.env, FREE_G="1"))
+        self.assertEqual(p.returncode, 0, p.stderr)
+
+    def test_a_starved_decoy_is_restarted_by_the_undo(self):
+        self.assertEqual(self.strike("213:mem-exhaust").returncode, 0)
+        (self.d / "state" / "213.stuck").touch()
+        env = dict(self.env)
+        u = subprocess.run(["sh", "-c", f"sed 's/sleep 5/sleep 0/' {self.d}/villain-undo.sh > {self.d}/u.sh && sh {self.d}/u.sh 213"],
+                           capture_output=True, text=True, env=env)
+        self.assertEqual(u.returncode, 0, u.stderr)
+        calls = (self.d / "calls").read_text()
+        self.assertIn("pct stop 213", calls); self.assertIn("pct start 213", calls)
+        self.assertNotIn("213.load", self.state())
+
+    def test_a_failed_fstrim_does_not_fail_the_undo(self):
+        self.assertEqual(self.strike("211:disk-fill").returncode, 0)
+        (self.d / "state" / "fstrimfail").touch()
+        u = self.run_script("villain-undo.sh", "211")
+        self.assertEqual(u.returncode, 0, u.stderr)
+        self.assertIn("fstrim failed", (self.d / "log").read_text())
 
     def test_leave_down_stops_the_decoy_and_the_undo_starts_it(self):
         self.assertEqual(self.strike("212:leave-down").returncode, 0)
@@ -169,6 +237,69 @@ class Node(unittest.TestCase):
         p = self.run_script("villain-undo.sh", "210")
         self.assertEqual(p.returncode, 2); self.assertNotIn("pct start", (self.d / "calls").read_text())
 
+class RealLoad(unittest.TestCase):
+    """Bane's and Ultron's load launcher and the undo's cleanup, run for real with a short body."""
+
+    def setUp(self):
+        self.d = Path(tempfile.mkdtemp())
+
+    def tearDown(self):
+        shutil.rmtree(self.d)
+
+    def test_the_launcher_starts_a_named_group_and_the_cleanup_ends_all_of_it(self):
+        import re
+        strike = (FILES / "villain-strike.sh").read_text()
+        launch = re.search(r"pct exec \"\$v\" -- sh -c '(rm -f /run/villain-load.pid; setsid[^']*)' \"\$body\"", strike).group(1)
+        pidf = self.d / "load.pid"
+        launch = launch.replace("/run/villain-load.pid", str(pidf))
+        # cpu-burn's body with a child, so the test proves the whole group ends, not only the leader.
+        body = "sleep 300 & while :; do sleep 1; done"
+        r = subprocess.run(["sh", "-c", launch, body], capture_output=True, text=True, timeout=20)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        pid = int(pidf.read_text())
+        self.assertIn(b"villain-load", Path(f"/proc/{pid}/cmdline").read_bytes())
+        self.assertEqual(os.getpgid(pid), pid, "the load leads its own process group")
+        members = [int(x) for x in os.listdir("/proc") if x.isdigit() and self._pgid(int(x)) == pid]
+        self.assertGreaterEqual(len(members), 2)
+        undo = (FILES / "villain-undo.sh").read_text()
+        clean = next(l for l in undo.splitlines() if l.startswith("clean='"))[len("clean='"):-1]
+        clean = (clean.replace("/run/villain-load.pid", str(pidf)).replace("/run/villain-hold.pid", str(self.d / "h"))
+                 .replace("/etc/apt/apt.conf.d/99villain", str(self.d / "x")).replace("/var/villain-fill", str(self.d / "f")))
+        r = subprocess.run(["sh", "-c", clean], capture_output=True, text=True, timeout=30)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        time.sleep(0.5)
+        self.assertFalse(pidf.exists())
+        alive = [m for m in members if Path(f"/proc/{m}").exists() and "Z" not in self._state(m)]
+        self.assertEqual(alive, [], "every process in the group ended")
+
+    def test_the_cleanup_leaves_a_process_not_named_villain_load(self):
+        p = subprocess.Popen(["sleep", "30"])
+        pidf = self.d / "load.pid"; pidf.write_text(str(p.pid))
+        undo = (FILES / "villain-undo.sh").read_text()
+        clean = next(l for l in undo.splitlines() if l.startswith("clean='"))[len("clean='"):-1]
+        clean = (clean.replace("/run/villain-load.pid", str(pidf)).replace("/run/villain-hold.pid", str(self.d / "h"))
+                 .replace("/etc/apt/apt.conf.d/99villain", str(self.d / "x")).replace("/var/villain-fill", str(self.d / "f")))
+        r = subprocess.run(["sh", "-c", clean], capture_output=True, text=True, timeout=30)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIsNone(p.poll(), "a reused pid that is not the load is never killed")
+        p.kill(); p.wait()
+
+    @staticmethod
+    def _stat(pid):
+        try:
+            return Path(f"/proc/{pid}/stat").read_text().rsplit(")", 1)[1].split()
+        except OSError:
+            return None
+
+    def _pgid(self, pid):
+        st = self._stat(pid)
+        return int(st[2]) if st else None
+
+    def _state(self, pid):
+        st = self._stat(pid)
+        return st[0] if st else "gone"
+
+
 class RealHold(unittest.TestCase):
     """The lock holder and its cleanup run for real here, not through the fake pct."""
 
@@ -196,7 +327,8 @@ class RealHold(unittest.TestCase):
             fcntl.lockf(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
         undo = (FILES / "villain-undo.sh").read_text()
         clean = next(l for l in undo.splitlines() if l.startswith("clean='"))[len("clean='"):-1]
-        clean = clean.replace("/run/villain-hold.pid", str(pidf)).replace("/etc/apt/apt.conf.d/99villain", str(self.d / "x"))
+        clean = (clean.replace("/run/villain-hold.pid", str(pidf)).replace("/etc/apt/apt.conf.d/99villain", str(self.d / "x"))
+                 .replace("/var/villain-fill", str(self.d / "fill")).replace("/run/villain-load.pid", str(self.d / "load.pid")))
         r = subprocess.run(["sh", "-c", clean], capture_output=True, text=True)
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertFalse(pidf.exists())

@@ -6,9 +6,9 @@
 #   scripts/lab-action.sh playbook_check <playbook.yml>   # scripts/lab-playbook.sh check
 #   scripts/lab-action.sh playbook_apply <playbook.yml>   # only in the lab-write job
 #   scripts/lab-action.sh lab_probe <journal|mtrace|media_ask|guests|health|backup_jobs|vzdump_log|ollama_ps|prometheus|guest_unit|schedule|gateway|vault_audit|loki_hosts|loki_top> "<key=value ...>"   # read-only, on 237
-#   scripts/lab-action.sh villain_strike <joker|thanos> ["seed=N"]   # check in the run job, strike in the lab-write job
+#   scripts/lab-action.sh villain_strike <joker|thanos|bane|ultron> ["seed=N"]   # check in the run job, strike in the lab-write job
 #   scripts/lab-action.sh guest_bounce 222                          # check in the run job, bounce in the lab-write job
-#   scripts/lab-action.sh villain_undo <joker|thanos>                # check in the run job, undo in the lab-write job
+#   scripts/lab-action.sh villain_undo <joker|thanos|bane|ultron>                # check in the run job, undo in the lab-write job
 #   scripts/lab-action.sh repo_vars     # prints the allowlisted repo variables from $REPO_VARS_JSON; reaches no node
 #
 # .github/workflows/lab-action.yml calls this on a homelab runner when a thread dispatches it, so
@@ -97,8 +97,8 @@ case "$ACTION" in
       apply) VILLAIN_MODE=apply ;;
       *) echo "REFUSED: $ACTION runs only in lab-action.yml's run or apply job." >&2; exit 2 ;;
     esac
-    [[ "$TARGET" =~ ^(joker|thanos|reverse-flash|clock-king|duo)$ ]] \
-      || { echo "REFUSED: '$TARGET' is not a villain (joker, thanos, reverse-flash, clock-king, duo)." >&2; exit 2; }
+    [[ "$TARGET" =~ ^(joker|thanos|reverse-flash|clock-king|duo|bane|ultron)$ ]] \
+      || { echo "REFUSED: '$TARGET' is not a villain (joker, thanos, reverse-flash, clock-king, duo, bane, ultron)." >&2; exit 2; }
     LAB_VILLAIN="${ACTION#villain_}"
     LAB_VILLAIN_SEED=
     if [ -n "$PROBE_ARGS" ]; then

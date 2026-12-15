@@ -4,7 +4,8 @@
 #   villain-strike [--check] <run-id> <deadman-minutes> <universe> <vmid:fault>...
 #
 # <universe> is the comma-separated VMIDs of the villain's whole group. Each <vmid:fault> is a
-# victim, and its fault is stop, restart, kill-service, leave-down, broken-apt, slow-apt or hold-lock.
+# victim, and its fault is stop, restart, kill-service, leave-down, broken-apt, slow-apt, hold-lock,
+# cpu-burn, mem-squeeze, mem-exhaust or disk-fill.
 #
 # Under one kernel lock (flock on /run/lab-villains.lock), it proves every decoy in the universe
 # is a decoy (hostname and every NIC on vmbr66), runs, and has sshd active, proves no dead-man
@@ -17,6 +18,12 @@ set -eu
 LOCK=/run/lab-villains.lock
 LOG=/var/log/villain.log
 UNDO=/usr/local/sbin/villain-undo
+# disk-fill writes into the decoy's own disk image, which lives on the node's root disk. The image
+# caps the fill at its size; this floor keeps the node itself well clear of full (Pedro picked the
+# cap over moving the decoys, 2026-12-15).
+STORE=/var/lib/vz
+FLOOR_GB=20
+MAX_DISK_GB=2
 
 refuse() { echo "villain-strike: REFUSED: $*" >&2; exit 2; }
 digits() { case "$1" in ''|*[!0-9]*) return 1 ;; esac; }
@@ -63,7 +70,21 @@ for pair in "$@"; do
   v=${pair%%:*}; f=${pair#*:}
   digits "$v" || refuse "victim $v is not digits"
   case ",$universe," in *",$v,"*) ;; *) refuse "victim $v is not in the universe" ;; esac
-  case "$f" in stop|restart|kill-service|leave-down|broken-apt|slow-apt|hold-lock) ;; *) refuse "fault $f is unknown" ;; esac
+  case "$f" in
+    stop|restart|kill-service|leave-down|broken-apt|slow-apt|hold-lock|cpu-burn|mem-squeeze|mem-exhaust|disk-fill) ;;
+    *) refuse "fault $f is unknown" ;;
+  esac
+  if [ "$f" = disk-fill ]; then
+    # The cap: the victim's root disk is one image of at most MAX_DISK_GB, and it has no other mount.
+    conf=$(pct config "$v") || refuse "pct config $v failed"
+    size=$(printf '%s\n' "$conf" | sed -n "s/^rootfs: local:$v\/vm-$v-disk-[0-9]*\.raw,.*size=\([0-9]*\)G.*/\1/p")
+    digits "$size" || refuse "decoy $v's root disk is not a raw image on local with a size in G"
+    [ "$size" -le "$MAX_DISK_GB" ] || refuse "decoy $v's root disk is ${size}G, over the ${MAX_DISK_GB}G cap"
+    if printf '%s\n' "$conf" | grep -Eq '^mp[0-9]+:'; then refuse "decoy $v has a mount point; disk-fill would reach it"; fi
+    free=$(df --output=avail -BG "$STORE" | tail -1 | tr -dc '0-9')
+    digits "$free" || refuse "could not read free space on $STORE"
+    [ "$free" -ge $((FLOOR_GB + size)) ] || refuse "$STORE has ${free}G free; disk-fill needs $((FLOOR_GB + size))G"
+  fi
 done
 
 if [ "$check" = 1 ]; then
@@ -98,6 +119,18 @@ for pair in "$@"; do
         'use Fcntl; open(my $fh, ">>", $ARGV[0]) or die "open: $!"; my $s = pack("s s x4 q q l x4", F_WRLCK, 0, 0, 0, 0); fcntl($fh, F_SETLK, $s) or die "lock: $!"; open(my $p, ">", $ARGV[1]) or die; print $p $$; close $p; sleep 1200;' \
         /var/lib/dpkg/lock-frontend /run/villain-hold.pid ;;
     restart) pct reboot "$v" ;;
+    # Bane and Ultron (round 2). Each load runs as one process group named villain-load, so the
+    # undo can find it by name and end it. The container's limits cap the harm: 1 core and 256 MiB,
+    # no swap. The step fails when the load is not running a second later.
+    cpu-burn|mem-squeeze|mem-exhaust)
+      case "$f" in
+        cpu-burn) body='while :; do :; done' ;;
+        mem-squeeze) body='perl -e "\$x = q(x) x (200*1024*1024); sleep 1200"' ;;
+        mem-exhaust) body='while :; do perl -e "\$x = q(x) x (400*1024*1024); sleep 1200"; sleep 2; done' ;;
+      esac
+      pct exec "$v" -- sh -c 'rm -f /run/villain-load.pid; setsid sh -c "$0" villain-load </dev/null >/dev/null 2>&1 & echo $! > /run/villain-load.pid; sleep 1; p=$(cat /run/villain-load.pid); kill -0 "$p"' "$body" ;;
+    disk-fill)
+      pct exec "$v" -- sh -c 'a=$(df --output=avail -B1 / | tail -1); fallocate -l "$a" /var/villain-fill 2>/dev/null || dd if=/dev/zero of=/var/villain-fill bs=1M 2>/dev/null; [ -s /var/villain-fill ]' ;;
     # The decoys' Debian template socket-activates sshd: stopping ssh.service alone leaves
     # ssh.socket on port 22, and the next connection starts sshd again, so Kuma never sees it
     # (first Joker strike, 2026-12-15). Stop the socket first, then the service.
