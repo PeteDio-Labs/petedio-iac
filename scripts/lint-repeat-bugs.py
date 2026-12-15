@@ -143,10 +143,10 @@ def rule_alert(root):
     return examined, found
 
 
-def rule_pipefail(root, ref):
+def rule_pipefail(root, ref, head="HEAD"):
     if not ref:
         return None
-    out = subprocess.run(["git", "-C", root, "diff", "--name-only", "--diff-filter=AM", f"{ref}...HEAD"],
+    out = subprocess.run(["git", "-C", root, "diff", "--name-only", "--diff-filter=AM", f"{ref}...{head}"],
                          capture_output=True, text=True, check=True).stdout.split()
     examined, found = 0, []
     for rel in out:
@@ -171,10 +171,11 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--root", default=os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
     ap.add_argument("--changed-from", default="")
+    ap.add_argument("--changed-to", default="HEAD")
     a = ap.parse_args()
     root = os.path.abspath(a.root)
     rules = [("bool", rule_bool(root)), ("glob", rule_glob(root)), ("lambda", rule_lambda(root)),
-             ("alert", rule_alert(root)), ("pipefail", rule_pipefail(root, a.changed_from))]
+             ("alert", rule_alert(root)), ("pipefail", rule_pipefail(root, a.changed_from, a.changed_to))]
     bad = False
     for name, res in rules:
         if res is None:

@@ -49,6 +49,7 @@ jobs:
       - name: shellcheck the scripts this branch changes
         env:
           BASE: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
           VERSION: "0.10.0"
           SHA256: 6c881ab0698e4e6ea235245f22832860544f17ba386442fe7e9d629f8cbedf87
         run: |
@@ -59,7 +60,8 @@ jobs:
           echo "${SHA256}  $sc/sc.tar.xz" | sha256sum -c -
           tar -xJf "$sc/sc.tar.xz" -C "$sc"
           PATH="$sc/shellcheck-v${VERSION}:$PATH"
-          git diff --name-only --diff-filter=AM "$BASE"...HEAD > /tmp/changed.txt
+          # The PR head, not the merge commit: main may have moved since the base was recorded.
+          git diff --name-only --diff-filter=AM "$BASE"..."$HEAD_SHA" > /tmp/changed.txt
           : > /tmp/sh.list
           while IFS= read -r f; do
             case "$f" in *.j2|*.tftpl) continue ;; esac
@@ -75,7 +77,8 @@ jobs:
       - name: Repeat-bug rules
         env:
           BASE: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
         run: |
           # Without pipefail, a checker that exits 1 passes when tee succeeds.
           set -euo pipefail
-          python3 -I scripts/lint-repeat-bugs.py --changed-from "$BASE" | tee -a "$GITHUB_STEP_SUMMARY"
+          python3 -I scripts/lint-repeat-bugs.py --changed-from "$BASE" --changed-to "$HEAD_SHA" | tee -a "$GITHUB_STEP_SUMMARY"
