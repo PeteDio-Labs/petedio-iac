@@ -13,6 +13,7 @@
 #   scripts/lab-probe.sh prometheus       # alert rules on metrics-240: metric-alerts rules, Prometheus rules, alerts, targets
 #   scripts/lab-probe.sh vault_audit [hours=1..24]   # Vault audit lines in Loki on metrics-240: counts by caller, operation, path prefix and address, and the watch's findings
 #   scripts/lab-probe.sh loki_hosts [hours=1..24]   # which hosts and apps pushed lines to Loki on metrics-240 in the window, with line counts (PET-982)
+#   scripts/lab-probe.sh loki_top [hours=1..24] [host=<name>]   # where the log volume is: top host/unit/level series, or one host's most common line shapes
 #   scripts/lab-probe.sh ollama_ps        # models loaded in Ollama on CT 246: name, size, VRAM share, expiry
 #   scripts/lab-probe.sh schedule         # tracerr's scheduled search (MED-12): is it on, and what did its runs read and search
 #   scripts/lab-probe.sh health [service=pete-bot|lab-agent|llm-gateway]   # GET /health on 237; all three when none is named
@@ -369,6 +370,54 @@ if [ "$PROBE" = loki_hosts ]; then
   exit 0
 fi
 
+# loki_top asks Loki on metrics-240 where the volume is, so a thread can find warning spam without a Mac report.
+# Without host=, it prints the 30 largest (host, unit, level) series in the window with a count each. With
+# host=<name>, it reads up to 5000 of that host's newest lines, replaces digits and hex runs with N, and prints
+# the 25 most common line shapes with a count, each cut to 160 characters and with token-shaped strings
+# replaced by [redacted]. The last line says how many series or lines were read and whether the line cap
+# cut the read, so an empty answer reads as "0", exits 1, and never passes. Label values and text print with
+# control characters replaced and ":" broken, so a pushed fake line cannot forge a summary.
+REMOTE_LOKI_TOP='import collections, json, re, sys, time, urllib.parse, urllib.request
+H = int(sys.argv[1]); HOST = sys.argv[2]
+clean = lambda x, n=60: "".join(c if c.isprintable() and c != ":" else "_" for c in str(x))[:n]
+def get(path, **p):
+    return json.load(urllib.request.urlopen("http://127.0.0.1:3100" + path + "?" + urllib.parse.urlencode(p), timeout=90))["data"]["result"]
+now = int(time.time())
+if HOST == "-":
+    rows = get("/loki/api/v1/query", query="sum by (host, unit, level) (count_over_time({host=~\".+\"}[%dh]))" % H, time=now)
+    out = sorted(((clean(m["metric"].get("host", "?")), clean(m["metric"].get("unit", "?")), clean(m["metric"].get("level", "?")), int(float(m["value"][1]))) for m in rows), key=lambda r: -r[3])
+    for h, u, l, n in out[:30]:
+        print("%-20s %-34s %-10s %d" % (h, u, l, n))
+    print("probe loki_top: read %d series in the last %d hours, 30 shown at most, total %d lines" % (len(out), H, sum(r[3] for r in out)))
+    sys.exit(0 if out else 1)
+CAP = 5000
+res = get("/loki/api/v1/query_range", query="{host=\"%s\"}" % HOST, start=(now - H * 3600) * 10**9, end=now * 10**9, limit=CAP, direction="backward")
+shapes = collections.Counter(); n = 0
+tok = re.compile(r"[A-Za-z0-9_\-]{32,}")
+for st in res:
+    for ts, line in st["values"]:
+        n += 1
+        shapes[tok.sub("[redacted]", re.sub(r"0x[0-9a-fA-F]+|[0-9a-fA-F]{8,}|\d+", "N", line))[:160]] += 1
+for k, c in shapes.most_common(25):
+    print("%6d  %s" % (c, clean(k, 160)))
+print("probe loki_top: read %d lines of host %s in the last %d hours, %d shapes, %s" % (n, clean(HOST), H, len(shapes), "CAPPED at %d, the oldest lines are not counted" % CAP if n >= CAP else "whole window read"))
+sys.exit(0 if n else 1)'
+if [ "$PROBE" = loki_top ]; then
+  only hours host
+  HOURS="${KV[hours]:-24}"
+  [[ "$HOURS" =~ ^([1-9]|1[0-9]|2[0-4])$ ]] || die "hours must be 1 to 24"
+  LHOST="${KV[host]:--}"
+  [[ "$LHOST" =~ ^(-|[a-z0-9][a-z0-9-]{0,39})$ ]] || die "host must be a lowercase host label"
+  PN=""
+  for n in 192.168.50.10 192.168.50.11 192.168.50.12; do
+    if ssh -n -o ConnectTimeout=8 -o BatchMode=yes "$n" 'pct status 240' 2>/dev/null | grep -q 'status: running'; then PN="$n"; break; fi
+  done
+  [ -n "$PN" ] || { echo "FAILED: no node reports LXC 240 running, so nothing was examined." >&2; exit 1; }
+  ssh -o ConnectTimeout=8 -o BatchMode=yes "$PN" "pct exec 240 -- python3 -c \"\$(cat)\" $HOURS $LHOST" <<<"$REMOTE_LOKI_TOP" \
+    || { echo "FAILED: the Loki read on 240 failed or returned nothing, so no volume was confirmed." >&2; exit 1; }
+  exit 0
+fi
+
 # guest_unit reads one fixed systemd unit inside one fixed guest, through the node's `pct exec` (PET-914
 # follow-up: Prometheus could not scrape node-exporter on Authentik, CT 119, while login worked). The caller
 # names a VMID from the table below and nothing else: the unit, the port and every command are fixed. It
@@ -579,5 +628,5 @@ case "$PROBE" in
     echo "probe schedule: env on=$ON, $RUNS run record(s) shown"
     [ "$ON" = 1 ] || exit 1 ;;
 
-  *) die "'$PROBE' is not a probe (journal, mtrace, media_ask, guests, health, backup_jobs, vzdump_log, ollama_ps, prometheus, guest_unit, schedule, gateway, vault_audit, loki_hosts)" ;;
+  *) die "'$PROBE' is not a probe (journal, mtrace, media_ask, guests, health, backup_jobs, vzdump_log, ollama_ps, prometheus, guest_unit, schedule, gateway, vault_audit, loki_hosts, loki_top)" ;;
 esac
