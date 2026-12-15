@@ -21,7 +21,7 @@ F
 cat > "$tmp/staging-site" <<'F'
 #!/bin/sh
 case "$1" in
-  list) printf 'portfolio\ndashboard\n' ;;
+  list) [ ! -e "$FAKE/listfail" ] || exit 1; printf 'portfolio\ndashboard\n' ;;
   shown) cat "$FAKE/links/$2" 2>/dev/null || echo idle ;;
   off) mkdir -p "$FAKE/links"; echo idle > "$FAKE/links/$2" ;;
 esac
@@ -158,5 +158,13 @@ run "site-on portfolio" >/dev/null; echo served > "$tmp/links/portfolio"
 check "a renewal after a reap starts the box" "$(cat "$tmp/pctstate")" running
 check "and the other site stays idle" "$(cat "$tmp/links/dashboard")" idle
 
-echo "examined 36 cells"
+
+# A failed site-list read leaves the box running and exits non-zero.
+echo running > "$tmp/pctstate"; ago 7200 > "$tmp/ts"; rm -f "$tmp/state"/site-*; : > "$tmp/listfail"
+if run reap >/dev/null 2>&1; then r=ok; else r=failed; fi
+check "reap exits non-zero when the site list cannot be read" "$r" failed
+check "and the box keeps running" "$(cat "$tmp/pctstate")" running
+rm -f "$tmp/listfail"
+
+echo "examined 38 cells"
 exit $fail

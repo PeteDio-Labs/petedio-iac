@@ -155,7 +155,8 @@ case "$cmd" in
     # Put every site back on its placeholder first, as the controller's expiry path does, so a later
     # start never serves an expired build. The clock markers stay. A failure here leaves the box
     # running and exits non-zero, and the next tick tries again.
-    for n in $(pct exec "$VMID" -- /usr/local/sbin/staging-site list); do
+    names=$(pct exec "$VMID" -- /usr/local/sbin/staging-site list)
+    for n in $names; do
       pct exec "$VMID" -- /usr/local/sbin/staging-site off "$n"
     done
     pct shutdown "$VMID" --timeout 90
