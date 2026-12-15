@@ -136,7 +136,10 @@ cat > "$TMP/portfolio-apply.json" <<JSON
  {"Sid":"Bucket","Effect":"Allow","Action":"s3:*","Resource":["arn:aws:s3:::petedio-portfolio-site-$ACCT","arn:aws:s3:::petedio-portfolio-site-$ACCT/*"]},
  {"Sid":"CloudFrontAccountScoped","Effect":"Allow","Action":"cloudfront:*","Resource":"arn:aws:cloudfront::$ACCT:*"},
  {"Sid":"Certificates","Effect":"Allow","Action":"acm:*","Resource":"arn:aws:acm:us-east-1:$ACCT:certificate/*"},
- {"Sid":"NoDeletes","Effect":"Deny","Action":["s3:DeleteBucket","cloudfront:DeleteDistribution","acm:DeleteCertificate","iam:DeleteUser"],"Resource":"*"}
+ {"Sid":"StudiesTable","Effect":"Allow","Action":"dynamodb:*","Resource":["arn:aws:dynamodb:us-east-2:$ACCT:table/petedio-portfolio-studies","arn:aws:dynamodb:us-east-2:$ACCT:table/petedio-portfolio-studies/*"]},
+ {"Sid":"StudiesTableRead","Effect":"Allow","Action":["dynamodb:Describe*","dynamodb:List*"],"Resource":"*"},
+ {"Sid":"DeployUserStudiesPolicy","Effect":"Allow","Action":["iam:PutUserPolicy","iam:DeleteUserPolicy"],"Resource":"arn:aws:iam::$ACCT:user/petedio-portfolio-deploy"},
+ {"Sid":"NoDeletes","Effect":"Deny","Action":["s3:DeleteBucket","cloudfront:DeleteDistribution","acm:DeleteCertificate","iam:DeleteUser","dynamodb:DeleteTable"],"Resource":"*"}
 ]}
 JSON
 
