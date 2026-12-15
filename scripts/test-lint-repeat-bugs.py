@@ -77,6 +77,11 @@ expect("perms: a callee asking for more than its caller grants is flagged",
 expect("perms: a caller with no permissions at all is flagged",
        tree(**{".github/workflows/caller.yml": "on: push\njobs:\n  c:\n    uses: ./.github/workflows/callee.yml\n"}),
        "neither the job nor the workflow", 1)
+expect("bool: a folded condition whose | bool wraps onto the next line passes",
+       tree(**{"ansible/ok7.yml": "- name: t\n  when: >-\n    (media_lifecycle_force\n    | bool)\n"}), "bool: examined", 0)
+expect("perms: an explicit empty job grant is not replaced by the workflow grant",
+       tree(**{".github/workflows/caller.yml": "on: push\npermissions:\n  contents: read\njobs:\n  c:\n    permissions: {}\n    uses: ./.github/workflows/callee.yml\n"}),
+       "grants `contents` below", 1)
 expect("glob: a disabled nullglob does not waive the loop",
        tree(**{"scripts/bad4.sh": "shopt -u nullglob\nfor f in /tmp/x/*.log; do\n  cat \"$f\"\ndone\n"}), "scripts/bad4.sh:2", 1)
 expect("glob: a nullglob only named in a comment does not waive the loop",
@@ -98,7 +103,7 @@ expect("alert: a rule with a bytes floor passes",
                "alerts:\n  - name: disk-y\n    expr: '1 - node_filesystem_avail_bytes{a=\"b\"} / node_filesystem_size_bytes{a=\"b\"} > 0.85 and node_filesystem_avail_bytes{a=\"b\"} < 20 * 1024 * 1024'\n"}),
        "alert: examined 1, found 0", 0)
 
-# pipefail needs git: a branch that adds a piping script with no pipefail must be flagged.
+# pipefail needs git; a renamed and edited script counts too (diff-filter R).: a branch that adds a piping script with no pipefail must be flagged.
 g = tree()
 for c in (["init", "-q", "-b", "main"], ["add", "-A"], ["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "base"],
           ["switch", "-qc", "b"]):
@@ -123,6 +128,21 @@ for rule in ("bool", "glob", "lambda", "alert"):
     if f"{rule}: examined 0" in out:
         fails.append(f"{rule} read nothing")
         print(f"FAIL {rule} examined 0 on the real tree")
+
+# A rename that also adds a pipe must be read (git reports it as R, not A).
+g2 = tree(**{"scripts/old.sh": "#!/usr/bin/env bash\nset -o pipefail\necho one\necho two\necho three\n"})
+for c in (["init", "-q", "-b", "main"], ["add", "-A"], ["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "base"],
+          ["switch", "-qc", "b"], ["mv", "scripts/old.sh", "scripts/renamed.sh"]):
+    subprocess.run(["git", "-C", g2, *c], check=True)
+put(g2, "scripts/renamed.sh", "#!/usr/bin/env bash\necho one\necho two\necho three\nls | head -n 1\n")
+subprocess.run(["git", "-C", g2, "add", "-A"], check=True)
+subprocess.run(["git", "-C", g2, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "x"], check=True)
+rc, out = run(g2, "--changed-from", "main")
+ok = rc == 1 and "scripts/renamed.sh" in out
+print(("ok   " if ok else "FAIL ") + "pipefail: a renamed and edited script is read")
+if not ok:
+    fails.append("rename")
+    print(out)
 
 print(f"{len(fails)} failed")
 sys.exit(1 if fails else 0)

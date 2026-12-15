@@ -68,7 +68,7 @@ jobs:
           tar -xJf "$sc/sc.tar.xz" -C "$sc"
           PATH="$sc/shellcheck-v${VERSION}:$PATH"
           # The PR head, not the merge commit: main may have moved since the base was recorded.
-          git diff --name-only --diff-filter=AM "$BASE"..."$HEAD_SHA" > /tmp/changed.txt
+          git diff --name-only --diff-filter=AMR "$BASE"..."$HEAD_SHA" > /tmp/changed.txt
           : > /tmp/sh.list
           while IFS= read -r f; do
             case "$f" in *.j2|*.tftpl) continue ;; esac

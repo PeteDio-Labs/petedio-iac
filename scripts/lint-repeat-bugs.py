@@ -58,7 +58,15 @@ def rule_bool(root):
     jinja = re.compile(r"{{.*?}}|{%.*?%}")
     for path in walk(os.path.join(root, "ansible"), (".yml", ".yaml")):
         examined += 1
-        block = None  # indent of a `when:` whose conditions are list items on the lines below
+        block = None  # (indent, "list" | "body") of a `when:` whose condition sits on the lines below
+        body = []  # (line number, text) of a folded or literal body, checked as one expression
+
+        def flush():
+            if body:
+                for flag in _unbooled(" ".join(t for _, t in body)):
+                    found.append(f"{path}:{body[0][0]}: `{flag}` is read with no `| bool`")
+                body.clear()
+
         for n, raw in enumerate(read(path).splitlines(), 1):
             line = re.sub(r"(?<!\S)#.*$", "", raw)
             if not line.strip():
@@ -67,9 +75,10 @@ def rule_bool(root):
             exprs = [m.group(0) for m in jinja.finditer(line)]
             m = key.match(line)
             if m:
+                flush()
                 value = m.group(2).strip()
                 if re.fullmatch(r"[>|][+-]?", value):
-                    block = (len(m.group(1)), "body")  # folded or literal: the body is the condition
+                    block = (len(m.group(1)), "body")
                 elif not value:
                     block = (len(m.group(1)), "list")
                 else:
@@ -77,12 +86,17 @@ def rule_bool(root):
                     exprs.append(value)
             elif block is not None:
                 if indent > block[0] and (block[1] == "body" or line.lstrip().startswith("-")):
-                    exprs.append(line.lstrip().lstrip("-") if block[1] == "list" else line)
+                    if block[1] == "list":
+                        exprs.append(line.lstrip().lstrip("-"))
+                    else:
+                        body.append((n, line.strip()))
                 else:
+                    flush()
                     block = None
             for e in exprs:
                 for flag in _unbooled(e):
                     found.append(f"{path}:{n}: `{flag}` is read with no `| bool`")
+        flush()
     return examined, found
 
 
@@ -147,14 +161,16 @@ def rule_perms(root):
                 continue
             examined += 1
             callee = docs[m.group(1)]
-            grant = _perms(job.get("permissions")) or top
+            jp = _perms(job.get("permissions"))
+            grant = jp if jp is not None else top
             if grant is None:
                 found.append(f"{name}: job `{job_id}` calls {m.group(1)} and neither the job nor the workflow sets `permissions`")
                 continue
-            ctop = _perms(callee.get("permissions")) or {}
+            ctop = _perms(callee.get("permissions")) or {}  # no workflow-level block asks for nothing
             asked = {}
             for cj in (callee.get("jobs") or {}).values():
-                for scope, level in (_perms(cj.get("permissions")) or ctop).items():
+                cp = _perms(cj.get("permissions"))
+                for scope, level in (cp if cp is not None else ctop).items():
                     asked[scope] = max(asked.get(scope, 0), level)
             for scope, level in asked.items():
                 if scope != "*" and level > _granted(grant, scope):
@@ -202,7 +218,7 @@ def rule_alert(root):
 def rule_pipefail(root, ref, head="HEAD"):
     if not ref:
         return None
-    out = subprocess.run(["git", "-C", root, "diff", "--name-only", "--diff-filter=AM", f"{ref}...{head}"],
+    out = subprocess.run(["git", "-C", root, "diff", "--name-only", "--diff-filter=AMR", f"{ref}...{head}"],
                          capture_output=True, text=True, check=True).stdout.split()
     examined, found = 0, []
     for rel in out:
