@@ -377,18 +377,22 @@ fi
 # for the guest. A unit that is inactive is a valid answer and exits 0; the summary line says so. A guest
 # that is not running, or a read that fails, exits 1.
 REMOTE_UNIT='U="$1"; PT="$2"
+# Informational: socket activation would keep port 22 open while ssh.service is stopped. Never fatal.
 if [ "$U" = ssh ]; then echo "SocketState=$(systemctl is-active ssh.socket 2>&1) SocketEnabled=$(systemctl is-enabled ssh.socket 2>&1)"; fi
 SHOW=$(systemctl show "$U" -p ActiveState -p SubState -p NRestarts -p ActiveEnterTimestamp --no-pager 2>&1); R=$?; echo "$SHOW"; echo "ShowExit=$R"
 SOCK=$(ss -ltn 2>&1); R=$?; echo "SsExit=$R"
 if printf "%s\n" "$SOCK" | grep -q ":$PT "; then echo Listening=yes; else echo Listening=no; fi
 echo ---
-JR=$(journalctl -u "$U" -n 15 --no-pager -o short-iso 2>&1); R=$?; echo "JournalExit=$R"
+# For sshd, only systemd'"'"'s own lines (started, stopped, failed): sshd'"'"'s lines name callers and
+# user names, and this log is public.
+if [ "$U" = ssh ]; then JR=$(journalctl -u "$U" _PID=1 -n 15 --no-pager -o short-iso 2>&1); R=$?
+else JR=$(journalctl -u "$U" -n 15 --no-pager -o short-iso 2>&1); R=$?; fi; echo "JournalExit=$R"
 printf "%s\n" "$JR"'
 # 218 is a Lab Villains decoy (PET-954): its sshd is Kuma's health check, reached through the gateway
 # at 192.168.50.214:10218, so the reach checks use that address and port instead of the guest's own.
 declare -A GU_UNIT=([119]=prometheus-node-exporter [218]=ssh)
 declare -A GU_PORT=([119]=9100 [218]=22)
-declare -A GU_REACH=([218]=192.168.50.214:10218)
+declare -A GU_REACH=([218]=192.168.50.214:10218)  # ip:port, IPv4 only (the split below cuts at the last colon)
 if [ "$PROBE" = guest_unit ]; then
   only vmid
   need vmid
