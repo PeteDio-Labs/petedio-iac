@@ -6,7 +6,7 @@ here=$(cd "$(dirname "$0")/.." && pwd)
 tmp=$(mktemp -d); trap 'rm -rf "$tmp"' EXIT
 mkdir "$tmp/bin"
 # Rewrite the record path into the temp dir; everything else runs as shipped.
-sed "s#/var/lib/staging-power#$tmp/state#" "$here/ansible/playbooks/files/staging-power-node.sh" > "$tmp/node.sh"
+sed -e "s#/var/lib/staging-power#$tmp/state#g" -e "s#^LOCK_WAIT_S=60#LOCK_WAIT_S=1#" "$here/ansible/playbooks/files/staging-power-node.sh" > "$tmp/node.sh"
 cat > "$tmp/bin/pct" <<'F'
 #!/bin/sh
 case "$1" in
@@ -33,7 +33,7 @@ cat "$FAKE/ts" 2>/dev/null || true
 F
 chmod +x "$tmp/bin/pct" "$tmp/bin/systemctl"
 export FAKE="$tmp" PATH="$tmp/bin:$PATH"
-run() { SSH_ORIGINAL_COMMAND=$1 sh "$tmp/node.sh"; }
+run() { SSH_ORIGINAL_COMMAND=$1 bash "$tmp/node.sh"; }
 fail=0
 check() { if [ "$2" = "$3" ]; then echo "ok   $1"; else echo "FAIL $1: got '$2', want '$3'"; fail=1; fi; }
 
@@ -114,5 +114,33 @@ echo stopped > "$tmp/pctstate"
 out=$(run reap)
 case "$out" in *"examined 0 site clock(s); the box is stopped"*) r=ok ;; *) r="$out" ;; esac
 check "reap leaves a stopped box alone" "$r" ok
-echo "examined 23 cells"
+
+# The grace and start-time paths say they examined no clock.
+echo running > "$tmp/pctstate"; rm -f "$tmp/state"/site-*; ago 120 > "$tmp/ts"
+out=$(run reap)
+case "$out" in *"reap examined 0 site clock(s) and kept the box: it started"*) r=ok ;; *) r="$out" ;; esac
+check "the grace outcome says it examined 0 clocks" "$r" ok
+: > "$tmp/ts"
+out=$(run reap 2>&1 || true)
+case "$out" in *"reap examined 0 site clock(s) and kept the box: its start time could not be read"*) r=ok ;; *) r="$out" ;; esac
+check "the unreadable-start outcome says it examined 0 clocks" "$r" ok
+
+# A renewal that lands on a stopped box starts it before it writes the marker.
+echo stopped > "$tmp/pctstate"; rm -f "$tmp/state"/site-*
+run "site-on portfolio" >/dev/null
+check "site-on starts a stopped box" "$(cat "$tmp/pctstate")" running
+check "site-on writes the marker" "$([ -s "$tmp/state/site-portfolio" ] && echo yes)" yes
+
+# Two commands never overlap: a held lock makes the next command exit 6 without acting.
+echo running > "$tmp/pctstate"; ago 7200 > "$tmp/ts"; rm -f "$tmp/state"/site-*
+( flock 9; sleep 4 ) 9> "$tmp/state/lock" &
+holder=$!; sleep 1
+if run reap >/dev/null 2>&1; then r=ran; else r=$?; fi
+check "a command that cannot get the lock exits 6" "$r" 6
+check "and leaves the box as it was" "$(cat "$tmp/pctstate")" running
+wait "$holder"
+out=$(run reap)
+check "the same command runs once the lock is free" "$(cat "$tmp/pctstate")" stopped
+
+echo "examined 30 cells"
 exit $fail

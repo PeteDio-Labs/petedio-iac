@@ -1,4 +1,4 @@
-#!/bin/sh
+#!/bin/bash
 # staging-power (node side) — the one command the `staging-power` SSH certificate may run on pve03.
 #
 # The Vault SSH role fixes this script as the certificate's command (vault-config/staging-power.tf),
@@ -11,7 +11,7 @@
 # second its clock started. It lives on the node so a stopped box still has it.
 #
 # Every success prints one line that starts with `staging-249:`, and every refusal exits non-zero.
-set -eu
+set -euo pipefail
 
 VMID=249
 NAME=staging-249
@@ -35,6 +35,18 @@ if ! pct config "$VMID" 2>/dev/null | grep -qx "hostname: $NAME"; then
 fi
 
 state() { pct status "$VMID" | sed 's/^status: //'; }
+
+# One command at a time. staging-power.py (start, site-on, stop) and staging-reap.timer (reap) both
+# change the box and its clock markers, and a reap that read an expired marker must not stop the
+# box while a renewal writes a fresh one. Every word takes this lock for its whole run, so the two
+# transactions never overlap. A command that waits LOCK_WAIT_S seconds without it exits 6.
+LOCK_WAIT_S=60
+mkdir -p /var/lib/staging-power
+exec 9> /var/lib/staging-power/lock
+if ! flock -w "$LOCK_WAIT_S" 9; then
+  echo "staging-power: another staging-power command held the lock for $LOCK_WAIT_S s, so '$cmd' did not run." >&2
+  exit 6
+fi
 
 # systemd forgets a stopped unit's timestamps once it unloads the unit, so the stop time also lives
 # in a file here. `start` removes it, and `stop`, `teardown` and a `clock` that finds no other
@@ -65,7 +77,12 @@ case "$cmd" in
     done
     echo "$out"
     exit 0 ;;
-  site-on) mkdir -p "$MARKERS" && date +%s > "$MARKERS/site-$site"
+  # site-on starts a stopped box before it writes the marker, in one locked run. A renewal that
+  # arrives just after a reap stopped the box then restarts it, instead of leaving a live clock on
+  # a stopped box that no later run would start.
+  site-on)
+    if [ "$now" != running ]; then pct start "$VMID"; rm -f "$STOPPED"; fi
+    mkdir -p "$MARKERS" && date +%s > "$MARKERS/site-$site"
     echo "$NAME: site $site on"; exit 0 ;;
   site-off)
     [ "$now" = running ] || { echo "staging-power: $NAME is not running, so $site cannot be set to its placeholder." >&2; exit 4; }
@@ -119,10 +136,10 @@ case "$cmd" in
     if [ -n "$ts" ]; then started=$(date -d "$ts" +%s 2>/dev/null || echo 0); fi
     t=$(date +%s)
     if [ "$started" -le 0 ]; then
-      echo "$NAME: reap kept the box: its start time could not be read" >&2; exit 5
+      echo "$NAME: reap examined 0 site clock(s) and kept the box: its start time could not be read" >&2; exit 5
     fi
     if [ $((t - started)) -lt "$REAP_GRACE_S" ]; then
-      echo "$NAME: reap kept the box: it started $((t - started)) s ago, inside the $REAP_GRACE_S s grace"; exit 0
+      echo "$NAME: reap examined 0 site clock(s) and kept the box: it started $((t - started)) s ago, inside the $REAP_GRACE_S s grace"; exit 0
     fi
     total=0; live=0
     for f in "$MARKERS"/site-*; do
