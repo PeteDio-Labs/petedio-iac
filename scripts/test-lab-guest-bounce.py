@@ -31,11 +31,12 @@ class Lab:
     """A fake node and a fake Kuma that follow the guest's state."""
 
     def __init__(self, m, others=None, bazarr_status=1, running_on="192.168.50.10", timer=False,
-                 kuma_sees_down=True, start_fails=False):
+                 kuma_sees_down=True, start_fails=False, shutdown_times_out=False, kuma_never_up=False):
         self.m, self.calls, self.running_on, self.timer = m, [], running_on, timer
         self.running, self.beats = True, [("2026-12-19 16:59:00", bazarr_status)]
         self.others = others if others is not None else [(2, "vault", [("2026-12-19 16:59:00", 1)])]
         self.kuma_sees_down, self.start_fails, self.clock = kuma_sees_down, start_fails, 0
+        self.shutdown_times_out, self.kuma_never_up = shutdown_times_out, kuma_never_up
         m.ssh = self.ssh
         m.G.read_kuma = self.read_kuma
         m.time = SimpleNamespace(sleep=self.sleep, monotonic=lambda: self.clock)
@@ -44,7 +45,8 @@ class Lab:
     def sleep(self, s):
         self.clock += int(s)
         t = f"2026-12-19 17:{self.clock // 60:02d}:{self.clock % 60:02d}"
-        self.beats.append((t, 1 if self.running else (0 if self.kuma_sees_down else 1)))
+        up = self.running and not self.kuma_never_up
+        self.beats.append((t, 1 if up else (0 if self.kuma_sees_down else 1)))
 
     def read_kuma(self):
         return kuma([(1, "bazarr", self.beats)] + self.others)
@@ -59,9 +61,14 @@ class Lab:
         elif cmd.startswith("systemd-run"):
             self.timer = True
         elif cmd.startswith("pct shutdown"):
-            self.running = False
+            if self.shutdown_times_out:
+                rc, err = 255, "shutdown timed out"
+            else:
+                self.running = False
         elif cmd.startswith("pct start"):
-            if self.start_fails:
+            if self.running:
+                rc, err = 255, "CT 222 already running"
+            elif self.start_fails:
                 rc, err = 1, "boom"
             else:
                 self.running = True
@@ -158,6 +165,37 @@ class T(unittest.TestCase):
         rc, out = run(m, "apply", "222")
         self.assertEqual(rc, 1); self.assertTrue(lab.running); self.assertFalse(lab.timer)
         self.assertIn("bounce apply 222: failed", out)
+
+    def test_a_shutdown_that_times_out_keeps_the_dead_man_armed(self):
+        m = load(); lab = Lab(m, shutdown_times_out=True)
+        rc, out = run(m, "apply", "222")
+        self.assertEqual(rc, 1); self.assertTrue(lab.timer)
+        self.assertIn("bounce apply 222: failed after arming; guest running: yes", out)
+        self.assertNotIn("started 222", out)
+
+    def test_a_failed_start_says_the_guest_is_down(self):
+        m = load(); Lab(m, start_fails=True)
+        rc, out = run(m, "apply", "222")
+        self.assertIn("bounce apply 222: failed after arming; guest running: no", out)
+        self.assertNotIn("started 222", out)
+
+    def test_kuma_never_up_again_fails_after_arming(self):
+        m = load(); lab = Lab(m, kuma_never_up=True)
+        rc, out = run(m, "apply", "222")
+        self.assertEqual(rc, 1); self.assertFalse(lab.timer); self.assertTrue(lab.running)
+        self.assertIn("was not up in Kuma", out)
+        self.assertIn("bounce apply 222: failed after arming; guest running: yes", out)
+
+    def test_the_dead_man_is_armed_with_one_second_accuracy(self):
+        m = load(); lab = Lab(m)
+        run(m, "apply", "222")
+        arm = [c for _, c in lab.calls if c.startswith("systemd-run")]
+        self.assertEqual(len(arm), 1); self.assertIn("AccuracySec=1s", arm[0]); self.assertIn("--on-active=10min", arm[0])
+
+    def test_refusals_say_nothing_changed(self):
+        m = load(); Lab(m, timer=True)
+        rc, out = run(m, "apply", "222")
+        self.assertIn("bounce apply 222: refused, nothing changed", out)
 
 
 if __name__ == "__main__":

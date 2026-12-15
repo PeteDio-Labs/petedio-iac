@@ -51,6 +51,10 @@ G = load_guard()
 Refused = G.Refused
 
 
+class Failed(Exception):
+    """A failure after the dead-man was armed: the guest may have been touched."""
+
+
 def ssh(node, cmd, check=True):
     p = subprocess.run(["ssh", "-n", "-o", "BatchMode=yes", "-o", "ConnectTimeout=8", node, cmd],
                        capture_output=True, text=True, timeout=180)
@@ -107,8 +111,18 @@ def stamp():
 
 
 def bounce(vmid, node, name):
-    ssh(node, f"systemd-run --collect --unit lab-bounce-{vmid} --on-active={DEADMAN_MINUTES}min /usr/sbin/pct start {vmid}")
+    ssh(node, f"systemd-run --collect --unit lab-bounce-{vmid} --timer-property=AccuracySec=1s "
+              f"--on-active={DEADMAN_MINUTES}min /usr/sbin/pct start {vmid}")
     print(f"lab-guest-bounce: armed lab-bounce-{vmid}.timer on {node}: starts {vmid} in {DEADMAN_MINUTES} min if this job dies")
+    try:
+        return hold_and_start(vmid, node, name)
+    except Exception as e:  # noqa: BLE001 -- after arming, every failure reports the guest's state
+        running = ssh(node, f"pct status {vmid}", check=False)
+        up = "status: running" in running.stdout
+        raise Failed(f"{e}; guest running: {'yes' if up else 'no'}") from e
+
+
+def hold_and_start(vmid, node, name):
     down_at = stamp()
     try:
         ssh(node, f"pct shutdown {vmid} --timeout 60")
@@ -116,10 +130,18 @@ def bounce(vmid, node, name):
         time.sleep(HOLD_SECONDS)
     finally:
         start = ssh(node, f"pct start {vmid}", check=False)
-        if start.returncode != 0 and "already running" not in start.stderr:
-            print(f"lab-guest-bounce: pct start {vmid} exited {start.returncode}; the timer stays armed", file=sys.stderr)
-        else:
+        status = ssh(node, f"pct status {vmid}", check=False)
+        # Disarm only after a start that ran and a guest that reads running. "already running" can
+        # mean a shutdown that timed out and is still finishing, so the dead-man stays armed; a late
+        # fire on a running guest does nothing.
+        if start.returncode == 0 and "status: running" in status.stdout:
             ssh(node, f"systemctl stop lab-bounce-{vmid}.timer", check=False)
+            disarmed = True
+        else:
+            print(f"lab-guest-bounce: pct start {vmid} exited {start.returncode}; the timer stays armed", file=sys.stderr)
+            disarmed = False
+    if not disarmed:
+        raise Refused(f"pct start {vmid} did not start the guest; the dead-man stays armed")
     start_at = stamp()
     print(f"lab-guest-bounce: started {vmid} at {start_at}")
     deadline = time.monotonic() + UP_WAIT_SECONDS
@@ -153,13 +175,17 @@ def main(argv=None):
             print(f"bounce check {a.vmid} {name}: preflight ok; nothing changed")
             return 0
         down_at, start_at, saw = bounce(a.vmid, node, name)
+    except Failed as e:
+        print(f"lab-guest-bounce: FAILED after arming: {e}", file=sys.stderr)
+        print(f"bounce {a.mode} {a.vmid}: failed after arming; {str(e).rsplit('; ', 1)[-1]}")
+        return 1
     except Refused as e:
         print(f"lab-guest-bounce: REFUSED: {e}", file=sys.stderr)
-        print(f"bounce {a.mode} {a.vmid}: refused")
+        print(f"bounce {a.mode} {a.vmid}: refused, nothing changed")
         return 1
-    except Exception as e:  # noqa: BLE001 -- any other failure must still end in a summary line
+    except Exception as e:  # noqa: BLE001 -- any other failure before arming must still end in a summary line
         print(f"lab-guest-bounce: FAILED: {type(e).__name__}: {e}", file=sys.stderr)
-        print(f"bounce {a.mode} {a.vmid}: failed")
+        print(f"bounce {a.mode} {a.vmid}: failed before arming, nothing changed")
         return 1
     print(f"bounce apply {a.vmid} {name}: down {down_at}, started {start_at}, Kuma saw it down: {'yes' if saw else 'no'}, up again")
     return 0

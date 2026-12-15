@@ -130,12 +130,14 @@ which is Bazarr 222 alone. Adding a guest is a trust-boundary change that needs 
    or in maintenance, when any other real monitor is down, and when a bounce timer is already armed.
    Run it after the apps maintenance window ends, 5:30 AM ET on Saturday, so the monitor is not muted.
 3. The `apply` job waits for Pedro's tap on `lab-write`. It arms a 10-minute dead-man first
-   (`systemd-run` unit `lab-bounce-<vmid>` on the node runs `pct start`), shuts the guest down, holds
-   75 seconds, starts it and stops the dead-man.
-4. The summary line names the down and start times, whether Kuma saw the guest down, and whether it
-   came back. A failed start leaves the dead-man armed, and the line says so.
+   (`systemd-run` unit `lab-bounce-<vmid>` on the node runs `pct start`, accurate to 1 second),
+   shuts the guest down, holds 75 seconds and starts it. It stops the dead-man only after a start
+   that exited 0 and a guest that reads running.
+4. The summary line names the down and start times and whether Kuma saw the guest down. A refusal
+   says nothing changed. A failure after arming says whether the guest is running; the dead-man
+   stays armed unless the start succeeded.
 
-Cancelling the run during the hold leaves the guest stopped until the dead-man fires, at most
-10 minutes after the shutdown.
+Cancelling the run during the hold leaves the guest stopped until the dead-man fires, about
+10 minutes after it was armed.
 
 Round two, not built: Bane (capped synthetic load on one decoy) and Ultron (disk and memory exhaustion on a decoy).
