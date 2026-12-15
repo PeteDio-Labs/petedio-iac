@@ -1,0 +1,7 @@
+# Lambda runtimes the repo may declare. Add a line when you choose a new one on purpose.
+python3.12
+python3.13
+python3.14
+nodejs22.x
+nodejs24.x
+provided.al2023

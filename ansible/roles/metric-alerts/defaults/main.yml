@@ -34,8 +34,14 @@ metric_alerts_rules:
     for_runs: 3
   - name: disk-full
     severity: page
-    summary: "The root filesystem is more than 85 percent full"
-    expr: '1 - node_filesystem_avail_bytes{mountpoint="/",fstype!~"tmpfs|overlay"} / node_filesystem_size_bytes{mountpoint="/",fstype!~"tmpfs|overlay"} > 0.85'
+    summary: "The root filesystem is over 85 percent full with under 20 GiB free, or has under 1 GiB free"
+    # A percentage alone misjudges both ends: a large disk at 86 percent still has room, and a small
+    # disk runs out before it reaches 85. The 20 GiB floor matches disk-fills-soon below. The 1 GiB
+    # branch pages a small disk at any percentage.
+    expr: >-
+      ((1 - node_filesystem_avail_bytes{mountpoint="/",fstype!~"tmpfs|overlay"} / node_filesystem_size_bytes{mountpoint="/",fstype!~"tmpfs|overlay"} > 0.85)
+      and node_filesystem_avail_bytes{mountpoint="/",fstype!~"tmpfs|overlay"} < 20 * 1024 * 1024 * 1024)
+      or node_filesystem_avail_bytes{mountpoint="/",fstype!~"tmpfs|overlay"} < 1024 * 1024 * 1024
     for_runs: 3
   - name: disk-fills-soon
     summary: "The root filesystem is on course to fill within 24 hours"

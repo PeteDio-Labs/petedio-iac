@@ -244,6 +244,6 @@
       Ollama after: {{ ollama_version_after.stdout }}
       API version: {{ ollama_api_version.json.version | default('unknown') }}
       Host binding: {{ ollama_host_bind }}:{{ ollama_port }}
-      Firewall: {{ 'open for ' + ollama_firewall_subnet if ollama_firewall_enabled else 'not managed' }}
+      Firewall: {{ 'open for ' + ollama_firewall_subnet if ollama_firewall_enabled | bool else 'not managed' }}
   changed_when: >-
     (ollama_version_before.stdout | default('')) != (ollama_version_after.stdout | default(''))

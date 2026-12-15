@@ -1,0 +1,7 @@
+# Labels the lab's self-hosted runners carry. Without this list, actionlint rejects every
+# `runs-on: [self-hosted, linux, x64, homelab]` as an unknown label. Add a label here when a
+# runner gains one, and nowhere else.
+self-hosted-runner:
+  labels:
+    - homelab
+    - lab-write
