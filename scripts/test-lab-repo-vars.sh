@@ -88,7 +88,7 @@ printf '#!/usr/bin/env bash\ncmd="${@: -1}"; exec bash -c "$cmd"\n' > "$SB/ssh"
 printf '#!/usr/bin/env bash\nif [ "$1" = status ]; then echo "status: running"; exit 0; fi\nif [ "$1" = exec ]; then shift 3; exec "$@"; fi\n' > "$SB/pct"
 printf '#!/usr/bin/env bash\nprintf "ActiveState=%%s\\nSubState=x\\nNRestarts=3\\nActiveEnterTimestamp=n/a\\n" "${STUB_ACTIVE:-active}"\n' > "$SB/systemctl"
 printf '#!/usr/bin/env bash\n[ -z "${STUB_SS_FAIL:-}" ] || { echo "ss: boom" >&2; exit 1; }\necho "LISTEN 0 4096 *:${STUB_PORT:-9100} *:*"\n' > "$SB/ss"
-printf '#!/usr/bin/env bash\n[ -z "${STUB_JR_FAIL:-}" ] || { echo "journalctl: boom" >&2; exit 1; }\necho "2026-11-14T05:00:00+0000 h unit: a line"\n' > "$SB/journalctl"
+printf '#!/usr/bin/env bash\n[ -z "${STUB_JR_FAIL:-}" ] || { echo "journalctl: boom" >&2; exit 1; }\necho "JARGS=$*"; echo "2026-11-14T05:00:00+0000 h unit: a line"\n' > "$SB/journalctl"
 chmod +x "$SB"/*
 OUTG="$(PATH="$SB:$PATH" bash scripts/lab-probe.sh guest_unit vmid=119 2>&1)"; RCG=$?
 check "guest_unit: good read exits 0" "$RCG" 0
@@ -98,6 +98,16 @@ check "guest_unit: an inactive unit is a valid read" "$RCG" 0
 check "guest_unit: inactive unit and closed port are reported" "$(grep -c 'active=failed, listening on 9100=no$' <<<"$OUTG")" 1
 STUB_SS_FAIL=1 PATH="$SB:$PATH" bash scripts/lab-probe.sh guest_unit vmid=119 >/dev/null 2>&1; check "guest_unit: a failing ss fails the probe" "$?" 1
 STUB_JR_FAIL=1 PATH="$SB:$PATH" bash scripts/lab-probe.sh guest_unit vmid=119 >/dev/null 2>&1; check "guest_unit: a failing journalctl fails the probe" "$?" 1
+OUTG="$(STUB_PORT=22 PATH="$SB:$PATH" bash scripts/lab-probe.sh guest_unit vmid=218 2>&1)"; RCG=$?
+check "guest_unit: decoy 218 reads sshd" "$(grep -c '^probe guest_unit: read ssh in CT 218 on node [0-9.]*: active=active, listening on 22=yes$' <<<"$OUTG")" 1
+check "guest_unit: decoy 218 also reports ssh.socket" "$(grep -c '^SocketState=' <<<"$OUTG")" 1
+check "guest_unit: decoy 218 is reached through the gateway port" "$(grep -c 'NodeConnect([0-9.]*->192.168.50.214:10218)' <<<"$OUTG")" 1
+check "guest_unit: decoy 218's CT 240 check uses the gateway port" "$(grep -c 'Ct240Connect([0-9.]*: 240->192.168.50.214:10218)' <<<"$OUTG")" 1
+check "guest_unit: decoy 218 reports whether ssh.socket is enabled" "$(grep -c 'SocketEnabled=' <<<"$OUTG")" 1
+check "guest_unit: decoy 218's journal is systemd's lines only" "$(grep -c 'JARGS=.*_PID=1' <<<"$OUTG")" 1
+OUTG="$(PATH="$SB:$PATH" bash scripts/lab-probe.sh guest_unit vmid=119 2>&1)"
+check "guest_unit: 119 still checks its own address and port" "$(grep -c 'Ct240Connect([0-9.]*: 240->192.168.50.119:9100)' <<<"$OUTG")" 1
+check "guest_unit: 119 prints no ssh.socket line" "$(grep -c 'SocketState=' <<<"$OUTG")" 0
 PATH="$SB:$PATH" bash scripts/lab-probe.sh guest_unit vmid=120 >/dev/null 2>&1; check "guest_unit: a VMID outside the table is refused" "$?" 2
 PATH="$SB:$PATH" bash scripts/lab-probe.sh guest_unit "vmid=119; id" >/dev/null 2>&1; check "guest_unit: a shell fragment is refused" "$?" 2
 PATH="$SB:$PATH" bash scripts/lab-probe.sh guest_unit >/dev/null 2>&1; check "guest_unit: no vmid is refused" "$?" 2
