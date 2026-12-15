@@ -46,8 +46,16 @@ jobs:
       - name: shellcheck the scripts this branch changes
         env:
           BASE: ${{ github.event.pull_request.base.sha }}
+          VERSION: "0.10.0"
+          SHA256: 6c881ab0698e4e6ea235245f22832860544f17ba386442fe7e9d629f8cbedf87
         run: |
           set -euo pipefail
+          # Pin the version: the runner image's shellcheck differs from the one the repo is checked with.
+          sc=$(mktemp -d)
+          curl -fsSL -o "$sc/sc.tar.xz" "https://github.com/koalaman/shellcheck/releases/download/v${VERSION}/shellcheck-v${VERSION}.linux.x86_64.tar.xz"
+          echo "${SHA256}  $sc/sc.tar.xz" | sha256sum -c -
+          tar -xJf "$sc/sc.tar.xz" -C "$sc"
+          PATH="$sc/shellcheck-v${VERSION}:$PATH"
           git diff --name-only --diff-filter=AM "$BASE"...HEAD > /tmp/changed.txt
           : > /tmp/sh.list
           while IFS= read -r f; do
