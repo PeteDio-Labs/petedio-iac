@@ -22,8 +22,8 @@ case "$1" in
   start) rm -f "$S/$2.stopped";;
   reboot) ;;
   exec) v=$2; shift 3; case "$*" in
-    "sh -c rm -f /etc/apt/apt.conf.d/99villain"*) rm -f "$S/$v.brokenapt" "$S/$v.slowapt" "$S/$v.holdlock"
-      case "$*" in *"systemctl start ssh.socket"*) rm -f "$S/$v.sockoff";; esac;;
+    "sh -c rm -f /etc/apt/apt.conf.d/99villain"*) rm -f "$S/$v.brokenapt" "$S/$v.slowapt" "$S/$v.holdlock";;
+    "sh -c if systemctl is-enabled --quiet ssh.socket"*"systemctl start ssh.socket"*"systemctl start ssh") rm -f "$S/$v.sockoff" "$S/$v.sshoff";;
     "sh -c printf"*Pre-Invoke*) touch "$S/$v.brokenapt";;
     "sh -c printf"*Proxy*) touch "$S/$v.slowapt";;
     "sh -c rm -f \"\$2\"; nohup perl"*) touch "$S/$v.holdlock";;
