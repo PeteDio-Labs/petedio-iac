@@ -160,6 +160,7 @@ jobs:
           scripts/test-flags-tfvars.sh
           scripts/test-lab-repo-vars.sh
           scripts/test-lab-loki-top.sh
+          scripts/test-lab-node-tasks.sh
           scripts/test-portfolio-plan.sh
           scripts/test-seed-aws-portfolio-plan.sh
           python3 scripts/test-villain-guard.py

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Tests for scripts/lab-repo-vars.py and the lab-action.sh routing of repo_vars and health (PET-884).
 set -uo pipefail
-cd "$(dirname "$0")/.."
+cd "$(dirname "$0")/.." || exit 1
 PASS=0; FAIL=0
 check(){ if [ "$2" = "$3" ]; then PASS=$((PASS+1)); else FAIL=$((FAIL+1)); printf 'FAIL %s: want [%s] got [%s]\n' "$1" "$3" "$2"; fi; }
 AL="$(mktemp)"; trap 'rm -f "$AL"' EXIT
@@ -22,7 +22,7 @@ REPO_VARS_JSON='{}' python3 scripts/lab-repo-vars.py "$AL" >/dev/null 2>&1; chec
 OUT="$(REPO_VARS_JSON='{"ALLOW_DESTROY":"true"}' scripts/lab-action.sh repo_vars 2>&1)"; check "lab-action.sh routes repo_vars with no Vault" "$(grep -c '^ALLOW_DESTROY = true$' <<<"$OUT")" 1
 scripts/lab-action.sh lab_probe bogus "" >/dev/null 2>&1; check "unknown probe refused" "$?" 2
 check "health is an allowlisted probe" "$(grep -c 'media_ask|guests|health' scripts/lab-action.sh | awk '{print ($1>0)}')" 1
-check "backup_jobs is an allowlisted probe" "$(grep -cF 'backup_jobs|vzdump_log|ollama_ps|prometheus|guest_unit|schedule|gateway|vault_audit|loki_hosts|loki_top)$' scripts/lab-action.sh | awk '{print ($1>0)}')" 1
+check "backup_jobs is an allowlisted probe" "$(grep -cF 'backup_jobs|vzdump_log|node_tasks|ollama_ps|prometheus|guest_unit|schedule|gateway|vault_audit|loki_hosts|loki_top)$' scripts/lab-action.sh | awk '{print ($1>0)}')" 1
 check "ollama_ps is an allowlisted probe" "$(grep -cF '|ollama_ps|prometheus|guest_unit|schedule|gateway|vault_audit|loki_hosts|loki_top)$' scripts/lab-action.sh | awk '{print ($1>0)}')" 1
 check "prometheus is an allowlisted probe" "$(grep -cF '|ollama_ps|prometheus|guest_unit|schedule|gateway|vault_audit|loki_hosts|loki_top)$' scripts/lab-action.sh | awk '{print ($1>0)}')" 1
 check "guest_unit is an allowlisted probe" "$(grep -cF '|guest_unit|schedule|gateway|vault_audit|loki_hosts|loki_top)$' scripts/lab-action.sh | awk '{print ($1>0)}')" 1

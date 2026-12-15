@@ -48,7 +48,7 @@ on:
           - villain_undo
           - guest_bounce
       target:
-        description: "guest_bounce: 222 (Bazarr). villain actions: joker, thanos, bane or ultron (scripts/lab-playbooks.txt lists them). playbook actions: a file name from scripts/lab-playbooks.txt. lab_probe: journal, mtrace, media_ask, guests, health, backup_jobs, vzdump_log, schedule, vault_audit, loki_hosts or loki_top"
+        description: "guest_bounce: 222 (Bazarr). villain actions: joker, thanos, bane or ultron (scripts/lab-playbooks.txt lists them). playbook actions: a file name from scripts/lab-playbooks.txt. lab_probe: journal, mtrace, media_ask, guests, health, backup_jobs, vzdump_log, node_tasks, schedule, vault_audit, loki_hosts or loki_top"
         required: false
         type: string
         default: ""
