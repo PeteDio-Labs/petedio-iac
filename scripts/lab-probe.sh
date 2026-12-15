@@ -9,6 +9,7 @@
 #   scripts/lab-probe.sh guests           # {"data":{"guests":[{vmid,node,status}]}} for scripts/check-staleness.py
 #   scripts/lab-probe.sh vzdump_log node=pve02 [task=0|1|2]   # why a node's newest vzdump run left a guest out: task status and failure lines
 #   scripts/lab-probe.sh backup_jobs      # the cluster's vzdump jobs: id, schedule, storage, mode, enabled (PET-884)
+#   scripts/lab-probe.sh node_tasks node=pve03 vmid=249 [limit=1..20]   # who started or stopped one guest: the node's task log entries for it, with type, user, token and status
 #   scripts/lab-probe.sh guest_unit vmid=119|218   # one fixed unit in one fixed guest: state, port, journal tail (node-exporter on Authentik, sshd on decoy 218)
 #   scripts/lab-probe.sh prometheus       # alert rules on metrics-240: metric-alerts rules, Prometheus rules, alerts, targets
 #   scripts/lab-probe.sh vault_audit [hours=1..24]   # Vault audit lines in Loki on metrics-240: counts by caller, operation, path prefix and address, and the watch's findings
@@ -147,6 +148,38 @@ print("probe backup_jobs: %d job(s) read from /cluster/backup" % len(jobs))
     fi
   done
   echo "FAILED: no node answered pvesh for /cluster/backup, so no job was read." >&2; exit 1
+fi
+
+# node_tasks reads the Proxmox task log of one node for one guest (`pvesh get /nodes/<node>/tasks --vmid`) and
+# prints, per task, the start time in UTC, the type (vzstart, vzstop, vzdump and so on), the user that ran it
+# (root@pam, or a token as user@realm!tokenid) and the status. Use it to answer who started or stopped a
+# guest. node must be pve01, pve02 or pve03, vmid is 3 to 9 digits and limit is 1 to 20 (default 10). It prints
+# no task log lines, only the fields above, and its last line says how many tasks were read, so an empty answer
+# reads as "0 task(s)", never as a pass.
+if [ "$PROBE" = node_tasks ]; then
+  only node vmid limit
+  need vmid
+  [[ "${KV[vmid]}" =~ ^[0-9]{3,9}$ ]] || die "vmid must be 3 to 9 digits"
+  LIMIT="${KV[limit]:-10}"
+  [[ "$LIMIT" =~ ^([1-9]|1[0-9]|20)$ ]] || die "limit must be 1 to 20"
+  NODE_NAME="${KV[node]:-pve03}"
+  case "$NODE_NAME" in pve01) NIP=192.168.50.12 ;; pve02) NIP=192.168.50.11 ;; pve03) NIP=192.168.50.10 ;; *) die "node must be pve01, pve02 or pve03" ;; esac
+  TASKS="$(ssh -n -o ConnectTimeout=8 -o BatchMode=yes "$NIP" "pvesh get /nodes/$NODE_NAME/tasks --vmid ${KV[vmid]} --limit $LIMIT --output-format json" 2>/dev/null)" \
+    && [ -n "$TASKS" ] || { echo "FAILED: $NODE_NAME did not answer for the task log of ${KV[vmid]}, so nothing was examined." >&2; exit 1; }
+  printf '%s' "$TASKS" | python3 -c '
+import json, re, sys, time
+tasks = json.load(sys.stdin)
+if not isinstance(tasks, list):
+    sys.exit("FAILED: the task list is not a list")
+safe = re.compile(r"[^A-Za-z0-9@._!-]")
+for x in tasks:
+    print("task start=%sZ type=%s user=%s status=%s" % (
+        time.strftime("%Y-%m-%d %H:%M:%S", time.gmtime(x.get("starttime", 0))),
+        safe.sub("?", str(x.get("type", "?")))[:24], safe.sub("?", str(x.get("user", "?")))[:64],
+        safe.sub("?", str(x.get("status", "running")))[:40]))
+print("probe node_tasks: read %d task(s) for guest %s on %s" % (len(tasks), sys.argv[1], sys.argv[2]))
+' "${KV[vmid]}" "$NODE_NAME"
+  exit 0
 fi
 
 # ollama_ps asks Ollama on CT 246 which models it holds in memory (GET /api/ps) and prints, per model,
@@ -628,5 +661,5 @@ case "$PROBE" in
     echo "probe schedule: env on=$ON, $RUNS run record(s) shown"
     [ "$ON" = 1 ] || exit 1 ;;
 
-  *) die "'$PROBE' is not a probe (journal, mtrace, media_ask, guests, health, backup_jobs, vzdump_log, ollama_ps, prometheus, guest_unit, schedule, gateway, vault_audit, loki_hosts, loki_top)" ;;
+  *) die "'$PROBE' is not a probe (journal, mtrace, media_ask, guests, health, backup_jobs, vzdump_log, node_tasks, ollama_ps, prometheus, guest_unit, schedule, gateway, vault_audit, loki_hosts, loki_top)" ;;
 esac
