@@ -82,6 +82,9 @@ expect("bool: a folded condition whose | bool wraps onto the next line passes",
 expect("perms: an explicit empty job grant is not replaced by the workflow grant",
        tree(**{".github/workflows/caller.yml": "on: push\npermissions:\n  contents: read\njobs:\n  c:\n    permissions: {}\n    uses: ./.github/workflows/callee.yml\n"}),
        "grants `contents` below", 1)
+expect("perms: a callee asking for write-all exceeds a scoped caller grant",
+       tree(**{".github/workflows/callee.yml": "on: workflow_call\njobs:\n  j:\n    permissions: write-all\n    runs-on: x\n    steps: []\n"}),
+       "grants `*` below", 1)
 expect("glob: a disabled nullglob does not waive the loop",
        tree(**{"scripts/bad4.sh": "shopt -u nullglob\nfor f in /tmp/x/*.log; do\n  cat \"$f\"\ndone\n"}), "scripts/bad4.sh:2", 1)
 expect("glob: a nullglob only named in a comment does not waive the loop",

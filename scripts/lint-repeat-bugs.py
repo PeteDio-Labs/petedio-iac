@@ -173,7 +173,8 @@ def rule_perms(root):
                 for scope, level in (cp if cp is not None else ctop).items():
                     asked[scope] = max(asked.get(scope, 0), level)
             for scope, level in asked.items():
-                if scope != "*" and level > _granted(grant, scope):
+                # `*` is read-all or write-all: only a caller grant of the same form covers it.
+                if level > _granted(grant, scope):
                     found.append(f"{name}: job `{job_id}` grants `{scope}` below what {m.group(1)} asks for")
     return examined, found
 
