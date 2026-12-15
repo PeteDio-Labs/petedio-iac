@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Tests for scripts/lab-repo-vars.py and the lab-action.sh routing of repo_vars and health (PET-884).
 set -uo pipefail
-cd "$(dirname "$0")/.."
+cd "$(dirname "$0")/.." || exit 1
 PASS=0; FAIL=0
 check(){ if [ "$2" = "$3" ]; then PASS=$((PASS+1)); else FAIL=$((FAIL+1)); printf 'FAIL %s: want [%s] got [%s]\n' "$1" "$3" "$2"; fi; }
 AL="$(mktemp)"; trap 'rm -f "$AL"' EXIT
