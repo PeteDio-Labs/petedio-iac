@@ -142,5 +142,20 @@ wait "$holder"
 out=$(run reap)
 check "the same command runs once the lock is free" "$(cat "$tmp/pctstate")" stopped
 
-echo "examined 30 cells"
+
+# reap puts every site back on its placeholder before it stops the box, and keeps the markers.
+echo running > "$tmp/pctstate"; ago 7200 > "$tmp/ts"; rm -f "$tmp/state"/site-*
+mkdir -p "$tmp/links"; echo served > "$tmp/links/portfolio"; echo served > "$tmp/links/dashboard"
+marker portfolio 90000; marker dashboard 100000
+run reap >/dev/null
+check "reap stopped the box" "$(cat "$tmp/pctstate")" stopped
+check "reap idled the portfolio first" "$(cat "$tmp/links/portfolio")" idle
+check "reap idled the dashboard first" "$(cat "$tmp/links/dashboard")" idle
+check "reap keeps both markers" "$(ls "$tmp/state"/site-* | wc -l | tr -d ' ')" 2
+# A renewal of one site afterwards starts the box with the other site still on its placeholder.
+run "site-on portfolio" >/dev/null; echo served > "$tmp/links/portfolio"
+check "a renewal after a reap starts the box" "$(cat "$tmp/pctstate")" running
+check "and the other site stays idle" "$(cat "$tmp/links/dashboard")" idle
+
+echo "examined 36 cells"
 exit $fail

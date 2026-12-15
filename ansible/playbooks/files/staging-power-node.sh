@@ -152,6 +152,12 @@ case "$cmd" in
     if [ "$live" -gt 0 ]; then
       echo "$NAME: reap kept the box: $live of $total site clock(s) have time left"; exit 0
     fi
+    # Put every site back on its placeholder first, as the controller's expiry path does, so a later
+    # start never serves an expired build. The clock markers stay. A failure here leaves the box
+    # running and exits non-zero, and the next tick tries again.
+    for n in $(pct exec "$VMID" -- /usr/local/sbin/staging-site list); do
+      pct exec "$VMID" -- /usr/local/sbin/staging-site off "$n"
+    done
     pct shutdown "$VMID" --timeout 90
     mark_stopped
     echo "$NAME: reap stopped the box: $total site clock(s) examined, none has time left"; exit 0 ;;
