@@ -66,8 +66,8 @@ module "ollama" {
   template_file_id = "local:vztmpl/debian-13-standard_13.6-1_amd64.tar.zst"
   ssh_public_key   = var.ssh_public_key
 
-  # True, as on metrics.tf: the module sets `started = var.start_on_boot` and Terraform
-  # manages run state, so false would stop a hand-started container on the next apply.
+  # True: the container starts at node boot. An apply never starts or stops it (the module
+  # ignores `started`).
   start_on_boot = true
 
   description = "Ollama (RTX 3060 Ti :11434, GTX 1660 SUPER :11435) and petedio-search :8526 (PET-528). Managed by Terraform; GPUs by proxmox/configure-pve01.yml, services by ollama/configure-ollama-246.yml."

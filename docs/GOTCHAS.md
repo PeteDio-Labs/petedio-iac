@@ -1638,3 +1638,15 @@ The service is named `tracerr` (MED-12), but the host side still says `mtrace`. 
 `secrets/callers.yml`, the `lab_probe mtrace` target and the Uptime Kuma monitor name did not change.
 A rename of any of them restarts the service or moves state, so each needs its own PR with an alias
 and a check on 237 afterward. To check that the service runs under either name, read `lab_probe mtrace`.
+
+## An apply restarted a guest that a job had stopped on purpose
+
+The `proxmox-lxc` module set `started = var.start_on_boot`, which defaults to true. Terraform read a
+stopped guest as drift, so every apply-on-merge started it again. On 2026-12-14 and 2026-12-15,
+three merges in a row started staging CT 249 through the `petedio@pam!iac` token, with no site clock
+running. The box then ran for hours past its 24 hour limit. A stopped villain decoy, a guest stopped
+for a backup, and a hand-stopped container had the same exposure. `started` is now in the module's
+`ignore_changes`, so an apply sets the run state at creation only. Terraform cannot take
+`ignore_changes` from a variable, so the change covers every guest of the module. To find who started a
+guest, run `lab_probe node_tasks node=<node> vmid=<vmid>`, which prints the user and token of each
+`vzstart` and `vzstop` task.

@@ -153,7 +153,7 @@ variable "unprivileged" {
 }
 
 variable "start_on_boot" {
-  description = "Start the container automatically on node boot (also used as the desired running state)."
+  description = "Start the container automatically on node boot. It also starts a new container at creation. An apply never starts or stops an existing one (`started` is in `ignore_changes`)."
   type        = bool
   default     = true
 }
