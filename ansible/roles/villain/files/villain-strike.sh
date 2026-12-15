@@ -81,9 +81,11 @@ for pair in "$@"; do
     digits "$size" || refuse "decoy $v's root disk is not a raw image on local with a size in G"
     [ "$size" -le "$MAX_DISK_GB" ] || refuse "decoy $v's root disk is ${size}G, over the ${MAX_DISK_GB}G cap"
     if printf '%s\n' "$conf" | grep -Eq '^mp[0-9]+:'; then refuse "decoy $v has a mount point; disk-fill would reach it"; fi
-    free=$(df --output=avail -BG "$STORE" | tail -1 | tr -dc '0-9')
+    # Bytes, not -BG: df rounds a fraction of a GiB up, which would pass a node just short of the floor.
+    free=$(df --output=avail -B1 "$STORE" | tail -1 | tr -dc '0-9')
     digits "$free" || refuse "could not read free space on $STORE"
-    [ "$free" -ge $((FLOOR_GB + size)) ] || refuse "$STORE has ${free}G free; disk-fill needs $((FLOOR_GB + size))G"
+    need=$(( (FLOOR_GB + size) * 1073741824 ))
+    [ "$free" -ge "$need" ] || refuse "$STORE has $((free / 1073741824))G free (rounded down); disk-fill needs $((FLOOR_GB + size))G"
   fi
 done
 

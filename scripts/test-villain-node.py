@@ -57,7 +57,8 @@ for a in "$@"; do case "$a" in --unit=*) touch "$SIM/state/timer.${a#--unit=vill
 
 DF = r'''#!/bin/sh
 echo "df $*" >> "$SIM/calls"
-echo " Avail"; echo " ${FREE_G:-100}G"
+echo " Avail"
+case "$*" in *-B1*) echo " ${FREE_B:-$(( ${FREE_G:-100} * 1073741824 ))}";; *) echo " ${FREE_G:-100}G";; esac
 '''
 
 UNIVERSE = "210,211,212,213"
@@ -146,6 +147,11 @@ class Node(unittest.TestCase):
         self.assertEqual(self.state(), [], "a refused disk-fill arms nothing and fills nothing")
         p = self.strike("211:disk-fill", env=dict(self.env, FREE_G="22"))
         self.assertEqual(p.returncode, 0, p.stderr)
+        self.run_script("villain-undo.sh", "211")
+        # 21.9 GiB free: df -BG would say 22G and pass. In bytes it is short of 22 GiB, so it refuses.
+        p = self.strike("211:disk-fill", env=dict(self.env, FREE_B=str(int(21.9 * 1073741824))))
+        self.assertEqual(p.returncode, 2); self.assertIn("21G free (rounded down)", p.stderr)
+        self.assertIn("df --output=avail -B1", (self.d / "calls").read_text())
 
     def test_check_mode_runs_the_disk_checks_too(self):
         (self.d / "state" / "211.bigdisk").touch()
