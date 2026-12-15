@@ -7,7 +7,7 @@ import io
 import re
 import subprocess
 import unittest
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -34,12 +34,15 @@ class Lab:
     """A fake node and a fake Kuma that follow the guest's state."""
 
     def __init__(self, m, others=None, bazarr_status=1, running_on="192.168.50.10", timer=False,
-                 kuma_sees_down=True, start_fails=False, shutdown_times_out=False, kuma_never_up=False):
+                 kuma_sees_down=True, start_fails=False, shutdown_times_out=False, kuma_never_up=False,
+                 timer_stop_fails=False):
         self.m, self.calls, self.running_on, self.timer = m, [], running_on, timer
         self.running, self.beats = True, [("2026-12-19 16:59:00", bazarr_status)]
         self.others = others if others is not None else [(2, "vault", [("2026-12-19 16:59:00", 1)])]
         self.kuma_sees_down, self.start_fails, self.clock = kuma_sees_down, start_fails, 0
         self.shutdown_times_out, self.kuma_never_up = shutdown_times_out, kuma_never_up
+        self.timer_stop_fails = timer_stop_fails
+        m.utcnow = lambda: NOON + timedelta(seconds=self.clock)
         m.ssh = self.ssh
         m.G.read_kuma = self.read_kuma
         m.time = SimpleNamespace(sleep=self.sleep, monotonic=lambda: self.clock)
@@ -76,7 +79,10 @@ class Lab:
             else:
                 self.running = True
         elif cmd.startswith("systemctl stop lab-bounce"):
-            self.timer = False
+            if self.timer_stop_fails:
+                rc, err = 255, "Connection closed"
+            else:
+                self.timer = False
         if check and rc != 0:
             raise self.m.Refused(f"`{cmd}` on {node} exited {rc}")
         return SimpleNamespace(returncode=rc, stdout=out, stderr=err)
@@ -258,6 +264,27 @@ class T(unittest.TestCase):
         rc, out = run(m, "apply", "222")
         self.assertEqual(rc, 1); self.assertTrue(lab.timer)
         self.assertIn("bounce apply 222: failed; guest running: unknown; dead-man armed: unknown", out)
+
+    def test_refuses_an_old_up_beat_from_a_paused_monitor(self):
+        m = load(); lab = Lab(m)
+        lab.beats = [("2026-12-19 14:00:00.123", 1)]
+        rc, out = run(m, "apply", "222")
+        self.assertEqual(rc, 1); self.assertIn("is the monitor paused?", out)
+        self.assertIn("refused, nothing changed", out)
+        self.assertFalse(any(c.startswith(("systemd-run", "pct shutdown")) for _, c in lab.calls))
+
+    def test_a_fresh_beat_with_milliseconds_passes(self):
+        m = load(); lab = Lab(m)
+        lab.beats = [("2026-12-19 16:59:41.517", 1)]
+        rc, out = run(m, "check", "222")
+        self.assertEqual(rc, 0, out)
+
+    def test_a_timer_stop_that_fails_is_reported_not_passed(self):
+        m = load(); lab = Lab(m, timer_stop_fails=True)
+        rc, out = run(m, "apply", "222")
+        self.assertEqual(rc, 1); self.assertTrue(lab.timer); self.assertTrue(lab.running)
+        self.assertIn("the dead-man did not stop", out)
+        self.assertIn("bounce apply 222: failed; guest running: yes; dead-man armed: yes", out)
 
 
 if __name__ == "__main__":

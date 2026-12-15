@@ -38,6 +38,7 @@ HOLD_SECONDS = 75
 DEADMAN_MINUTES = 10
 UP_WAIT_SECONDS = 300
 POLL_SECONDS = 10
+FRESH_SECONDS = 120
 
 
 def load_guard():
@@ -67,6 +68,18 @@ def ssh(node, cmd, check=True):
     return p
 
 
+def utcnow():
+    return datetime.now(timezone.utc)
+
+
+def beat_time(b):
+    """Kuma 1.23 stores beat times in UTC as 'YYYY-MM-DD HH:MM:SS[.mmm]'. None if unreadable."""
+    try:
+        return datetime.strptime(b.get("time", "")[:19], "%Y-%m-%d %H:%M:%S").replace(tzinfo=timezone.utc)
+    except ValueError:
+        return None
+
+
 def monitor(status, beats, name):
     """Return (id, last status, beats) of the monitor called name, or raise Refused."""
     ids = [str(m["id"]) for g in status.get("publicGroupList", []) for m in g.get("monitorList", [])
@@ -85,7 +98,16 @@ def preflight(vmid, now):
     if G.in_quiet_hours(now):
         raise Refused("quiet hours: the backup window is 02:15 to 03:30 Eastern")
     status, beats = G.read_kuma()
-    _, st, _ = monitor(status, beats, name)
+    _, st, bl = monitor(status, beats, name)
+    # A paused monitor keeps its last beat, so an old "up" proves nothing and could not score the
+    # test. The newest beat must be recent: Kuma checks every 20 s.
+    newest = beat_time(max(bl, key=lambda b: b.get("time", "")))
+    if newest is None:
+        raise Refused(f"cannot read the time of {name}'s newest Kuma beat")
+    age = (now - newest).total_seconds()
+    if age > FRESH_SECONDS or age < -FRESH_SECONDS:
+        raise Refused(f"{name}'s newest Kuma beat is {int(age)} s old (limit {FRESH_SECONDS} s); "
+                      "is the monitor paused?")
     if st == 3:
         raise Refused(f"{name} is in a Kuma maintenance window; run after it ends")
     if st != 1:
@@ -164,7 +186,11 @@ def hold_and_start(vmid, node, name):
         # mean a shutdown that timed out and is still finishing, so the dead-man stays armed; a late
         # fire on a running guest does nothing.
         if start.returncode == 0 and "status: running" in status.stdout:
-            ssh(node, f"systemctl stop lab-bounce-{vmid}.timer", check=False)
+            stop = ssh(node, f"systemctl stop lab-bounce-{vmid}.timer", check=False)
+            left = ssh(node, f"systemctl is-active --quiet lab-bounce-{vmid}.timer", check=False)
+            if stop.returncode != 0 or left.returncode not in (3, 4):
+                raise Refused(f"the dead-man did not stop (stop exited {stop.returncode}, "
+                              f"is-active exited {left.returncode}); it will start {vmid} again when it fires")
             disarmed = True
         else:
             print(f"lab-guest-bounce: pct start {vmid} exited {start.returncode}; the timer stays armed", file=sys.stderr)
@@ -199,7 +225,7 @@ def main(argv=None):
         print(f"lab-guest-bounce: REFUSED: {a.vmid} is not in the table ({', '.join(GUESTS)})", file=sys.stderr)
         return 2
     try:
-        node, name = preflight(a.vmid, datetime.now(timezone.utc))
+        node, name = preflight(a.vmid, utcnow())
         if a.mode == "check":
             print(f"bounce check {a.vmid} {name}: preflight ok; nothing changed")
             return 0

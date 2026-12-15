@@ -127,12 +127,12 @@ which is Bazarr 222 alone. Adding a guest is a trust-boundary change that needs 
 1. A thread dispatches `lab-action.yml` with `action=guest_bounce` and `target=222`. The `run` job
    runs the preflight and changes nothing.
 2. The preflight refuses in quiet hours, when the guest's Kuma monitor is missing, duplicated, not up
-   or in maintenance, when any other real monitor is down, and when a bounce timer is already armed.
+   or in maintenance, when its newest beat is over 120 seconds old (a paused monitor keeps its last beat), when any other real monitor is down, and when a bounce timer is already armed.
    Run it after the apps maintenance window ends, 5:30 AM ET on Saturday, so the monitor is not muted.
 3. The `apply` job waits for Pedro's tap on `lab-write`. It arms a 10-minute dead-man first
    (`systemd-run` unit `lab-bounce-<vmid>` on the node runs `pct start`, accurate to 1 second),
    shuts the guest down, holds 75 seconds and starts it. It stops the dead-man only after a start
-   that exited 0 and a guest that reads running.
+   that exited 0 and a guest that reads running, and fails when the timer still reads active.
 4. The summary line names the down and start times and whether Kuma saw the guest down. A refusal
    or a preflight failure says nothing changed. Any failure from the arm on reads the node back and
    names `guest running` and `dead-man armed`, each `yes`, `no` or `unknown`. The dead-man stays
