@@ -3,7 +3,7 @@
 #
 # The Vault SSH role fixes this script as the certificate's command (vault-config/staging-power.tf),
 # so the caller's own command arrives in SSH_ORIGINAL_COMMAND. Only these words pass: status,
-# clock, start, stop, teardown, sites, and site-on, site-off and site-reset with one site name.
+# clock, start, stop, teardown, reap, sites, and site-on, site-off and site-reset with one site name.
 # They act on container 249 and nothing else, and only while that container is still named
 # staging-249, so a reused VMID is never touched.
 #
@@ -19,14 +19,14 @@ cmd="${SSH_ORIGINAL_COMMAND:-}"
 
 site=""
 case "$cmd" in
-  status | clock | start | stop | teardown | sites) ;;
+  status | clock | start | stop | teardown | reap | sites) ;;
   "site-on "* | "site-off "* | "site-reset "*)
     site="${cmd#* }"
     cmd="${cmd%% *}"
     case "$site" in
       "" | *[!a-z0-9-]* | *" "*) echo "staging-power: refused site name '$site'." >&2; exit 2 ;;
     esac ;;
-  *) echo "staging-power: refused '$cmd'. Only status, clock, start, stop, teardown, sites, site-on, site-off and site-reset are allowed." >&2; exit 2 ;;
+  *) echo "staging-power: refused '$cmd'. Only status, clock, start, stop, teardown, reap, sites, site-on, site-off and site-reset are allowed." >&2; exit 2 ;;
 esac
 
 if ! pct config "$VMID" 2>/dev/null | grep -qx "hostname: $NAME"; then
@@ -101,6 +101,43 @@ case "$cmd" in
     exit 0 ;;
   start) if [ "$now" != running ]; then pct start "$VMID"; fi; rm -f "$STOPPED" ;;
   stop) if [ "$now" = running ]; then pct shutdown "$VMID" --timeout 90; mark_stopped; fi ;;
+  # reap is the box's own timer (staging-reap.timer, every 2 minutes). It stops a running box when no
+  # site's clock has time left, so the box never waits for a GitHub schedule run to stop it. A site's
+  # clock has time left while its marker is under MAX_UP_S old, the same 24 hours staging-power.py
+  # enforces. A missing or unreadable marker counts as no time. A box started less than REAP_GRACE_S
+  # ago is kept, because staging-power starts it and then writes the marker a moment later. A running
+  # box with no readable start time is kept and the command exits 5, so a gap in the read never stops
+  # a box on a guess. Every outcome prints how many markers it examined.
+  reap)
+    MAX_UP_S=86400
+    REAP_GRACE_S=600
+    if [ "$now" != running ]; then
+      echo "$NAME: reap examined 0 site clock(s); the box is $now, so nothing to stop"; exit 0
+    fi
+    ts=$(systemctl show "pve-container@$VMID" -p ActiveEnterTimestamp --value 2>/dev/null || true)
+    started=0
+    if [ -n "$ts" ]; then started=$(date -d "$ts" +%s 2>/dev/null || echo 0); fi
+    t=$(date +%s)
+    if [ "$started" -le 0 ]; then
+      echo "$NAME: reap kept the box: its start time could not be read" >&2; exit 5
+    fi
+    if [ $((t - started)) -lt "$REAP_GRACE_S" ]; then
+      echo "$NAME: reap kept the box: it started $((t - started)) s ago, inside the $REAP_GRACE_S s grace"; exit 0
+    fi
+    total=0; live=0
+    for f in "$MARKERS"/site-*; do
+      [ -e "$f" ] || continue
+      total=$((total + 1))
+      m=$(cat "$f" 2>/dev/null || echo 0)
+      case "$m" in "" | *[!0-9]*) m=0 ;; esac
+      if [ $((t - m)) -lt "$MAX_UP_S" ]; then live=$((live + 1)); fi
+    done
+    if [ "$live" -gt 0 ]; then
+      echo "$NAME: reap kept the box: $live of $total site clock(s) have time left"; exit 0
+    fi
+    pct shutdown "$VMID" --timeout 90
+    mark_stopped
+    echo "$NAME: reap stopped the box: $total site clock(s) examined, none has time left"; exit 0 ;;
   # A promoted site: both sites go back to their placeholder page, then the box stops. A box that
   # is already stopped is left alone, because reaching its files would mean starting it.
   teardown)

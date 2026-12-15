@@ -76,5 +76,43 @@ if run "site-on ../etc" >/dev/null 2>&1; then r=allowed; else r=refused; fi
 check "a path in the site name is refused" "$r" refused
 if run "site-on a b" >/dev/null 2>&1; then r=allowed; else r=refused; fi
 check "a name with a space is refused" "$r" refused
-echo "examined 14 cells"
+
+# reap: stop a running box only when no site clock has time left.
+mkdir -p "$tmp/state"; rm -f "$tmp/state"/site-*
+ago() { date -u -d "@$(( $(date +%s) - $1 ))" +"%a %F %T UTC"; }
+marker() { echo $(( $(date +%s) - $2 )) > "$tmp/state/site-$1"; }
+echo running > "$tmp/pctstate"; ago 7200 > "$tmp/ts"
+out=$(run reap)
+check "reap stops a box with no markers" "$(cat "$tmp/pctstate")" stopped
+case "$out" in *"reap stopped the box: 0 site clock(s) examined"*) r=ok ;; *) r="$out" ;; esac
+check "reap says how many clocks it examined" "$r" ok
+check "reap records the stop time" "$([ -s "$tmp/state/stopped-249" ] && echo yes)" yes
+
+echo running > "$tmp/pctstate"; marker portfolio 90000; marker dashboard 100000
+out=$(run reap)
+check "reap stops a box whose clocks all ran out" "$(cat "$tmp/pctstate")" stopped
+
+echo running > "$tmp/pctstate"; marker portfolio 90000; marker dashboard 3600
+out=$(run reap)
+check "reap keeps a box while one clock has time left" "$(cat "$tmp/pctstate")" running
+case "$out" in *"1 of 2 site clock(s) have time left"*) r=ok ;; *) r="$out" ;; esac
+check "reap names the clocks that have time" "$r" ok
+
+echo running > "$tmp/pctstate"; rm -f "$tmp/state"/site-*; ago 120 > "$tmp/ts"
+out=$(run reap)
+check "reap keeps a box inside the start grace" "$(cat "$tmp/pctstate")" running
+
+: > "$tmp/ts"
+if run reap >/dev/null 2>&1; then r=ok; else r=$?; fi
+check "reap exits 5 and keeps a box with no readable start time" "$r $(cat "$tmp/pctstate")" "5 running"
+
+ago 7200 > "$tmp/ts"; echo "not-a-number" > "$tmp/state/site-portfolio"
+out=$(run reap)
+check "reap counts an unreadable marker as no time" "$(cat "$tmp/pctstate")" stopped
+
+echo stopped > "$tmp/pctstate"
+out=$(run reap)
+case "$out" in *"examined 0 site clock(s); the box is stopped"*) r=ok ;; *) r="$out" ;; esac
+check "reap leaves a stopped box alone" "$r" ok
+echo "examined 23 cells"
 exit $fail

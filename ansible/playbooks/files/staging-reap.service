@@ -1,0 +1,8 @@
+[Unit]
+Description=Stop staging-249 when no site clock has time left
+ConditionPathExists=/usr/local/sbin/staging-power
+
+[Service]
+Type=oneshot
+Environment=SSH_ORIGINAL_COMMAND=reap
+ExecStart=/usr/local/sbin/staging-power

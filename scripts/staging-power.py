@@ -53,9 +53,11 @@ NODE = "192.168.50.10"  # pve03
 NODE_KNOWN_HOSTS = os.environ.get("LAB_KNOWN_HOSTS", "/etc/ssh/lab-node-known-hosts")
 SSH_ROLE = "staging-power"
 SITES_FILE = ROOT / "ansible/playbooks/files/staging-sites.json"
-# A site is served for this long after its clock starts, whatever the push times say. Alerts at
-# 3, 9 and 20 hours of box uptime come from the dashboard, which reads Proxmox. A push newer than
-# the site's marker starts a fresh clock.
+# A site is served for this long after its clock starts, whatever the push times say. A push newer
+# than the site's marker starts a fresh clock. The box's own timer on pve03 (staging-reap.timer, the
+# node command's `reap` word) stops the box within about 2 minutes of the last clock running out, so
+# the 5-minute schedule here is not what keeps it inside the limit. No Discord alert reads the box's
+# uptime.
 MAX_UP_HOURS = 24.0
 # A release site reads a public repository without a token (60 requests an hour per address; a
 # 5-minute schedule makes 12 per release site).
