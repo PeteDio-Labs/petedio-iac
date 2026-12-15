@@ -65,7 +65,7 @@ PVE_SSH_KEY="${PVE_SSH_KEY:-$HOME/.ssh/id_ed25519_ansible}"
 REMOTE='set -e
 [ -d /etc/pve/nodes ]
 n=0
-for d in /etc/pve/nodes/*/; do
+for d in /etc/pve/nodes/*/; do # lint-ok: the count n is checked after the loop
   for kind in lxc qemu-server; do
     list="$(ls "${d}${kind}")"
     case " $(echo $list) " in *" 238.conf "*) echo PRESENT; exit 0 ;; esac

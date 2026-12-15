@@ -1,0 +1,67 @@
+# lint-rules: the checks that read the code shapes that already shipped a bug.
+# actionlint reads every workflow, shellcheck reads the scripts a branch changes, and
+# scripts/lint-repeat-bugs.py holds the rules no stock linter has. GitHub-hosted, no Vault, no
+# LAN and no state. Each step prints what it read, and a step that read nothing is red.
+name: lint-rules
+
+on:
+  pull_request: {}
+
+permissions: {}
+
+jobs:
+  lint:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+
+      - name: Test the rules against their canaries
+        run: python3 -I scripts/test-lint-repeat-bugs.py
+
+      - name: actionlint
+        env:
+          VERSION: "1.7.7"
+          SHA256: 023070a287cd8cccd71515fedc843f1985bf96c436b7effaecce67290e7e0757
+        run: |
+          set -euo pipefail
+          n=$(find .github/workflows -maxdepth 1 -name '*.yml' | wc -l)
+          if [ "$n" -eq 0 ]; then echo "::error::found 0 workflows, so actionlint would read nothing"; exit 1; fi
+          dir=$(mktemp -d)
+          curl -fsSL -o "$dir/al.tgz" "https://github.com/rhysd/actionlint/releases/download/v${VERSION}/actionlint_${VERSION}_linux_amd64.tar.gz"
+          echo "${SHA256}  $dir/al.tgz" | sha256sum -c -
+          tar -xzf "$dir/al.tgz" -C "$dir" actionlint
+          # A workflow with a known error must be rejected, or this step proves nothing.
+          printf 'on: push\njobs:\n  j:\n    steps:\n      - run: echo hi\n' > "$dir/canary.yml"
+          if "$dir/actionlint" "$dir/canary.yml" >/dev/null 2>&1; then
+            echo "::error::actionlint accepted a broken canary, so it cannot catch anything"; exit 1
+          fi
+          "$dir/actionlint" -color=false
+          echo "actionlint: read $n workflows, 0 findings" | tee -a "$GITHUB_STEP_SUMMARY"
+
+      - name: shellcheck the scripts this branch changes
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+        run: |
+          set -euo pipefail
+          git diff --name-only --diff-filter=AM "$BASE"...HEAD > /tmp/changed.txt
+          : > /tmp/sh.list
+          while IFS= read -r f; do
+            case "$f" in *.j2|*.tftpl) continue ;; esac
+            [ -f "$f" ] || continue
+            if [[ "$f" == *.sh ]] || head -n 1 "$f" | grep -qE '^#!.*\b(ba)?sh\b'; then echo "$f" >> /tmp/sh.list; fi
+          done < /tmp/changed.txt
+          n=$(wc -l < /tmp/sh.list | tr -d ' ')
+          if [ "$n" -eq 0 ]; then echo "shellcheck: this branch changes 0 shell scripts" | tee -a "$GITHUB_STEP_SUMMARY"; exit 0; fi
+          shellcheck --version | sed -n 2p
+          xargs -d '\n' shellcheck -S warning < /tmp/sh.list
+          echo "shellcheck: $n changed shell scripts clean at warning severity" | tee -a "$GITHUB_STEP_SUMMARY"
+
+      - name: Repeat-bug rules
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+        run: python3 -I scripts/lint-repeat-bugs.py --changed-from "$BASE" | tee -a "$GITHUB_STEP_SUMMARY"

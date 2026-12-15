@@ -1,0 +1,103 @@
+#!/usr/bin/env python3
+"""Prove scripts/lint-repeat-bugs.py rejects each bug it names, and passes the real tree.
+
+A rule that cannot fail is the bug this repo keeps shipping (PET-397), so every rule gets a
+canary that must be flagged. Run:  python3 scripts/test-lint-repeat-bugs.py
+"""
+import os
+import subprocess
+import sys
+import tempfile
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+SCRIPT = os.path.join(HERE, "lint-repeat-bugs.py")
+ROOT = os.path.join(HERE, "..")
+
+
+def put(root, rel, text):
+    p = os.path.join(root, rel)
+    os.makedirs(os.path.dirname(p), exist_ok=True)
+    with open(p, "w") as fh:
+        fh.write(text)
+
+
+def run(root, *extra):
+    r = subprocess.run([sys.executable, "-I", SCRIPT, "--root", root, *extra], capture_output=True, text=True)
+    return r.returncode, r.stdout
+
+
+def tree(**files):
+    d = tempfile.mkdtemp()
+    base = {
+        "scripts/lint-allowed-runtimes.txt": "python3.13\n",
+        "ansible/ok.yml": "- when: x_enabled | bool\n",
+        ".github/w.yml": "x: 1\n",
+        "scripts/a.sh": "echo\n",
+        "m.tf": 'runtime = "python3.13"\n',
+        "ansible/roles/metric-alerts/defaults/main.yml":
+            "alerts:\n  - name: ok\n    expr: 'node_filesystem_avail_bytes{a=\"b\"} / node_filesystem_size_bytes{a=\"b\"} < 0.1 and node_filesystem_avail_bytes{a=\"b\"} < 5 * 1024'\n",
+    }
+    base.update(files)
+    for k, v in base.items():
+        put(d, k, v)
+    return d
+
+
+fails = []
+
+
+def expect(label, root, token, code):
+    rc, out = run(root)
+    ok = (rc == code) and (token in out)
+    print(("ok   " if ok else "FAIL ") + label)
+    if not ok:
+        fails.append(label)
+        print(out)
+
+
+expect("bool: a flag without | bool is flagged",
+       tree(**{"ansible/bad.yml": "- name: t\n  when: media_lifecycle_force\n"}), "media_lifecycle_force", 1)
+expect("a clean tree passes", tree(), "bool: examined", 0)
+expect("glob: an unguarded glob loop is flagged",
+       tree(**{"scripts/bad.sh": "for f in /tmp/x/*.log; do\n  cat \"$f\"\ndone\n"}), "scripts/bad.sh:1", 1)
+expect("glob: a guarded loop passes",
+       tree(**{"scripts/good.sh": "for f in /tmp/x/*.log; do\n  [ -e \"$f\" ] || continue\ndone\n"}), "glob: examined", 0)
+expect("lambda: a runtime off the allowlist is flagged",
+       tree(**{"old.tf": 'runtime = "python3.9"\n'}), "python3.9", 1)
+expect("alert: a percent-only filesystem rule is flagged",
+       tree(**{"ansible/roles/metric-alerts/defaults/main.yml":
+               "alerts:\n  - name: disk-x\n    expr: '1 - node_filesystem_avail_bytes{a=\"b\"} / node_filesystem_size_bytes{a=\"b\"} > 0.85'\n"}),
+       "disk-x", 1)
+expect("alert: a rule with a bytes floor passes",
+       tree(**{"ansible/roles/metric-alerts/defaults/main.yml":
+               "alerts:\n  - name: disk-y\n    expr: '1 - node_filesystem_avail_bytes{a=\"b\"} / node_filesystem_size_bytes{a=\"b\"} > 0.85 and node_filesystem_avail_bytes{a=\"b\"} < 20 * 1024 * 1024'\n"}),
+       "alert: examined 1, found 0", 0)
+
+# pipefail needs git: a branch that adds a piping script with no pipefail must be flagged.
+g = tree()
+for c in (["init", "-q", "-b", "main"], ["add", "-A"], ["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "base"],
+          ["switch", "-qc", "b"]):
+    subprocess.run(["git", "-C", g, *c], check=True)
+put(g, "scripts/new.sh", "#!/usr/bin/env bash\nls | head -n 1\n")
+subprocess.run(["git", "-C", g, "add", "-A"], check=True)
+subprocess.run(["git", "-C", g, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "x"], check=True)
+rc, out = run(g, "--changed-from", "main")
+ok = rc == 1 and "scripts/new.sh: pipes without" in out
+print(("ok   " if ok else "FAIL ") + "pipefail: a changed piping script with no pipefail is flagged")
+if not ok:
+    fails.append("pipefail")
+    print(out)
+
+# The real tree must pass, and must say what it read.
+rc, out = run(ROOT)
+print(("ok   " if rc == 0 else "FAIL ") + "the real tree passes")
+if rc != 0:
+    fails.append("real tree")
+    print(out)
+for rule in ("bool", "glob", "lambda", "alert"):
+    if f"{rule}: examined 0" in out:
+        fails.append(f"{rule} read nothing")
+        print(f"FAIL {rule} examined 0 on the real tree")
+
+print(f"{len(fails)} failed")
+sys.exit(1 if fails else 0)
