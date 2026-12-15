@@ -43,8 +43,8 @@ module "metrics" {
   template_file_id = "local:vztmpl/debian-13-standard_13.1-2_amd64.tar.zst"
   ssh_public_key   = var.ssh_public_key
 
-  # True: the container starts at node boot. An apply never starts or stops it (the module
-  # ignores `started`).
+  # True, as on palworld.tf: the module sets `started = var.start_on_boot` and Terraform manages run
+  # state, so false would stop a hand-started container on the next apply.
   start_on_boot = true
 
   description = "Metrics store and dashboards (PET-708). Managed by Terraform; services by observability/configure-metrics.yml."
