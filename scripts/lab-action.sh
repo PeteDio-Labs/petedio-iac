@@ -7,6 +7,7 @@
 #   scripts/lab-action.sh playbook_apply <playbook.yml>   # only in the lab-write job
 #   scripts/lab-action.sh lab_probe <journal|mtrace|media_ask|guests|health|backup_jobs|vzdump_log|ollama_ps|prometheus|guest_unit|schedule|gateway|vault_audit|loki_hosts> "<key=value ...>"   # read-only, on 237
 #   scripts/lab-action.sh villain_strike <joker|thanos> ["seed=N"]   # check in the run job, strike in the lab-write job
+#   scripts/lab-action.sh guest_bounce 222                          # check in the run job, bounce in the lab-write job
 #   scripts/lab-action.sh villain_undo <joker|thanos>                # check in the run job, undo in the lab-write job
 #   scripts/lab-action.sh repo_vars     # prints the allowlisted repo variables from $REPO_VARS_JSON; reaches no node
 #
@@ -114,13 +115,26 @@ case "$ACTION" in
     fi
     CMD=("$REPO_ROOT/scripts/lab-playbook.sh" "$VILLAIN_MODE" "$TARGET")
     SUMMARY="^playbook $VILLAIN_MODE villain/[a-z-]+\\.yml: [0-9]+ of [0-9]+ hosts" ;;
+  # The gentle real-service test (PET-954): stop one guest from scripts/lab-guest-bounce.py's
+  # one-row table for about a minute, start it, and score Kuma. Like the villains, the run job checks
+  # and the apply job, behind Pedro's lab-write tap, bounces. Any other job is refused.
+  guest_bounce)
+    case "${GITHUB_JOB:-}" in
+      run) BOUNCE_MODE=check ;;
+      apply) BOUNCE_MODE=apply ;;
+      *) echo "REFUSED: guest_bounce runs only in lab-action.yml's run or apply job." >&2; exit 2 ;;
+    esac
+    [[ "$TARGET" =~ ^[0-9]{3}$ ]] || { echo "REFUSED: '$TARGET' is not a VMID." >&2; exit 2; }
+    [ -z "$PROBE_ARGS" ] || { echo "REFUSED: guest_bounce takes no arguments." >&2; exit 2; }
+    CMD=(python3 "$REPO_ROOT/scripts/lab-guest-bounce.py" "$BOUNCE_MODE" "$TARGET")
+    SUMMARY="^bounce $BOUNCE_MODE [0-9]+[ :]" ;;
   # A read-only probe inside LXC 237 (PET-878, PET-879). scripts/lab-probe.sh validates each value against a
   # strict pattern and reads lab-agent's own token inside 237; nothing is placed.
   lab_probe)
     [[ "$TARGET" =~ ^(journal|mtrace|media_ask|guests|health|backup_jobs|vzdump_log|ollama_ps|prometheus|guest_unit|schedule|gateway|vault_audit|loki_hosts)$ ]] || { echo "REFUSED: '$TARGET' is not a probe (journal, mtrace, media_ask, guests, health, backup_jobs, vzdump_log, ollama_ps, prometheus, guest_unit, schedule, gateway, vault_audit, loki_hosts)." >&2; exit 2; }
     CMD=("$REPO_ROOT/scripts/lab-probe.sh" "$TARGET" "$PROBE_ARGS")
     SUMMARY='^probe (journal|mtrace|media_ask|guests|health|backup_jobs|vzdump_log|ollama_ps|prometheus|guest_unit|schedule|gateway|vault_audit|loki_hosts):' ;;
-  *) echo "REFUSED: '$ACTION' is not an allowlisted action (lab_verify, lab_updates, lab_probe, repo_vars, playbook_check, playbook_apply, villain_strike, villain_undo)." >&2; exit 2 ;;
+  *) echo "REFUSED: '$ACTION' is not an allowlisted action (lab_verify, lab_updates, lab_probe, repo_vars, playbook_check, playbook_apply, villain_strike, villain_undo, guest_bounce)." >&2; exit 2 ;;
 esac
 
 for v in VAULT_ADDR VAULT_CACERT VAULT_TOKEN; do

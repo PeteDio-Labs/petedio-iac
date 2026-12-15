@@ -63,3 +63,5 @@ jobs:
         run: python3 scripts/test-villain-guard.py
       - name: Drive the villain node scripts
         run: python3 scripts/test-villain-node.py
+      - name: Drive the one-guest bounce
+        run: python3 scripts/test-lab-guest-bounce.py
