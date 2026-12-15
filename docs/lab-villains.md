@@ -118,4 +118,27 @@ undo runs. To put every decoy back by hand, run the play with `-e villain_undo=t
 Kuma checks each decoy's sshd through the gateway, at `192.168.50.214:10<vmid>` (`decoy-<group>-<vmid>`). To add them, dispatch
 `deploy-uptime-kuma.yml` after step 4. Discord is not read by the scorecard; pass `--discord`.
 
+## One real guest: `guest_bounce`
+
+`guest_bounce` restarts one real container and reads whether Kuma saw it go down. It is not a
+villain and touches no decoy. `scripts/lab-guest-bounce.py` holds the table of guests it may touch,
+which is Bazarr 222 alone. Adding a guest is a trust-boundary change that needs Pedro's approval.
+
+1. A thread dispatches `lab-action.yml` with `action=guest_bounce` and `target=222`. The `run` job
+   runs the preflight and changes nothing.
+2. The preflight refuses in quiet hours, when the guest's Kuma monitor is missing, duplicated, not up
+   or in maintenance, when its newest beat is over 120 seconds old (a paused monitor keeps its last beat), when any other real monitor is down, and when a bounce timer is already armed.
+   Run it after the apps maintenance window ends, 5:30 AM ET on Saturday, so the monitor is not muted.
+3. The `apply` job waits for Pedro's tap on `lab-write`. It arms a 10-minute dead-man first
+   (`systemd-run` unit `lab-bounce-<vmid>` on the node runs `pct start`, accurate to 1 second),
+   shuts the guest down, holds 75 seconds and starts it. It stops the dead-man only after a start
+   that exited 0 and a guest that reads running, and fails when the timer still reads active.
+4. The summary line names the down and start times and whether Kuma saw the guest down. A refusal
+   or a preflight failure says nothing changed. Any failure from the arm on reads the node back and
+   names `guest running` and `dead-man armed`, each `yes`, `no` or `unknown`. The dead-man stays
+   armed unless the start succeeded.
+
+Cancelling the run during the hold leaves the guest stopped until the dead-man fires, about
+10 minutes after it was armed.
+
 Round two, not built: Bane (capped synthetic load on one decoy) and Ultron (disk and memory exhaustion on a decoy).

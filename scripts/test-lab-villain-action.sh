@@ -25,6 +25,25 @@ check "a valid strike passes the checks and stops at the Vault check" "$RC" 1
 check "...with the Vault message" "$(grep -c 'VAULT_ADDR is not set' <<<"$OUT")" 1
 OUT="$(clean GITHUB_JOB=apply scripts/lab-action.sh villain_undo thanos 2>&1)"; check "a valid undo reaches the Vault check" "$(grep -c 'VAULT_ADDR is not set' <<<"$OUT")" 1
 
+# guest_bounce (the Bazarr 222 test): the same job rule, a VMID pattern, no arguments, and the summary
+# regex lab-action.sh uses, matched against every line the script can end with.
+clean scripts/lab-action.sh guest_bounce 222 >/dev/null 2>&1; check "a bounce outside lab-action's jobs is refused" "$?" 2
+clean GITHUB_JOB=build scripts/lab-action.sh guest_bounce 222 >/dev/null 2>&1; check "a bounce in another job is refused" "$?" 2
+clean GITHUB_JOB=apply scripts/lab-action.sh guest_bounce "222;id" >/dev/null 2>&1; check "a bounce target that is not a VMID is refused" "$?" 2
+clean GITHUB_JOB=apply scripts/lab-action.sh guest_bounce 22 >/dev/null 2>&1; check "a two-digit bounce target is refused" "$?" 2
+clean GITHUB_JOB=apply scripts/lab-action.sh guest_bounce 222 "x=1" >/dev/null 2>&1; check "a bounce with arguments is refused" "$?" 2
+OUT="$(clean GITHUB_JOB=apply scripts/lab-action.sh guest_bounce 222 2>&1)"; check "a valid bounce reaches the Vault check" "$(grep -c 'VAULT_ADDR is not set' <<<"$OUT")" 1
+RE="$(sed -n 's/^ *SUMMARY="\^bounce \$BOUNCE_MODE \(.*\)" ;;$/\1/p' scripts/lab-action.sh)"
+check "the bounce summary regex is found" "$([ -n "$RE" ] && echo y)" y
+for line in "bounce check 222 bazarr: preflight ok; nothing changed" \
+            "bounce apply 222 bazarr: down 2026-12-19T10:31:00Z, started 2026-12-19T10:32:20Z, Kuma saw it down: yes, up again" \
+            "bounce apply 222: refused, nothing changed" \
+            "bounce apply 222: failed; guest running: unknown; dead-man armed: yes" \
+            "bounce check 222: failed in the preflight, nothing changed"; do
+  mode="$(cut -d' ' -f2 <<<"$line")"
+  check "the summary regex matches: $line" "$(grep -cE "^bounce $mode $RE" <<<"$line")" 1
+done
+
 # lab-playbook.sh: a fake docker prints what Ansible would receive.
 mkdir -p "$T/bin" "$T/home/.ssh"
 # shellcheck disable=SC2016 # the fake docker's own script
