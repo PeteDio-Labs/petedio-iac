@@ -31,7 +31,8 @@ def tree(**files):
     base = {
         "scripts/lint-allowed-runtimes.txt": "python3.13\n",
         "ansible/ok.yml": "- when: x_enabled | bool\n",
-        ".github/w.yml": "x: 1\n",
+        ".github/workflows/callee.yml": "on: workflow_call\njobs:\n  j:\n    permissions:\n      contents: read\n    runs-on: x\n    steps: []\n",
+        ".github/workflows/caller.yml": "on: push\njobs:\n  c:\n    permissions:\n      contents: read\n    uses: ./.github/workflows/callee.yml\n",
         "scripts/a.sh": "echo\n",
         "m.tf": 'runtime = "python3.13"\n',
         "ansible/roles/metric-alerts/defaults/main.yml":
@@ -70,6 +71,12 @@ expect("bool: a flag in a folded when is flagged",
        tree(**{"ansible/bad6.yml": "- name: t\n  when: >-\n    media_lifecycle_force\n    and other\n"}), "media_lifecycle_force", 1)
 expect("bool: a folded when with | bool passes",
        tree(**{"ansible/ok6.yml": "- name: t\n  when: >-\n    media_lifecycle_force | bool\n    and other\n"}), "bool: examined", 0)
+expect("perms: a callee asking for more than its caller grants is flagged",
+       tree(**{".github/workflows/callee.yml": "on: workflow_call\njobs:\n  j:\n    permissions:\n      contents: read\n      issues: write\n    runs-on: x\n    steps: []\n"}),
+       "grants `issues` below", 1)
+expect("perms: a caller with no permissions at all is flagged",
+       tree(**{".github/workflows/caller.yml": "on: push\njobs:\n  c:\n    uses: ./.github/workflows/callee.yml\n"}),
+       "neither the job nor the workflow", 1)
 expect("glob: a disabled nullglob does not waive the loop",
        tree(**{"scripts/bad4.sh": "shopt -u nullglob\nfor f in /tmp/x/*.log; do\n  cat \"$f\"\ndone\n"}), "scripts/bad4.sh:2", 1)
 expect("glob: a nullglob only named in a comment does not waive the loop",

@@ -13,6 +13,8 @@ Rules:
             fails at the next deploy, not at review.
   alert     A filesystem alert that judges by percent alone. A small disk fills while the percent
             stays low, and a large one pages too late. Known rules sit in scripts/lint-baseline.txt.
+  perms     A workflow calls a reusable workflow that asks for more `permissions` than the caller
+            grants. GitHub never starts the run and leaves no log (PET-430).
   pipefail  A shell script changed on this branch that pipes and sets no `pipefail`. A failed
             command at the head of a pipe reads as success (PET-19). Needs --changed-from.
 
@@ -112,6 +114,54 @@ def rule_glob(root):
     return examined, found
 
 
+LEVEL = {"none": 0, "read": 1, "write": 2}
+
+
+def _perms(node):
+    """Normalise a `permissions:` value to {scope: level}. A string such as read-all covers every scope."""
+    if node is None:
+        return None
+    if isinstance(node, str):
+        return {"*": LEVEL.get(node.split("-")[0], 0)}
+    return {k: LEVEL.get(str(v), 0) for k, v in node.items()}
+
+
+def _granted(perms, scope):
+    return perms.get(scope, perms.get("*", 0))
+
+
+def rule_perms(root):
+    """A reusable workflow that asks for more than its caller grants never starts, and leaves no log (PET-430)."""
+    import yaml  # PyYAML ships on GitHub-hosted runners; the workflow installs it by version anyway
+    wf_dir = os.path.join(root, ".github", "workflows")
+    docs = {}
+    for path in walk(wf_dir, (".yml", ".yaml")):
+        docs[os.path.basename(path)] = yaml.safe_load(read(path)) or {}
+    examined, found = 0, []
+    for name, doc in sorted(docs.items()):
+        top = _perms(doc.get("permissions"))
+        for job_id, job in (doc.get("jobs") or {}).items():
+            uses = str(job.get("uses", ""))
+            m = re.match(r"(?:\./|[\w.-]+/[\w.-]+/)\.github/workflows/([\w.-]+\.ya?ml)", uses)
+            if not m or m.group(1) not in docs:
+                continue
+            examined += 1
+            callee = docs[m.group(1)]
+            grant = _perms(job.get("permissions")) or top
+            if grant is None:
+                found.append(f"{name}: job `{job_id}` calls {m.group(1)} and neither the job nor the workflow sets `permissions`")
+                continue
+            ctop = _perms(callee.get("permissions")) or {}
+            asked = {}
+            for cj in (callee.get("jobs") or {}).values():
+                for scope, level in (_perms(cj.get("permissions")) or ctop).items():
+                    asked[scope] = max(asked.get(scope, 0), level)
+            for scope, level in asked.items():
+                if scope != "*" and level > _granted(grant, scope):
+                    found.append(f"{name}: job `{job_id}` grants `{scope}` below what {m.group(1)} asks for")
+    return examined, found
+
+
 def rule_lambda(root):
     allowed = {l.strip() for l in read(os.path.join(root, "scripts", "lint-allowed-runtimes.txt")).splitlines()
                if l.strip() and not l.lstrip().startswith("#")}
@@ -185,7 +235,7 @@ def main():
     a = ap.parse_args()
     root = os.path.abspath(a.root)
     rules = [("bool", rule_bool(root)), ("glob", rule_glob(root)), ("lambda", rule_lambda(root)),
-             ("alert", rule_alert(root)), ("pipefail", rule_pipefail(root, a.changed_from, a.changed_to))]
+             ("alert", rule_alert(root)), ("perms", rule_perms(root)), ("pipefail", rule_pipefail(root, a.changed_from, a.changed_to))]
     bad = False
     for name, res in rules:
         if res is None:

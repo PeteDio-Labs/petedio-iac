@@ -1,5 +1,4 @@
 # Rules the alert check knew about when it was added. A new rule may not join this list without a reason.
-disk-full  # percent-only on the root filesystem; add a bytes floor
 media-space-low  # 20 percent of a large ZFS volume
 media-space-critical  # 8 percent of a large ZFS volume
 media-space-fills-soon  # combines a forecast with a percent
