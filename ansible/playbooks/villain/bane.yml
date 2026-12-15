@@ -1,0 +1,26 @@
+---
+# bane.yml — Bane: capped load (cpu-burn or mem-squeeze) on one decoy in group dc.
+#
+# cpu-burn spins the decoy's one core; mem-squeeze holds 200 of its 256 MiB.
+# The decoy's own limits cap the harm (1 core, 256 MiB, a 2 GB disk image), and villain-strike
+# refuses a disk-fill on a bigger image, a decoy with a mount point, or a node short of free space.
+#
+# Targets pve02 and delegates to the node that holds each decoy. lab-action runs it through
+# villain_strike and villain_undo only, behind the lab-write tap; a plain playbook_apply refuses it.
+#
+#   ansible-playbook playbooks/villain/bane.yml --check                     # print the pick, touch nothing
+#   ansible-playbook playbooks/villain/bane.yml -e villain_enabled=true    # strike, hold, undo; needs VILLAINS_ENABLED=true
+#   ansible-playbook playbooks/villain/bane.yml -e villain_undo=true        # put the decoys back now
+#
+# A strike runs only while Pedro's repository variable VILLAINS_ENABLED reads true and Kuma shows no
+# real monitor down. It arms a dead-man timer on the node first, holds villain_hold_minutes, then
+# always undoes. In lab-action, cancel the run to end the hold early. -e villain_seed=N replays a pick.
+# See docs/lab-villains.md.
+- name: Run bane against the decoys
+  hosts: pve02
+  become: false
+  gather_facts: false
+  vars:
+    villain_name: bane
+  roles:
+    - villain

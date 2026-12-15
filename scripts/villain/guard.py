@@ -6,6 +6,8 @@
     scripts/villain/guard.py check reverse-flash [--seed N]
     scripts/villain/guard.py check clock-king [--seed N]
     scripts/villain/guard.py check duo [--seed N]            # both, one strike ID
+    scripts/villain/guard.py check bane [--seed N]
+    scripts/villain/guard.py check ultron [--seed N]
     scripts/villain/guard.py undo-list [--group GROUP]
     scripts/villain/guard.py switch
     scripts/villain/guard.py preflight
@@ -58,7 +60,8 @@ DENY_VMIDS = {112, 119, 214, 221, 223, 232, 233, 235, 237, 240, 245, 246, 247, 2
 QUIET_START, QUIET_END = (2, 15), (3, 30)
 TZ = ZoneInfo("America/New_York")
 
-UNIVERSE = {"joker": "dc", "thanos": "marvel", "reverse-flash": "dc", "clock-king": "dc", "duo": "dc"}
+UNIVERSE = {"joker": "dc", "thanos": "marvel", "reverse-flash": "dc", "clock-king": "dc", "duo": "dc",
+            "bane": "dc", "ultron": "marvel"}
 GROUPS = set(UNIVERSE.values())
 
 SWITCH_REPO = "PeteDio-Labs/petedio-iac"
@@ -79,6 +82,15 @@ JOKER_FAULTS = ("stop", "restart", "kill-service")
 #  missed-window watch is proven offline by scripts/test-lab-window.py.
 REVERSE_FLASH_FAULTS = ("broken-apt", "leave-down")
 CLOCK_KING_FAULTS = ("slow-apt", "hold-lock")
+# Round 2 (Pedro, 2026-12-15). Each hits one decoy; the decoy's own limits cap the harm.
+#  Bane is load. `cpu-burn` spins the decoy's one core; `mem-squeeze` holds 200 of its 256 MiB.
+#  Ultron is exhaustion. `disk-fill` fills the decoy's 2 GB disk image (villain-strike refuses a
+#  bigger image, a mount point, or a node with under 20 GB free beyond it); `mem-exhaust` allocates
+#  past the 256 MiB limit again and again, so the container's OOM killer keeps firing.
+BANE_FAULTS = ("cpu-burn", "mem-squeeze")
+ULTRON_FAULTS = ("disk-fill", "mem-exhaust")
+SINGLE_FAULTS = {"joker": JOKER_FAULTS, "reverse-flash": REVERSE_FLASH_FAULTS, "clock-king": CLOCK_KING_FAULTS,
+                 "bane": BANE_FAULTS, "ultron": ULTRON_FAULTS}
 
 
 class Refused(Exception):
@@ -202,13 +214,12 @@ def pick(villain, rows, group, seed):
         flash, king = rng.sample(ok, 2)
         return [dict(flash, fault=rng.choice(REVERSE_FLASH_FAULTS), villain="reverse-flash"),
                 dict(king, fault=rng.choice(CLOCK_KING_FAULTS), villain="clock-king")], denied
-    if villain in ("joker", "reverse-flash", "clock-king"):
+    if villain in SINGLE_FAULTS:
         ok = [r for r in ok if r["group"] == group]
         if not ok:
             raise Refused(f"no usable targets in {group!r}")
         victim = rng.choice(ok)
-        faults = {"reverse-flash": REVERSE_FLASH_FAULTS, "clock-king": CLOCK_KING_FAULTS}.get(villain, JOKER_FAULTS)
-        return [dict(victim, fault=rng.choice(faults))], denied
+        return [dict(victim, fault=rng.choice(SINGLE_FAULTS[villain]))], denied
     members = [r for r in ok if r["group"] == group]
     scope = f"universe {group!r}"
     if len(members) < 2:
@@ -220,7 +231,7 @@ def pick(villain, rows, group, seed):
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("mode", choices=["check", "undo-list", "switch", "preflight"])
-    ap.add_argument("villain", nargs="?", choices=["joker", "thanos", "reverse-flash", "clock-king", "duo"])
+    ap.add_argument("villain", nargs="?", choices=sorted(UNIVERSE))
     ap.add_argument("--group")
     ap.add_argument("--seed", type=int)
     ap.add_argument("--json", action="store_true")

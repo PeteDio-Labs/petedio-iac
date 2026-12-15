@@ -47,6 +47,30 @@ class T(unittest.TestCase):
         rc, out = run(GOTHAM + MARVEL, "joker", "--seed", "5")
         self.assertIn("gotham-", out); self.assertNotIn("titan-", out)
 
+    def test_bane_hits_one_dc_decoy_with_a_load_fault(self):
+        seen = set()
+        for seed in range(12):
+            rc, out = run(GOTHAM + MARVEL, "bane", "--seed", str(seed))
+            self.assertEqual(rc, 0, out); self.assertEqual(out.count("victim "), 1)
+            self.assertIn("gotham-", out); self.assertNotIn("titan-", out)
+            seen.add(out.split("fault ")[1].split()[0])
+        self.assertEqual(seen, {"cpu-burn", "mem-squeeze"})
+
+    def test_ultron_hits_one_marvel_decoy_with_an_exhaustion_fault(self):
+        seen = set()
+        for seed in range(12):
+            rc, out = run(GOTHAM + MARVEL, "ultron", "--seed", str(seed))
+            self.assertEqual(rc, 0, out); self.assertEqual(out.count("victim "), 1)
+            self.assertIn("titan-", out); self.assertNotIn("gotham-", out)
+            seen.add(out.split("fault ")[1].split()[0])
+        self.assertEqual(seen, {"disk-fill", "mem-exhaust"})
+
+    def test_bane_and_ultron_are_replayable_and_respect_quiet_hours(self):
+        for v in ("bane", "ultron"):
+            self.assertEqual(run(GOTHAM + MARVEL, v, "--seed", "9"), run(GOTHAM + MARVEL, v, "--seed", "9"))
+            rc, out = run(GOTHAM + MARVEL, v, now="2026-11-19T02:30:00-05:00")
+            self.assertEqual(rc, 1); self.assertIn("quiet hours", out)
+
     def test_denylist_and_tier(self):
         rc, out = run(["core 223 vault pve03 decoy", "core 250 x pve03 prod"], "joker")
         self.assertEqual(rc, 1); self.assertIn("denied 2", out)

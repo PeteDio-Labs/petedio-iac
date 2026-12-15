@@ -48,6 +48,9 @@ base/guest-reach.yml
 # Lab Villains (PET-954). A check of these strikes nothing. An apply runs only through lab-action's
 # villain_strike or villain_undo, which lab-playbook.sh enforces, and each strike passes the play's own
 # guard: the kill switch VILLAINS_ENABLED, quiet hours, Kuma, and a decoy fence on every victim.
-# Round 1 only: Joker and Thanos. A later villain joins this list in its own PR.
+# Round 1: Joker and Thanos. Round 2 (Pedro, 2026-12-15): Bane and Ultron. A later villain joins
+# this list in its own PR.
 villain/joker.yml
 villain/thanos.yml
+villain/bane.yml
+villain/ultron.yml

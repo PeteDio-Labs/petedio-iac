@@ -24,6 +24,11 @@ OUT="$(clean GITHUB_JOB=apply scripts/lab-action.sh villain_strike joker "seed=4
 check "a valid strike passes the checks and stops at the Vault check" "$RC" 1
 check "...with the Vault message" "$(grep -c 'VAULT_ADDR is not set' <<<"$OUT")" 1
 OUT="$(clean GITHUB_JOB=apply scripts/lab-action.sh villain_undo thanos 2>&1)"; check "a valid undo reaches the Vault check" "$(grep -c 'VAULT_ADDR is not set' <<<"$OUT")" 1
+for v in bane ultron; do
+  OUT="$(clean GITHUB_JOB=apply scripts/lab-action.sh villain_strike "$v" "seed=3" 2>&1)"; check "a $v strike is allowlisted and reaches the Vault check" "$(grep -c 'VAULT_ADDR is not set' <<<"$OUT")" 1
+  OUT="$(clean GITHUB_JOB=run scripts/lab-action.sh villain_undo "$v" 2>&1)"; check "a $v undo reaches the Vault check" "$(grep -c 'VAULT_ADDR is not set' <<<"$OUT")" 1
+done
+clean GITHUB_JOB=apply scripts/lab-action.sh villain_strike reverse-flash >/dev/null 2>&1; check "reverse-flash is still off the allowlist" "$?" 2
 
 # guest_bounce (the Bazarr 222 test): the same job rule, a VMID pattern, no arguments, and the summary
 # regex lab-action.sh uses, matched against every line the script can end with.
