@@ -98,7 +98,10 @@ for pair in "$@"; do
         'use Fcntl; open(my $fh, ">>", $ARGV[0]) or die "open: $!"; my $s = pack("s s x4 q q l x4", F_WRLCK, 0, 0, 0, 0); fcntl($fh, F_SETLK, $s) or die "lock: $!"; open(my $p, ">", $ARGV[1]) or die; print $p $$; close $p; sleep 1200;' \
         /var/lib/dpkg/lock-frontend /run/villain-hold.pid ;;
     restart) pct reboot "$v" ;;
-    kill-service) pct exec "$v" -- systemctl stop ssh ;;
+    # The decoys' Debian template socket-activates sshd: stopping ssh.service alone leaves
+    # ssh.socket on port 22, and the next connection starts sshd again, so Kuma never sees it
+    # (first Joker strike, 2026-12-15). Stop the socket first, then the service.
+    kill-service) pct exec "$v" -- systemctl stop ssh.socket ssh ;;
   esac
   echo "$now $run_id $v $f" >> "$LOG"
 done

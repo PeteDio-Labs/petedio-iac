@@ -5,7 +5,7 @@ work. Each villain has its own universe of decoys. No real service is a target.
 
 | Villain | Universe | Strike | Playbook |
 |---|---|---|---|
-| Joker | `dc`, VMIDs 215 to 218 | one random fault on one decoy: stop, restart, or stop sshd | `ansible/playbooks/villain/joker.yml` |
+| Joker | `dc`, VMIDs 215 to 218 | one random fault on one decoy: stop, restart, or stop sshd and its socket | `ansible/playbooks/villain/joker.yml` |
 | Thanos | `marvel`, VMIDs 210 to 213 | stops half the decoys, rounded down, never the last | `ansible/playbooks/villain/thanos.yml` |
 | Reverse-Flash | `dc` | `broken-apt` makes apt fail, or `leave-down` stops the decoy; tests that a patch window stops and alerts | `ansible/playbooks/villain/reverse-flash.yml` |
 | Clock King | `dc` | `slow-apt` points apt at a proxy that never answers, or `hold-lock` holds the package lock; tests that a patch times out | `ansible/playbooks/villain/clock-king.yml` |

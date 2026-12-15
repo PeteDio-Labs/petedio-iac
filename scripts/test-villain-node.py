@@ -23,10 +23,12 @@ case "$1" in
   reboot) ;;
   exec) v=$2; shift 3; case "$*" in
     "sh -c rm -f /etc/apt/apt.conf.d/99villain"*) rm -f "$S/$v.brokenapt" "$S/$v.slowapt" "$S/$v.holdlock";;
+    "sh -c if systemctl is-enabled --quiet ssh.socket"*"systemctl start ssh.socket"*"systemctl start ssh") rm -f "$S/$v.sockoff" "$S/$v.sshoff";;
     "sh -c printf"*Pre-Invoke*) touch "$S/$v.brokenapt";;
     "sh -c printf"*Proxy*) touch "$S/$v.slowapt";;
     "sh -c rm -f \"\$2\"; nohup perl"*) touch "$S/$v.holdlock";;
     "systemctl is-active --quiet ssh") [ ! -e "$S/$v.sshoff" ] && [ ! -e "$S/$v.stopped" ];;
+    "systemctl stop ssh.socket ssh") touch "$S/$v.sshoff" "$S/$v.sockoff";;
     "systemctl stop ssh") touch "$S/$v.sshoff";;
     "systemctl start ssh") rm -f "$S/$v.sshoff";;
   esac;;
@@ -79,16 +81,17 @@ class Node(unittest.TestCase):
     def test_strike_arms_then_stops_and_logs(self):
         p = self.strike("211:stop", "213:kill-service")
         self.assertEqual(p.returncode, 0, p.stderr)
-        self.assertEqual(self.state(), ["211.stopped", "213.sshoff", "timer.211", "timer.213"])
+        self.assertEqual(self.state(), ["211.stopped", "213.sockoff", "213.sshoff", "timer.211", "timer.213"])
         calls = (self.d / "calls").read_text().splitlines()
         arm = max(i for i, c in enumerate(calls) if c.startswith("systemd-run"))
-        fault = min(i for i, c in enumerate(calls) if c in ("pct stop 211", "pct exec 213 -- systemctl stop ssh"))
+        fault = min(i for i, c in enumerate(calls) if c in ("pct stop 211", "pct exec 213 -- systemctl stop ssh.socket ssh"))
         self.assertLess(arm, fault, "every dead-man arms before the first fault")
         self.assertIn("arming", p.stdout)
         self.assertEqual(len((self.d / "log").read_text().splitlines()), 2)
 
     def test_each_new_fault_lands_and_the_undo_clears_it(self):
-        for fault, marker in (("broken-apt", "brokenapt"), ("slow-apt", "slowapt"), ("hold-lock", "holdlock")):
+        for fault, marker in (("broken-apt", "brokenapt"), ("slow-apt", "slowapt"), ("hold-lock", "holdlock"),
+                              ("kill-service", "sockoff")):
             p = self.strike(f"211:{fault}")
             self.assertEqual(p.returncode, 0, p.stderr)
             self.assertIn(f"211.{marker}", self.state(), fault)
