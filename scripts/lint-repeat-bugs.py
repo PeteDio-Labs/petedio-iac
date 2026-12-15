@@ -24,7 +24,7 @@ import re
 import subprocess
 import sys
 
-FLAG = r"[a-z0-9_]*_(?:force|skip|enabled|confirm|dry_run|apply|override)"
+FLAG = r"[a-z0-9_]*_(?:force|skip|enable|enabled|confirm|dry_run|apply|override)"
 SKIP_DIRS = {".git", "node_modules", ".terraform", "testdata"}
 
 
@@ -41,21 +41,40 @@ def read(path):
         return fh.read()
 
 
+def _unbooled(expr):
+    """Yield each flag in `expr` that no `| bool` follows before the next boolean connector."""
+    for v in re.finditer(r"(?<![\w.'\"-])(" + FLAG + r")\b(?![\w.:])", expr):
+        tail = re.split(r"\s(?:and|or|else)\s|}}|%}", expr[v.end():], maxsplit=1)[0]
+        if re.search(r"\|\s*bool\b", tail) or re.match(r"\s+is\s+", tail):
+            continue
+        yield v.group(1)
+
+
 def rule_bool(root):
     examined, found = 0, []
-    pat = re.compile(r"^\s*-?\s*(?:when|failed_when|changed_when):\s*(.*)$")
+    key = re.compile(r"^(\s*)-?\s*(?:when|failed_when|changed_when|that):\s*(.*)$")
+    jinja = re.compile(r"{{.*?}}|{%.*?%}")
     for path in walk(os.path.join(root, "ansible"), (".yml", ".yaml")):
         examined += 1
-        for n, line in enumerate(read(path).splitlines(), 1):
-            m = pat.match(line)
-            if not m:
+        block = None  # indent of a `when:` whose conditions are list items on the lines below
+        for n, raw in enumerate(read(path).splitlines(), 1):
+            line = re.sub(r"(?<!\S)#.*$", "", raw)
+            if not line.strip():
                 continue
-            expr = m.group(1)
-            for v in re.finditer(r"(?<![\w.'\"])(" + FLAG + r")\b(?![\w.])(?!\s*\|\s*bool)", expr):
-                tail = expr[v.end():]
-                if re.match(r"\s*\|\s*bool", tail) or re.search(r"\|\s*bool\s*\)?\s*$", expr[: v.end() + 20]):
-                    continue
-                found.append(f"{path}:{n}: `{v.group(1)}` has no `| bool`")
+            indent = len(line) - len(line.lstrip())
+            exprs = [m.group(0) for m in jinja.finditer(line)]
+            m = key.match(line)
+            if m:
+                block = len(m.group(1)) if not m.group(2).strip() else None
+                exprs.append(m.group(2))
+            elif block is not None:
+                if indent > block and line.lstrip().startswith("-"):
+                    exprs.append(line.lstrip()[1:])
+                else:
+                    block = None
+            for e in exprs:
+                for flag in _unbooled(e):
+                    found.append(f"{path}:{n}: `{flag}` is read with no `| bool`")
     return examined, found
 
 
@@ -79,9 +98,9 @@ def rule_glob(root):
             var = m.group(1)
             if "lint-ok:" in line:
                 continue
-            window = "\n".join(lines[max(0, n - 40): n + 4])
+            window = "\n".join(l for l in lines[max(0, n - 40): n] if not l.lstrip().startswith("#"))
             if re.search(r"\[\s+-[efdsL]\s+\"?\$\{?" + var + r"\b", "\n".join(lines[n: n + 4])) or \
-                    "nullglob" in window or re.search(r"\|\|\s*continue", "\n".join(lines[n: n + 4])):
+                    re.search(r"shopt\s+-s\s+nullglob", window) and not re.search(r"shopt\s+-u\s+nullglob", window.split("shopt -s nullglob")[-1]) or re.search(r"\|\|\s*continue", "\n".join(lines[n: n + 4])):
                 continue
             found.append(f"{path}:{n + 1}: `for {var} in {m.group(2).strip()}` has no `[ -e \"${var}\" ]` guard")
     return examined, found
@@ -141,7 +160,9 @@ def rule_pipefail(root, ref):
         examined += 1
         code = [l for l in text.splitlines() if not l.lstrip().startswith("#")]
         pipes = any(re.search(r"[^|]\|[^|]", l) for l in code)
-        if pipes and "pipefail" not in text:
+        enabled = re.search(r"^\s*set\s+-[a-zA-Z]*o\s+pipefail\b|^\s*set\s+-[a-zA-Z]*\s+-o\s+pipefail\b",
+                            "\n".join(code), re.M)
+        if pipes and not enabled:
             found.append(f"{rel}: pipes without `set -o pipefail`")
     return examined, found
 
