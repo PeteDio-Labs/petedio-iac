@@ -152,7 +152,7 @@ fi
 
 # node_tasks reads the Proxmox task log of one node for one guest (`pvesh get /nodes/<node>/tasks --vmid`) and
 # prints, per task, the start time in UTC, the type (vzstart, vzstop, vzdump and so on), the user that ran it
-# (root@pam, or a token as user@realm!tokenid) and the status. Use it to answer who started or stopped a
+# (root@pam, or an API token rejoined as user@realm!tokenid) and the status. Use it to answer who started or stopped a
 # guest. node must be pve01, pve02 or pve03, vmid is 3 to 9 digits and limit is 1 to 20 (default 10). It prints
 # no task log lines, only the fields above, and its last line says how many tasks were read, so an empty answer
 # reads as "0 task(s)", never as a pass.
@@ -172,10 +172,14 @@ tasks = json.load(sys.stdin)
 if not isinstance(tasks, list):
     sys.exit("FAILED: the task list is not a list")
 safe = re.compile(r"[^A-Za-z0-9@._!-]")
+def caller(x):
+    # Proxmox splits an API token caller into user and tokenid, so rejoin them as user!tokenid.
+    u = str(x.get("user", "?"))
+    return u + "!" + str(x["tokenid"]) if x.get("tokenid") else u
 for x in tasks:
     print("task start=%sZ type=%s user=%s status=%s" % (
         time.strftime("%Y-%m-%d %H:%M:%S", time.gmtime(x.get("starttime", 0))),
-        safe.sub("?", str(x.get("type", "?")))[:24], safe.sub("?", str(x.get("user", "?")))[:64],
+        safe.sub("?", str(x.get("type", "?")))[:24], safe.sub("?", caller(x))[:64],
         safe.sub("?", str(x.get("status", "running")))[:40]))
 print("probe node_tasks: read %d task(s) for guest %s on %s" % (len(tasks), sys.argv[1], sys.argv[2]))
 ' "${KV[vmid]}" "$NODE_NAME"
