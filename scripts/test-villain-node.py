@@ -267,6 +267,7 @@ class RealLoad(unittest.TestCase):
             for fault, body in bodies.items():
                 with self.subTest(shell=shell, fault=fault):
                     small = body.replace("200*1024*1024", "2*1024*1024").replace("400*1024*1024", "4*1024*1024")
+                    self.assertNotIn("00*1024*1024", small, "every size was scaled down for CI")
                     run_launch = launch.replace("/run/villain-load.pid", str(pidf)).replace("setsid sh -c", f"setsid {shell} -c")
                     r = subprocess.run(["sh", "-c", run_launch, small], capture_output=True, text=True, timeout=20)
                     self.assertEqual(r.returncode, 0, r.stderr)
@@ -277,6 +278,7 @@ class RealLoad(unittest.TestCase):
                     members = [int(x) for x in os.listdir("/proc") if x.isdigit() and self._pgid(int(x)) == pid]
                     r = subprocess.run(["sh", "-c", self._clean(pidf)], capture_output=True, text=True, timeout=30)
                     self.assertEqual(r.returncode, 0, r.stderr)
+                    self.assertIn("the load was still running", r.stdout)
                     time.sleep(0.5)
                     self.assertFalse(pidf.exists())
                     alive = [m for m in members if Path(f"/proc/{m}").exists() and self._state(m) not in ("Z", "gone")]
@@ -299,6 +301,7 @@ class RealLoad(unittest.TestCase):
         r = subprocess.run(["sh", "-c", self._clean(pidf)], capture_output=True, text=True, timeout=30)
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertIsNone(p.poll(), "a reused pid that is not the load is never killed")
+        self.assertIn("the load had already ended", r.stdout)
         p.kill(); p.wait()
 
     @staticmethod

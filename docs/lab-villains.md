@@ -159,10 +159,14 @@ What caps the harm:
   the decoy has no mount point, and `/var/lib/vz` has at least 20 GB free beyond the image.
 - After the cleanup, the undo runs `pct fstrim <vmid>` to hand the freed blocks back to the node. A
   failed trim is logged and leaves the space inside the capped image.
-- A decoy starved by a load can refuse or hang `pct exec`. Each call gets 60 seconds, and after three
-  failed cleanups the undo stops and starts the decoy once.
+- A decoy starved by a load can refuse or hang `pct exec`. Each call gets 20 seconds, after three
+  failed cleanups the undo stops and starts the decoy once, and it gives up after eight, inside the
+  15-minute dead-man.
 - `mem-exhaust` reaches past the decoy in one way: each OOM kill writes a cgroup OOM report to
-  pve03's kernel log. It waits 20 seconds between kills, so a 5-minute hold writes about 15.
+  pve03's kernel log. It waits 20 seconds between kills, so a 5-minute hold writes about 15. That makes `mem-exhaust` about
+  15 short bursts of pressure, not one sustained one.
+- The undo prints whether a load was still running when it ended it. A `mem-squeeze` that the OOM
+  killer ended early reads "the load had already ended".
 
 What Kuma can see: Kuma checks only that each decoy's sshd answers through the gateway. It is
 unlikely to see `cpu-burn`, `mem-squeeze` or `disk-fill`, and it sees `mem-exhaust` only if the OOM
