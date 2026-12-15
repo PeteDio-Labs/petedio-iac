@@ -65,11 +65,17 @@ def rule_bool(root):
             exprs = [m.group(0) for m in jinja.finditer(line)]
             m = key.match(line)
             if m:
-                block = len(m.group(1)) if not m.group(2).strip() else None
-                exprs.append(m.group(2))
+                value = m.group(2).strip()
+                if re.fullmatch(r"[>|][+-]?", value):
+                    block = (len(m.group(1)), "body")  # folded or literal: the body is the condition
+                elif not value:
+                    block = (len(m.group(1)), "list")
+                else:
+                    block = None
+                    exprs.append(value)
             elif block is not None:
-                if indent > block and line.lstrip().startswith("-"):
-                    exprs.append(line.lstrip()[1:])
+                if indent > block[0] and (block[1] == "body" or line.lstrip().startswith("-")):
+                    exprs.append(line.lstrip().lstrip("-") if block[1] == "list" else line)
                 else:
                     block = None
             for e in exprs:
@@ -159,11 +165,15 @@ def rule_pipefail(root, ref, head="HEAD"):
             continue
         examined += 1
         code = [l for l in text.splitlines() if not l.lstrip().startswith("#")]
-        pipes = any(re.search(r"[^|]\|[^|]", l) for l in code)
-        enabled = re.search(r"^\s*set\s+-[a-zA-Z]*o\s+pipefail\b|^\s*set\s+-[a-zA-Z]*\s+-o\s+pipefail\b",
-                            "\n".join(code), re.M)
-        if pipes and not enabled:
-            found.append(f"{rel}: pipes without `set -o pipefail`")
+        on, bad = False, False
+        for l in code:
+            m = re.match(r"\s*set\s+([-+])[a-zA-Z]*o\s+pipefail\b|\s*set\s+[-+][a-zA-Z]*\s+([-+])o\s+pipefail\b", l)
+            if m:
+                on = (m.group(1) or m.group(2)) == "-"
+            elif re.search(r"[^|]\|[^|]", l) and not on:
+                bad = True
+        if bad:
+            found.append(f"{rel}: pipes while `pipefail` is off; put `set -o pipefail` before the first pipe")
     return examined, found
 
 

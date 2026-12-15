@@ -66,6 +66,10 @@ expect("bool: the same read with | bool passes",
        "bool: examined", 0)
 expect("bool: a flag in a list-form when is flagged",
        tree(**{"ansible/bad3.yml": "- name: t\n  when:\n    - other\n    - qbit_env_force\n"}), "qbit_env_force", 1)
+expect("bool: a flag in a folded when is flagged",
+       tree(**{"ansible/bad6.yml": "- name: t\n  when: >-\n    media_lifecycle_force\n    and other\n"}), "media_lifecycle_force", 1)
+expect("bool: a folded when with | bool passes",
+       tree(**{"ansible/ok6.yml": "- name: t\n  when: >-\n    media_lifecycle_force | bool\n    and other\n"}), "bool: examined", 0)
 expect("glob: a disabled nullglob does not waive the loop",
        tree(**{"scripts/bad4.sh": "shopt -u nullglob\nfor f in /tmp/x/*.log; do\n  cat \"$f\"\ndone\n"}), "scripts/bad4.sh:2", 1)
 expect("glob: a nullglob only named in a comment does not waive the loop",
@@ -92,11 +96,11 @@ g = tree()
 for c in (["init", "-q", "-b", "main"], ["add", "-A"], ["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "base"],
           ["switch", "-qc", "b"]):
     subprocess.run(["git", "-C", g, *c], check=True)
-put(g, "scripts/new.sh", "#!/usr/bin/env bash\n# TODO: enable pipefail\nset +o pipefail\nls | head -n 1\n")
+put(g, "scripts/new.sh", "#!/usr/bin/env bash\n# TODO: enable pipefail\nset -o pipefail\nset +o pipefail\nls | head -n 1\n")
 subprocess.run(["git", "-C", g, "add", "-A"], check=True)
 subprocess.run(["git", "-C", g, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "x"], check=True)
 rc, out = run(g, "--changed-from", "main")
-ok = rc == 1 and "scripts/new.sh: pipes without" in out  # a comment and `set +o pipefail` must not count
+ok = rc == 1 and "scripts/new.sh: pipes while" in out  # a comment, and `pipefail` set then unset, must not count
 print(("ok   " if ok else "FAIL ") + "pipefail: a changed piping script with no pipefail is flagged")
 if not ok:
     fails.append("pipefail")
