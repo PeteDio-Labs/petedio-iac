@@ -98,6 +98,10 @@ check "guest_unit: an inactive unit is a valid read" "$RCG" 0
 check "guest_unit: inactive unit and closed port are reported" "$(grep -c 'active=failed, listening on 9100=no$' <<<"$OUTG")" 1
 STUB_SS_FAIL=1 PATH="$SB:$PATH" bash scripts/lab-probe.sh guest_unit vmid=119 >/dev/null 2>&1; check "guest_unit: a failing ss fails the probe" "$?" 1
 STUB_JR_FAIL=1 PATH="$SB:$PATH" bash scripts/lab-probe.sh guest_unit vmid=119 >/dev/null 2>&1; check "guest_unit: a failing journalctl fails the probe" "$?" 1
+OUTG="$(STUB_PORT=22 PATH="$SB:$PATH" bash scripts/lab-probe.sh guest_unit vmid=218 2>&1)"; RCG=$?
+check "guest_unit: decoy 218 reads sshd" "$(grep -c '^probe guest_unit: read ssh in CT 218 on node [0-9.]*: active=active, listening on 22=yes$' <<<"$OUTG")" 1
+check "guest_unit: decoy 218 also reports ssh.socket" "$(grep -c '^SocketState=' <<<"$OUTG")" 1
+check "guest_unit: decoy 218 is reached through the gateway port" "$(grep -c 'NodeConnect([0-9.]*->192.168.50.214:10218)' <<<"$OUTG")" 1
 PATH="$SB:$PATH" bash scripts/lab-probe.sh guest_unit vmid=120 >/dev/null 2>&1; check "guest_unit: a VMID outside the table is refused" "$?" 2
 PATH="$SB:$PATH" bash scripts/lab-probe.sh guest_unit "vmid=119; id" >/dev/null 2>&1; check "guest_unit: a shell fragment is refused" "$?" 2
 PATH="$SB:$PATH" bash scripts/lab-probe.sh guest_unit >/dev/null 2>&1; check "guest_unit: no vmid is refused" "$?" 2

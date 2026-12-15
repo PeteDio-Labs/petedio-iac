@@ -9,7 +9,7 @@
 #   scripts/lab-probe.sh guests           # {"data":{"guests":[{vmid,node,status}]}} for scripts/check-staleness.py
 #   scripts/lab-probe.sh vzdump_log node=pve02 [task=0|1|2]   # why a node's newest vzdump run left a guest out: task status and failure lines
 #   scripts/lab-probe.sh backup_jobs      # the cluster's vzdump jobs: id, schedule, storage, mode, enabled (PET-884)
-#   scripts/lab-probe.sh guest_unit vmid=119   # one fixed unit in one fixed guest: state, port, journal tail (node-exporter on Authentik)
+#   scripts/lab-probe.sh guest_unit vmid=119|218   # one fixed unit in one fixed guest: state, port, journal tail (node-exporter on Authentik, sshd on decoy 218)
 #   scripts/lab-probe.sh prometheus       # alert rules on metrics-240: metric-alerts rules, Prometheus rules, alerts, targets
 #   scripts/lab-probe.sh vault_audit [hours=1..24]   # Vault audit lines in Loki on metrics-240: counts by caller, operation, path prefix and address, and the watch's findings
 #   scripts/lab-probe.sh loki_hosts [hours=1..24]   # which hosts and apps pushed lines to Loki on metrics-240 in the window, with line counts (PET-982)
@@ -377,14 +377,18 @@ fi
 # for the guest. A unit that is inactive is a valid answer and exits 0; the summary line says so. A guest
 # that is not running, or a read that fails, exits 1.
 REMOTE_UNIT='U="$1"; PT="$2"
+if [ "$U" = ssh ]; then echo "SocketState=$(systemctl is-active ssh.socket 2>&1) SocketEnabled=$(systemctl is-enabled ssh.socket 2>&1)"; fi
 SHOW=$(systemctl show "$U" -p ActiveState -p SubState -p NRestarts -p ActiveEnterTimestamp --no-pager 2>&1); R=$?; echo "$SHOW"; echo "ShowExit=$R"
 SOCK=$(ss -ltn 2>&1); R=$?; echo "SsExit=$R"
 if printf "%s\n" "$SOCK" | grep -q ":$PT "; then echo Listening=yes; else echo Listening=no; fi
 echo ---
 JR=$(journalctl -u "$U" -n 15 --no-pager -o short-iso 2>&1); R=$?; echo "JournalExit=$R"
 printf "%s\n" "$JR"'
-declare -A GU_UNIT=([119]=prometheus-node-exporter)
-declare -A GU_PORT=([119]=9100)
+# 218 is a Lab Villains decoy (PET-954): its sshd is Kuma's health check, reached through the gateway
+# at 192.168.50.214:10218, so the reach checks use that address and port instead of the guest's own.
+declare -A GU_UNIT=([119]=prometheus-node-exporter [218]=ssh)
+declare -A GU_PORT=([119]=9100 [218]=22)
+declare -A GU_REACH=([218]=192.168.50.214:10218)
 if [ "$PROBE" = guest_unit ]; then
   only vmid
   need vmid
@@ -408,13 +412,14 @@ if [ "$PROBE" = guest_unit ]; then
   # listened). Three fixed reads, each printing its own result so none reads as success when it fails:
   # the guest's own filter policy, a TCP connect from the node that holds the guest, and one from CT 240.
   # A failed read here is reported, not fatal: the unit read above already stands.
-  GIP="192.168.50.$V"
+  GIP="192.168.50.$V"; RPT="$PT"
+  if [ -n "${GU_REACH[$V]:-}" ]; then GIP="${GU_REACH[$V]%:*}"; RPT="${GU_REACH[$V]#*:}"; fi
   echo "--- reach"
   echo "GuestFilter: $(ssh -n -o ConnectTimeout=8 -o BatchMode=yes "$GN" "pct exec $V -- sh -c 'iptables -S INPUT 2>&1 | head -5; nft list ruleset 2>&1 | head -5'" | tr '\n' ';' | cut -c1-300)"
-  echo "NodeConnect($GN->$GIP:$PT): $(ssh -n -o ConnectTimeout=8 -o BatchMode=yes "$GN" "timeout 4 bash -c 'exec 3<>/dev/tcp/$GIP/$PT' >/dev/null 2>&1 && echo open || echo blocked")"
+  echo "NodeConnect($GN->$GIP:$RPT): $(ssh -n -o ConnectTimeout=8 -o BatchMode=yes "$GN" "timeout 4 bash -c 'exec 3<>/dev/tcp/$GIP/$RPT' >/dev/null 2>&1 && echo open || echo blocked")"
   for m in 192.168.50.10 192.168.50.11 192.168.50.12; do
     if ssh -n -o ConnectTimeout=8 -o BatchMode=yes "$m" 'pct status 240' 2>/dev/null | grep -q 'status: running'; then
-      echo "Ct240Connect($m: 240->$GIP:$PT): $(ssh -n -o ConnectTimeout=8 -o BatchMode=yes "$m" "pct exec 240 -- timeout 4 bash -c 'exec 3<>/dev/tcp/$GIP/$PT' >/dev/null 2>&1 && echo open || echo blocked")"
+      echo "Ct240Connect($m: 240->$GIP:$RPT): $(ssh -n -o ConnectTimeout=8 -o BatchMode=yes "$m" "pct exec 240 -- timeout 4 bash -c 'exec 3<>/dev/tcp/$GIP/$RPT' >/dev/null 2>&1 && echo open || echo blocked")"
       break
     fi
   done
