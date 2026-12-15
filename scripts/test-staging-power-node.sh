@@ -151,7 +151,8 @@ run reap >/dev/null
 check "reap stopped the box" "$(cat "$tmp/pctstate")" stopped
 check "reap idled the portfolio first" "$(cat "$tmp/links/portfolio")" idle
 check "reap idled the dashboard first" "$(cat "$tmp/links/dashboard")" idle
-check "reap keeps both markers" "$(ls "$tmp/state"/site-* | wc -l | tr -d ' ')" 2
+set -- "$tmp/state"/site-*
+check "reap keeps both markers" "$#" 2
 # A renewal of one site afterwards starts the box with the other site still on its placeholder.
 run "site-on portfolio" >/dev/null; echo served > "$tmp/links/portfolio"
 check "a renewal after a reap starts the box" "$(cat "$tmp/pctstate")" running
