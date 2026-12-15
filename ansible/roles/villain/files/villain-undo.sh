@@ -29,11 +29,11 @@ if ! pct status "$vmid" | grep -q "status: running"; then
 fi
 # A container that is still booting refuses pct exec. Retry for up to a minute.
 tries=0
-# Clean takes out the apt faults and the held package lock, so a decoy that was never stopped is
-# also put back.
+# Clean takes out the apt faults and the held package lock, and starts ssh.socket where it is
+# enabled (kill-service stops it), so a decoy that was never stopped is also put back.
 # The lock holder is one perl process. It ends only when it is gone, so cleanup waits for that and
 # fails when the process outlives ten seconds, and the retry loop below tries again.
-clean='rm -f /etc/apt/apt.conf.d/99villain; if [ -f /run/villain-hold.pid ]; then p=$(cat /run/villain-hold.pid); if grep -qa perl "/proc/$p/cmdline" 2>/dev/null; then kill "$p"; i=0; while [ -d "/proc/$p" ]; do i=$((i+1)); [ "$i" -ge 10 ] && exit 1; sleep 1; done; fi; rm -f /run/villain-hold.pid; fi; true'
+clean='rm -f /etc/apt/apt.conf.d/99villain; if [ -f /run/villain-hold.pid ]; then p=$(cat /run/villain-hold.pid); if grep -qa perl "/proc/$p/cmdline" 2>/dev/null; then kill "$p"; i=0; while [ -d "/proc/$p" ]; do i=$((i+1)); [ "$i" -ge 10 ] && exit 1; sleep 1; done; fi; rm -f /run/villain-hold.pid; fi; if systemctl is-enabled --quiet ssh.socket 2>/dev/null; then systemctl start ssh.socket || exit 1; fi; true'
 until pct exec "$vmid" -- sh -c "$clean" && pct exec "$vmid" -- systemctl start ssh && pct exec "$vmid" -- systemctl is-active --quiet ssh; do
   tries=$((tries + 1))
   if [ "$tries" -ge 12 ]; then
