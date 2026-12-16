@@ -32,6 +32,9 @@ HOST_RE = re.compile(r"^([a-z0-9-]+\.)+pdlab\.dev$")
 RESERVED = {"root", "daemon", "bin", "sys", "sync", "games", "man", "lp", "mail", "news", "uucp", "proxy",
             "www-data", "backup", "list", "irc", "gnats", "nobody", "systemd", "sshd", "messagebus",
             "ubuntu", "debian", "admin", "ansible", "claude-ops", "postgres", "vault", "docker"}
+# YAML 1.1 reads these as booleans or null, and Ansible's inventory group names include `all` and
+# `ungrouped`. A service called `all` would run its play on every inventoried host.
+YAML_OR_GROUP_WORDS = {"all", "ungrouped", "on", "off", "yes", "no", "y", "n", "true", "false", "null", "none", "nil"}
 FLAG_RE = re.compile(r"^[a-z][a-z0-9_]*$")
 
 # Per node: the datastore and template that each node carries (iac/.claude/rules/terraform.md).
@@ -617,6 +620,8 @@ def run(a):
         if not NAME_RE.match(a.name):
             raise Refusal("name %r must be lowercase letters, digits and single hyphens" % a.name)
         return teardown(a)
+    if a.name in YAML_OR_GROUP_WORDS or a.name.replace("-", "_") in YAML_OR_GROUP_WORDS:
+        raise Refusal("name %r is a YAML boolean or null, or an Ansible implicit group (`all`, `ungrouped`). The play would target every host or read the name as a boolean. Pick another name." % a.name)
     if a.name in RESERVED or a.name.startswith(("systemd", "pve", "ssh")):
         raise Refusal("name %r is or resembles a system account, and the role would rewrite that account (shell, home, group). Pick another name." % a.name)
     if a.vmid is None:
