@@ -27,6 +27,11 @@ import sys
 
 NAME_RE = re.compile(r"^[a-z][a-z0-9]*(-[a-z0-9]+)*$")
 HOST_RE = re.compile(r"^([a-z0-9-]+\.)+pdlab\.dev$")
+# Names that are, or could shadow, an account the container already has. The role runs
+# ansible.builtin.user on the name with a nologin shell and a /opt home, so these would rewrite it.
+RESERVED = {"root", "daemon", "bin", "sys", "sync", "games", "man", "lp", "mail", "news", "uucp", "proxy",
+            "www-data", "backup", "list", "irc", "gnats", "nobody", "systemd", "sshd", "messagebus",
+            "ubuntu", "debian", "admin", "ansible", "claude-ops", "postgres", "vault", "docker"}
 FLAG_RE = re.compile(r"^[a-z][a-z0-9_]*$")
 
 # Per node: the datastore and template that each node carries (iac/.claude/rules/terraform.md).
@@ -548,24 +553,35 @@ def teardown(a):
     edits["ansible/roles/lxc-features/defaults/main.yml"] = feat_new
     routes = read(root, "environments/homelab/cloudflare-routes.tf")
     lines = routes.split("\n")
-    idx = [i for i, ln in enumerate(lines) if re.match(r'^    "[a-z0-9.-]+pdlab\.dev" = \{\s*$', ln)]
-    for i in idx:
-        depth, j = 0, i
-        while j < len(lines):
-            code = re.sub(r'"[^"]*"', '""', lines[j].split("#")[0])
-            depth += code.count("{") - code.count("}")
-            if depth == 0:
+    removed_routes = 0
+    while True:
+        found = None
+        for i, ln in enumerate(lines):
+            if not re.match(r'^    "[a-z0-9.-]+pdlab\.dev" = \{\s*$', ln):
+                continue
+            depth, j = 0, i
+            while j < len(lines):
+                code = re.sub(r'"[^"]*"', '""', lines[j].split("#")[0])
+                depth += code.count("{") - code.count("}")
+                if depth == 0:
+                    break
+                j += 1
+            if any("192.168.50.%d:" % vmid in x for x in lines[i:j + 1]):
+                found = (i, j)
                 break
-            j += 1
-        if any("192.168.50.%d:" % vmid in ln for ln in lines[i:j + 1]):
-            k = i
-            while k > 0 and lines[k - 1].lstrip().startswith("#"):
-                k -= 1
-            if k > 0 and lines[k - 1].strip() == "":
-                k -= 1
-            del lines[k:j + 1]
-            edits["environments/homelab/cloudflare-routes.tf"] = "\n".join(lines)
+        if not found:
             break
+        i, j = found
+        k = i
+        while k > 0 and lines[k - 1].lstrip().startswith("#"):
+            k -= 1
+        if k > 0 and lines[k - 1].strip() == "":
+            k -= 1
+        del lines[k:j + 1]
+        removed_routes += 1
+    if removed_routes:
+        edits["environments/homelab/cloudflare-routes.tf"] = "\n".join(lines)
+    idx = range(removed_routes)
     reg_path = os.path.join(root, "secrets", "register.yml")
     if os.path.isfile(reg_path):
         reg = read(root, "secrets/register.yml")
@@ -590,7 +606,7 @@ def teardown(a):
         print("  %s %s" % (verb, rel))
     for rel in edits:
         print("  %s edit %s" % ("would" if a.dry_run else "did", rel))
-    print("examined: module %s (VMID %d), pool.tf, the features map and %d route blocks" % (mod, vmid, len(idx)))
+    print("examined: module %s (VMID %d), pool.tf, the features map; removed %d route block(s)" % (mod, vmid, removed_routes))
     print("Next: the merge plans a DESTROY of LXC %d. The destroy gate holds it for a tap, and a Proxmox backup is the only copy of the data." % vmid)
     print("      In the vault, mark Hosts/%d-*.md `status: destroyed` with a dated banner, and keep docs/runbooks/%s.md as history." % (vmid, a.name))
     return 0
@@ -601,6 +617,8 @@ def run(a):
         if not NAME_RE.match(a.name):
             raise Refusal("name %r must be lowercase letters, digits and single hyphens" % a.name)
         return teardown(a)
+    if a.name in RESERVED or a.name.startswith(("systemd", "pve", "ssh")):
+        raise Refusal("name %r is or resembles a system account, and the role would rewrite that account (shell, home, group). Pick another name." % a.name)
     if a.vmid is None:
         raise Refusal("--vmid is required")
     if not NAME_RE.match(a.name):
@@ -668,7 +686,7 @@ def run(a):
         "NODE": a.node, "DATASTORE": node_ds, "TEMPLATE": node_tpl,
         "CORES": str(a.cores), "MEMORY": str(a.memory), "DISK": str(a.disk), "PORT": str(a.port),
         "HEALTH_PATH": a.health_path,
-        "FLAGS_YAML": "\n".join("  - " + f for f in flags),
+        "FLAGS_YAML": "\n".join('  - "%s"' % f for f in flags),
         "FLAGS_TEXT": ", ".join(flags),
         "ROUTE_LINE": (" Public at `https://%s` behind the Authentik login." % a.route) if a.route else "",
         "ROUTE_ROW": ("| Route | `%s` through the tunnel, Access with the Authentik login | `cloudflare-routes.tf` |\n" % a.route) if a.route else "",

@@ -101,7 +101,7 @@ for rel in ("pool.tf", "cloudflare-routes.tf"):
 tasks = after["ansible/roles/demo-svc/tasks/main.yml"]
 check("demo_svc_health_flags" in tasks and "flush_handlers" in tasks and tasks.rstrip().endswith("loop: \"{{ demo_svc_health_flags }}\""),
       "role ends on the health check that loops over every flag")
-check("  - db\n  - vault" in after["ansible/roles/demo-svc/defaults/main.yml"], "defaults list both health flags")
+check('  - "db"\n  - "vault"' in after["ansible/roles/demo-svc/defaults/main.yml"], "defaults list both health flags")
 check("@@" not in "".join(after[f] for f in added), "no placeholder is left in any new file")
 
 print("case: refusals")
@@ -111,6 +111,8 @@ rc, _, err = run(root, "demo-svc", "--vmid", str(free_vmid(root)))
 check(rc == 1 and "already exists" in err, "an existing file is never overwritten")
 rc, _, err = run(root, "Bad_Name", "--vmid", "200")
 check(rc == 1 and "lowercase" in err, "a bad name is refused")
+rc, _, err = run(root, "root", "--vmid", "200")
+check(rc == 1 and "system account" in err, "a name that is a system account is refused")
 rc, _, err = run(root, "ok-name", "--vmid", "300")
 check(rc == 1 and "2 to 254" in err, "a VMID that is not an octet is refused")
 rc, _, err = run(root, "ok-name", "--vmid", str(free_vmid(root)), "--description", "x ${evil}")
@@ -148,6 +150,25 @@ shutil.rmtree(root)
 
 # Built at run time so the register check does not read a fake path as a real secret reference.
 SECRET = "k" + "v/services/sec-svc"
+print("case: YAML-reserved health flags are quoted, and teardown removes every route")
+root = fresh()
+base = snapshot(root)
+v = free_vmid(root)
+rc, _, err = run(root, "multi-svc", "--vmid", str(v), "--route", "one.pdlab.dev", "--health-flag", "on", "--health-flag", "null")
+check(rc == 0, "scaffold with flags on and null exits 0 (%s)" % err.strip()[:80])
+check('  - "on"\n  - "null"' in snapshot(root)["ansible/roles/multi-svc/defaults/main.yml"], "flags are written as quoted strings")
+tfp = os.path.join(root, "environments/homelab/cloudflare-routes.tf")
+with open(tfp, encoding="utf-8") as fh:
+    txt = fh.read()
+first = txt[txt.index('    "one.pdlab.dev" = {'):]
+first = first[:first.index("\n    }\n") + 7]
+with open(tfp, "w", encoding="utf-8") as fh:
+    fh.write(txt.replace(first, first + "\n" + first.replace("one.pdlab.dev", "two.pdlab.dev")))
+rc, out, err = run(root, "multi-svc", "--teardown")
+final = snapshot(root)["environments/homelab/cloudflare-routes.tf"]
+check(rc == 0 and "one.pdlab.dev" not in final and "two.pdlab.dev" not in final and "removed 2 route" in out, "teardown removes both routes that target the container (%s)" % err.strip()[:80])
+shutil.rmtree(root)
+
 print("case: secrets add a register entry and a deploy script, and teardown removes them")
 root = fresh()
 base = snapshot(root)
