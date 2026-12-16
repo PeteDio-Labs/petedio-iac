@@ -79,6 +79,9 @@
     pete_bot_triage_enabled: true
     # haiku, or empty for local only. It works only while llm-gateway's hosted lanes are on.
     pete_bot_triage_hosted_fallback: haiku
+    # off or on. on asks lab-agent's alert skill before the triage above (pete-bot#223). Turn it on together with
+    # lab_agent_skill_alert, and only after a green `replay` run in pete-bot.
+    pete_bot_triage_skill: "off"
     # Loki on metrics-240. pete-bot reads it for the dashboard's model-call table (PET-1011). Empty leaves that table off.
     pete_bot_loki_url: http://192.168.50.240:3100
     # Repos a thread may ask Codex to review (request_codex_review) where the desk never decides or
@@ -184,6 +187,8 @@
     lab_agent_media_toolkits: ""
     # off, shadow or on. shadow logs one plan call beside each media answer and changes no answer. on routes read questions through the state machine.
     lab_agent_machine: shadow
+    # off or on. on serves the alert skill, which reads the lab before the model explains a Kuma DOWN (pete-bot#223).
+    lab_agent_skill_alert: "off"
     lab_agent_mcp_peer: 192.168.50.112
     lab_agent_access_team_domain: petedillo-labs.cloudflareaccess.com
     lab_agent_access_emails: [pedelgadillo@gmail.com]
