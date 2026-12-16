@@ -11,8 +11,8 @@
 # SECURITY. Only main, only this file and only the schedule and workflow_dispatch events mint the
 # deploy-mcp-portal-sync Vault role (vault-config/mcp-portal-sync.tf). It reads
 # kv/services/mcp-portal-sync, a Cloudflare token with Account > MCP Portals > Edit only. The run
-# log is public: scripts/mcp-portal-sync.py prints server ids, states, times, counts and tool
-# names, and never the token, the account id or a response body.
+# log is public: scripts/mcp-portal-sync.py prints server ids, states, times, counts, tool names
+# and Cloudflare's error text (cut, printable ASCII), and never the token or the account id.
 #
 # THE SCHEDULE IS OFF UNTIL THE TOKEN IS SEEDED. The hourly run does nothing unless the repository
 # variable MCP_PORTAL_SYNC_SCHEDULE is `on`, so an unseeded path is not a red run every hour.

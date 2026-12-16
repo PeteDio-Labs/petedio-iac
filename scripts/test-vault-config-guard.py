@@ -606,7 +606,7 @@ class McpPortalSyncTests(unittest.TestCase):
         self.assertEqual(pol(stanza(KV + "data/services/keys-cloudflare"), self.NAME), 1)
         self.assertEqual(pol(stanza(KV + "data/iac/cloudflare"), self.NAME), 1)
 
-    def test_role_binds_its_workflow_file_on_main_for_two_events(self):
+    def test_role_attaches_only_its_policy_and_binds_main(self):
         wf = {"repository": IAC, "ref": "refs/heads/main", "event_name": "schedule,workflow_dispatch",
               "workflow_ref": IAC + "/.github/workflows/mcp-portal-sync.yml@refs/heads/main"}
         base = {**ROLE, "role_name": self.NAME, "token_policies": [self.NAME], "bound_claims": wf}

@@ -4,6 +4,7 @@ import contextlib
 import importlib.util
 import io
 import json
+from datetime import datetime, timezone
 import os
 import sys
 import threading
@@ -16,13 +17,16 @@ TOKEN = "t" * 40
 SEEN = []
 
 
-def result(status="ready", auth="connected", tools=("get_overview", "get_glance"), error=None):
+def result(status="ready", auth="connected", tools=("get_overview", "get_glance"), error=None, synced="now"):
+    if synced == "now":
+        synced = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
     return {"success": True, "result": {"id": "x", "status": status, "authentication_status": auth, "error": error,
                                         "tools": [{"name": n, "secret_field": "never printed"} for n in tools],
-                                        "last_successful_sync": "2026-12-16T07:00:00Z"}}
+                                        "last_successful_sync": synced}}
 
 
 ANSWERS = {}
+OLD = "2026-12-16T07:00:00Z"
 
 
 class Fake(BaseHTTPRequestHandler):
@@ -32,6 +36,8 @@ class Fake(BaseHTTPRequestHandler):
         SEEN.append((self.command, self.path, self.headers.get("Authorization")))
         server = self.path.split("/servers/")[1].split("/")[0]
         code, body = ANSWERS.get(server, (200, result()))
+        if isinstance(body, list):  # a queue: one answer per call, the last one repeats
+            body = body.pop(0) if len(body) > 1 else body[0]
         data = json.dumps(body).encode()
         self.send_response(code); self.send_header("Content-Length", str(len(data))); self.end_headers(); self.wfile.write(data)
 
@@ -44,6 +50,7 @@ class SyncTests(unittest.TestCase):
     def setUpClass(cls):
         cls.srv = HTTPServer(("127.0.0.1", 0), Fake)
         threading.Thread(target=cls.srv.serve_forever, daemon=True).start()
+        os.environ["MCP_SYNC_POLLS"], os.environ["MCP_SYNC_POLL_GAP"] = "2", "0"
         os.environ["MCP_SYNC_CF_API"] = f"http://127.0.0.1:{cls.srv.server_port}/client/v4"
         spec = importlib.util.spec_from_file_location("sync", Path(__file__).with_name("mcp-portal-sync.py"))
         cls.m = importlib.util.module_from_spec(spec)
@@ -110,6 +117,62 @@ class SyncTests(unittest.TestCase):
         self.assertIn("lab: Cloudflare answered HTTP 403. The token needs Account > MCP Portals > Edit.", out)
         self.assertIn("plane: Cloudflare answered without success", out)
         self.assertNotIn("secret detail", out)
+
+    def test_a_sync_must_show_it_happened(self):
+        # ready with the old tools proves nothing: the time must be this run's and no error may stay.
+        ANSWERS["lab"] = (200, result(synced=OLD))
+        ANSWERS["plane"] = (200, result(error="upstream refused"))
+        ANSWERS["media"] = (200, result(synced=None))
+        code, out, _ = self.run_main()
+        self.assertEqual(code, 1)
+        self.assertIn("lab: last_successful_sync is missing or older than this run, so the sync is NOT PROVED.", out)
+        self.assertIn("lab: read the server 2 more time(s) after the sync call.", out)
+        self.assertIn("plane: the sync left an error: upstream refused", out)
+        self.assertIn("media: last_successful_sync is missing or older", out)
+        self.assertIn("ready 0, failed 3", out)
+        # check mode reads the stored state, so an old time is not a failure there.
+        SEEN.clear()
+        code, out, _ = self.run_main("--mode", "check", "--servers", "lab")
+        self.assertEqual((code, len(SEEN)), (0, 1))
+
+    def test_a_slow_sync_passes_once_a_later_read_is_fresh(self):
+        ANSWERS["lab"] = (200, [result(synced=OLD), result()])
+        code, out, _ = self.run_main("--servers", "lab")
+        self.assertEqual(code, 0)
+        self.assertEqual([m for m, _, _ in SEEN], ["POST", "GET"])
+        self.assertIn("lab: read the server 1 more time(s) after the sync call.", out)
+
+    def test_an_unknown_sign_in_state_and_unreadable_tools_do_not_pass(self):
+        ANSWERS["lab"] = (200, result(auth=None))
+        ANSWERS["plane"] = (200, result(auth="manual"))
+        body = result(); body["result"]["tools"] = "nope"
+        ANSWERS["media"] = (200, body)
+        code, out, _ = self.run_main()
+        self.assertEqual(code, 1)
+        self.assertIn("lab: sign-in state None is not one this script knows as good", out)
+        self.assertIn("plane: sign-in state manual is not one", out)
+        self.assertIn("media: the tool list is empty or unreadable", out)
+        body = result(); body["result"]["tools"].append({"name": "bad name"})
+        ANSWERS.clear(); ANSWERS["lab"] = (200, body)
+        code, out, _ = self.run_main("--servers", "lab")
+        self.assertEqual(code, 0)
+        self.assertIn("tools=2 unreadable_entries=1", out)
+
+    def test_a_redirect_is_refused(self):
+        class R(BaseHTTPRequestHandler):
+            def log_message(self, *a): pass
+            def do_POST(self):
+                self.send_response(302); self.send_header("Location", os.environ["MCP_SYNC_CF_API"] + "/x/servers/lab"); self.end_headers()
+        srv = HTTPServer(("127.0.0.1", 0), R)
+        threading.Thread(target=srv.serve_forever, daemon=True).start()
+        old = self.m.CF_API
+        self.m.CF_API = f"http://127.0.0.1:{srv.server_port}"
+        try:
+            code, out, _ = self.run_main("--servers", "lab")
+        finally:
+            self.m.CF_API = old; srv.shutdown(); srv.server_close()
+        self.assertEqual((code, SEEN), (1, []))
+        self.assertIn("lab: Cloudflare answered HTTP 302.", out)
 
     def test_bad_arguments_ask_nothing(self):
         for argv in (("--servers", "lab,evil"), ("--servers", "lab,lab"), ("--expect", "lab:bad name"), ("--servers", "lab", "--expect", "plane:x")):

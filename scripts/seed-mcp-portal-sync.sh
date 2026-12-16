@@ -18,7 +18,9 @@
 #
 # WHAT THIS CHECKS BEFORE IT WRITES:
 #   1. Cloudflare says the token is active (/user/tokens/verify).
-#   2. The token can read the lab MCP server entry. This is a GET: the script syncs nothing.
+#   2. The token can read the lab MCP server entry. This is a GET: the script syncs nothing,
+#      so it does not prove Edit. A token with MCP Portals Read passes here and gets HTTP 403
+#      on the first sync run.
 #   2a. It cannot read zones, tunnels, Access apps or service tokens. This probes four likely
 #       mistakes; it cannot prove the token holds no other permission.
 #   3. The token is not the Terraform token at kv/iac/cloudflare, the keys.yml token or the
