@@ -2,25 +2,22 @@
 #
 # WHY. The portal at mcp.pdlab.dev serves a stored copy of each server's tools. A tool added to
 # the lab MCP reaches no connector until that copy is synced, and the sync was a dashboard step.
-# On 2026-12-16 the copy lacked seven tools the lab server had served for weeks. This workflow
-# runs the sync each hour and on dispatch, so a deploy needs no dashboard step.
+# On 2026-12-16 the copy lacked seven tools the lab server had served for weeks. pete-bot's own
+# mcp-portal-sync.yml runs this repository's script after each pete-bot deploy, which is when the
+# lab tools change. This workflow is the manual door, for any server and for the Plane and media
+# servers, whose tools change with no pete-bot deploy.
 #
 #   sync   one POST per server, then judge the answer        no approval
 #   check  one GET per server, and nothing changes           no approval
 #
-# SECURITY. Only main, only this file and only the schedule and workflow_dispatch events mint the
+# SECURITY. Only main, only this file and only the workflow_dispatch event mint the
 # deploy-mcp-portal-sync Vault role (vault-config/mcp-portal-sync.tf). It reads
 # kv/services/mcp-portal-sync, a Cloudflare token with Account > MCP Portals > Edit only. The run
 # log is public: scripts/mcp-portal-sync.py prints server ids, states, times, counts, tool names
 # and Cloudflare's error text (cut, printable ASCII), and never the token or the account id.
-#
-# THE SCHEDULE IS OFF UNTIL THE TOKEN IS SEEDED. The hourly run does nothing unless the repository
-# variable MCP_PORTAL_SYNC_SCHEDULE is `on`, so an unseeded path is not a red run every hour.
 name: mcp-portal-sync
 
 on:
-  schedule:
-    - cron: "23 * * * *"
   workflow_dispatch:
     inputs:
       mode:
@@ -65,9 +62,8 @@ env:
 
 jobs:
   sync:
-    # The Vault binding is the gate. This line stops main's copy running on another ref, and keeps
-    # the schedule quiet until the variable says the token is seeded.
-    if: github.ref == 'refs/heads/main' && (github.event_name == 'workflow_dispatch' || vars.MCP_PORTAL_SYNC_SCHEDULE == 'on')
+    # The Vault binding is the gate. This line stops main's copy running on another ref.
+    if: github.ref == 'refs/heads/main'
     runs-on: [self-hosted, linux, x64, homelab]
     timeout-minutes: 10
     steps:
@@ -77,8 +73,8 @@ jobs:
 
       - name: Say what this run does
         env:
-          MODE: ${{ inputs.mode || 'sync' }}
-          SERVERS: ${{ inputs.servers || 'lab,plane,media' }}
+          MODE: ${{ inputs.mode }}
+          SERVERS: ${{ inputs.servers }}
           EXPECT: ${{ inputs.expect }}
           PET: ${{ inputs.pet }}
           ACTOR: ${{ github.actor }}
@@ -110,8 +106,8 @@ jobs:
 
       - name: Sync or check
         env:
-          MODE: ${{ inputs.mode || 'sync' }}
-          SERVERS: ${{ inputs.servers || 'lab,plane,media' }}
+          MODE: ${{ inputs.mode }}
+          SERVERS: ${{ inputs.servers }}
           EXPECT: ${{ inputs.expect }}
         run: |
           set -uo pipefail

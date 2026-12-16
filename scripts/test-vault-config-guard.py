@@ -607,12 +607,28 @@ class McpPortalSyncTests(unittest.TestCase):
         self.assertEqual(pol(stanza(KV + "data/iac/cloudflare"), self.NAME), 1)
 
     def test_role_attaches_only_its_policy_and_binds_main(self):
-        wf = {"repository": IAC, "ref": "refs/heads/main", "event_name": "schedule,workflow_dispatch",
+        wf = {"repository": IAC, "ref": "refs/heads/main", "event_name": "workflow_dispatch",
               "workflow_ref": IAC + "/.github/workflows/mcp-portal-sync.yml@refs/heads/main"}
         base = {**ROLE, "role_name": self.NAME, "token_policies": [self.NAME], "bound_claims": wf}
         self.assertEqual(role(base), 0)
         self.assertEqual(role({**base, "token_policies": [self.NAME, "deploy-x"]}), 1)
         self.assertEqual(role({**base, "bound_claims": {**wf, "ref": "refs/heads/feature"}}), 1)
+
+    def test_the_reflex_role_binds_pete_bot_and_only_under_its_own_name(self):
+        bot = "PeteDio-Labs/pete-bot"
+        name = self.NAME + "-reflex"
+        wf = {"repository": bot, "ref": "refs/heads/main", "event_name": "workflow_run,workflow_dispatch",
+              "workflow_ref": bot + "/.github/workflows/mcp-portal-sync.yml@refs/heads/main"}
+        base = {**ROLE, "role_name": name, "token_policies": [name], "bound_claims": wf}
+        self.assertEqual(role(base), 0)
+        self.assertEqual(pol(stanza(KV + "data/services/mcp-portal-sync"), name), 0)
+        self.assertEqual(pol(stanza(KV + "data/services/pete-bot"), name), 1)
+        # The pin is this one role's: the iac role may not bind pete-bot, nor this role another repository.
+        self.assertEqual(role({**base, "role_name": self.NAME, "token_policies": [self.NAME]}), 1)
+        other = "PeteDio-Labs/petedio-pm"
+        self.assertEqual(role({**base, "bound_claims": {**wf, "repository": other}}), 1)
+        self.assertEqual(role({**base, "bound_claims": {**wf, "workflow_ref": other + "/.github/workflows/mcp-portal-sync.yml@refs/heads/main"}}), 1)
+        self.assertEqual(role({**base, "bound_claims": {**wf, "ref": "refs/heads/x"}}), 1)
 
 
 if __name__ == "__main__":

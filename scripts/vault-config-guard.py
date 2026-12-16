@@ -113,6 +113,7 @@ KV_READS = {
     "deploy-uptime-kuma": {"services/uptime-kuma", "services/pete-bot", "services/backup-health"},
     "deploy-tracker": {"services/tracker-app"},
     "deploy-mcp-portal-sync": {"services/mcp-portal-sync"},
+    "deploy-mcp-portal-sync-reflex": {"services/mcp-portal-sync"},
     "deploy-aws-plan": {"services/aws-ci/dashboard-plan", "services/aws-ci/portfolio-plan", "services/aws-ci/authentik-plan"},
     "deploy-aws-apply": {"services/aws-ci/dashboard-apply", "services/aws-ci/portfolio-apply", "services/aws-ci/authentik-apply"},
 }
@@ -124,6 +125,8 @@ ALLOWED_REPOS = {"PeteDio-Labs/petedio-iac"}
 ROLE_PINS = {
     "deploy-tracker": {"PeteDio-Labs/petedio-pm"},
     "deploy-media-plan": {"PeteDio-Labs/petedio-media-iac"},
+    # pete-bot's own workflow syncs the MCP portal after each deploy, with no cross-repository token.
+    "deploy-mcp-portal-sync-reflex": {"PeteDio-Labs/pete-bot"},
 }
 # The policies that may sign the SSH role of their own name. A name alone earns no signing grant:
 # an SSH role of that name may already exist and open a host.

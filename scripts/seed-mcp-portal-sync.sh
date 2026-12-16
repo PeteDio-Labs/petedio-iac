@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # seed-mcp-portal-sync.sh — put a Cloudflare token that can sync the MCP portal's servers into
 # Vault at kv/services/mcp-portal-sync, with the account id it works on.
-# .github/workflows/mcp-portal-sync.yml then asks Cloudflare to read each server's tool list
-# again, so a tool added to the lab MCP reaches the connector with no dashboard step.
+# mcp-portal-sync.yml, here and in pete-bot, then asks Cloudflare to read each server's tool
+# list again, so a tool added to the lab MCP reaches the connector with no dashboard step.
 #
 # ⚠ PEDRO RUNS THIS, on the Mac with his own Vault login (PET-511). No session runs it.
 #
@@ -57,7 +57,7 @@ die()  { printf '\033[31mERROR\033[0m %s\n' "$*" >&2; exit 1; }
 step() { printf '\n\033[1m==> %s\033[0m\n' "$*"; }
 
 case "${1:-}" in
-  -h|--help) sed -n '2,36p' "$0"; exit 0 ;;
+  -h|--help) sed -n '2,38p' "$0"; exit 0 ;;
   --rotate) ROTATE=1 ;;
   "") ;;
   *) die "Unknown argument '$1'. Usage: $0 [--rotate]" ;;
