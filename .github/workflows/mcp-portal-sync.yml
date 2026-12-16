@@ -117,7 +117,10 @@ jobs:
           set -uo pipefail
           rc=0
           python3 -I scripts/mcp-portal-sync.py --mode "$MODE" --servers "$SERVERS" --expect "$EXPECT" || rc=$?
-          # Revoke the Vault token, which has no other use.
-          curl -sS --fail --cacert "$VAULT_CACERT" -m 10 -o /dev/null -H "X-Vault-Token: $VAULT_TOKEN" \
-            -X POST "$VAULT_ADDR/v1/auth/token/revoke-self" || echo "note: revoke-self failed; the token expires in 10 minutes."
+          # Revoke the Vault token, which has no other use. curl reads the header from stdin, and
+          # printf is a shell builtin, so the token never sits in a process's argument list on
+          # the shared runner.
+          printf 'X-Vault-Token: %s\n' "$VAULT_TOKEN" \
+            | curl -sS --fail --cacert "$VAULT_CACERT" -m 10 -o /dev/null -H @- \
+                -X POST "$VAULT_ADDR/v1/auth/token/revoke-self" || echo "note: revoke-self failed; the token expires in 10 minutes."
           exit "$rc"
