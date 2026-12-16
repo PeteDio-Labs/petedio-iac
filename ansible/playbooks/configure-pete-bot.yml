@@ -191,6 +191,11 @@
     # off or on. on serves the alert skill, which reads the lab before the model explains a Kuma DOWN (pete-bot#223).
     # On since 2026-12-16, with pete_bot_triage_skill. To turn the skill off, set both to off and redeploy pete-bot.
     lab_agent_skill_alert: "on"
+    # off or on. on sends a morning brief DM at 7 AM ET, only when a lab read shows something that needs Pedro
+    # (pete-bot#224). A quiet morning sends nothing. To turn it off, set it to off and redeploy pete-bot.
+    lab_agent_skill_brief: "on"
+    # Guests the brief ignores when they are stopped, as a comma list of VMIDs. 249 is staging, which idles by design.
+    lab_agent_brief_ignore_vmids: "249"
     lab_agent_mcp_peer: 192.168.50.112
     lab_agent_access_team_domain: petedillo-labs.cloudflareaccess.com
     lab_agent_access_emails: [pedelgadillo@gmail.com]
