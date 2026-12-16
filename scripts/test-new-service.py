@@ -17,7 +17,7 @@ import tempfile
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.abspath(os.path.join(HERE, ".."))
 SCRIPT = os.path.join(HERE, "new-service.py")
-COPY = ["environments/homelab", "ansible/inventory", "ansible/roles/lxc-features"]
+COPY = ["environments/homelab", "ansible/inventory", "ansible/roles/lxc-features", "secrets"]
 fails = []
 checks = 0
 
@@ -144,6 +144,30 @@ changed = [f for f in base if now.get(f) != base[f]]
 check(not changed, "teardown restores every edited file byte for byte (%s)" % ", ".join(changed))
 rc, _, err = run(root, "sonarr-nothing", "--teardown")
 check(rc == 1, "teardown of a name with no module is refused")
+shutil.rmtree(root)
+
+print("case: secrets add a register entry and a deploy script, and teardown removes them")
+root = fresh()
+base = snapshot(root)
+v = free_vmid(root)
+rc, out, err = run(root, "sec-svc", "--vmid", str(v), "--secret", "kv/services/sec-svc")
+check(rc == 0, "scaffold with --secret exits 0 (%s)" % err.strip()[:100])
+reg = snapshot(root).get("secrets/register.yml", "")
+check("path: kv/services/sec-svc" in reg and reg.startswith(base["secrets/register.yml"].rstrip("\n")), "register gains one entry and keeps the rest")
+sh = os.path.join(root, "scripts", "deploy-sec-svc.sh")
+check(os.path.isfile(sh) and os.access(sh, os.X_OK), "deploy script exists and is executable")
+check(subprocess.run(["bash", "-n", sh]).returncode == 0, "deploy script parses under bash -n")
+try:
+    import yaml
+    check(yaml.safe_load(reg)["secrets"][-1]["path"] == "kv/services/sec-svc", "register still parses as YAML")
+except ImportError:
+    print("  skip register YAML parse: PyYAML not installed")
+rc, _, err = run(root, "sec2", "--vmid", str(free_vmid(root)), "--secret", "kv/services/sec-svc")
+check(rc == 1 and "already lists" in err, "a secret path the register has is refused")
+rc, _, err = run(root, "sec-svc", "--teardown")
+now = snapshot(root)
+check(rc == 0 and now.get("secrets/register.yml") == base["secrets/register.yml"], "teardown restores the register byte for byte (%s)" % err.strip()[:80])
+check("scripts/deploy-sec-svc.sh" not in now, "teardown removes the deploy script")
 shutil.rmtree(root)
 
 print("case: pve02 uses its own datastore and template")

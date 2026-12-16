@@ -18,6 +18,7 @@ scripts/new-service.py code-ide --vmid 251 --route code.pdlab.dev --port 8443 \
 | `environments/homelab/cloudflare-routes.tf` | An Access route behind Authentik, only with `--route` (edit) |
 | `ansible/inventory/<name>.yml` | Its own inventory source |
 | `ansible/roles/<name>/` and `playbooks/services/configure-<name>.yml` | A role whose last tasks require every `--health-flag` to be true |
+| `secrets/register.yml` and `scripts/deploy-<name>.sh` | Only with `--secret kv/<path>` (repeat per path): a register entry, and a deploy script that reads each path with your Vault token, passes it as an extra var in a 0700 temp directory and stops on a missing value |
 | `docs/runbooks/<name>.md` | The operator steps, with `TODO` where you add facts |
 
 ## What it refuses
@@ -33,7 +34,7 @@ the real files in CI (`keys-check`).
 ## Spin a service down
 
 To remove a scaffolded service, run `scripts/new-service.py <name> --teardown`. It deletes the
-module, inventory, role and playbook, and removes the pool, features and route entries. It keeps the
+module, inventory, role, playbook and deploy script, and removes the pool, features and route entries. It keeps the
 runbook as history. The merge then plans a destroy of the container. The destroy gate holds that
 plan for a tap, and the Proxmox backup is the only copy of the data. In the vault, mark the host note
 `status: destroyed` with a dated banner.

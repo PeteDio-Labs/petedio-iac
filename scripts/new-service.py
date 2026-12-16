@@ -261,6 +261,62 @@ Scaffolded by `scripts/new-service.py`. Replace each `TODO` before you merge.
 - After the deploy, record the host in `vault/Hosts/hosts-inventory.md` and a host note.
 '''
 
+REGISTER = '''
+  - path: @@SECRET@@
+    owner: pedro
+    rotation: "TODO: name the seed script (vault-seed skill), then the deploy script scripts/deploy-@@NAME@@.sh@@PET_REF@@."
+    expiry: {rule: none}
+    note: "Read by scripts/deploy-@@NAME@@.sh for @@NAME@@. Scaffolded: write the real note."
+'''
+
+DEPLOY = '''#!/usr/bin/env bash
+# deploy-@@NAME@@.sh: read @@NAME@@'s secrets from Vault with YOUR Vault token and run
+# services/configure-@@NAME@@.yml against @@NAME@@-@@VMID@@@@PET_REF@@.
+#
+@@SECRET_DOC@@#
+# Each value reaches the play as an extra var in a 0700 temp directory that the script deletes on
+# exit, and never on argv. A missing value is a hard stop, because a play that ran without it
+# would report a green run over work that never happened.
+#
+#   ./scripts/deploy-@@NAME@@.sh [extra ansible-playbook args, such as --check --diff]
+set -euo pipefail
+
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+REPO_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
+ANSIBLE_DIR="$REPO_ROOT/ansible"
+
+export VAULT_ADDR="${VAULT_ADDR:-https://192.168.50.223:8200}"
+export VAULT_CACERT="${VAULT_CACERT:-$REPO_ROOT/environments/homelab/vault-ca.crt}"
+
+step() { printf '\n\033[1;36m== %s ==\033[0m\n' "$*"; }
+die() { printf '\033[1;31mABORT: %s\033[0m\n' "$*" >&2; exit 1; }
+
+for t in vault jq ansible-playbook; do command -v "$t" >/dev/null || die "$t not in PATH"; done
+vault token lookup >/dev/null 2>&1 || die "no usable Vault token. Log in with 'vault login' or set VAULT_TOKEN, then run again."
+
+umask 077
+TMP="$(mktemp -d)"
+trap 'rm -rf "$TMP"' EXIT
+printf '{}' > "$TMP/extra.json"
+
+read_secret() { # <var name> <kv path> <field>
+  local value
+  value="$(vault kv get -field="$3" "$2" 2>/dev/null)" || die "$2 field $3 is unreadable. Is Vault sealed, or does your token lack read?"
+  [ -n "$value" ] || die "$2 field $3 is empty."
+  echo "  $1: present ($(printf '%s' "$value" | wc -c | tr -d ' ') characters)"
+  VALUE="$value" jq --arg k "$1" '. + {($k): env.VALUE}' "$TMP/extra.json" > "$TMP/extra.next" && mv "$TMP/extra.next" "$TMP/extra.json"
+}
+
+step "Reading secrets from Vault"
+@@SECRET_READS@@
+step "Running services/configure-@@NAME@@.yml"
+cd "$ANSIBLE_DIR"
+ansible-playbook playbooks/services/configure-@@NAME@@.yml -e "@$TMP/extra.json" "$@"
+
+step "Done"
+echo "  Run it again: a converged host reports changed=0."
+'''
+
 ROUTE = '''
     # @@DESC@@@@PET_REF@@. A browser-gated route: Access shows the Authentik login.
     # access_emails is the whole boundary: keep it to Pedro alone. The origin must check the Access
@@ -448,6 +504,8 @@ def main(argv):
     ap.add_argument("--health-path", default="/healthz")
     ap.add_argument("--health-flag", action="append", default=None,
                     help="a flag the health route must return true; repeat for each dependency (default: ok)")
+    ap.add_argument("--secret", action="append", default=[], metavar="KV_PATH",
+                    help="a Vault path the service reads, such as kv/services/<name>; repeat for each. Adds a secrets/register.yml entry and scripts/deploy-<name>.sh")
     ap.add_argument("--route", help="public host under pdlab.dev; adds an Access route behind Authentik")
     ap.add_argument("--root", default=os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."),
                     help="the petedio-iac checkout (default: this script's repo)")
@@ -508,7 +566,13 @@ def teardown(a):
             del lines[k:j + 1]
             edits["environments/homelab/cloudflare-routes.tf"] = "\n".join(lines)
             break
-    removals = [tf_rel, "ansible/inventory/%s.yml" % a.name, "ansible/playbooks/services/configure-%s.yml" % a.name,
+    reg_path = os.path.join(root, "secrets", "register.yml")
+    if os.path.isfile(reg_path):
+        reg = read(root, "secrets/register.yml")
+        reg_new, n = re.subn(r"\n  - path: [^\n]+\n(?:    [^\n]*\n)*?    note: \"Read by scripts/deploy-%s\.sh for %s\.[^\n]*\n?" % (re.escape(a.name), re.escape(a.name)), "", reg)
+        if n:
+            edits["secrets/register.yml"] = reg_new
+    removals = [tf_rel, "scripts/deploy-%s.sh" % a.name, "ansible/inventory/%s.yml" % a.name, "ansible/playbooks/services/configure-%s.yml" % a.name,
                 "ansible/roles/%s" % a.name]
     verb = "would remove" if a.dry_run else "removed"
     if not a.dry_run:
@@ -567,6 +631,9 @@ def run(a):
                                ("--memory", a.memory, 128, 262144), ("--disk", a.disk, 1, 4096)):
         if not lo <= val <= hi:
             raise Refusal("%s %d must be %d to %d" % (label, val, lo, hi))
+    for sp in a.secret:
+        if not re.match(r"^kv/[a-z0-9][a-z0-9/_-]*$", sp):
+            raise Refusal("--secret %r must be a Vault KV path such as kv/services/%s" % (sp, a.name))
     root = os.path.abspath(a.root)
     mod = a.name.replace("-", "_")
     pfx = mod
@@ -609,6 +676,7 @@ def run(a):
         "ROUTE": a.route or "",
     }
 
+    edits = {}
     new_files = {
         "environments/homelab/%s.tf" % mod: sub(TF, m),
         "ansible/inventory/%s.yml" % a.name: sub(INVENTORY, m),
@@ -619,11 +687,22 @@ def run(a):
         "ansible/roles/%s/templates/unit.service.j2" % a.name: sub(UNIT, m),
         "docs/runbooks/%s.md" % a.name: sub(RUNBOOK, m),
     }
+    reg_text = None
+    if a.secret:
+        reg_text = read(root, "secrets/register.yml")
+        for sp in a.secret:
+            if re.search(r"^\s*-\s*path:\s*%s\s*$" % re.escape(sp), reg_text, re.M):
+                raise Refusal("secrets/register.yml already lists %s" % sp)
+        doc = "".join("#   %s -> field `value` (TODO: name the real fields and the extra vars)\n" % sp for sp in a.secret)
+        reads = "".join('read_secret %s_secret "%s" value\n' % (mod, sp) if len(a.secret) == 1 else
+                        'read_secret %s_secret_%d "%s" value\n' % (mod, i + 1, sp) for i, sp in enumerate(a.secret))
+        new_files["scripts/deploy-%s.sh" % a.name] = sub(DEPLOY, dict(m, SECRET_DOC=doc, SECRET_READS=reads))
+        add = "".join(sub(REGISTER, dict(m, SECRET=sp)) for sp in a.secret)
+        edits["secrets/register.yml"] = reg_text.rstrip("\n") + "\n" + add
     for rel in new_files:
         if os.path.exists(os.path.join(root, rel)):
             raise Refusal("%s already exists. This script never overwrites." % rel)
 
-    edits = {}
     pool = read(root, "environments/homelab/pool.tf")
     edits["environments/homelab/pool.tf"] = edit_pool(pool, mod)
     feat = read(root, "ansible/roles/lxc-features/defaults/main.yml")
@@ -639,6 +718,8 @@ def run(a):
             os.makedirs(os.path.dirname(path), exist_ok=True)
             with open(path, "w", encoding="utf-8") as fh:
                 fh.write(text)
+            if rel.endswith(".sh"):
+                os.chmod(path, 0o755)
         for rel, text in edits.items():
             with open(os.path.join(root, rel), "w", encoding="utf-8") as fh:
                 fh.write(text)
