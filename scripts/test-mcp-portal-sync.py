@@ -114,8 +114,8 @@ class SyncTests(unittest.TestCase):
         ANSWERS["plane"] = (200, {"success": False})
         code, out, _ = self.run_main("--servers", "lab,plane")
         self.assertEqual(code, 1)
-        self.assertIn("lab: Cloudflare answered HTTP 403. The token needs Account > MCP Portals > Edit.", out)
-        self.assertIn("plane: Cloudflare answered without success", out)
+        self.assertIn("lab: the sync call failed: Cloudflare answered HTTP 403. The token needs Account > MCP Portals > Edit.", out)
+        self.assertIn("plane: the sync call failed: Cloudflare answered without success", out)
         self.assertNotIn("secret detail", out)
 
     def test_a_sync_must_show_it_happened(self):
@@ -149,7 +149,8 @@ class SyncTests(unittest.TestCase):
         ANSWERS["media"] = (200, body)
         code, out, _ = self.run_main()
         self.assertEqual(code, 1)
-        self.assertIn("lab: sign-in state None is not one this script knows as good", out)
+        # The real API sends no authentication_status, so an absent one is not a failure.
+        self.assertNotIn("lab: sign-in state", out)
         self.assertIn("plane: sign-in state manual is not one", out)
         self.assertIn("media: the tool list is empty or unreadable", out)
         body = result(); body["result"]["tools"].append({"name": "bad name"})
@@ -172,7 +173,17 @@ class SyncTests(unittest.TestCase):
         finally:
             self.m.CF_API = old; srv.shutdown(); srv.server_close()
         self.assertEqual((code, SEEN), (1, []))
-        self.assertIn("lab: Cloudflare answered HTTP 302.", out)
+        self.assertIn("lab: the sync call failed: Cloudflare answered HTTP 302.", out)
+
+    def test_a_refused_sync_prints_the_stored_reason_and_fails(self):
+        ANSWERS["media"] = (200, [{"success": False}, result(status="error", error="Authorization failed: needs_reauth", synced=OLD)])
+        code, out, _ = self.run_main("--servers", "media")
+        self.assertEqual(code, 1)
+        self.assertEqual([m for m, _, _ in SEEN], ["POST", "GET"])
+        self.assertIn("media: the sync call failed: Cloudflare answered without success and a result object.", out)
+        self.assertIn("media: the server's stored state follows.", out)
+        self.assertIn("needs_reauth", out)
+        self.assertIn("sync: asked 1 server(s); ready 0, failed 1", out)
 
     def test_bad_arguments_ask_nothing(self):
         for argv in (("--servers", "lab,evil"), ("--servers", "lab,lab"), ("--expect", "lab:bad name"), ("--servers", "lab", "--expect", "plane:x")):

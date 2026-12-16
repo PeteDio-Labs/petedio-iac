@@ -7,8 +7,8 @@ copy lacked seven tools the lab server had served for weeks, so a deploy alone i
 
 WHAT IT DOES. For each server it sends one POST to
 /accounts/<id>/access/ai-controls/mcp/servers/<server>/sync (or one GET with --mode check), then
-judges the answer: the status must be `ready`, the sign-in state must be one this script knows as
-good, and the tool list must not be empty. A sync must also show it happened: no error text, and
+judges the answer: the status must be `ready`, a sign-in state, when Cloudflare sends one, must be
+one this script knows as good, and the tool list must not be empty. A sync must also show it happened: no error text, and
 a last_successful_sync time from this run. When the POST's answer is not that fresh, the script
 reads the server again a few times before it fails. With --expect lab:get_glance it also fails
 when that tool is absent, so a thread can prove its tool arrived.
@@ -153,7 +153,9 @@ def judge(server, result, expected, started=None):
         ok = False
         lines.append(f"{server}: an administrator must sign the server in again: Zero Trust > Access controls > AI controls > "
                      "MCP servers > this server > Authenticate server. A token cannot do this step.")
-    elif auth not in SIGNED_IN:
+    elif auth is not None and auth not in SIGNED_IN:
+        # Cloudflare's answers carry no authentication_status at all (first real run, 2026-12-16),
+        # so an absent field is not a verdict: status, error and the sync time judge that case.
         ok = False
         lines.append(f"{server}: sign-in state {safe(auth, 20)} is not one this script knows as good "
                      f"({', '.join(sorted(SIGNED_IN))}), so it is not a pass.")
@@ -198,7 +200,24 @@ def main(argv=None):
     for server in servers:
         try:
             started = time.time() if a.mode == "sync" else None
-            result = ask(token, account, server, a.mode)
+            try:
+                result = ask(token, account, server, a.mode)
+            except RuntimeError as e:
+                if a.mode != "sync":
+                    raise
+                # Cloudflare refuses the sync of a server whose sign-in lapsed, and says why only
+                # on the server's own record. Read it, so the run prints the reason. The read
+                # cannot pass: its sync time is older than this run.
+                print(f"{server}: the sync call failed: {str(e).rstrip('.')}.")
+                try:
+                    _, lines = judge(server, ask(token, account, server, "check"), wanted[server], started)
+                    lines.insert(0, f"{server}: the server's stored state follows.")
+                except RuntimeError as e2:
+                    lines = [f"{server}: the read of its stored state failed too: {e2}"]
+                for line in lines:
+                    print(line)
+                failed += 1
+                continue
             polls = 0
             # The POST can answer before Cloudflare finishes. Read again until the sync time is
             # this run's, then judge whatever the last read holds.
