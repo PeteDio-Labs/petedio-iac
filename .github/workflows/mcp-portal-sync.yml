@@ -1,0 +1,122 @@
+# mcp-portal-sync — ask Cloudflare to read each MCP server's tool list again.
+#
+# WHY. The portal at mcp.pdlab.dev serves a stored copy of each server's tools. A tool added to
+# the lab MCP reaches no connector until that copy is synced, and the sync was a dashboard step.
+# On 2026-12-16 the copy lacked seven tools the lab server had served for weeks. pete-bot's own
+# mcp-portal-sync.yml runs this repository's script after each pete-bot deploy, which is when the
+# lab tools change. This workflow is the manual door, for any server and for the Plane and media
+# servers, whose tools change with no pete-bot deploy.
+#
+#   sync   one POST per server, then judge the answer        no approval
+#   check  one GET per server, and nothing changes           no approval
+#
+# SECURITY. Only main, only this file and only the workflow_dispatch event mint the
+# deploy-mcp-portal-sync Vault role (vault-config/mcp-portal-sync.tf). It reads
+# kv/services/mcp-portal-sync, a Cloudflare token with Account > MCP Portals > Edit only. The run
+# log is public: scripts/mcp-portal-sync.py prints server ids, states, times, counts, tool names
+# and Cloudflare's error text (cut, printable ASCII), and never the token or the account id.
+name: mcp-portal-sync
+
+on:
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: "sync asks Cloudflare to read the tools again; check only reads the stored state"
+        required: true
+        type: choice
+        default: sync
+        options:
+          - sync
+          - check
+      servers:
+        description: "Comma list from lab, plane, media"
+        required: false
+        type: string
+        default: "lab,plane,media"
+      expect:
+        description: "Optional tools that must be present after the run, like lab:get_glance"
+        required: false
+        type: string
+        default: ""
+      pet:
+        description: "The PET item this run answers"
+        required: false
+        type: string
+        default: ""
+
+permissions:
+  contents: read
+  id-token: write # the OIDC token vault-action exchanges for deploy-mcp-portal-sync
+
+concurrency:
+  group: mcp-portal-sync
+  cancel-in-progress: false
+
+defaults:
+  run:
+    shell: bash
+
+env:
+  VAULT_ADDR: https://192.168.50.223:8200
+  VAULT_CACERT: ${{ github.workspace }}/environments/homelab/vault-ca.crt
+
+jobs:
+  sync:
+    # The Vault binding is the gate. This line stops main's copy running on another ref.
+    if: github.ref == 'refs/heads/main'
+    runs-on: [self-hosted, linux, x64, homelab]
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
+        with:
+          persist-credentials: false
+
+      - name: Say what this run does
+        env:
+          MODE: ${{ inputs.mode }}
+          SERVERS: ${{ inputs.servers }}
+          EXPECT: ${{ inputs.expect }}
+          PET: ${{ inputs.pet }}
+          ACTOR: ${{ github.actor }}
+          EVENT: ${{ github.event_name }}
+        run: |
+          # Check every input before anything prints it, so a newline and a ::command:: cannot
+          # reach the log. [[ =~ ]] matches the whole string.
+          [[ "$MODE" =~ ^(sync|check)$ ]] || { echo "ABORT: mode must be sync or check."; exit 1; }
+          [[ "$SERVERS" =~ ^(lab|plane|media)(,(lab|plane|media)){0,2}$ ]] || { echo "ABORT: servers must be a comma list from lab, plane, media."; exit 1; }
+          [[ "$EXPECT" =~ ^((lab|plane|media):[A-Za-z0-9_.-]{1,80}(,(lab|plane|media):[A-Za-z0-9_.-]{1,80}){0,9})?$ ]] || { echo "ABORT: expect must look like lab:get_glance."; exit 1; }
+          [[ "$PET" =~ ^(PET-[0-9]{1,6})?$ ]] || { echo "ABORT: pet must look like PET-123."; exit 1; }
+          echo "mode=$MODE servers=$SERVERS expect=${EXPECT:-none} pet=${PET:-none} event=$EVENT sha=$GITHUB_SHA actor=$ACTOR"
+          command -v python3 >/dev/null || { echo "ABORT: python3 is not installed on this runner."; exit 1; }
+
+      - name: Encode Vault CA
+        id: vault_ca
+        run: echo "b64=$(base64 -w0 environments/homelab/vault-ca.crt)" >> "$GITHUB_OUTPUT"
+
+      - name: Vault — deploy-mcp-portal-sync via OIDC
+        uses: hashicorp/vault-action@892a26828f195e65540a40b4768ae4571f51ebfc # v4.0.0
+        with:
+          url: https://192.168.50.223:8200
+          method: jwt
+          path: jwt-github
+          role: deploy-mcp-portal-sync
+          jwtGithubAudience: https://github.com/PeteDio-Labs
+          caCertificate: ${{ steps.vault_ca.outputs.b64 }}
+          exportToken: true
+
+      - name: Sync or check
+        env:
+          MODE: ${{ inputs.mode }}
+          SERVERS: ${{ inputs.servers }}
+          EXPECT: ${{ inputs.expect }}
+        run: |
+          set -uo pipefail
+          rc=0
+          python3 -I scripts/mcp-portal-sync.py --mode "$MODE" --servers "$SERVERS" --expect "$EXPECT" || rc=$?
+          # Revoke the Vault token, which has no other use. curl reads the header from stdin, and
+          # printf is a shell builtin, so the token never sits in a process's argument list on
+          # the shared runner.
+          printf 'X-Vault-Token: %s\n' "$VAULT_TOKEN" \
+            | curl -sS --fail --cacert "$VAULT_CACERT" -m 10 -o /dev/null -H @- \
+                -X POST "$VAULT_ADDR/v1/auth/token/revoke-self" || echo "note: revoke-self failed; the token expires in 10 minutes."
+          exit "$rc"

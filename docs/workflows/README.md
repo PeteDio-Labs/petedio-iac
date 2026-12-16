@@ -35,6 +35,7 @@ One page per workflow in `.github/workflows/`. Each page lists the trigger, the 
 - [`lab-action`](lab-action.md)
 - [`cf-access-logs`](cf-access-logs.md)
 - [`keys`](keys.md)
+- [`mcp-portal-sync`](mcp-portal-sync.md)
 - [`branch-cleanup`](branch-cleanup.md)
 - [`staging-power`](staging-power.md)
 

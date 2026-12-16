@@ -14,3 +14,4 @@ scripts/upgrade-vault.sh
 scripts/test-upgrade-vault.sh
 scripts/seed-offsite-backup.sh
 scripts/offsite-restore-test.sh
+scripts/seed-mcp-portal-sync.sh
