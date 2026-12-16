@@ -29,3 +29,18 @@ The script reserves nothing. Run it from fresh `main` with `--check-prs`, and re
 merge. It does not seed credentials, write a deploy script or edit the vault: use the `vault-seed`
 skill and the vault's host note for those. `scripts/test-new-service.py` drives it against a copy of
 the real files in CI (`keys-check`).
+
+## Spin a service down
+
+To remove a scaffolded service, run `scripts/new-service.py <name> --teardown`. It deletes the
+module, inventory, role and playbook, and removes the pool, features and route entries. It keeps the
+runbook as history. The merge then plans a destroy of the container. The destroy gate holds that
+plan for a tap, and the Proxmox backup is the only copy of the data. In the vault, mark the host note
+`status: destroyed` with a dated banner.
+
+## Spin-up and spin-down without a Mac step
+
+Spin-up and spin-down need no Mac step only when CI can create and remove containers and set their
+features. Today `roles/lxc-features` converges features as `root@pam`, and the first start needs an
+operator restart. The IDE build (PET-1056) owns that privilege change. When it lands, update the
+`First deploy` steps that `scripts/new-service.py` writes into each runbook.

@@ -352,8 +352,17 @@ def open_pr_users(vmid, repo, examined):
         prs = gh(["repos/%s/pulls?state=open&per_page=100&page=%d" % (repo, page)])
         for pr in prs:
             examined["open PRs"] += 1
-            files = gh(["repos/%s/pulls/%d/files?per_page=100" % (repo, pr["number"])])
+            files = []
+            fpage = 1
+            while True:
+                chunk = gh(["repos/%s/pulls/%d/files?per_page=100&page=%d" % (repo, pr["number"], fpage)])
+                files += chunk
+                if len(chunk) < 100:
+                    break
+                fpage += 1
             for f in files:
+                if "patch" not in f and f.get("status") != "removed" and f.get("changes", 0) > 0:
+                    raise Refusal("PR #%d file %s has no readable patch (too large or binary), so --check-prs cannot prove it leaves VMID %d alone. Read it by hand." % (pr["number"], f.get("filename"), vmid))
                 patch = f.get("patch") or ""
                 added = [ln[1:] for ln in patch.splitlines() if ln.startswith("+") and not ln.startswith("+++")]
                 for ln in added:
@@ -428,7 +437,7 @@ def edit_routes(text, host, vmid, port, desc, pet_ref):
 def main(argv):
     ap = argparse.ArgumentParser(description="Scaffold a new lab service.")
     ap.add_argument("name", help="service name, lowercase with hyphens, such as code-ide")
-    ap.add_argument("--vmid", type=int, required=True, help="VMID and last IP octet (2 to 254)")
+    ap.add_argument("--vmid", type=int, default=None, help="VMID and last IP octet (2 to 254)")
     ap.add_argument("--description", default="TODO: one line on what this service does")
     ap.add_argument("--pet", help="the PET item, such as PET-1234")
     ap.add_argument("--node", choices=sorted(NODES), default="pve03")
@@ -444,6 +453,9 @@ def main(argv):
                     help="the petedio-iac checkout (default: this script's repo)")
     ap.add_argument("--check-prs", action="store_true", help="also refuse a VMID that an open PR adds (needs gh)")
     ap.add_argument("--repo", default="PeteDio-Labs/petedio-iac")
+    ap.add_argument("--no-vault", action="store_true", help="skip the vault host-note check (CI and tests only)")
+    ap.add_argument("--teardown", action="store_true",
+                    help="remove a scaffolded service: its files and its three edits. The merge then plans a destroy, which the destroy gate holds for a tap")
     ap.add_argument("--dry-run", action="store_true", help="print the plan and write nothing")
     a = ap.parse_args(argv)
 
@@ -454,27 +466,120 @@ def main(argv):
         return 1
 
 
+def teardown(a):
+    root = os.path.abspath(a.root)
+    mod = a.name.replace("-", "_")
+    tf_rel = "environments/homelab/%s.tf" % mod
+    tf = read(root, tf_rel)
+    m = re.search(r'^\s*vm_id\s*=\s*(\d+)\s*$', tf, re.M)
+    if not m or 'module "%s"' % mod not in tf:
+        raise Refusal("%s does not declare module %s with a vm_id. Tear down by hand." % (tf_rel, mod))
+    vmid = int(m.group(1))
+    if len(re.findall(r'^module "', tf, re.M)) != 1:
+        raise Refusal("%s holds more than one module, so deleting it removes more than %s. Tear down by hand." % (tf_rel, a.name))
+    edits = {}
+    pool = read(root, "environments/homelab/pool.tf")
+    pool_new, n = re.subn(r"^\s+%s\s*=\s*module\.%s\.vm_id\s*\n" % (re.escape(mod), re.escape(mod)), "", pool, flags=re.M)
+    if n != 1:
+        raise Refusal("pool.tf lists module.%s %d times, not once. Tear down by hand." % (mod, n))
+    edits["environments/homelab/pool.tf"] = pool_new
+    feat = read(root, "ansible/roles/lxc-features/defaults/main.yml")
+    feat_new, n = re.subn(r'^  "%d":[^\n]*\n' % vmid, "", feat, flags=re.M)
+    if n != 1:
+        raise Refusal("the features map names %d %d times, not once. Tear down by hand." % (vmid, n))
+    edits["ansible/roles/lxc-features/defaults/main.yml"] = feat_new
+    routes = read(root, "environments/homelab/cloudflare-routes.tf")
+    lines = routes.split("\n")
+    idx = [i for i, ln in enumerate(lines) if re.match(r'^    "[a-z0-9.-]+pdlab\.dev" = \{\s*$', ln)]
+    for i in idx:
+        depth, j = 0, i
+        while j < len(lines):
+            code = re.sub(r'"[^"]*"', '""', lines[j].split("#")[0])
+            depth += code.count("{") - code.count("}")
+            if depth == 0:
+                break
+            j += 1
+        if any("192.168.50.%d:" % vmid in ln for ln in lines[i:j + 1]):
+            k = i
+            while k > 0 and lines[k - 1].lstrip().startswith("#"):
+                k -= 1
+            if k > 0 and lines[k - 1].strip() == "":
+                k -= 1
+            del lines[k:j + 1]
+            edits["environments/homelab/cloudflare-routes.tf"] = "\n".join(lines)
+            break
+    removals = [tf_rel, "ansible/inventory/%s.yml" % a.name, "ansible/playbooks/services/configure-%s.yml" % a.name,
+                "ansible/roles/%s" % a.name]
+    verb = "would remove" if a.dry_run else "removed"
+    if not a.dry_run:
+        for rel, text in edits.items():
+            with open(os.path.join(root, rel), "w", encoding="utf-8") as fh:
+                fh.write(text)
+        import shutil
+        for rel in removals:
+            path = os.path.join(root, rel)
+            if os.path.isdir(path):
+                shutil.rmtree(path)
+            elif os.path.exists(path):
+                os.remove(path)
+    for rel in removals:
+        print("  %s %s" % (verb, rel))
+    for rel in edits:
+        print("  %s edit %s" % ("would" if a.dry_run else "did", rel))
+    print("examined: module %s (VMID %d), pool.tf, the features map and %d route blocks" % (mod, vmid, len(idx)))
+    print("Next: the merge plans a DESTROY of LXC %d. The destroy gate holds it for a tap, and a Proxmox backup is the only copy of the data." % vmid)
+    print("      In the vault, mark Hosts/%d-*.md `status: destroyed` with a dated banner, and keep docs/runbooks/%s.md as history." % (vmid, a.name))
+    return 0
+
+
 def run(a):
+    if a.teardown:
+        if not NAME_RE.match(a.name):
+            raise Refusal("name %r must be lowercase letters, digits and single hyphens" % a.name)
+        return teardown(a)
+    if a.vmid is None:
+        raise Refusal("--vmid is required")
     if not NAME_RE.match(a.name):
         raise Refusal("name %r must be lowercase letters, digits and single hyphens, starting with a letter" % a.name)
     if not 2 <= a.vmid <= 254:
         raise Refusal("VMID %d must be 2 to 254, because the VMID is the last octet of the IP" % a.vmid)
     if a.route and not HOST_RE.match(a.route):
         raise Refusal("route %r must be a host under pdlab.dev" % a.route)
+    if a.route:
+        tfd = os.path.join(os.path.abspath(a.root), "environments", "homelab")
+        if os.path.isdir(tfd):
+            for fn in sorted(os.listdir(tfd)):
+                if fn.endswith(".tf"):
+                    with open(os.path.join(tfd, fn), encoding="utf-8") as fh:
+                        if '"%s"' % a.route in fh.read():
+                            raise Refusal("%s already names %s" % (fn, a.route))
     if a.pet and not re.match(r"^(PET|MED)-\d+$", a.pet):
         raise Refusal("--pet %r must look like PET-1234" % a.pet)
     flags = a.health_flag or ["ok"]
     for f in flags:
         if not FLAG_RE.match(f):
             raise Refusal("health flag %r must be lowercase letters, digits and underscores" % f)
-    if '"' in a.description or "\\" in a.description or "\n" in a.description:
-        raise Refusal("--description may not contain a quote, a backslash or a newline")
+    if re.search(r'["\\\n$%#]', a.description):
+        raise Refusal("--description may not contain a quote, backslash, newline, $, % or #: it lands in an HCL string and a YAML comment")
+    if not re.match(r"^/[A-Za-z0-9._/-]*$", a.health_path):
+        raise Refusal("--health-path %r must be a plain path such as /healthz" % a.health_path)
+    for label, val, lo, hi in (("--port", a.port, 1, 65535), ("--cores", a.cores, 1, 64),
+                               ("--memory", a.memory, 128, 262144), ("--disk", a.disk, 1, 4096)):
+        if not lo <= val <= hi:
+            raise Refusal("%s %d must be %d to %d" % (label, val, lo, hi))
     root = os.path.abspath(a.root)
     mod = a.name.replace("-", "_")
     pfx = mod
     node_ds, node_tpl = NODES[a.node]
     pet_ref = " (%s)" % a.pet if a.pet else ""
 
+    inv_root = os.path.join(root, "ansible", "inventory")
+    for d, _, fs in os.walk(inv_root):
+        for fn in sorted(fs):
+            if fn.endswith((".yml", ".yaml")):
+                with open(os.path.join(d, fn), encoding="utf-8") as fh:
+                    if re.search(r"^\s+%s:\s*$" % re.escape(mod), fh.read(), re.M):
+                        raise Refusal("inventory group %s already exists in %s" % (mod, os.path.relpath(os.path.join(d, fn), root)))
     examined = {k: 0 for k in ("terraform files", "features map", "inventory files", "vault host notes", "vault inventory", "open PRs")}
     hits = vmid_users(root, a.vmid, examined)
     if a.check_prs:
@@ -484,7 +589,9 @@ def run(a):
     if examined["terraform files"] == 0:
         raise Refusal("examined 0 Terraform files. Is --root a petedio-iac checkout?")
     if not examined["vault host notes"]:
-        print("WARNING: no vault clone found (set PETEDIO_VAULT). The VMID was not checked against vault/Hosts.", file=sys.stderr)
+        if not a.no_vault:
+            raise Refusal("no vault clone found, so burned and destroyed VMIDs cannot be checked. Clone petedio-vault beside the repo, set PETEDIO_VAULT, or pass --no-vault and say so in the PR.")
+        print("WARNING: --no-vault. The VMID was not checked against vault/Hosts.", file=sys.stderr)
     if not a.check_prs:
         print("WARNING: --check-prs is off. An open PR may already take VMID %d." % a.vmid, file=sys.stderr)
 
