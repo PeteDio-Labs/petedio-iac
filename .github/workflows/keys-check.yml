@@ -35,6 +35,8 @@ jobs:
         run: bash scripts/test-rotate-secret-deploys.sh
       - name: Drive the Vault audit watch against fake audit lines
         run: python3 scripts/test-vault-audit-watch.py
+      - name: Drive the MCP portal sync against a fake Cloudflare
+        run: python3 scripts/test-mcp-portal-sync.py
       - name: Drive the seed script's scope probes against fake answers
         run: bash scripts/test-seed-keys-probe.sh
       - name: Drive the Vault OIDC seed against a fake Vault

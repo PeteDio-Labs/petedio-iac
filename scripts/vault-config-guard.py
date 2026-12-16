@@ -112,6 +112,7 @@ KV_READS = {
     "deploy-backup-store": {"services/backup-health"},
     "deploy-uptime-kuma": {"services/uptime-kuma", "services/pete-bot", "services/backup-health"},
     "deploy-tracker": {"services/tracker-app"},
+    "deploy-mcp-portal-sync": {"services/mcp-portal-sync"},
     "deploy-aws-plan": {"services/aws-ci/dashboard-plan", "services/aws-ci/portfolio-plan", "services/aws-ci/authentik-plan"},
     "deploy-aws-apply": {"services/aws-ci/dashboard-apply", "services/aws-ci/portfolio-apply", "services/aws-ci/authentik-apply"},
 }

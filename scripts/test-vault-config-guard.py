@@ -595,5 +595,25 @@ class T(unittest.TestCase):
         self.assertIn("examined 1 configured resources", out)
 
 
+
+class McpPortalSyncTests(unittest.TestCase):
+    """The portal sync's reader: one row, one path, bound to its own workflow file."""
+    NAME = "deploy-mcp-portal-sync"
+
+    def test_policy_reads_its_one_path_and_no_other(self):
+        self.assertEqual(pol(stanza(KV + "data/services/mcp-portal-sync"), self.NAME), 0)
+        self.assertEqual(pol(stanza(KV + "data/services/mcp-portal-sync", '"read", "update"'), self.NAME), 1)
+        self.assertEqual(pol(stanza(KV + "data/services/keys-cloudflare"), self.NAME), 1)
+        self.assertEqual(pol(stanza(KV + "data/iac/cloudflare"), self.NAME), 1)
+
+    def test_role_binds_its_workflow_file_on_main_for_two_events(self):
+        wf = {"repository": IAC, "ref": "refs/heads/main", "event_name": "schedule,workflow_dispatch",
+              "workflow_ref": IAC + "/.github/workflows/mcp-portal-sync.yml@refs/heads/main"}
+        base = {**ROLE, "role_name": self.NAME, "token_policies": [self.NAME], "bound_claims": wf}
+        self.assertEqual(role(base), 0)
+        self.assertEqual(role({**base, "token_policies": [self.NAME, "deploy-x"]}), 1)
+        self.assertEqual(role({**base, "bound_claims": {**wf, "ref": "refs/heads/feature"}}), 1)
+
+
 if __name__ == "__main__":
     unittest.main()
