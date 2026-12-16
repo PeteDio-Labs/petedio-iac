@@ -110,6 +110,7 @@
     path: "{{ code_ide_home }}/.ssh/known_hosts"
     name: github.com
     key: "{{ code_ide_github_host_key }}"
+  become: true
   become_user: "{{ code_ide_user }}"
 
 - name: Place the deploy key
@@ -158,6 +159,7 @@
     dest: "{{ code_ide_repo_dir }}"
     version: "{{ code_ide_branch }}"
     update: false
+  become: true
   become_user: "{{ code_ide_user }}"
   when: code_ide_key.stat.exists
 
@@ -169,6 +171,7 @@
 # --- extensions and the tutor ------------------------------------------------------------
 - name: List installed extensions
   ansible.builtin.command: code-server --list-extensions
+  become: true
   become_user: "{{ code_ide_user }}"
   register: code_ide_installed
   changed_when: false
@@ -176,6 +179,7 @@
 
 - name: Install extensions from Open VSX
   ansible.builtin.command: "code-server --install-extension {{ item }}"
+  become: true
   become_user: "{{ code_ide_user }}"
   loop: "{{ code_ide_extensions }}"
   when: item | lower not in (code_ide_installed.stdout_lines | map('lower') | list)
@@ -270,16 +274,18 @@
   check_mode: false  # lab-action: read-only
 
 - name: Check the deploy key reaches the repo
-  ansible.builtin.command: "git ls-remote --exit-code {{ code_ide_repo_url }} HEAD"
+  ansible.builtin.command: "git ls-remote --exit-code {{ code_ide_repo_url }} HEAD"  # noqa: command-instead-of-module  # the git module has no ls-remote
+  become: true
   become_user: "{{ code_ide_user }}"
   register: code_ide_lsremote
   changed_when: false
   check_mode: false  # lab-action: read-only
 
 - name: Check the repo has no conflicts
-  ansible.builtin.command: git diff --name-only --diff-filter=U
+  ansible.builtin.command: git diff --name-only --diff-filter=U  # noqa: command-instead-of-module  # the git module reports no unmerged paths
   args:
     chdir: "{{ code_ide_repo_dir }}"
+  become: true
   become_user: "{{ code_ide_user }}"
   register: code_ide_conflicts
   changed_when: false
