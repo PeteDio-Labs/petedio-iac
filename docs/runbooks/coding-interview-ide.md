@@ -24,7 +24,7 @@ The tutor only chats. It runs no tool and makes no commit. The timer does every 
 ## First deploy: operator steps
 
 1. Merge the PR. The apply on merge creates LXC 251 and the route.
-2. Run `playbook_apply` for `proxmox/configure-lxc-features.yml`, and approve the `lab-write` run. It sets `nesting=1` on 251.
+2. From the Mac or 247, run `ansible-playbook playbooks/proxmox/configure-lxc-features.yml`. It sets `nesting=1` on 251. `lab-action` does not list this playbook.
 3. Restart 251: `pct reboot 251` on pve03. Check the running flag: `grep allow_nesting /var/lib/lxc/251/config`.
 4. From a machine with Vault access, run `./scripts/deploy-code-ide-251.sh`. It reads the deploy key with your token. Run it a second time and read `changed=0`.
 5. Open `https://code.pdlab.dev` on a phone. Authentik asks for the login, then the repo opens.
