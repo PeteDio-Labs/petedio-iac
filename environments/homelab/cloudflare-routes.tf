@@ -155,6 +155,20 @@ module "cloudflare_ingress" {
       agents = ["staging"]
     }
 
+    # The coding-interview practice IDE (PET-1056): code-server on code-ide-251. A browser-gated
+    # route, so Access shows the Authentik login. code-server's own password is off because Access
+    # is the gate, and the origin checks no JWT. nftables on 251 admits only 112 (cloudflared) on
+    # 8443, so the open LAN port is not a way around the login. Cloudflare passes WebSockets, which
+    # code-server needs, with no extra setting. access_emails is the whole boundary: keep it to Pedro.
+    "code.pdlab.dev" = {
+      service       = "http://192.168.50.251:8443"
+      access        = true
+      allowed_idps  = [cloudflare_zero_trust_access_identity_provider.authentik.id]
+      access_emails = ["pedelgadillo@gmail.com"]
+      # A phone session that signs out every day breaks a practice streak.
+      session_duration = "168h"
+    }
+
     # Portfolio staging, a copy of pdlab.dev served by Caddy on staging-249 (LXC 249). A
     # browser-gated route: Access shows the Authentik login page and the origin checks no JWT,
     # because it serves only a copy of the public site. The LAN address http://192.168.50.249:8080

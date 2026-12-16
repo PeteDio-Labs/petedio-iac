@@ -1,0 +1,44 @@
+# Coding-interview IDE (PET-1056)
+
+A browser IDE on `code-ide-251` (LXC 251, `192.168.50.251`) for practicing coding-interview problems from a phone. It serves `PeteDio-Labs/coding-interview` through code-server at `https://code.pdlab.dev`. A local Qwen model tutors. No Claude quota is used.
+
+## How the pieces connect
+
+| Piece | What it does | Where it is declared |
+|---|---|---|
+| LXC 251 | Debian 13, 2 cores, 3 GiB, pve03 | `environments/homelab/code-ide.tf`, `pool.tf`, `roles/lxc-features` |
+| code-server | The IDE, port 8443, no password | `roles/code-ide` |
+| Route | `code.pdlab.dev` through the tunnel, Access with the Authentik login | `cloudflare-routes.tf` |
+| Origin firewall | nftables on 251 admits only LXC 112 on 8443 | `roles/code-ide/templates/nftables.conf.j2` |
+| Tutor | The Continue extension chats with `qwen3:8b` on Ollama 246 | `roles/code-ide/templates/continue-config.yaml.j2` |
+| Rules for the tutor | The repo's `.continue/rules/tutor.md` | the `coding-interview` repo |
+| Commits | `coding-ide-sync.timer` commits and pushes every 10 minutes | `roles/code-ide` |
+| Git access | A deploy key with write access to `coding-interview` only | Vault `kv/coding-interview/deploy-key` |
+
+The tutor only chats. It runs no tool and makes no commit. The timer does every commit and push.
+
+## The tutor does not use llm-gateway yet
+
+`llm-gateway` listens on `127.0.0.1:3100` on 237, so 251 cannot reach it. The tutor calls Ollama on 246 directly. To route it through the gateway, give the gateway a LAN listener and a bearer token for this caller, then change `code_ide_ollama_url` and the model block in `continue-config.yaml.j2`. Until then the tutor does not queue with Pulse and Kuma triage.
+
+## First deploy: operator steps
+
+1. Merge the PR. The apply on merge creates LXC 251 and the route.
+2. Run `playbook_apply` for `proxmox/configure-lxc-features.yml`, and approve the `lab-write` run. It sets `nesting=1` on 251.
+3. Restart 251: `pct reboot 251` on pve03. Check the running flag: `grep allow_nesting /var/lib/lxc/251/config`.
+4. From a machine with Vault access, run `./scripts/deploy-code-ide-251.sh`. It reads the deploy key with your token. Run it a second time and read `changed=0`.
+5. Open `https://code.pdlab.dev` on a phone. Authentik asks for the login, then the repo opens.
+
+## Prove it
+
+- Code Runner passes the 003 brute-force tests.
+- The Continue panel answers from Qwen and refuses to write a solution.
+- A change on the phone shows as a commit on GitHub within 10 minutes. `git pull` on the Mac gets it.
+- The deploy key cannot push elsewhere: from 251, `sudo -u coder git ls-remote git@github.com:PeteDio-Labs/petedio-vault.git` is refused.
+
+## Operate
+
+- Force a sync: `systemctl start coding-ide-sync.service`. A failed unit means a conflict or a refused push. Read `journalctl -u coding-ide-sync`.
+- Upgrade code-server: change `code_ide_code_server_version` in `roles/code-ide/defaults/main.yml` and run the deploy script.
+- Rotate the deploy key: seed a new key in Vault and on the repo, then run the deploy script.
+- The health check at the end of the play requires code-server up, the tutor model present on Ollama, the deploy key reading the repo and no conflicted files.

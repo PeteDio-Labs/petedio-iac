@@ -1,0 +1,12 @@
+# Managed by Ansible (roles/code-ide). The tutor only chats: no autocomplete role, no tools.
+# Its coaching rules come from .continue/rules/tutor.md in the repo.
+name: Interview tutor
+version: 1.0.0
+schema: v1
+models:
+  - name: Qwen tutor
+    provider: ollama
+    model: {{ code_ide_tutor_model }}
+    apiBase: {{ code_ide_ollama_url }}
+    roles:
+      - chat

@@ -1,0 +1,8 @@
+[Unit]
+Description=Commit and push the coding-interview practice repo
+After=network-online.target
+
+[Service]
+Type=oneshot
+User={{ code_ide_user }}
+ExecStart=/usr/local/bin/coding-ide-sync

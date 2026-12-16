@@ -1,0 +1,9 @@
+[Unit]
+Description=Autosave the coding-interview practice repo
+
+[Timer]
+OnBootSec=2min
+OnUnitActiveSec={{ code_ide_sync_interval }}
+
+[Install]
+WantedBy=timers.target

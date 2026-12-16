@@ -1,0 +1,18 @@
+---
+# services/configure-code-ide.yml — code-server, Bun, the tutor config and the commit timer on
+# LXC 251 (PET-1056). Everything is in roles/code-ide.
+#
+# ORDER, ONCE: terraform apply creates the container, playbooks/proxmox/configure-lxc-features.yml
+# sets nesting, the operator restarts 251, then run scripts/deploy-code-ide-251.sh. That script
+# reads the deploy key from Vault with the operator's own token and passes it as an extra var, so
+# the runner and the container hold no Vault credential. Run the play without the script and it
+# leaves the key as it is, and the health check fails on the key until the script runs.
+#
+#   ./scripts/deploy-code-ide-251.sh [--check --diff]
+
+- name: Configure the coding-interview IDE (LXC 251)
+  hosts: code_ide
+  become: true
+
+  roles:
+    - code-ide

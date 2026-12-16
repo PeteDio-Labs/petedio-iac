@@ -1,0 +1,25 @@
+#!/usr/bin/env bash
+# Managed by Ansible (roles/code-ide). Commit and push every change in the practice repo.
+# Exits non-zero on a conflict or a refused push, so the unit shows failed and the health check sees it.
+set -euo pipefail
+cd {{ code_ide_repo_dir }}
+if [ -n "$(git diff --name-only --diff-filter=U)" ]; then
+  echo "coding-ide-sync: unresolved conflicts, nothing pushed" >&2
+  exit 1
+fi
+changed=0
+if [ -n "$(git status --porcelain)" ]; then
+  git add -A
+  git commit -q -m "practice: autosave $(date -u +%Y-%m-%dT%H:%MZ)"
+  changed=1
+fi
+if ! git pull --rebase --autostash -q origin {{ code_ide_branch }}; then
+  git rebase --abort 2>/dev/null || true
+  echo "coding-ide-sync: pull --rebase failed, nothing pushed" >&2
+  exit 1
+fi
+ahead="$(git rev-list --count origin/{{ code_ide_branch }}..HEAD)"
+if [ "$ahead" -gt 0 ]; then
+  git push -q origin HEAD:{{ code_ide_branch }}
+fi
+echo "coding-ide-sync: committed=$changed pushed_commits=$ahead"

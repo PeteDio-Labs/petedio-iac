@@ -1,0 +1,12 @@
+#!/usr/sbin/nft -f
+# Managed by Ansible (roles/code-ide). Only cloudflared (and loopback) reaches code-server.
+table inet code_ide
+delete table inet code_ide
+table inet code_ide {
+  chain input {
+    type filter hook input priority 0; policy accept;
+    tcp dport {{ code_ide_port }} iif "lo" accept
+    tcp dport {{ code_ide_port }} ip saddr { {{ code_ide_allowed_sources | join(', ') }} } accept
+    tcp dport {{ code_ide_port }} drop
+  }
+}

@@ -1,0 +1,7 @@
+# Managed by Ansible (roles/code-ide). Access on code.pdlab.dev is the login; nftables admits only
+# cloudflared to this port.
+bind-addr: 0.0.0.0:{{ code_ide_port }}
+auth: none
+cert: false
+disable-telemetry: true
+disable-update-check: true
