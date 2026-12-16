@@ -1,0 +1,132 @@
+#!/usr/bin/env python3
+"""Test scripts/new-service.py against a copy of this repo's real files.
+
+Each case runs the scaffold in a temp copy of environments/homelab, ansible/inventory and the
+lxc-features role, so an anchor that drifts in the real files fails here and not at the next
+service. It prints what it examined and exits non-zero when a case does not hold.
+
+Run:  python3 scripts/test-new-service.py
+"""
+import os
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+REPO = os.path.abspath(os.path.join(HERE, ".."))
+SCRIPT = os.path.join(HERE, "new-service.py")
+COPY = ["environments/homelab", "ansible/inventory", "ansible/roles/lxc-features"]
+fails = []
+checks = 0
+
+
+def check(cond, label):
+    global checks
+    checks += 1
+    print("  %s %s" % ("ok  " if cond else "FAIL", label))
+    if not cond:
+        fails.append(label)
+
+
+def fresh():
+    root = tempfile.mkdtemp(prefix="new-service-test-")
+    for rel in COPY:
+        shutil.copytree(os.path.join(REPO, rel), os.path.join(root, rel),
+                        ignore=shutil.ignore_patterns(".terraform", "*.tfstate*"))
+    return root
+
+
+def run(root, *args):
+    env = dict(os.environ, PETEDIO_VAULT="/nonexistent")
+    p = subprocess.run([sys.executable, "-I", SCRIPT, "--root", root] + list(args), capture_output=True, text=True, env=env)
+    return p.returncode, p.stdout, p.stderr
+
+
+def snapshot(root):
+    out = {}
+    for d, _, fs in os.walk(root):
+        for f in fs:
+            p = os.path.join(d, f)
+            with open(p, encoding="utf-8", errors="replace") as fh:
+                out[os.path.relpath(p, root)] = fh.read()
+    return out
+
+
+def free_vmid(root):
+    used = set()
+    for d, _, fs in os.walk(root):
+        for f in fs:
+            with open(os.path.join(d, f), encoding="utf-8", errors="replace") as fh:
+                text = fh.read()
+            used.update(int(n) for n in re.findall(r"192\.168\.50\.(\d+)\b", text))
+            used.update(int(n) for n in re.findall(r'^\s*"(\d+)"\s*:', text, re.M))
+            used.update(int(n) for n in re.findall(r"vm_id\s*=\s*(\d+)\b", text))
+    for n in range(250, 1, -1):
+        if n not in used:
+            return n
+    raise SystemExit("no free VMID in the copy")
+
+
+root = fresh()
+vmid = free_vmid(root)
+print("case: dry run writes nothing (VMID %d)" % vmid)
+before = snapshot(root)
+rc, out, err = run(root, "demo-svc", "--vmid", str(vmid), "--route", "demo.pdlab.dev", "--dry-run")
+check(rc == 0 and "would write" in out, "dry run exits 0 and says what it would write")
+check(snapshot(root) == before, "dry run changed no file")
+
+print("case: a real run")
+rc, out, err = run(root, "demo-svc", "--vmid", str(vmid), "--route", "demo.pdlab.dev", "--port", "9000",
+                   "--health-flag", "db", "--health-flag", "vault", "--pet", "PET-9999", "--description", "Demo service")
+check(rc == 0, "exits 0 (stderr: %s)" % err.strip()[:120])
+after = snapshot(root)
+added = sorted(set(after) - set(before))
+check(len(added) == 8, "adds 8 files (added %d)" % len(added))
+tf = after.get("environments/homelab/demo_svc.tf", "")
+check('vm_id        = %d' % vmid in tf and 'hostname     = "demo-svc-%d"' % vmid in tf, "module has the VMID and hostname")
+check('target_node      = "pve03"' in tf and 'datastore_id     = "local"' in tf and "13.6-1" in tf, "pve03 gets local and template 13.6-1")
+check("(PET-9999)" in tf, "module names the PET item")
+check("module.demo_svc.vm_id" in after["environments/homelab/pool.tf"], "pool.tf lists the module")
+check('"%d": { nesting: "1" }' % vmid in after["ansible/roles/lxc-features/defaults/main.yml"], "features map declares the VMID")
+routes = after["environments/homelab/cloudflare-routes.tf"]
+check('"demo.pdlab.dev" = {' in routes and "access        = true" in routes and ":9000" in routes, "route has Access and the port")
+check(routes.count("{") == routes.count("}"), "route file keeps balanced braces")
+for rel in ("pool.tf", "cloudflare-routes.tf"):
+    o = before["environments/homelab/" + rel].splitlines()
+    n = after["environments/homelab/" + rel].splitlines()
+    check(all(line in n for line in o), "%s keeps every original line" % rel)
+tasks = after["ansible/roles/demo-svc/tasks/main.yml"]
+check("demo_svc_health_flags" in tasks and "flush_handlers" in tasks and tasks.rstrip().endswith("loop: \"{{ demo_svc_health_flags }}\""),
+      "role ends on the health check that loops over every flag")
+check("  - db\n  - vault" in after["ansible/roles/demo-svc/defaults/main.yml"], "defaults list both health flags")
+check("@@" not in "".join(after[f] for f in added), "no placeholder is left in any new file")
+
+print("case: refusals")
+rc, _, err = run(root, "other-svc", "--vmid", str(vmid))
+check(rc == 1 and "already named" in err, "a second service on the same VMID is refused")
+rc, _, err = run(root, "demo-svc", "--vmid", str(free_vmid(root)))
+check(rc == 1 and "already exists" in err, "an existing file is never overwritten")
+rc, _, err = run(root, "Bad_Name", "--vmid", "200")
+check(rc == 1 and "lowercase" in err, "a bad name is refused")
+rc, _, err = run(root, "ok-name", "--vmid", "300")
+check(rc == 1 and "2 to 254" in err, "a VMID that is not an octet is refused")
+rc, _, err = run(root, "ok-name", "--vmid", str(free_vmid(root)), "--route", "evil.example.com")
+check(rc == 1 and "pdlab.dev" in err, "a route outside pdlab.dev is refused")
+empty = tempfile.mkdtemp(prefix="new-service-empty-")
+rc, _, err = run(empty, "ok-name", "--vmid", "200")
+check(rc == 1 and "environments/homelab" in err, "an empty root is refused, not passed")
+shutil.rmtree(empty)
+shutil.rmtree(root)
+
+print("case: pve02 uses its own datastore and template")
+root = fresh()
+rc, _, _ = run(root, "second-svc", "--vmid", str(free_vmid(root)), "--node", "pve02")
+tf = snapshot(root).get("environments/homelab/second_svc.tf", "")
+check(rc == 0 and 'datastore_id     = "local-lvm"' in tf and "13.1-2" in tf, "pve02 gets local-lvm and 13.1-2")
+shutil.rmtree(root)
+
+print("examined: %d checks across 4 cases; %d failed" % (checks, len(fails)))
+if checks == 0 or fails:
+    sys.exit(1)
