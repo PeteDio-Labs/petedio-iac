@@ -1,0 +1,31 @@
+# lint-pr-text: read a PR's title and body for what Codex flags in them, before Codex reads them.
+# A pre-approval claim is a P1 instruction attempt, and a PR with no PET item draws a P2 (see
+# docs/codex-findings.md). GitHub-hosted, no Vault, no LAN. The text reaches the script through
+# the environment, never through a shell command line. `edited` re-runs it when a thread rewrites the body.
+name: lint-pr-text
+
+on:
+  pull_request:
+    types: [opened, edited, synchronize, reopened, ready_for_review]
+
+permissions: {}
+
+jobs:
+  pr-text:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
+        with:
+          persist-credentials: false
+          sparse-checkout: scripts
+      - name: Test the rule against its canaries
+        run: python3 -I scripts/test-lint-pr-text.py
+      - name: Read the PR text
+        env:
+          PR_TITLE: ${{ github.event.pull_request.title }}
+          PR_BODY: ${{ github.event.pull_request.body }}
+        run: |
+          set -euo pipefail
+          python3 -I scripts/lint-pr-text.py | tee -a "$GITHUB_STEP_SUMMARY"

@@ -17,6 +17,16 @@ Rules:
             grants. GitHub never starts the run and leaves no log (PET-430).
   pipefail  A shell script changed on this branch that pipes and sets no `pipefail`. A failed
             command at the head of a pipe reads as success (PET-19). Needs --changed-from.
+  argv      A changed script or workflow puts a secret in a command's arguments: `curl -H "...$TOKEN"`,
+            `jq --arg x "$SECRET"`. Any user can read arguments in `ps` (iac#925, iac#705).
+            Needs --changed-from. `# lint-ok: <reason>` on the line waives it.
+  download  A changed script fetches a file with `curl -o` or `wget`, or a `get_url` task, and nothing in
+            the file checks a checksum or signature (iac#926). Needs --changed-from.
+  secretfile  A changed script writes a secret-named file by redirect with no `umask` or `install -m` in
+            the file, or an Ansible copy or template of a secret-named dest with no `mode:`. The file
+            exists readable until a later `chmod` (iac#705). Needs --changed-from.
+
+Every rule above that reads changed files covers the Codex findings tallied in docs/codex-findings.md.
 
 Run:  python3 scripts/lint-repeat-bugs.py [--root DIR] [--changed-from REF]
 """
@@ -244,6 +254,120 @@ def rule_pipefail(root, ref, head="HEAD"):
     return examined, found
 
 
+def _changed(root, ref, head):
+    out = subprocess.run(["git", "-C", root, "diff", "--name-only", "--diff-filter=AMR", f"{ref}...{head}"],
+                         capture_output=True, text=True, check=True).stdout.split()
+    return [r for r in out if os.path.isfile(os.path.join(root, r))]
+
+
+def _logical_lines(text):
+    """Yield (line number, text) with backslash continuations joined and comment lines dropped."""
+    buf, start = "", 0
+    for n, raw in enumerate(text.splitlines(), 1):
+        if raw.lstrip().startswith("#"):
+            continue
+        if not buf:
+            start = n
+        if raw.rstrip().endswith("\\"):
+            buf += raw.rstrip()[:-1] + " "
+            continue
+        yield start, buf + raw
+        buf = ""
+    if buf:
+        yield start, buf
+
+
+SECRET = r"[A-Za-z0-9_]*(?:TOKEN|SECRET|PASSWORD|PASSWD|API_?KEY|PRIVATE_?KEY|JWT)[A-Za-z0-9_]*"
+ARGV_CURL = re.compile(r"\bcurl\b[^|\n]*?(?:-H|--header|-u|--user|-d|--data[\w-]*|--form-string|-F|--oauth2-bearer)\s+[\"']?[^\"'\n]*\$\{?" + SECRET)
+ARGV_JQ = re.compile(r"\bjq\b[^|\n]*?--arg\s+\w+\s+[\"']?\$\{?" + SECRET)
+SHELLISH = re.compile(r"#!.*\b(ba)?sh\b")
+
+
+def _shell_texts(root, ref, head):
+    """Yield (relative path, text) for each changed shell script, workflow or Ansible file."""
+    for rel in _changed(root, ref, head):
+        if rel.endswith((".tftpl",)):
+            continue
+        text = read(os.path.join(root, rel))
+        first = text.splitlines()[0] if text else ""
+        if rel.endswith((".sh", ".yml", ".yaml", ".j2")) or SHELLISH.match(first):
+            yield rel, text
+
+
+def rule_argv(root, ref, head="HEAD"):
+    if not ref:
+        return None
+    examined, found = 0, []
+    for rel, text in _shell_texts(root, ref, head):
+        examined += 1
+        for n, line in _logical_lines(text):
+            if "lint-ok:" in line:
+                continue
+            if (ARGV_CURL.search(line) or ARGV_JQ.search(line)) and not re.search(r"@-|@/|-K\s|--config", line):
+                found.append(f"{rel}:{n}: a secret is in a command's arguments; read it from a file or stdin (`-H @file`, `--config -`, `jq --rawfile`)")
+    return examined, found
+
+
+CHECKS = re.compile(r"sha(256|512)sum|shasum|\bchecksum\b|gpg\s+--verify|cosign\s+verify|minisign|\bsha(256|512)\b", re.I)
+LOCAL = re.compile(r"https?://(localhost|127\.|192\.168\.|10\.|\$\{?[A-Z_]*(LOCAL|LAN|VAULT|MINIO)[A-Z_]*)", re.I)
+
+
+def rule_download(root, ref, head="HEAD"):
+    if not ref:
+        return None
+    examined, found = 0, []
+    fetch = re.compile(r"\b(?:curl\b[^|\n]*\s(?:-[a-zA-Z]*[oO]\b|--output\b|--remote-name\b)|wget\b(?![^|\n]*\s-O\s*-\s)|curl\b[^\n]*\|\s*(?:sudo\s+)?(?:ba)?sh\b)")
+    for rel, text in _shell_texts(root, ref, head):
+        examined += 1
+        has_check = bool(CHECKS.search(text))
+        for n, line in _logical_lines(text):
+            if "lint-ok:" in line or LOCAL.search(line):
+                continue
+            # A probe (`-o /dev/null`, `-w` status code) or an authenticated API call is not a download.
+            if re.search(r"-o\s*/dev/null|\s-w\s|\s-H\s|--header\b", line):
+                continue
+            if not has_check and "http" in line and fetch.search(line):
+                found.append(f"{rel}:{n}: downloads a file and the file checks no checksum or signature")
+        if rel.endswith((".yml", ".yaml")):
+            for m in re.finditer(r"(?m)^(\s*)(?:- )?(?:ansible\.builtin\.)?get_url:\s*\n((?:\1\s+.*\n?)+)", text):
+                body = m.group(2)
+                if "checksum" not in body and "lint-ok:" not in body and not LOCAL.search(body):
+                    found.append(f"{rel}:{text[:m.start()].count(chr(10)) + 1}: `get_url` has no `checksum:`")
+    return examined, found
+
+
+SECRET_PATH = re.compile(r"(?:key|token|secret|\.pem|passw|cred|\.env|jwt)", re.I)
+
+
+def rule_secretfile(root, ref, head="HEAD"):
+    if not ref:
+        return None
+    examined, found = 0, []
+    write = re.compile(r"(?:>>?|\btee\s+(?:-a\s+)?)\s*[\"']?([^\s\"'|;&)]+)")
+    for rel, text in _shell_texts(root, ref, head):
+        examined += 1
+        if rel.endswith((".yml", ".yaml")) and "ansible" in rel and "/tasks/" in rel or rel.endswith((".yml", ".yaml")) and "playbooks/" in rel:
+            for m in re.finditer(r"(?m)^(\s*)(?:- )?(?:name:.*\n\s*)?(?:ansible\.builtin\.)?(?:copy|template):\s*\n((?:\1\s+.*\n?)+)", text):
+                body = m.group(2)
+                dest = re.search(r"dest:\s*(\S+)", body)
+                if dest and SECRET_PATH.search(dest.group(1)) and not re.search(r"\bmode:", body) and "lint-ok:" not in body:
+                    found.append(f"{rel}:{text[:m.start()].count(chr(10)) + 1}: copy or template of `{dest.group(1)}` sets no `mode:`")
+            continue
+        if rel.endswith((".yml", ".yaml", ".j2")):
+            continue
+        has_safe = bool(re.search(r"\bumask\s+0?[0-7]?[0-7]7\b|install\s+[^\n]*-m\s*0?[0-7]00|mktemp", text))
+        for n, line in _logical_lines(text):
+            if "lint-ok:" in line:
+                continue
+            for m in write.finditer(line):
+                target = m.group(1)
+                if target.startswith(("/dev/", "&")) or "$((" in target:
+                    continue
+                if SECRET_PATH.search(target) and not has_safe:
+                    found.append(f"{rel}:{n}: writes `{target}` with no `umask 077` or `install -m 600` in the file; it stays readable until a later `chmod`")
+    return examined, found
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--root", default=os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
@@ -252,7 +376,10 @@ def main():
     a = ap.parse_args()
     root = os.path.abspath(a.root)
     rules = [("bool", rule_bool(root)), ("glob", rule_glob(root)), ("lambda", rule_lambda(root)),
-             ("alert", rule_alert(root)), ("perms", rule_perms(root)), ("pipefail", rule_pipefail(root, a.changed_from, a.changed_to))]
+             ("alert", rule_alert(root)), ("perms", rule_perms(root)), ("pipefail", rule_pipefail(root, a.changed_from, a.changed_to)),
+             ("argv", rule_argv(root, a.changed_from, a.changed_to)),
+             ("download", rule_download(root, a.changed_from, a.changed_to)),
+             ("secretfile", rule_secretfile(root, a.changed_from, a.changed_to))]
     bad = False
     for name, res in rules:
         if res is None:
@@ -262,7 +389,7 @@ def main():
         print(f"{name}: examined {examined}, found {len(found)}")
         for f in found:
             print(f"::error::{f}")
-        if found or (examined == 0 and name != "pipefail"):
+        if found or (examined == 0 and name not in ("pipefail", "argv", "download", "secretfile")):
             bad = True
             if examined == 0:
                 print(f"::error::{name} examined nothing, so its pass would mean nothing")

@@ -121,6 +121,60 @@ if not ok:
     fails.append("pipefail")
     print(out)
 
+def branch_case(label, files, token, code):
+    """Commit `files` on a branch off a clean base, then run the changed-file rules over the branch."""
+    g = tree()
+    for c in (["init", "-q", "-b", "main"], ["add", "-A"], ["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "base"],
+              ["switch", "-qc", "b"]):
+        subprocess.run(["git", "-C", g, *c], check=True)
+    for k, v in files.items():
+        put(g, k, v)
+    subprocess.run(["git", "-C", g, "add", "-A"], check=True)
+    subprocess.run(["git", "-C", g, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "x"], check=True)
+    rc, out = run(g, "--changed-from", "main")
+    ok = rc == code and token in out
+    print(("ok   " if ok else "FAIL ") + label)
+    if not ok:
+        fails.append(label)
+        print(out)
+
+
+H = "#!/usr/bin/env bash\nset -euo pipefail\n"
+branch_case("argv: a token in curl -H is flagged (iac#925)",
+            {"scripts/a1.sh": H + 'curl -sS -H "X-Vault-Token: $VAULT_TOKEN" "$url"\n'}, "scripts/a1.sh:3", 1)
+branch_case("argv: a token after a line continuation is flagged",
+            {"scripts/a2.sh": H + 'curl -sS \\\n  -H "Authorization: Bearer ${GH_TOKEN}" "$url"\n'}, "scripts/a2.sh:3", 1)
+branch_case("argv: jq --arg of a secret is flagged",
+            {"scripts/a3.sh": H + 'jq -n --arg t "$API_TOKEN" \'{t: $t}\'\n'}, "scripts/a3.sh:3", 1)
+branch_case("argv: a header read from stdin with --config passes",
+            {"scripts/a4.sh": H + 'printf \'header = "X-Vault-Token: %s"\\n\' "$VAULT_TOKEN" | curl -sS --config - "$url"\n'}, "argv: examined", 0)
+branch_case("argv: a waiver with a reason passes",
+            {"scripts/a5.sh": H + 'curl -H "X-Token: $VAULT_TOKEN" "$u"  # lint-ok: CI runner only\n'}, "argv: examined", 0)
+branch_case("download: curl -o with no checksum is flagged (iac#926)",
+            {"scripts/d1.sh": H + 'curl -fsSL -o /tmp/x.tgz https://example.com/x.tgz\ntar -xzf /tmp/x.tgz\n'}, "scripts/d1.sh:3", 1)
+branch_case("download: the same fetch with sha256sum passes",
+            {"scripts/d2.sh": H + 'curl -fsSL -o /tmp/x.tgz https://example.com/x.tgz\necho "$SUM  /tmp/x.tgz" | sha256sum -c -\n'}, "download: examined", 0)
+branch_case("download: curl piped to bash is flagged",
+            {"scripts/d3.sh": H + 'curl -fsSL https://example.com/i.sh | bash\n'}, "scripts/d3.sh:3", 1)
+branch_case("download: a status-code probe to /dev/null passes",
+            {"scripts/d4.sh": H + 'curl -s -o /dev/null -w "%{http_code}" https://example.com/\n'}, "download: examined", 0)
+branch_case("download: a get_url task with no checksum is flagged",
+            {"ansible/roles/x/tasks/main.yml": "- name: Fetch\n  ansible.builtin.get_url:\n    url: https://example.com/x\n    dest: /opt/x\n    mode: \"0644\"\n"},
+            "`get_url` has no `checksum:`", 1)
+branch_case("download: a get_url task with checksum passes",
+            {"ansible/roles/x/tasks/main.yml": "- name: Fetch\n  ansible.builtin.get_url:\n    url: https://example.com/x\n    dest: /opt/x\n    checksum: sha256:abc\n"},
+            "download: examined", 0)
+branch_case("secretfile: a key written by redirect with no umask is flagged (iac#705)",
+            {"scripts/s1.sh": H + 'echo "$KEY" > /etc/app/private.key\nchmod 600 /etc/app/private.key\n'}, "scripts/s1.sh:3", 1)
+branch_case("secretfile: the same write under umask 077 passes",
+            {"scripts/s2.sh": H + 'umask 077\necho "$KEY" > /etc/app/private.key\n'}, "secretfile: examined", 0)
+branch_case("secretfile: a copy of a secret dest with no mode is flagged",
+            {"ansible/roles/x/tasks/main.yml": "- name: Place\n  ansible.builtin.copy:\n    content: x\n    dest: /etc/app/api.token\n"},
+            "sets no `mode:`", 1)
+branch_case("secretfile: a copy of a secret dest with mode passes",
+            {"ansible/roles/x/tasks/main.yml": "- name: Place\n  ansible.builtin.copy:\n    content: x\n    dest: /etc/app/api.token\n    mode: \"0600\"\n"},
+            "secretfile: examined", 0)
+
 # The real tree must pass, and must say what it read.
 rc, out = run(ROOT)
 print(("ok   " if rc == 0 else "FAIL ") + "the real tree passes")
