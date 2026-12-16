@@ -5,4 +5,7 @@ After=network-online.target
 [Service]
 Type=oneshot
 User={{ code_ide_user }}
+# Only this unit reads the deploy key. The IDE user's terminal cannot.
+LoadCredential=deploy-key:{{ code_ide_key_path }}
+Environment=HOME={{ code_ide_home }}
 ExecStart=/usr/local/bin/coding-ide-sync

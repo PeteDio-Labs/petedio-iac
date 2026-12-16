@@ -13,9 +13,9 @@ A browser IDE on `code-ide-251` (LXC 251, `192.168.50.251`) for practicing codin
 | Tutor | The Continue extension chats with `qwen3:8b` on Ollama 246 | `roles/code-ide/templates/continue-config.yaml.j2` |
 | Rules for the tutor | The repo's `.continue/rules/tutor.md` | the `coding-interview` repo |
 | Commits | `coding-ide-sync.timer` commits and pushes every 10 minutes | `roles/code-ide` |
-| Git access | A deploy key with write access to `coding-interview` only | Vault `kv/coding-interview/deploy-key` |
+| Git access | A deploy key with write access to `coding-interview` only, in `/etc/coding-ide/deploy-key` (root, 0600) | Vault `kv/coding-interview/deploy-key` |
 
-The tutor only chats. It runs no tool and makes no commit. The timer does every commit and push.
+The tutor is a chat model with no autocomplete. Continue's Agent mode can still offer it editor tools, so the box limits the damage: the deploy key sits in a root-only file that only the sync timer reads, through a systemd credential. The IDE user, its terminal and its extensions cannot read the key, so the tutor can edit practice files and cannot push. The timer makes every commit and push.
 
 ## The tutor does not use llm-gateway yet
 
@@ -23,18 +23,19 @@ The tutor only chats. It runs no tool and makes no commit. The timer does every 
 
 ## First deploy: operator steps
 
-1. Merge the PR. The apply on merge creates LXC 251 and the route.
-2. From the Mac or 247, run `ansible-playbook playbooks/proxmox/configure-lxc-features.yml`. It sets `nesting=1` on 251. `lab-action` does not list this playbook.
-3. Restart 251: `pct reboot 251` on pve03. Check the running flag: `grep allow_nesting /var/lib/lxc/251/config`.
-4. From a machine with Vault access, run `./scripts/deploy-code-ide-251.sh`. It reads the deploy key with your token. Run it a second time and read `changed=0`.
-5. Open `https://code.pdlab.dev` on a phone. Authentik asks for the login, then the repo opens.
+1. Before the merge, pin the extensions from a machine that reaches Open VSX: `./scripts/pin-code-ide-extensions.sh`. Review the diff and commit it to the PR branch. The play refuses unpinned extensions.
+2. Merge the PR. The apply on merge creates LXC 251 and the route.
+3. From the Mac or 247, run `ansible-playbook -i inventory/ playbooks/proxmox/configure-lxc-features.yml`. It sets `nesting=1` on 251. `lab-action` does not list this playbook.
+4. Restart 251: `pct reboot 251` on pve03. Check the running flag: `grep allow_nesting /var/lib/lxc/251/config`.
+5. From a machine with Vault access, run `./scripts/deploy-code-ide-251.sh`. It reads the deploy key with your token. Run it a second time and read `changed=0`.
+6. On a phone, open `https://code.pdlab.dev`. Authentik asks for the login, then the practice repo opens.
 
 ## Prove it
 
 - Code Runner passes the 003 brute-force tests.
 - The Continue panel answers from Qwen and refuses to write a solution.
 - A change on the phone shows as a commit on GitHub within 10 minutes. `git pull` on the Mac gets it.
-- The deploy key cannot push elsewhere: from 251, `sudo -u coder git ls-remote git@github.com:PeteDio-Labs/petedio-vault.git` is refused.
+- The deploy key cannot push elsewhere: from 251, as root, `GIT_SSH_COMMAND='ssh -i /etc/coding-ide/deploy-key -o IdentitiesOnly=yes' git ls-remote git@github.com:PeteDio-Labs/petedio-vault.git` is refused. As `coder`, `test -r /etc/coding-ide/deploy-key` fails.
 
 ## Operate
 

@@ -1,5 +1,9 @@
-# Managed by Ansible (roles/code-ide). The tutor only chats: no autocomplete role, no tools.
-# Its coaching rules come from .continue/rules/tutor.md in the repo.
+# Managed by Ansible (roles/code-ide). Chat model only: no autocomplete role. The repo's
+# .continue/rules/tutor.md holds the coaching rules.
+#
+# Continue's Agent mode can still offer tools to this model inside the editor. The box limits the
+# damage instead: the IDE user holds no GitHub credential (the deploy key is root-only and only the
+# sync timer reads it), so the tutor can edit practice files and nothing else.
 name: Interview tutor
 version: 1.0.0
 schema: v1

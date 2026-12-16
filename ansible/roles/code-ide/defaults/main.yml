@@ -7,9 +7,10 @@ code_ide_repo_url: git@github.com:PeteDio-Labs/coding-interview.git
 code_ide_repo_dir: "{{ code_ide_home }}/coding-interview"
 code_ide_branch: main
 
-# code-server. Pinned version; the play reads the asset's sha256 from GitHub's release record and
-# get_url verifies the download against it. Bump the version here to upgrade.
+# code-server. Pinned version and the sha256 of its amd64 .deb, which get_url verifies.
+# To upgrade, change both: download the .deb and run `sha256sum` on it.
 code_ide_code_server_version: "4.96.4"
+code_ide_code_server_sha256: 9062963bfa22664a2fb443343fbaa3ae39b4d12817c2002e0f550bcf4f3ffb2c
 code_ide_port: 8443
 # The only LAN address that may reach code_ide_port: cloudflared on LXC 112. Access is the login,
 # so a direct LAN connection would skip it.
@@ -20,10 +21,13 @@ code_ide_allowed_sources:
 code_ide_bun_version: "1.4.2"
 code_ide_bun_sha256: 36368faef7527875d5ffa52e53cd48021741f2a83eb6208a8dd64068d422a913
 
-# Extensions from Open VSX, which code-server uses by default. Continue is the tutor's chat panel.
+# Extensions, each pinned to a version and the sha256 of its .vsix from Open VSX. The play refuses
+# an entry with no version or no hash, so a rebuild never installs different code. The extensions run
+# as the IDE user. Fill the two blanks with scripts/pin-code-ide-extensions.sh, which downloads the
+# .vsix and prints the lines.
 code_ide_extensions:
-  - formulahendry.code-runner
-  - continue.continue
+  - { namespace: formulahendry, name: code-runner, version: "", sha256: "" }
+  - { namespace: continue, name: continue, version: "", sha256: "" }
 
 # The tutor. Ollama on CT 246 directly. llm-gateway listens on 127.0.0.1:3100 on 237 only, so this
 # container cannot reach it; switch apiBase when the gateway has a LAN listener and a bearer token.
@@ -35,7 +39,10 @@ code_ide_sync_interval: 10min
 code_ide_git_name: coding-ide
 code_ide_git_email: coding-ide@pdlab.dev
 
-# The deploy key. Passed by scripts/deploy-code-ide-251.sh; empty leaves the file as it is.
+# The deploy key. Passed by scripts/deploy-code-ide-251.sh; empty leaves the file as it is. It lives in
+# a root-only file. Only the sync unit reads it, through a systemd credential, so the IDE user, its
+# terminal and its extensions (the tutor included) cannot read or use it.
 code_ide_deploy_key: ""
+code_ide_key_path: /etc/coding-ide/deploy-key
 # GitHub's published ed25519 host key.
 code_ide_github_host_key: "github.com ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl"

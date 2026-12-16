@@ -3,6 +3,8 @@
 # Exits non-zero on a conflict or a refused push, so the unit shows failed and the health check sees it.
 set -euo pipefail
 cd {{ code_ide_repo_dir }}
+# The deploy key arrives as a systemd credential, readable by this unit alone.
+export GIT_SSH_COMMAND="ssh -i $CREDENTIALS_DIRECTORY/deploy-key -o IdentitiesOnly=yes -o BatchMode=yes"
 if [ -n "$(git diff --name-only --diff-filter=U)" ]; then
   echo "coding-ide-sync: unresolved conflicts, nothing pushed" >&2
   exit 1
