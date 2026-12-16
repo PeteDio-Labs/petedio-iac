@@ -212,7 +212,10 @@
 # Each .vsix is downloaded from Open VSX and checked against its pinned sha256 before it installs.
 - name: Download the pinned extensions
   ansible.builtin.get_url:
-    url: "https://open-vsx.org/api/{{ item.namespace }}/{{ item.name }}/{{ item.version }}/file/{{ item.namespace }}.{{ item.name }}-{{ item.version }}.vsix"
+    # An entry with `target` is a platform build: /api/<ns>/<name>/<target>/<ver>/file/<ns>.<name>-<ver>@<target>.vsix
+    url: >-
+      https://open-vsx.org/api/{{ item.namespace }}/{{ item.name }}/{{ (item.target ~ '/') if item.target | default('') else '' }}{{ item.version
+      }}/file/{{ item.namespace }}.{{ item.name }}-{{ item.version }}{{ ('@' ~ item.target) if item.target | default('') else '' }}.vsix
     dest: "/var/tmp/{{ item.namespace }}.{{ item.name }}-{{ item.version }}.vsix"
     checksum: "sha256:{{ item.sha256 }}"
     mode: "0644"

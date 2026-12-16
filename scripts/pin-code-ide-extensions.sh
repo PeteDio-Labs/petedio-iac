@@ -21,15 +21,28 @@ trap 'rm -rf "$TMP"' EXIT
 pinned=0
 for id in formulahendry/code-runner continue/continue; do
   ns="${id%%/*}"; name="${id##*/}"
-  ver="$(curl -fsS "https://open-vsx.org/api/$ns/$name" | jq -r '.version')"
+  cur="$(grep "^  - { namespace: $ns, name: $name," "$DEFAULTS")" || die "$id has no line in $DEFAULTS"
+  # An entry with `target:` pins one platform build. Continue ships a build per platform, and
+  # Open VSX has no universal .vsix for it.
+  target="$(sed -n 's/.*target: \([a-z0-9-]*\).*/\1/p' <<<"$cur")"
+  meta="$(curl -fsS "https://open-vsx.org/api/$ns/$name")"
+  ver="$(jq -r '.version' <<<"$meta")"
   [ -n "$ver" ] && [ "$ver" != "null" ] || die "no version for $id from Open VSX"
-  curl -fsSL -o "$TMP/$name.vsix" "https://open-vsx.org/api/$ns/$name/$ver/file/$ns.$name-$ver.vsix"
+  if [ -n "$target" ]; then
+    url="$(jq -r --arg t "$target" '.downloads[$t] // empty' <<<"$meta")"
+    [ -n "$url" ] || die "Open VSX has no $target build of $id $ver"
+    line="  - { namespace: $ns, name: $name, target: $target, version: \"$ver\", sha256: \"SUM\" }"
+  else
+    url="$(jq -r '.files.download // empty' <<<"$meta")"
+    [ -n "$url" ] || die "Open VSX has no universal build of $id $ver; add target: to its line"
+    line="  - { namespace: $ns, name: $name, version: \"$ver\", sha256: \"SUM\" }"
+  fi
+  curl -fsSL -o "$TMP/$name.vsix" "$url"
   sum="$(sha256sum "$TMP/$name.vsix" | cut -d' ' -f1)"
   [ "${#sum}" -eq 64 ] || die "bad hash for $id"
-  line="  - { namespace: $ns, name: $name, version: \"$ver\", sha256: \"$sum\" }"
-  grep -q "namespace: $ns, name: $name," "$DEFAULTS" || die "$id has no line in $DEFAULTS"
+  line="${line/SUM/$sum}"
   sed -i.bak "s|^  - { namespace: $ns, name: $name,.*|$line|" "$DEFAULTS" && rm -f "$DEFAULTS.bak"
-  echo "pinned $id $ver $sum"
+  echo "pinned $id ${target:+$target }$ver $sum"
   pinned=$((pinned + 1))
 done
 [ "$pinned" -eq 2 ] || die "pinned $pinned of 2 extensions"
