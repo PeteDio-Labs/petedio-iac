@@ -40,9 +40,14 @@ code_ide_git_name: coding-ide
 code_ide_git_email: coding-ide@pdlab.dev
 
 # The deploy key. Passed by scripts/deploy-code-ide-251.sh; empty leaves the file as it is. It lives in
-# a root-only file. Only the sync unit reads it, through a systemd credential, so the IDE user, its
-# terminal and its extensions (the tutor included) cannot read or use it.
+# a root-only file. Only the root sync job uses it, and only against the root-owned mirror, so the IDE
+# user, its terminal and its extensions (the tutor included) cannot read or use it.
 code_ide_deploy_key: ""
 code_ide_key_path: /etc/coding-ide/deploy-key
+# A root-owned bare mirror of the repo. Only root talks to GitHub, through this mirror. The IDE user
+# clones from it and never owns its config or hooks, so nothing the IDE user writes runs as root
+# or reaches the key.
+code_ide_mirror_dir: /var/lib/coding-ide/mirror.git
+code_ide_outbox: /var/lib/coding-ide/outbox.bundle
 # GitHub's published ed25519 host key.
 code_ide_github_host_key: "github.com ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl"

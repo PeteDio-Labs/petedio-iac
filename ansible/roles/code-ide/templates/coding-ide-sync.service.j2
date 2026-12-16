@@ -4,8 +4,6 @@ After=network-online.target
 
 [Service]
 Type=oneshot
-User={{ code_ide_user }}
-# Only this unit reads the deploy key. The IDE user's terminal cannot.
-LoadCredential=deploy-key:{{ code_ide_key_path }}
-Environment=HOME={{ code_ide_home }}
+# Root, because only root holds the deploy key. The script runs git as root only against the
+# root-owned mirror, and runs everything that touches the IDE user's repository as the IDE user.
 ExecStart=/usr/local/bin/coding-ide-sync

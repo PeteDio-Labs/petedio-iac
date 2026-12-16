@@ -15,7 +15,7 @@ A browser IDE on `code-ide-251` (LXC 251, `192.168.50.251`) for practicing codin
 | Commits | `coding-ide-sync.timer` commits and pushes every 10 minutes | `roles/code-ide` |
 | Git access | A deploy key with write access to `coding-interview` only, in `/etc/coding-ide/deploy-key` (root, 0600) | Vault `kv/coding-interview/deploy-key` |
 
-The tutor is a chat model with no autocomplete. Continue's Agent mode can still offer it editor tools, so the box limits the damage: the deploy key sits in a root-only file that only the sync timer reads, through a systemd credential. The IDE user, its terminal and its extensions cannot read the key, so the tutor can edit practice files and cannot push. The timer makes every commit and push.
+The tutor is a chat model with no autocomplete. Continue's Agent mode can still offer it editor tools, so the box limits the damage: the deploy key sits in a root-only file. Root alone talks to GitHub, through a root-owned bare mirror at `/var/lib/coding-ide/mirror.git`. The IDE user clones from the mirror, and the timer moves its commits to the mirror as a bundle, so a hook or config the IDE user writes never runs as root. The tutor can edit practice files and cannot push. The timer makes every commit and push.
 
 ## The tutor does not use llm-gateway yet
 

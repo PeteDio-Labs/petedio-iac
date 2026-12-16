@@ -50,6 +50,12 @@
     checksum: "sha256:{{ code_ide_bun_sha256 }}"
     mode: "0644"
 
+- name: Create the version-named Bun directory
+  ansible.builtin.file:
+    path: "/var/tmp/bun-{{ code_ide_bun_version }}"
+    state: directory
+    mode: "0755"
+
 - name: Unpack Bun into a directory named for its version
   ansible.builtin.unarchive:
     src: "/var/tmp/bun-{{ code_ide_bun_version }}.zip"
@@ -123,19 +129,6 @@
     group: root
     mode: "0644"
 
-- name: Set the git identity
-  ansible.builtin.copy:
-    content: |
-      [user]
-        name = {{ code_ide_git_name }}
-        email = {{ code_ide_git_email }}
-      [pull]
-        rebase = true
-    dest: "{{ code_ide_home }}/.gitconfig"
-    owner: "{{ code_ide_user }}"
-    group: "{{ code_ide_user }}"
-    mode: "0644"
-
 - name: Create the deploy key directory
   ansible.builtin.file:
     path: "{{ code_ide_key_path | dirname }}"
@@ -159,28 +152,55 @@
     path: "{{ code_ide_key_path }}"
   register: code_ide_key
 
-# Cloned as root with the key, then handed to the IDE user, who holds no GitHub credential.
-- name: Clone the practice repo
+# Root owns a bare mirror and is the only party that talks to GitHub. The IDE user clones from the
+# mirror, which it cannot write, so its hooks and config never run with the key.
+- name: Create the mirror directory
+  ansible.builtin.file:
+    path: "{{ code_ide_mirror_dir | dirname }}"
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: Clone the practice repo into the root-owned mirror
   ansible.builtin.command:
-    argv:
-      - git
-      - clone
-      - --branch
-      - "{{ code_ide_branch }}"
-      - "{{ code_ide_repo_url }}"
-      - "{{ code_ide_repo_dir }}"
-    creates: "{{ code_ide_repo_dir }}/.git"
+    argv: [git, clone, --bare, --branch, "{{ code_ide_branch }}", "{{ code_ide_repo_url }}", "{{ code_ide_mirror_dir }}"]
+    creates: "{{ code_ide_mirror_dir }}/HEAD"
   environment:
     GIT_SSH_COMMAND: "ssh -i {{ code_ide_key_path }} -o IdentitiesOnly=yes -o BatchMode=yes"
+    GIT_CONFIG_GLOBAL: /dev/null
+    GIT_CONFIG_SYSTEM: /dev/null
   when: code_ide_key.stat.exists
 
-- name: Hand the clone to the IDE user
-  ansible.builtin.file:
-    path: "{{ code_ide_repo_dir }}"
-    state: directory
+- name: Trust the root-owned mirror for the IDE user's git
+  ansible.builtin.copy:
+    content: |
+      [user]
+        name = {{ code_ide_git_name }}
+        email = {{ code_ide_git_email }}
+      [pull]
+        rebase = true
+      [safe]
+        directory = {{ code_ide_mirror_dir }}
+    dest: "{{ code_ide_home }}/.gitconfig"
     owner: "{{ code_ide_user }}"
     group: "{{ code_ide_user }}"
-    recurse: true
+    mode: "0644"
+
+- name: Clone the IDE user's working copy from the mirror
+  ansible.builtin.command:
+    argv:
+      - runuser
+      - -u
+      - "{{ code_ide_user }}"
+      - --
+      - env
+      - "HOME={{ code_ide_home }}"
+      - git
+      - clone
+      - "{{ code_ide_mirror_dir }}"
+      - "{{ code_ide_repo_dir }}"
+    creates: "{{ code_ide_repo_dir }}/.git"
   when: code_ide_key.stat.exists
 
 - name: Warn that the clone waited for the deploy key
@@ -329,11 +349,13 @@
     (code_ide_ollama.json.models | map(attribute='name') | list | select('equalto', code_ide_tutor_model) | list | length) == 0
   check_mode: false  # lab-action: read-only
 
-- name: Check the deploy key reaches the repo
+- name: Check the deploy key reaches the repo through the mirror
   ansible.builtin.command:  # noqa: command-instead-of-module  # the git module has no ls-remote
-    argv: [git, ls-remote, --exit-code, "{{ code_ide_repo_url }}", HEAD]
+    argv: [git, "--git-dir={{ code_ide_mirror_dir }}", ls-remote, --exit-code, origin, HEAD]
   environment:
     GIT_SSH_COMMAND: "ssh -i {{ code_ide_key_path }} -o IdentitiesOnly=yes -o BatchMode=yes"
+    GIT_CONFIG_GLOBAL: /dev/null
+    GIT_CONFIG_SYSTEM: /dev/null
   register: code_ide_lsremote
   changed_when: false
   check_mode: false  # lab-action: read-only
@@ -348,11 +370,19 @@
 
 - name: Check the repo has no conflicts
   ansible.builtin.command:  # noqa: command-instead-of-module  # the git module reports no unmerged paths
-    argv: [git, -C, "{{ code_ide_repo_dir }}", diff, --name-only, --diff-filter=U]
-  environment:
-    GIT_CONFIG_COUNT: "1"
-    GIT_CONFIG_KEY_0: safe.directory
-    GIT_CONFIG_VALUE_0: "{{ code_ide_repo_dir }}"
+    argv:
+      - runuser
+      - -u
+      - "{{ code_ide_user }}"
+      - --
+      - env
+      - "HOME={{ code_ide_home }}"
+      - git
+      - -C
+      - "{{ code_ide_repo_dir }}"
+      - diff
+      - --name-only
+      - --diff-filter=U
   register: code_ide_conflicts
   changed_when: false
   failed_when: code_ide_conflicts.stdout | length > 0
