@@ -40,6 +40,6 @@ The tutor is a chat model with no autocomplete. Continue's Agent mode can still 
 ## Operate
 
 - Force a sync: `systemctl start coding-ide-sync.service`. A failed unit means a conflict or a refused push. Read `journalctl -u coding-ide-sync`.
-- Upgrade code-server: change `code_ide_code_server_version` in `roles/code-ide/defaults/main.yml` and run the deploy script.
+- Upgrade code-server: change `code_ide_code_server_version` and `code_ide_code_server_sha256` together in `roles/code-ide/defaults/main.yml` (download the `.deb` and run `sha256sum` on it), then run the deploy script.
 - Rotate the deploy key: seed a new key in Vault and on the repo, then run the deploy script.
 - The health check at the end of the play requires code-server up, the tutor model present on Ollama, the deploy key reading the repo and no conflicted files.

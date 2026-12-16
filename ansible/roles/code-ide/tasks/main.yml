@@ -388,7 +388,7 @@
       - --diff-filter=U
   register: code_ide_conflicts
   changed_when: false
-  failed_when: code_ide_conflicts.stdout | length > 0
+  failed_when: code_ide_conflicts.rc != 0 or code_ide_conflicts.stdout | length > 0
   check_mode: false  # lab-action: read-only
 
 - name: Report what the health check read

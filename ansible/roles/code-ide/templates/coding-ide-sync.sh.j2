@@ -14,7 +14,8 @@ BRANCH={{ code_ide_branch }}
 export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_SYSTEM=/dev/null
 export GIT_SSH_COMMAND="ssh -i {{ code_ide_key_path }} -o IdentitiesOnly=yes -o BatchMode=yes"
 
-as_ide() { runuser -u {{ code_ide_user }} -- env HOME={{ code_ide_home }} "$@"; }
+# The IDE user keeps its own git config (identity and the mirror trust). Root's clean-config and key variables stay out.
+as_ide() { runuser -u {{ code_ide_user }} -- env -u GIT_CONFIG_GLOBAL -u GIT_CONFIG_SYSTEM -u GIT_SSH_COMMAND HOME={{ code_ide_home }} "$@"; }
 mirror() { git --git-dir="$MIRROR" "$@"; }
 
 # 1. Root refreshes the mirror from GitHub.
