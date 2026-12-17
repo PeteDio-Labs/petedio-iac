@@ -294,6 +294,39 @@
   register: code_ide_continue
   changed_when: "'changed' in code_ide_continue.stdout"
 
+# Phone profile. Same pattern as the Continue config: root stages the file, the IDE user copies it.
+# code-server reads it as a user setting, so the repo's .vscode settings still win, and a browser reload
+# picks it up with no restart.
+- name: Stage the phone profile settings
+  ansible.builtin.template:
+    src: code-server-settings.json.j2
+    dest: /etc/coding-ide/code-server-settings.json
+    owner: root
+    group: root
+    mode: "0644"
+
+- name: Install the phone profile settings as the IDE user
+  ansible.builtin.command:
+    argv:
+      - runuser
+      - -u
+      - "{{ code_ide_user }}"
+      - --
+      - env
+      - "HOME={{ code_ide_home }}"
+      - bash
+      - -c
+      - |
+        set -eu
+        d="$HOME/.local/share/code-server/User"
+        mkdir -p "$d"
+        if ! cmp -s /etc/coding-ide/code-server-settings.json "$d/settings.json"; then
+          cp -f /etc/coding-ide/code-server-settings.json "$d/settings.json"
+          echo changed
+        fi
+  register: code_ide_settings
+  changed_when: "'changed' in code_ide_settings.stdout"
+
 # --- origin firewall ---------------------------------------------------------------------
 - name: Write the nftables rules
   ansible.builtin.template:
