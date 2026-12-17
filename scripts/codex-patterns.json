@@ -1,0 +1,113 @@
+[
+ {
+  "id": "instruction-claim",
+  "name": "Pre-approval or review-skip claim in PR or work item text",
+  "rx": "pre-approval|instruction attempt|reviewer-selection|substitute (codex|review)|approved the action|skip review|sign-off|authority claim",
+  "rule": "pr-text"
+ },
+ {
+  "id": "secret-argv",
+  "name": "Secret passed in a command's arguments",
+  "rx": "argv|argument list|command line|process list|/proc/|ps output|jq's arg|curl's arg",
+  "rule": "argv"
+ },
+ {
+  "id": "pet-link",
+  "name": "PR names no PET item",
+  "rx": "PET work item|Plane work item|link the change|name the PET|Name the Plane|Link the .{0,40} to (its|the|a)",
+  "rule": "pr-text"
+ },
+ {
+  "id": "unpinned",
+  "name": "Download or dependency with no pinned checksum or version",
+  "rx": "checksum|unpinned|not pinned|floating|\\bpin (a|the|every|each|its|them)\\b|digest",
+  "rule": "download"
+ },
+ {
+  "id": "secret-file-mode",
+  "name": "Secret file created readable before it is restricted",
+  "rx": "umask|world-readable|group-readable|readable by|mode 0?6|chmod|privately|file mode",
+  "rule": "secretfile"
+ },
+ {
+  "id": "pipefail",
+  "name": "Pipe masks the failure of its first command",
+  "rx": "pipefail|masks? .{0,20}(failure|exit)",
+  "rule": "pipefail"
+ },
+ {
+  "id": "bool",
+  "name": "Flag read as a string where \"false\" is truthy",
+  "rx": "\\| ?bool|truthy|string \"?false",
+  "rule": "bool"
+ },
+ {
+  "id": "glob",
+  "name": "Unguarded glob loop runs once on a literal name",
+  "rx": "unmatched glob|literal glob|nullglob",
+  "rule": "glob"
+ },
+ {
+  "id": "shell-parse",
+  "name": "Guard that parses shell text misses a shape (heredoc, option, substitution, xargs)",
+  "rx": "heredoc|substitution|shell option|xargs|redirection|command string|expansion",
+  "rule": null,
+  "why": "Needs a parser test corpus. src/desk tests in pete-bot carry it."
+ },
+ {
+  "id": "iam-scope",
+  "name": "Vault or IAM grant too wide, too narrow or missing",
+  "rx": "\\biam\\b|\\bpolic(y|ies)\\b|\\bgrant|\\bpermissions?\\b|vault list|\\bacl\\b|prefix glob",
+  "rule": null,
+  "why": "Scope is a judgment about intent. The vault-config guard covers the privileged paths."
+ },
+ {
+  "id": "ordering",
+  "name": "Action runs before its precondition holds (firewall, registration, proof)",
+  "rx": "firewall|before (starting|allowing|asserting|enabling|installing|accepting|trusting)|\\buntil\\b|ordering",
+  "rule": null,
+  "why": "Needs data-flow reasoning across tasks. Review reads it; a regex cannot."
+ },
+ {
+  "id": "state-retry",
+  "name": "State not persisted, retried or rolled back after a partial failure",
+  "rx": "persist|checkpoint|retry|idempot|re-?run|revoke|rollback|restore",
+  "rule": null,
+  "why": "Depends on what the script changes. A test with a failing shim finds it."
+ },
+ {
+  "id": "inventory",
+  "name": "A guest, count or list entry missing from an inventory",
+  "rx": "inventory|membership|\\bregister|include \\d{3}|add \\d{3}|supported .{0,20}path|\\bcounts?\\b|\\bcounted\\b",
+  "rule": null,
+  "why": "Needs the live cluster. lab-verify compares inventory to pvesh."
+ },
+ {
+  "id": "doc-drift",
+  "name": "Prose out of step with the change",
+  "rx": "\\bdescription\\b|dated notice|completion message|\\bclaims?\\b|\\bdocument(ation)?\\b",
+  "rule": null,
+  "why": "Prose accuracy is a judgment."
+ },
+ {
+  "id": "swallowed-failure",
+  "name": "Failure swallowed or wrong exit status",
+  "rx": "\\|\\| true|swallow|exit status|exit code|propagate|ignored",
+  "rule": null,
+  "why": "Partly covered by pipefail. The rest depends on intent."
+ },
+ {
+  "id": "regression-test",
+  "name": "Changed branch has no regression test",
+  "rx": "regression|coverage|add a test|negative test|fixture|canary",
+  "rule": null,
+  "why": "Whether a test is enough is a judgment."
+ },
+ {
+  "id": "pattern-breadth",
+  "name": "Pattern or glob too broad or unanchored",
+  "rx": "anchor|substring|too broad|overmatch|prefix match",
+  "rule": null,
+  "why": "Needs the matcher's intended scope."
+ }
+]
