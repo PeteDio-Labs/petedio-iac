@@ -746,5 +746,27 @@ check("Vault's own log lines do not reset the silence clock", rules_of(findings)
 check("the default query has no line filter, and the rules file carries the cut length",
       "|" not in D["vault_audit_watch_query"] and D["vault_audit_watch_split_at"] == 2000 and "split_at:" in open(os.path.join(ROLE, "tasks", "main.yml")).read())
 
+# Hub routing: with a hub config the DM goes to the hub as a page with a key from the findings.
+import subprocess as _sp, tempfile as _tf
+_calls = []
+class _R:  # stands in for subprocess.run
+    returncode = 0
+_real_run = w.subprocess.run
+w.subprocess.run = lambda cmd, check=False: (_calls.append(cmd), _R())[1]
+_hub = _tf.NamedTemporaryFile(delete=False); _hub.close()
+w.HUB_CURL = _hub.name
+w.HUB_KEY["key"] = "vault-audit-watch:abc"
+ok = w.post("hello")
+body = json.loads(_calls[-1][_calls[-1].index("-d") + 1])
+check("with a hub config the DM goes to the hub as a keyed page",
+      ok and "-K" in _calls[-1] and _calls[-1][_calls[-1].index("-K") + 1] == _hub.name
+      and body["severity"] == "page" and body["key"] == "vault-audit-watch:abc" and body["from"].startswith("vault-audit-watch@")
+      and "content" not in body, str(body))
+w.HUB_CURL = "/nonexistent/hub.curl"
+w.post("hello")
+check("without a hub config the DM goes straight to Discord", "content" in json.loads(_calls[-1][_calls[-1].index("-d") + 1]))
+w.subprocess.run = _real_run
+os.unlink(_hub.name)
+
 print("vault-audit-watch tests: ran %d checks, %d failed" % (ran, len(failures)))
-sys.exit(1 if failures or ran < 141 else 0)
+sys.exit(1 if failures or ran < 143 else 0)

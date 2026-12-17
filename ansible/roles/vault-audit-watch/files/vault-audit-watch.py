@@ -43,6 +43,7 @@ import hashlib
 import json
 import os
 import re
+import socket
 import subprocess
 import sys
 import time
@@ -54,6 +55,12 @@ OUT = os.environ.get("VAULT_AUDIT_WATCH_OUT", "")  # textfile metrics; empty wri
 RULES = os.environ.get("VAULT_AUDIT_WATCH_RULES", "/etc/vault-audit-watch/rules.json")
 STATE = os.environ.get("VAULT_AUDIT_WATCH_STATE", "/var/lib/vault-audit-watch/state.json")
 DISCORD_CURL = os.environ.get("VAULT_AUDIT_WATCH_DISCORD", "/etc/metric-alerts/discord.curl")
+# The hub's curl config, landed by the metric-alerts role on this host. When it exists, every DM goes
+# to the Discord hub (pete-bot POST /v1/post), which records it under an AL- reference, holds a repeat
+# of the same key for six hours and can be read through the lab MCP. Without it the DM goes straight
+# to Discord, as before.
+HUB_CURL = os.environ.get("VAULT_AUDIT_WATCH_HUB", "/etc/metric-alerts/hub.curl")
+HUB_KEY = {"key": "vault-audit-watch"}  # set per run from the findings, so a new finding is a new key
 PAGE_SIZE = 2000
 MAX_LINES = 50000       # lines a run. More than that is its own finding.
 BODY_MAX = 24 << 20     # bytes read of one answer from Loki
@@ -673,7 +680,15 @@ def push_events(findings, ts, env="lab", opener=urllib.request.urlopen):
 
 
 def post(text):
-    """Post one DM through curl, which reads the channel URL and the bot token from a config file."""
+    """Post one DM through curl, which reads the channel URL and the bot token from a config file.
+    With a hub config present the post goes to the hub as a page, keyed by what the findings say."""
+    if os.path.exists(HUB_CURL):
+        body = json.dumps({"from": "vault-audit-watch@" + socket.gethostname(), "message": text[:1800],
+                           "severity": "page", "key": HUB_KEY["key"]})
+        # -f makes a refused token or a down hub a non-zero exit, so the window stays unread and repeats.
+        cmd = ["curl", "-sS", "-f", "-m", "10", "-o", "/dev/null", "-K", HUB_CURL,
+               "-H", "Content-Type: application/json", "-d", body]
+        return subprocess.run(cmd, check=False).returncode == 0
     cmd = ["curl", "-sS", "-f", "-m", "10", "-o", "/dev/null", "-K", DISCORD_CURL,
            "-H", "Content-Type: application/json", "-d", json.dumps({"content": text})]
     return subprocess.run(cmd, check=False).returncode == 0
@@ -877,6 +892,8 @@ def run(rules, state, now, mode, read=loki_range, post_fn=post, event_fn=push_ev
     delivered = event_fn(findings, now)
     if findings and mode == "page":
         note = "" if delivered else "; the findings could NOT be written to Loki, so read journalctl -u vault-audit-watch on metrics-240"
+        HUB_KEY["key"] = "vault-audit-watch:" + hashlib.sha256("\n".join(sorted(
+            "%s|%s|%s" % (f.get("rule"), f.get("caller", ""), f.get("path", "")) for f in findings)).encode()).hexdigest()[:16]
         delivered = post_fn(dm_text(findings, summary + note)) and delivered
     if findings and not delivered:
         # Keep the cursor and the seen set, so the same lines are judged and reported again.
