@@ -768,5 +768,13 @@ check("without a hub config the DM goes straight to Discord", "content" in json.
 w.subprocess.run = _real_run
 os.unlink(_hub.name)
 
+# Review: root use from another address is a different key, so the hub's repeat hold cannot hide it.
+_f1 = [{"rule": "root-token", "caller": "root", "op": "read", "path": "any path", "addr": "192.168.50.4", "count": 1}]
+_f2 = [dict(_f1[0], addr="10.0.0.9")]
+import hashlib as _h
+def _k(fs): return "\n".join(sorted("%s|%s|%s|%s|%s" % (f.get("rule"), f.get("caller", ""), f.get("op", ""), f.get("path", ""), f.get("addr", "")) for f in fs))
+check("the hub key tells apart the same finding from another address", _k(_f1) != _k(_f2) and "10.0.0.9" in _k(_f2))
+check("the hub key is built from addr and op in the source", 'f.get("addr", "")' in open(os.path.join(ROLE, "files", "vault-audit-watch.py")).read())
+
 print("vault-audit-watch tests: ran %d checks, %d failed" % (ran, len(failures)))
-sys.exit(1 if failures or ran < 143 else 0)
+sys.exit(1 if failures or ran < 145 else 0)

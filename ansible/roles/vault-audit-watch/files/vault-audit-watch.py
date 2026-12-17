@@ -683,7 +683,7 @@ def post(text):
     """Post one DM through curl, which reads the channel URL and the bot token from a config file.
     With a hub config present the post goes to the hub as a page, keyed by what the findings say."""
     if os.path.exists(HUB_CURL):
-        body = json.dumps({"from": "vault-audit-watch@" + socket.gethostname(), "message": text[:1800],
+        body = json.dumps({"from": "vault-audit-watch@" + socket.gethostname(), "message": text[:MAX_DM],
                            "severity": "page", "key": HUB_KEY["key"]})
         # -f makes a refused token or a down hub a non-zero exit, so the window stays unread and repeats.
         cmd = ["curl", "-sS", "-f", "-m", "10", "-o", "/dev/null", "-K", HUB_CURL,
@@ -893,7 +893,8 @@ def run(rules, state, now, mode, read=loki_range, post_fn=post, event_fn=push_ev
     if findings and mode == "page":
         note = "" if delivered else "; the findings could NOT be written to Loki, so read journalctl -u vault-audit-watch on metrics-240"
         HUB_KEY["key"] = "vault-audit-watch:" + hashlib.sha256("\n".join(sorted(
-            "%s|%s|%s" % (f.get("rule"), f.get("caller", ""), f.get("path", "")) for f in findings)).encode()).hexdigest()[:16]
+            "%s|%s|%s|%s|%s" % (f.get("rule"), f.get("caller", ""), f.get("op", ""), f.get("path", ""), f.get("addr", ""))
+            for f in findings)).encode()).hexdigest()[:16]
         delivered = post_fn(dm_text(findings, summary + note)) and delivered
     if findings and not delivered:
         # Keep the cursor and the seen set, so the same lines are judged and reported again.
