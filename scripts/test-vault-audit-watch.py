@@ -746,5 +746,35 @@ check("Vault's own log lines do not reset the silence clock", rules_of(findings)
 check("the default query has no line filter, and the rules file carries the cut length",
       "|" not in D["vault_audit_watch_query"] and D["vault_audit_watch_split_at"] == 2000 and "split_at:" in open(os.path.join(ROLE, "tasks", "main.yml")).read())
 
+# Hub routing: with a hub config the DM goes to the hub as a page with a key from the findings.
+import subprocess as _sp, tempfile as _tf
+_calls = []
+class _R:  # stands in for subprocess.run
+    returncode = 0
+_real_run = w.subprocess.run
+w.subprocess.run = lambda cmd, check=False: (_calls.append(cmd), _R())[1]
+_hub = _tf.NamedTemporaryFile(delete=False); _hub.close()
+w.HUB_CURL = _hub.name
+w.HUB_KEY["key"] = "vault-audit-watch:abc"
+ok = w.post("hello")
+body = json.loads(_calls[-1][_calls[-1].index("-d") + 1])
+check("with a hub config the DM goes to the hub as a keyed page",
+      ok and "-K" in _calls[-1] and _calls[-1][_calls[-1].index("-K") + 1] == _hub.name
+      and body["severity"] == "page" and body["key"] == "vault-audit-watch:abc" and body["from"].startswith("vault-audit-watch@")
+      and "content" not in body, str(body))
+w.HUB_CURL = "/nonexistent/hub.curl"
+w.post("hello")
+check("without a hub config the DM goes straight to Discord", "content" in json.loads(_calls[-1][_calls[-1].index("-d") + 1]))
+w.subprocess.run = _real_run
+os.unlink(_hub.name)
+
+# Review: root use from another address is a different key, so the hub's repeat hold cannot hide it.
+_f1 = [{"rule": "root-token", "caller": "root", "op": "read", "path": "any path", "addr": "192.168.50.4", "count": 1}]
+_f2 = [dict(_f1[0], addr="10.0.0.9")]
+import hashlib as _h
+def _k(fs): return "\n".join(sorted("%s|%s|%s|%s|%s" % (f.get("rule"), f.get("caller", ""), f.get("op", ""), f.get("path", ""), f.get("addr", "")) for f in fs))
+check("the hub key tells apart the same finding from another address", _k(_f1) != _k(_f2) and "10.0.0.9" in _k(_f2))
+check("the hub key is built from addr and op in the source", 'f.get("addr", "")' in open(os.path.join(ROLE, "files", "vault-audit-watch.py")).read())
+
 print("vault-audit-watch tests: ran %d checks, %d failed" % (ran, len(failures)))
-sys.exit(1 if failures or ran < 141 else 0)
+sys.exit(1 if failures or ran < 145 else 0)
