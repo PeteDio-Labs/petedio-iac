@@ -37,6 +37,9 @@ check("changes requested is findings", cs.status(pr(reviews=[rev("Changes reques
 check("escalate is escalate", cs.status(pr(reviews=[rev("Escalate to Pedro")])) == "escalate")
 check("a review of an older head on an open PR is stale", cs.status(pr(reviews=[rev("No blocking findings", commit="old")])) == "stale")
 check("a merged PR keeps its last verdict", cs.status(pr(state="merged", reviews=[rev("Changes requested", commit="old")])) == "findings")
+check("an empty verdict is a fault, never clean", cs.status(pr(reviews=[{"commit": "aaa", "at": "2026-12-16T00:00:00Z", "body": ""}])) == "fault")
+check("an unknown verdict is a fault", cs.status(pr(reviews=[rev("Looks fine")])) == "fault")
+check("only the exact Codex bot counts as the reviewer", cs.BOT == "petedio-codex-review[bot]")
 check("the newest review wins", cs.status(pr(reviews=[rev("Changes requested", at="2026-12-15T00:00:00Z"), rev("No blocking findings", at="2026-12-16T00:00:00Z")])) == "clean")
 
 body = ("## Codex review: Changes requested\n\n### Findings\n\n"

@@ -15,6 +15,7 @@ Status of a PR, newest Codex review first:
   stale         A Codex review exists, but of an older head than the PR has now.
   rate-limited  No Codex review, and a comment says Codex was out or rate limited.
   none          No Codex review and no comment about one.
+  fault         A Codex review whose first line is no verdict this script knows. It is never read as clean.
 
 Each command prints how many PRs it read, and exits non-zero on an API error or when it read nothing,
 so an unreachable repository cannot look like "no reviews" (PET-298).
@@ -36,7 +37,7 @@ REPOS = {
     "pdlabs-portfolio": "petedio-labs", "toonish-ui": "petedio-labs", "llm-gateway": "petedio-labs",
     "docs": "petedio-labs",
 }
-BOT = "codex"
+BOT = "petedio-codex-review[bot]"
 LIMITED = re.compile(r"codex (is )?(out|rate.?limited|unavailable)|rate.?limited until|codex quota", re.I)
 VERDICT = re.compile(r"^## Codex review: (.+)$", re.M)
 FINDING = re.compile(r"^\*\*\[(P\d)\] (.+?)\*\*(?: — (.*))?$", re.M)
@@ -58,7 +59,7 @@ def gh(path):
 def read_pr(args):
     repo, pr = args
     base = f"repos/{REPOS[repo]}/{repo}"
-    reviews = [x for x in gh(f"{base}/pulls/{pr['number']}/reviews?per_page=100") if BOT in x["user"]["login"].lower()]
+    reviews = [x for x in gh(f"{base}/pulls/{pr['number']}/reviews?per_page=100") if x["user"]["login"] == BOT]
     comments = gh(f"{base}/issues/{pr['number']}/comments?per_page=100")
     limited = any(LIMITED.search((c.get("body") or "")[:400]) for c in comments)
     return {"repo": repo, "n": pr["number"], "title": pr["title"], "state": "merged" if pr.get("merged_at") else pr["state"],
@@ -86,11 +87,13 @@ def status(pr):
         verdict = (m.group(1) if m else "").lower()
         if pr["state"] == "open" and last["commit"] != pr["head"]:
             return "stale"
-        if verdict.startswith("changes"):
+        if verdict.startswith("changes requested"):
             return "findings"
-        if verdict.startswith("escalate"):
+        if verdict.startswith("escalate to pedro"):
             return "escalate"
-        return "clean"
+        if verdict.startswith("no blocking findings"):
+            return "clean"
+        return "fault"
     return "rate-limited" if pr["limited"] else "none"
 
 
@@ -129,6 +132,9 @@ def cmd_list(a, repos):
         for p in prs:
             row = [p["repo"], f"#{p['n']}", p["state"], p["status"], p["title"][:60]]
             print((sep + " ").join(row) if a.format == "table" else "| " + " | ".join(row) + " |")
+    for p in prs:
+        if p["status"] == "fault":
+            ERRORS.append(f"{p['repo']}#{p['n']}: the newest Codex review has no verdict this script knows")
     counts = {}
     for p in prs:
         counts[p["status"]] = counts.get(p["status"], 0) + 1

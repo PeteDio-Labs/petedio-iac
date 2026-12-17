@@ -303,7 +303,8 @@ def rule_argv(root, ref, head="HEAD"):
         for n, line in _logical_lines(text):
             if "lint-ok:" in line:
                 continue
-            if (ARGV_CURL.search(line) or ARGV_JQ.search(line)) and not re.search(r"@-|@/|-K\s|--config", line):
+            # Reading one argument from a file protects only that argument, so nothing else exempts the line.
+            if ARGV_CURL.search(line) or ARGV_JQ.search(line):
                 found.append(f"{rel}:{n}: a secret is in a command's arguments; read it from a file or stdin (`-H @file`, `--config -`, `jq --rawfile`)")
     return examined, found
 
@@ -323,8 +324,9 @@ def rule_download(root, ref, head="HEAD"):
         for n, line in _logical_lines(text):
             if "lint-ok:" in line or LOCAL.search(line):
                 continue
-            # A probe (`-o /dev/null`, `-w` status code) or an authenticated API call is not a download.
-            if re.search(r"-o\s*/dev/null|\s-w\s|\s-H\s|--header\b", line):
+            # A probe that writes to /dev/null, or a call that carries a credential header, is an API call.
+            # An `Accept` header alone does not make a release download safe.
+            if re.search(r"-o\s*/dev/null", line) or re.search(r"(?:-H|--header)\s+[\"']?(?:Authorization|X-Vault-Token|X-[\w-]*Token)", line, re.I):
                 continue
             if not has_check and "http" in line and fetch.search(line):
                 found.append(f"{rel}:{n}: downloads a file and the file checks no checksum or signature")
@@ -355,16 +357,18 @@ def rule_secretfile(root, ref, head="HEAD"):
             continue
         if rel.endswith((".yml", ".yaml", ".j2")):
             continue
-        has_safe = bool(re.search(r"\bumask\s+0?[0-7]?[0-7]7\b|install\s+[^\n]*-m\s*0?[0-7]00|mktemp", text))
+        safe = False  # a `umask` that removes group and other bits, set on an earlier line than the write
         for n, line in _logical_lines(text):
+            if re.search(r"\bumask\s+0*[0-7]77\b|\bumask\s+77\b", line):
+                safe = True
             if "lint-ok:" in line:
                 continue
             for m in write.finditer(line):
                 target = m.group(1)
                 if target.startswith(("/dev/", "&")) or "$((" in target:
                     continue
-                if SECRET_PATH.search(target) and not has_safe:
-                    found.append(f"{rel}:{n}: writes `{target}` with no `umask 077` or `install -m 600` in the file; it stays readable until a later `chmod`")
+                if SECRET_PATH.search(target) and not safe:
+                    found.append(f"{rel}:{n}: writes `{target}` with no earlier `umask 077`; it stays readable until a later `chmod`. Write it under `umask 077`")
     return examined, found
 
 

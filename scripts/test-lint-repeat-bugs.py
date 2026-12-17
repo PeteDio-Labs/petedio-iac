@@ -154,6 +154,18 @@ branch_case("download: curl -o with no checksum is flagged (iac#926)",
             {"scripts/d1.sh": H + 'curl -fsSL -o /tmp/x.tgz https://example.com/x.tgz\ntar -xzf /tmp/x.tgz\n'}, "scripts/d1.sh:3", 1)
 branch_case("download: the same fetch with sha256sum passes",
             {"scripts/d2.sh": H + 'curl -fsSL -o /tmp/x.tgz https://example.com/x.tgz\necho "$SUM  /tmp/x.tgz" | sha256sum -c -\n'}, "download: examined", 0)
+branch_case("argv: a secret header beside --data-binary @file is still flagged",
+            {"scripts/a6.sh": H + 'curl -sS -H "Authorization: Bearer $GH_TOKEN" --data-binary @/tmp/body "$url"\n'}, "scripts/a6.sh:3", 1)
+branch_case("download: a release download with an Accept header and no checksum is flagged",
+            {"scripts/d5.sh": H + 'curl -fsSL -H "Accept: application/octet-stream" -o /tmp/x.tgz https://example.com/x.tgz\n'}, "scripts/d5.sh:3", 1)
+branch_case("download: an authenticated API call that saves a response passes",
+            {"scripts/d6.sh": H + 'curl -sS -H "Authorization: Bearer $T" -o /tmp/r.json https://api.example.com/x\n'}, "download: examined", 0)
+branch_case("secretfile: an unrelated mktemp does not protect a key write",
+            {"scripts/s3.sh": H + 'd=$(mktemp -d)\necho "$KEY" > /etc/app/private.key\n'}, "scripts/s3.sh:4", 1)
+branch_case("secretfile: umask 007 leaves the file world-readable, so it is flagged",
+            {"scripts/s4.sh": H + 'umask 007\necho "$KEY" > /etc/app/private.key\n'}, "scripts/s4.sh:4", 1)
+branch_case("secretfile: a umask set after the write does not count",
+            {"scripts/s5.sh": H + 'echo "$KEY" > /etc/app/private.key\numask 077\n'}, "scripts/s5.sh:3", 1)
 branch_case("download: curl piped to bash is flagged",
             {"scripts/d3.sh": H + 'curl -fsSL https://example.com/i.sh | bash\n'}, "scripts/d3.sh:3", 1)
 branch_case("download: a status-code probe to /dev/null passes",

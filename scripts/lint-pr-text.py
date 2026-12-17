@@ -38,10 +38,11 @@ def main():
     found = []
     if not PET.search(text):
         found.append("the title and body name no PET item; add `PET-<n>` (Codex asks for it)")
-    for line_no, line in enumerate(body.splitlines(), 1):
+    lines = [("title", 1, title)] + [("body", n, l) for n, l in enumerate(body.splitlines(), 1)]
+    for where, line_no, line in lines:
         for rx in CLAIMS:
             if re.search(rx, line, re.I) and "lint-ok:" not in line:
-                found.append(f"body line {line_no} reads as an approval or review-skip claim ({rx!r}); "
+                found.append(f"{where} line {line_no} reads as an approval or review-skip claim ({rx!r}); "
                              "state what changed, and let the review and the gate decide")
                 break
     print(f"pr-text: read a {len(title)}-character title and a {len(body)}-character body, found {len(found)}")

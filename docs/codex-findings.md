@@ -56,7 +56,7 @@ To list every PR with its Codex status, run:
 scripts/codex-status.py list --state all --days 14
 ```
 
-The status is one of `clean`, `findings`, `escalate`, `stale`, `rate-limited` or `none`. `stale` means Codex
+The status is one of `clean`, `findings`, `escalate`, `stale`, `rate-limited`, `none` or `fault`. Only `petedio-codex-review[bot]` counts as Codex, and a review with no known verdict is a `fault` that fails the command. `stale` means Codex
 reviewed an older head than the PR has now. `rate-limited` means no Codex review and a comment says Codex was
 out. The command prints how many PRs it read and exits non-zero on an API error or when it read none.
 
