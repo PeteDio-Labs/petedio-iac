@@ -275,6 +275,9 @@
 
 - name: Install the tutor model config as the IDE user
   ansible.builtin.command:
+    # Ansible expands $VARS in argv with the connecting user's environment by default, so "$HOME" in the
+    # script became /root. Leave the expansion to the IDE user's shell.
+    expand_argument_vars: false
     argv:
       - runuser
       - -u
