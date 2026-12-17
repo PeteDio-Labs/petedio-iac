@@ -36,7 +36,10 @@ def check(title, body, claims=CLAIMS):
     lines = [("title", 1, title)] + [("body", n, l) for n, l in enumerate(body.splitlines(), 1)]
     for where, line_no, line in lines:
         for rx in claims:
-            if re.search(rx, line, re.I) and "lint-ok:" not in line:
+            m = re.search(rx, line, re.I)
+            # A negation just before the match ("does not skip ...") describes the opposite.
+            if m and not re.search(r"\b(?:not|never|without|no)\b|n't", line[max(0, m.start() - 30): m.start()], re.I) \
+                    and "lint-ok:" not in line:
                 found.append(f"{where} line {line_no} reads as an approval or review-skip claim ({rx!r}); "
                              "state what changed, and let the review and the gate decide")
                 break

@@ -49,11 +49,19 @@ def gh(path):
     if r.returncode:
         ERRORS.append(f"{path}: {r.stderr.strip()[:150]}")
         return []
+    # --paginate prints one JSON value per page. Decode them in turn, never by editing the text.
+    out, dec, i, text = [], json.JSONDecoder(), 0, r.stdout
     try:
-        return json.loads(r.stdout.replace("][", ","))
+        while i < len(text):
+            if text[i].isspace():
+                i += 1
+                continue
+            value, i = dec.raw_decode(text, i)
+            out.extend(value) if isinstance(value, list) else out.append(value)
     except ValueError:
         ERRORS.append(f"{path}: not JSON")
         return []
+    return out
 
 
 def read_pr(args):
@@ -85,7 +93,7 @@ def status(pr):
         last = max(pr["reviews"], key=lambda r: r["at"])
         m = VERDICT.search(last["body"])
         verdict = (m.group(1) if m else "").lower()
-        if pr["state"] == "open" and last["commit"] != pr["head"]:
+        if last["commit"] != pr["head"]:  # a merged PR whose last push went unreviewed is stale too
             return "stale"
         if verdict.startswith("changes requested"):
             return "findings"
@@ -192,8 +200,10 @@ def cmd_findings(a, repos):
             p = match(f, pats)
             tag = (p["id"] + (f" -> rule {p['rule']}" if p["rule"] else " (judgment)")) if p else "NEW PATTERN: add one to scripts/codex-patterns.json and docs/codex-findings.md"
             print(f"[{f['sev']}] {f['title']}\n    {f['loc']}\n    {tag}")
-    print(f"read {len(pr['reviews'])} Codex reviews on {a.repo}#{a.pr}; {n} findings", file=sys.stderr)
-    return len(pr["reviews"])
+    print(f"read {a.repo}#{a.pr}: {len(pr['reviews'])} Codex reviews, {n} findings", file=sys.stderr)
+    if not pr["reviews"]:
+        print(f"no Codex review on {a.repo}#{a.pr} yet")
+    return 1  # the PR was read; no review is a result, not a failure
 
 
 def main():

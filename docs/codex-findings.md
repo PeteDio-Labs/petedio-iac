@@ -1,7 +1,7 @@
 # Codex findings catalog
 
 Codex reviews each PeteDio-Labs PR on codex-248 and posts findings as `[P0]` to `[P3]`. This page
-tallies those findings by pattern, names the lint rule that now catches each pattern, and says why
+tallies those findings by pattern, names the lint rule that catches each pattern, and says why
 the others cannot be linted. A repeat mistake that a script can check belongs in
 `scripts/lint-repeat-bugs.py` or `scripts/lint-pr-text.py`. A finding that needs judgment stays with the review.
 
@@ -41,7 +41,7 @@ one-off logic bugs in a single script. The matching is by keyword, so read each 
 | `pipefail` | `lint-repeat-bugs.py` | A changed script that pipes with `pipefail` off (PET-19) | none |
 | `argv` | `lint-repeat-bugs.py` | A secret in `curl -H`, `-d` or `jq --arg` (iac#925, iac#705) | `# lint-ok: <reason>` |
 | `download` | `lint-repeat-bugs.py` | A `curl -o`, `wget`, `curl \| sh` or `get_url` with no checksum (iac#926) | `# lint-ok: <reason>` |
-| `secretfile` | `lint-repeat-bugs.py` | A secret-named file written with no `umask` or `install -m`, or copied with no `mode:` (iac#705) | `# lint-ok: <reason>` |
+| `secretfile` | `lint-repeat-bugs.py` | A secret-named file written with no earlier `umask 077`, or copied with no `mode:` (iac#705) | `# lint-ok: <reason>` |
 | `pr-text` | `lint-pr-text.py` | A PR with no `PET-<n>`, or a pre-approval or review-skip claim in its body | `lint-ok:` on the line |
 
 The changed-file rules (`pipefail`, `argv`, `download`, `secretfile`) read only files a branch changes,
@@ -60,7 +60,7 @@ The status is one of `clean`, `findings`, `escalate`, `stale`, `rate-limited`, `
 reviewed an older head than the PR has now. `rate-limited` means no Codex review and a comment says Codex was
 out. The command prints how many PRs it read and exits non-zero on an API error or when it read none.
 
-## Feeding a new finding back
+## Feed a finding back
 
 After each Codex review that returns findings, run:
 

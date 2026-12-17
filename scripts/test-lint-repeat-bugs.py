@@ -174,6 +174,20 @@ branch_case("secretfile: a umask set after the write does not count",
             {"scripts/s5.sh": H + 'echo "$KEY" > /etc/app/private.key\numask 077\n'}, "scripts/s5.sh:3", 1)
 branch_case("download: a variable URL with no checksum is flagged",
             {"scripts/d9.sh": H + 'URL=https://example.com/x.tgz\ncurl -fsSL -o /tmp/tool "$URL"\n'}, "scripts/d9.sh:4", 1)
+branch_case("argv: a GitHub secrets expression in a header is flagged",
+            {".github/workflows/w.yml": "on: push\njobs:\n  j:\n    runs-on: x\n    steps:\n      - run: |\n          curl -sSH \"Authorization: Bearer ${{ secrets.GH_TOKEN }}\" https://example.com\n"},
+            ".github/workflows/w.yml:7", 1)
+branch_case("argv: curl -u with a PASS variable is flagged",
+            {"scripts/a7.sh": H + 'curl -u "$USER:$DB_PASS" "$u"\n'}, "scripts/a7.sh:3", 1)
+branch_case("argv: a header read from a file named by a _FILE variable passes",
+            {"scripts/a8.sh": H + 'curl -sS -H "@$TOKEN_FILE" "$u"\n'}, "argv: examined", 0)
+branch_case("download: a checksum word in a comment does not count",
+            {"scripts/d10.sh": H + '# TODO: add checksum\ncurl -fsSL -o /tmp/tool https://example.com/x\n'}, "scripts/d10.sh:4", 1)
+branch_case("download: a redirect into a file is flagged",
+            {"scripts/d11.sh": H + 'curl -fsSL https://example.com/x > /tmp/tool\n'}, "scripts/d11.sh:3", 1)
+branch_case("secretfile: a later mode on a different task does not excuse a copy",
+            {"ansible/roles/x/tasks/main.yml": "- name: Place\n  ansible.builtin.copy:\n    content: x\n    dest: /etc/app/api.token\n\n- name: Perms\n  ansible.builtin.file:\n    path: /x\n    mode: '0600'\n"},
+            "copies `/etc/app/api.token` with no `mode:`", 1)
 branch_case("download: curl piped to bash is flagged",
             {"scripts/d3.sh": H + 'curl -fsSL https://example.com/i.sh | bash\n'}, "scripts/d3.sh:3", 1)
 branch_case("download: a status-code probe to /dev/null passes",
@@ -190,7 +204,7 @@ branch_case("secretfile: the same write under umask 077 passes",
             {"scripts/s2.sh": H + 'umask 077\necho "$KEY" > /etc/app/private.key\n'}, "secretfile: examined", 0)
 branch_case("secretfile: a copy of a secret dest with no mode is flagged",
             {"ansible/roles/x/tasks/main.yml": "- name: Place\n  ansible.builtin.copy:\n    content: x\n    dest: /etc/app/api.token\n"},
-            "sets no `mode:`", 1)
+            "copies `/etc/app/api.token` with no `mode:`", 1)
 branch_case("secretfile: a copy of a secret dest with mode passes",
             {"ansible/roles/x/tasks/main.yml": "- name: Place\n  ansible.builtin.copy:\n    content: x\n    dest: /etc/app/api.token\n    mode: \"0600\"\n"},
             "secretfile: examined", 0)

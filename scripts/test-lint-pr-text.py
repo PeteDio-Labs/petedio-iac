@@ -36,6 +36,7 @@ check("a PET key in the body counts", lpt.check("Fix the timer", "PET-77 asked f
 check("a stand-in claim in the body is flagged with its line", has(lpt.check("x PET-1", "ok\nhas a zebra stamp", STAND_IN), "body line 2"))
 check("a stand-in claim in the title is flagged", has(lpt.check("x PET-1 zebra stamp", "plain", STAND_IN), "title line 1"))
 check("a waiver on the line passes", lpt.check("x PET-1", "zebra stamp lint-ok: quoting a work item", STAND_IN) == [])
+check("a negation before the claim passes", lpt.check("x PET-1", "this does not zebra stamp", STAND_IN) == [])
 check("the production claim list is not empty", len(lpt.CLAIMS) >= 5)
 check("every production pattern compiles", all(re.compile(rx) for rx in lpt.CLAIMS))
 r = subprocess.run([sys.executable, "-I", SCRIPT], capture_output=True, text=True, env={"PR_TITLE": "", "PR_BODY": "PET-1", "PATH": os.environ.get("PATH", "")})

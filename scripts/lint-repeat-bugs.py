@@ -22,8 +22,8 @@ Rules:
             Needs --changed-from. `# lint-ok: <reason>` on the line waives it.
   download  A changed script fetches a file with `curl -o` or `wget`, or a `get_url` task, and nothing in
             the file checks a checksum or signature (iac#926). Needs --changed-from.
-  secretfile  A changed script writes a secret-named file by redirect with no `umask` or `install -m` in
-            the file, or an Ansible copy or template of a secret-named dest with no `mode:`. The file
+  secretfile  A changed script writes a secret-named file by redirect with no earlier `umask 077`, or an Ansible
+            copy or template of a secret-named dest with no `mode:`. The file
             exists readable until a later `chmod` (iac#705). Needs --changed-from.
 
 Every rule above that reads changed files covers the Codex findings tallied in docs/codex-findings.md.
@@ -255,9 +255,9 @@ def rule_pipefail(root, ref, head="HEAD"):
 
 
 def _changed(root, ref, head):
-    out = subprocess.run(["git", "-C", root, "diff", "--name-only", "--diff-filter=AMR", f"{ref}...{head}"],
-                         capture_output=True, text=True, check=True).stdout.split()
-    return [r for r in out if os.path.isfile(os.path.join(root, r))]
+    out = subprocess.run(["git", "-C", root, "-c", "core.quotepath=off", "diff", "-z", "--name-only", "--diff-filter=AMR", f"{ref}...{head}"],
+                         capture_output=True, text=True, check=True).stdout.split("\0")
+    return [r for r in out if r and os.path.isfile(os.path.join(root, r))]
 
 
 def _logical_lines(text):
@@ -277,9 +277,12 @@ def _logical_lines(text):
         yield start, buf
 
 
-SECRET = r"[A-Za-z0-9_]*(?:TOKEN|SECRET|PASSWORD|PASSWD|API_?KEY|PRIVATE_?KEY|JWT)[A-Za-z0-9_]*"
-ARGV_CURL = re.compile(r"\bcurl\b[^|\n]*?(?:-H|--header|-u|--user|-d|--data[\w-]*|--form-string|-F|--oauth2-bearer)\s+[\"']?[^\"'\n]*\$\{?" + SECRET)
-ARGV_JQ = re.compile(r"\bjq\b[^|\n]*?--arg\s+\w+\s+[\"']?\$\{?" + SECRET)
+SECRET = r"[A-Za-z0-9_]*(?:TOKEN|SECRET|PASSWORD|PASSWD|PASS|AUTH|API_?KEY|PRIVATE_?KEY|JWT)[A-Za-z0-9_]*"
+# A variable that names a file or directory holds a path, not the secret.
+VAR = r"(?:\$\{?(?![A-Za-z0-9_]*_(?:FILE|PATH|DIR)\b)" + SECRET + r"|\$\{\{\s*(?:secrets|env)\.[A-Za-z0-9_]+\s*\}\})"
+FLAG_H = r"(?:-[A-Za-z]*[HudF]|--header|--user|--data[\w-]*|--form-string|--oauth2-bearer)"
+ARGV_CURL = re.compile(r"\bcurl\b[^|\n]*?\s" + FLAG_H + r"\s+[\"']?(?!@)[^\n]*?" + VAR)
+ARGV_JQ = re.compile(r"\bjq\b[^|\n]*?--arg(?:json)?\s+\w+\s+[\"']?" + VAR)
 SHELLISH = re.compile(r"#!.*\b(ba)?sh\b")
 
 
@@ -309,7 +312,7 @@ def rule_argv(root, ref, head="HEAD"):
     return examined, found
 
 
-CHECKS = re.compile(r"sha(256|512)sum|shasum|\bchecksum\b|gpg\s+--verify|cosign\s+verify|minisign|\bsha(256|512)\b", re.I)
+CHECKS = re.compile(r"sha(256|512)sum|\bshasum\b|\bchecksum:|gpg\s+--verify|cosign\s+verify|minisign\s+-V", re.I)
 LOCAL = re.compile(r"https?://(localhost|127\.|192\.168\.|10\.|\$\{?[A-Z_]*(LOCAL|LAN|VAULT|MINIO)[A-Z_]*)", re.I)
 
 
@@ -317,10 +320,10 @@ def rule_download(root, ref, head="HEAD"):
     if not ref:
         return None
     examined, found = 0, []
-    fetch = re.compile(r"\b(?:curl\b[^|\n]*\s(?:-[a-zA-Z]*[oO]\b|--output\b|--remote-name\b)|wget\b(?![^|\n]*\s-O\s*-\s)|curl\b[^\n]*\|\s*(?:sudo\s+)?(?:ba)?sh\b)")
+    fetch = re.compile(r"\b(?:curl\b[^|\n]*\s(?:-[a-zA-Z]*[oO]\b|--output\b|--remote-name\b)|wget\b(?![^|\n]*\s-O\s*-\s)|curl\b[^\n]*\|\s*(?:sudo\s+)?(?:(?:ba)?sh|tar)\b|curl\b[^|\n]*\s>\s*\S)")
     for rel, text in _shell_texts(root, ref, head):
         examined += 1
-        has_check = bool(CHECKS.search(text))
+        has_check = any(CHECKS.search(l) for _, l in _logical_lines(text))
         for n, line in _logical_lines(text):
             if "lint-ok:" in line or LOCAL.search(line):
                 continue
@@ -341,6 +344,17 @@ def rule_download(root, ref, head="HEAD"):
 SECRET_PATH = re.compile(r"(?:key|token|secret|\.pem|passw|cred|\.env|jwt)", re.I)
 
 
+def _tasks(node):
+    """Yield every mapping inside a parsed playbook or task file that looks like a task."""
+    if isinstance(node, list):
+        for item in node:
+            yield from _tasks(item)
+    elif isinstance(node, dict):
+        yield node
+        for key in ("tasks", "block", "rescue", "always", "handlers", "pre_tasks", "post_tasks"):
+            yield from _tasks(node.get(key))
+
+
 def rule_secretfile(root, ref, head="HEAD"):
     if not ref:
         return None
@@ -348,12 +362,21 @@ def rule_secretfile(root, ref, head="HEAD"):
     write = re.compile(r"(?:>>?|\btee\s+(?:-a\s+)?)\s*[\"']?([^\s\"'|;&)]+)")
     for rel, text in _shell_texts(root, ref, head):
         examined += 1
-        if rel.endswith((".yml", ".yaml")) and "ansible" in rel and "/tasks/" in rel or rel.endswith((".yml", ".yaml")) and "playbooks/" in rel:
-            for m in re.finditer(r"(?m)^(\s*)(?:- )?(?:name:.*\n\s*)?(?:ansible\.builtin\.)?(?:copy|template):\s*\n((?:\1\s+.*\n?)+)", text):
-                body = m.group(2)
-                dest = re.search(r"dest:\s*(\S+)", body)
-                if dest and SECRET_PATH.search(dest.group(1)) and not re.search(r"\bmode:", body) and "lint-ok:" not in body:
-                    found.append(f"{rel}:{text[:m.start()].count(chr(10)) + 1}: copy or template of `{dest.group(1)}` sets no `mode:`")
+        if rel.endswith((".yml", ".yaml")):
+            import yaml  # PyYAML is installed by the workflow, as for the perms rule
+            try:
+                doc = yaml.safe_load(text)
+            except yaml.YAMLError:
+                continue
+            for task in _tasks(doc):
+                for mod in ("copy", "template", "ansible.builtin.copy", "ansible.builtin.template"):
+                    args = task.get(mod)
+                    if not (isinstance(args, dict) and SECRET_PATH.search(str(args.get("dest", ""))) and "mode" not in args):
+                        continue
+                    rows = text.splitlines()
+                    at = next((i for i, r in enumerate(rows) if str(args["dest"]) in r), 0)
+                    if not re.search(r"lint-ok:", "\n".join(rows[max(0, at - 4): at + 1])):
+                        found.append(f"{rel}: task `{task.get('name', '?')}` copies `{args['dest']}` with no `mode:`")
             continue
         if rel.endswith((".yml", ".yaml", ".j2")):
             continue
