@@ -42,6 +42,7 @@ one-off logic bugs in a single script. The matching is by keyword, so read each 
 | `argv` | `lint-repeat-bugs.py` | A secret in `curl -H`, `-d` or `jq --arg` (iac#925, iac#705) | `# lint-ok: <reason>` |
 | `download` | `lint-repeat-bugs.py` | A `curl -o`, `wget`, `curl \| sh` or `get_url` with no checksum (iac#926) | `# lint-ok: <reason>` |
 | `secretfile` | `lint-repeat-bugs.py` | A secret-named file written with no earlier `umask 077`, or copied with no `mode:` (iac#705) | `# lint-ok: <reason>` |
+| `expandvars` | `lint-repeat-bugs.py` | A `runuser` command task with `$HOME` or another environment variable in its arguments and no `expand_argument_vars: false` (iac#931) | `# lint-ok: <reason>` |
 | `pr-text` | `lint-pr-text.py` | A PR with no `PET-<n>`, or a pre-approval or review-skip claim in its body | `lint-ok:` on the line |
 
 The changed-file rules (`pipefail`, `argv`, `download`, `secretfile`) read only files a branch changes,

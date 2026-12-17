@@ -34,6 +34,9 @@
   "zenMode.hideLineNumbers": false,
   "zenMode.centerLayout": false,
   "zenMode.fullScreen": false,
+  // One user behind Cloudflare Access opens only the practice repo. Restricted Mode would disable Code Runner
+  // and the Continue extension, so skip the trust prompt.
+  "security.workspace.trust.enabled": false,
   "telemetry.telemetryLevel": "off",
   "workbench.enableExperiments": false
 }

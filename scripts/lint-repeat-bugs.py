@@ -25,12 +25,17 @@ Rules:
   secretfile  A changed script writes a secret-named file by redirect with no earlier `umask 077`, or an Ansible
             copy or template of a secret-named dest with no `mode:`. The file
             exists readable until a later `chmod` (iac#705). Needs --changed-from.
+  expandvars  An Ansible `command` task (not `shell`) that runs `runuser` and puts an environment variable such as `$HOME` in its
+            arguments, with no `expand_argument_vars: false`. Ansible expands the variable with root's
+            environment before runuser starts, so `$HOME` became `/root` (iac#931). `# lint-ok: <reason>`
+            on the task's first line waives it.
 
 Every rule above that reads changed files covers the Codex findings tallied in docs/codex-findings.md.
 
 Run:  python3 scripts/lint-repeat-bugs.py [--root DIR] [--changed-from REF]
 """
 import argparse
+import json
 import os
 import re
 import subprocess
@@ -397,6 +402,44 @@ def rule_secretfile(root, ref, head="HEAD"):
     return examined, found
 
 
+def rule_expandvars(root):
+    """Flag a `runuser` command task that leaves Ansible to expand `$VAR` in its arguments."""
+    import yaml  # PyYAML is installed by the workflow, as for the perms rule
+    examined, found = 0, []
+    # Upper-case names and `${...}` are environment variables. A lower-case `$d` is a jq or awk variable, which Ansible leaves alone.
+    var = re.compile(r"\$(?:\{[A-Za-z_]\w*\}|[A-Z_][A-Z0-9_]*)")
+    for path in walk(os.path.join(root, "ansible"), (".yml", ".yaml")):
+        text = read(path)
+        if "runuser" not in text:
+            continue
+        try:
+            doc = yaml.safe_load(text)
+        except yaml.YAMLError:
+            continue
+        rows = text.splitlines()
+        for task in _tasks(doc):
+            # Only the command module expands argument variables and has the option; shell passes its text to a shell.
+            for mod in ("command", "ansible.builtin.command"):
+                args = task.get(mod)
+                if args is None:
+                    continue
+                merged = dict(args) if isinstance(args, dict) else {"cmd": args}
+                merged.update(task.get("args") or {})
+                body = json.dumps(merged.get("argv", merged.get("cmd", "")))
+                if "runuser" not in body:
+                    continue
+                examined += 1
+                if not var.search(body) or merged.get("expand_argument_vars") is False:
+                    continue
+                name = str(task.get("name", "?"))
+                at = next((i for i, r in enumerate(rows) if name in r), 0)
+                if "lint-ok:" in "\n".join(rows[at: at + 2]):
+                    continue
+                found.append(f"{path}:{at + 1}: task `{name}` runs runuser with an environment variable in its arguments and no "
+                             "`expand_argument_vars: false`; Ansible expands it as root")
+    return examined, found
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--root", default=os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
@@ -408,7 +451,8 @@ def main():
              ("alert", rule_alert(root)), ("perms", rule_perms(root)), ("pipefail", rule_pipefail(root, a.changed_from, a.changed_to)),
              ("argv", rule_argv(root, a.changed_from, a.changed_to)),
              ("download", rule_download(root, a.changed_from, a.changed_to)),
-             ("secretfile", rule_secretfile(root, a.changed_from, a.changed_to))]
+             ("secretfile", rule_secretfile(root, a.changed_from, a.changed_to)),
+             ("expandvars", rule_expandvars(root))]
     bad = False
     for name, res in rules:
         if res is None:
