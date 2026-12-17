@@ -221,7 +221,7 @@ metric_alerts_rules:
     expr: 'probe_success{job="blackbox",tier="minor"} == 0'
     for_runs: 3
   # PET-1061 follow-up. A stolen IDE session can mine on 251's CPU. The code-server unit caps the IDE user at
-  # one core (roles/code-ide, CPUQuota), so a miner holds the container near 50 percent of its two cores. This
+  # one core (a CPUQuota on the IDE unit), so a miner holds the container near 50 percent of its two cores. This
   # fires on 40 percent busy for 30 minutes (six runs). A bun test or an install ends well inside that.
   # ide-cpu-unread stops an unscraped 251 from reading green.
   - name: ide-cpu-sustained

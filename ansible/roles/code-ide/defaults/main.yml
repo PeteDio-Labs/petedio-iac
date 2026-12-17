@@ -80,4 +80,4 @@ code_ide_github_host_key: "github.com ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqn
 # others inside the container.
 code_ide_cpu_quota: 100%
 code_ide_cpu_weight: 50
-# roles/metric-alerts pages on sustained use (ide-cpu-sustained).
+# The lab alert rules page on sustained use (ide-cpu-sustained).
