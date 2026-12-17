@@ -220,6 +220,21 @@ metric_alerts_rules:
     summary: "A service fails its probe"
     expr: 'probe_success{job="blackbox",tier="minor"} == 0'
     for_runs: 3
+  # PET-1061 follow-up. A stolen IDE session can mine on 251's CPU. The code-server unit caps the IDE user at
+  # one core (roles/code-ide, CPUQuota), so a miner holds the container near 50 percent of its two cores. This
+  # fires on 40 percent busy for 30 minutes (six runs). A bun test or an install ends well inside that.
+  # ide-cpu-unread stops an unscraped 251 from reading green.
+  - name: ide-cpu-sustained
+    severity: page
+    summary: "code-ide-251 has run over 40 percent CPU for 30 minutes, which a practice session does not. Check for a miner"
+    expr: >-
+      (1 - avg(rate(node_cpu_seconds_total{instance="192.168.50.251:9100",mode="idle"}[5m]))) > 0.4
+    for_runs: 6
+  - name: ide-cpu-unread
+    severity: page
+    summary: "Nothing reads code-ide-251's CPU, so ide-cpu-sustained reads green over an empty series"
+    expr: 'absent(node_cpu_seconds_total{instance="192.168.50.251:9100",mode="idle"})'
+    for_runs: 3
   # Without this, a stopped exporter or an empty config reads green: no probe series, no offenders.
   # `up == 0` is the exporter failing to answer a scrape. `absent` is no probe series at all.
   - name: probes-unread

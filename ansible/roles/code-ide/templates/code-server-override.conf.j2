@@ -5,6 +5,11 @@ Requires=nftables.service
 After=nftables.service
 
 [Service]
+# CPU cap for everything the IDE user runs. code-server and every terminal process share this cgroup,
+# and the IDE user cannot leave it, so a miner started from a stolen session gets {{ code_ide_cpu_quota }}
+# of one core's time at most, and loses to every other service on a contended host.
+CPUQuota={{ code_ide_cpu_quota }}
+CPUWeight={{ code_ide_cpu_weight }}
 # The + prefix runs this one line as root: listing a table needs CAP_NET_ADMIN, which the IDE user lacks.
 ExecStartPre=+/usr/sbin/nft list table inet code_ide
 ExecStart=

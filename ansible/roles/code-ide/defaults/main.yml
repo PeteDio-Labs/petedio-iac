@@ -73,3 +73,10 @@ code_ide_mirror_dir: /var/lib/coding-ide/mirror.git
 code_ide_outbox: /var/lib/coding-ide/outbox.bundle
 # GitHub's published ed25519 host key.
 code_ide_github_host_key: "github.com ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl"
+
+# PET-1061 follow-up: the CPU cap for the code-server unit, which holds every process the IDE user runs.
+# 100% is one full core of the container's two. Proxmox's container `cpulimit` is not exposed by the
+# provider's container resource, so the cap lives in the unit. CPUWeight 50 (default 100) yields to others.
+code_ide_cpu_quota: 100%
+code_ide_cpu_weight: 50
+# roles/metric-alerts pages on sustained use (ide-cpu-sustained).

@@ -47,6 +47,7 @@ prometheus_node_targets:
   - { host: metrics-240, address: 192.168.50.240 }
   - { host: minio-data-245, address: 192.168.50.245 }
   - { host: claude-247, address: 192.168.50.247 }
+  - { host: code-ide-251, address: 192.168.50.251 }
 
 # Extra scrape jobs: { job, targets: [host:port], scheme (optional) }. The play fails when any
 # extra target is down, so list a job only once its endpoint answers. Kuma's needs an API key and
