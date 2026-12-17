@@ -25,7 +25,7 @@ Rules:
   secretfile  A changed script writes a secret-named file by redirect with no earlier `umask 077`, or an Ansible
             copy or template of a secret-named dest with no `mode:`. The file
             exists readable until a later `chmod` (iac#705). Needs --changed-from.
-  expandvars  An Ansible `command` task that runs `runuser` and puts an environment variable such as `$HOME` in its
+  expandvars  An Ansible `command` task (not `shell`) that runs `runuser` and puts an environment variable such as `$HOME` in its
             arguments, with no `expand_argument_vars: false`. Ansible expands the variable with root's
             environment before runuser starts, so `$HOME` became `/root` (iac#931). `# lint-ok: <reason>`
             on the task's first line waives it.
@@ -418,7 +418,8 @@ def rule_expandvars(root):
             continue
         rows = text.splitlines()
         for task in _tasks(doc):
-            for mod in ("command", "ansible.builtin.command", "shell", "ansible.builtin.shell"):
+            # Only the command module expands argument variables and has the option; shell passes its text to a shell.
+            for mod in ("command", "ansible.builtin.command"):
                 args = task.get(mod)
                 if args is None:
                     continue

@@ -221,6 +221,10 @@ expect("expandvars: expand_argument_vars false under args passes",
 expect("expandvars: a jq variable in lower case passes",
        tree(**{"ansible/roles/x/tasks/main.yml": RU.replace('\\"$HOME/x\\"', "'.[$d]'").replace("'mkdir -p \"$HOME/x\"'", "'.[$d]'")}), "expandvars: examined 2, found 0", 0)
 
+expect("expandvars: a shell task is not flagged, because shell has no such option",
+       tree(**{"ansible/roles/x/tasks/main.yml": "- name: Shell as the IDE user\n  ansible.builtin.shell: runuser -u coder -- bash -c 'echo \"$HOME\"'\n"}),
+       "expandvars: examined 1, found 0", 0)
+
 # The real tree must pass, and must say what it read.
 rc, out = run(ROOT)
 print(("ok   " if rc == 0 else "FAIL ") + "the real tree passes")
