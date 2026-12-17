@@ -1,0 +1,39 @@
+# Managed by Ansible (roles/code-ide). The tutor's only route to Ollama (PET-1061 follow-up).
+#
+# Ollama has no login, and the IDE user can read every file it needs, so a token in the Continue config
+# would protect nothing. This proxy limits what a stolen IDE session can ask instead: it listens on
+# loopback only, passes the few paths Continue uses, and rate-limits and bounds each request. The IDE
+# user cannot reach Ollama directly (the firewall's ide_out chain drops it), so this is the only way.
+# One constant key, so the budget is shared by every connection. A per-address key would give the IDE user a
+# fresh budget from each loopback address (127.0.0.2, 127.0.0.3, ...), which any process can bind.
+limit_req_zone $server_name zone=code_ide_chat:1m rate={{ code_ide_ollama_chat_per_minute }}r/m;
+limit_conn_zone $server_name zone=code_ide_conn:1m;
+
+server {
+    listen 127.0.0.1:{{ code_ide_ollama_proxy_port }};
+    server_name _;
+    access_log off;
+
+    client_max_body_size {{ code_ide_ollama_max_body }};
+    limit_conn code_ide_conn {{ code_ide_ollama_max_conn }};
+
+    # Chat is the only call that costs GPU time. Everything else is a read of Ollama's model list.
+    location = /api/chat {
+        limit_except POST { deny all; }
+        limit_req zone=code_ide_chat burst={{ code_ide_ollama_chat_burst }} nodelay;
+        limit_req_status 429;
+        proxy_http_version 1.1;
+        proxy_buffering off;
+        proxy_read_timeout {{ code_ide_ollama_read_timeout }};
+        proxy_pass {{ code_ide_ollama_url }};
+    }
+    location ~ ^/api/(tags|show|version)$ {
+        limit_except GET POST { deny all; }
+        proxy_http_version 1.1;
+        proxy_pass {{ code_ide_ollama_url }};
+    }
+    # No pull, delete, create, copy, push, generate or embed from the IDE.
+    location / {
+        return 403;
+    }
+}

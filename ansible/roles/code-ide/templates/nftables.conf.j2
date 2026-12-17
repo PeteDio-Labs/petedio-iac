@@ -1,6 +1,6 @@
 #!/usr/sbin/nft -f
 # Managed by Ansible (roles/code-ide). Only cloudflared (and loopback) reaches code-server, and the
-# IDE user ({{ code_ide_user }}) reaches only DNS, Ollama and public HTTPS (PET-1065). root is not filtered.
+# IDE user ({{ code_ide_user }}) reaches only loopback, DNS and public HTTPS (PET-1061). root is not filtered.
 table inet code_ide
 delete table inet code_ide
 table inet code_ide {
@@ -27,8 +27,7 @@ table inet code_ide {
     # Name resolution. Known residual: any private host's port 53 answers too.
     udp dport 53 accept
     tcp dport 53 accept
-    # The tutor.
-    ip daddr {{ code_ide_ollama_host }} tcp dport {{ code_ide_ollama_port }} accept
+    # The tutor reaches Ollama through the loopback proxy, which the lo rule admits. No direct route.
     # Nothing else private, on IPv4 or IPv6.
     ip daddr { 10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, 169.254.0.0/16, 100.64.0.0/10 } drop
     ip6 daddr { fc00::/7, fe80::/10 } drop
