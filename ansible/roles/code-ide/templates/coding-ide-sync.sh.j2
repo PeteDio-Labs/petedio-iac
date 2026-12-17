@@ -39,7 +39,7 @@ if ! as_ide git -C "$REPO" pull --rebase --autostash -q origin "$BRANCH"; then
 fi
 
 # 3. The IDE user writes a bundle. Root creates the file, so the IDE user cannot swap it for a link.
-as_ide git -C "$REPO" bundle create - "$BRANCH" > "$BUNDLE.tmp" 2>/dev/null
+as_ide git -C "$REPO" bundle create - "$BRANCH" > "$BUNDLE.tmp"
 mv -f "$BUNDLE.tmp" "$BUNDLE"
 
 # 4. Root fetches the bundle into the mirror and pushes only a fast-forward of GitHub's branch.

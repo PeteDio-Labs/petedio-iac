@@ -6,7 +6,7 @@
 #
 # The key reaches the play as an extra var in a 0700 temp directory that the script deletes on exit,
 # and never on argv. The container holds no Vault credential: it receives the one key file, 0600,
-# owned by the IDE user. A missing key is a hard stop, because the play would otherwise report a
+# owned by root and unreadable by the IDE user. A missing key is a hard stop, because the play would otherwise report a
 # green run with no clone.
 #
 #   ./scripts/deploy-code-ide-251.sh [extra ansible-playbook args, such as --check --diff]

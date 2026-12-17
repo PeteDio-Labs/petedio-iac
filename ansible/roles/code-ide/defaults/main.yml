@@ -25,7 +25,7 @@ code_ide_bun_sha256: 36368faef7527875d5ffa52e53cd48021741f2a83eb6208a8dd64068d42
 
 # Extensions, each pinned to a version and the sha256 of its .vsix from Open VSX. The play refuses
 # an entry with no version or no hash, so a rebuild never installs different code. The extensions run
-# as the IDE user. Fill the two blanks with scripts/pin-code-ide-extensions.sh, which downloads the
+# as the IDE user. To upgrade, rerun scripts/pin-code-ide-extensions.sh, which downloads the
 # .vsix and prints the lines. `target` pins a platform build, for an extension with no universal .vsix.
 code_ide_extensions:
   - { namespace: formulahendry, name: code-runner, version: "0.12.2", sha256: "99246afaaff6bedec962976ea2cdd07e70ddd58b840666fdcf67fe21e3513dbe" }
@@ -45,7 +45,8 @@ code_ide_git_email: coding-ide@pdlab.dev
 # a root-only file. Only the root sync job uses it, and only against the root-owned mirror, so the IDE
 # user, its terminal and its extensions (the tutor included) cannot read or use it.
 code_ide_deploy_key: ""
-code_ide_key_path: /etc/coding-ide/deploy-key
+# Its own root-only directory: /etc/coding-ide stays traversable for the IDE user, which reads the configs there.
+code_ide_key_path: /etc/coding-ide-key/deploy-key
 # A root-owned bare mirror of the repo. Only root talks to GitHub, through this mirror. The IDE user
 # clones from it and never owns its config or hooks, so nothing the IDE user writes runs as root
 # or reaches the key.
