@@ -35,6 +35,16 @@
     update_cache: true
     cache_valid_time: 3600
 
+# Root writes only into root-owned directories. The IDE user owns its home and can replace anything in it
+# with a link, so root never creates or changes a path under that home after the user exists.
+- name: Create the root-owned download cache
+  ansible.builtin.file:
+    path: "{{ code_ide_cache }}"
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+
 - name: Create the IDE user
   ansible.builtin.user:
     name: "{{ code_ide_user }}"
@@ -46,26 +56,26 @@
 - name: Download Bun
   ansible.builtin.get_url:
     url: "https://github.com/oven-sh/bun/releases/download/bun-v{{ code_ide_bun_version }}/bun-linux-x64.zip"
-    dest: "/var/tmp/bun-{{ code_ide_bun_version }}.zip"
+    dest: "{{ code_ide_cache }}/bun-{{ code_ide_bun_version }}.zip"
     checksum: "sha256:{{ code_ide_bun_sha256 }}"
     mode: "0644"
 
 - name: Create the version-named Bun directory
   ansible.builtin.file:
-    path: "/var/tmp/bun-{{ code_ide_bun_version }}"
+    path: "{{ code_ide_cache }}/bun-{{ code_ide_bun_version }}"
     state: directory
     mode: "0755"
 
 - name: Unpack Bun into a directory named for its version
   ansible.builtin.unarchive:
-    src: "/var/tmp/bun-{{ code_ide_bun_version }}.zip"
-    dest: "/var/tmp/bun-{{ code_ide_bun_version }}"
+    src: "{{ code_ide_cache }}/bun-{{ code_ide_bun_version }}.zip"
+    dest: "{{ code_ide_cache }}/bun-{{ code_ide_bun_version }}"
     remote_src: true
-    creates: "/var/tmp/bun-{{ code_ide_bun_version }}/bun-linux-x64/bun"
+    creates: "{{ code_ide_cache }}/bun-{{ code_ide_bun_version }}/bun-linux-x64/bun"
 
 - name: Install Bun
   ansible.builtin.copy:
-    src: "/var/tmp/bun-{{ code_ide_bun_version }}/bun-linux-x64/bun"
+    src: "{{ code_ide_cache }}/bun-{{ code_ide_bun_version }}/bun-linux-x64/bun"
     dest: /usr/local/bin/bun
     remote_src: true
     mode: "0755"
@@ -76,31 +86,31 @@
 - name: Download code-server
   ansible.builtin.get_url:
     url: "https://github.com/coder/code-server/releases/download/v{{ code_ide_code_server_version }}/code-server_{{ code_ide_code_server_version }}_amd64.deb"
-    dest: "/var/tmp/code-server_{{ code_ide_code_server_version }}_amd64.deb"
+    dest: "{{ code_ide_cache }}/code-server_{{ code_ide_code_server_version }}_amd64.deb"
     checksum: "sha256:{{ code_ide_code_server_sha256 }}"
     mode: "0644"
 
 - name: Install code-server
   ansible.builtin.apt:
-    deb: "/var/tmp/code-server_{{ code_ide_code_server_version }}_amd64.deb"
+    deb: "{{ code_ide_cache }}/code-server_{{ code_ide_code_server_version }}_amd64.deb"
     state: present
   notify: Restart code-server
 
-- name: Create the code-server config directory
+- name: Create the root-owned config directory
   ansible.builtin.file:
-    path: "{{ code_ide_home }}/.config/code-server"
+    path: /etc/coding-ide
     state: directory
-    owner: "{{ code_ide_user }}"
-    group: "{{ code_ide_user }}"
-    mode: "0700"
+    owner: root
+    group: root
+    mode: "0755"
 
 - name: Write the code-server config
   ansible.builtin.template:
     src: config.yaml.j2
-    dest: "{{ code_ide_home }}/.config/code-server/config.yaml"
-    owner: "{{ code_ide_user }}"
-    group: "{{ code_ide_user }}"
-    mode: "0600"
+    dest: /etc/coding-ide/code-server.yaml
+    owner: root
+    group: root
+    mode: "0644"
   notify: Restart code-server
 
 # The unit opens the practice repo by default and needs the firewall loaded before it starts.
@@ -172,7 +182,8 @@
     GIT_CONFIG_SYSTEM: /dev/null
   when: code_ide_key.stat.exists
 
-- name: Trust the root-owned mirror for the IDE user's git
+# The system gitconfig is root-owned. The IDE user's own ~/.gitconfig can add to it.
+- name: Set the IDE user's git identity and trust the root-owned mirror
   ansible.builtin.copy:
     content: |
       [user]
@@ -182,9 +193,9 @@
         rebase = true
       [safe]
         directory = {{ code_ide_mirror_dir }}
-    dest: "{{ code_ide_home }}/.gitconfig"
-    owner: "{{ code_ide_user }}"
-    group: "{{ code_ide_user }}"
+    dest: /etc/gitconfig
+    owner: root
+    group: root
     mode: "0644"
 
 - name: Clone the IDE user's working copy from the mirror
@@ -216,7 +227,7 @@
     url: >-
       https://open-vsx.org/api/{{ item.namespace }}/{{ item.name }}/{{ (item.target ~ '/') if item.target | default('') else '' }}{{ item.version
       }}/file/{{ item.namespace }}.{{ item.name }}-{{ item.version }}{{ ('@' ~ item.target) if item.target | default('') else '' }}.vsix
-    dest: "/var/tmp/{{ item.namespace }}.{{ item.name }}-{{ item.version }}.vsix"
+    dest: "{{ code_ide_cache }}/{{ item.namespace }}.{{ item.name }}-{{ item.version }}.vsix"
     checksum: "sha256:{{ item.sha256 }}"
     mode: "0644"
   loop: "{{ code_ide_extensions }}"
@@ -241,7 +252,7 @@
       - "HOME={{ code_ide_home }}"
       - code-server
       - --install-extension
-      - "/var/tmp/{{ item.namespace }}.{{ item.name }}-{{ item.version }}.vsix"
+      - "{{ code_ide_cache }}/{{ item.namespace }}.{{ item.name }}-{{ item.version }}.vsix"
       - --force
   loop: "{{ code_ide_extensions }}"
   loop_control:
@@ -252,21 +263,36 @@
   changed_when: true
   notify: Restart code-server
 
-- name: Create the Continue directory
-  ansible.builtin.file:
-    path: "{{ code_ide_home }}/.continue"
-    state: directory
-    owner: "{{ code_ide_user }}"
-    group: "{{ code_ide_user }}"
-    mode: "0755"
-
-- name: Write the tutor model config
+# Continue reads ~/.continue, which the IDE user owns. Root stages the file in a root-owned directory and
+# the IDE user copies it, so a link planted in the home cannot redirect a root write.
+- name: Stage the tutor model config
   ansible.builtin.template:
     src: continue-config.yaml.j2
-    dest: "{{ code_ide_home }}/.continue/config.yaml"
-    owner: "{{ code_ide_user }}"
-    group: "{{ code_ide_user }}"
+    dest: /etc/coding-ide/continue-config.yaml
+    owner: root
+    group: root
     mode: "0644"
+
+- name: Install the tutor model config as the IDE user
+  ansible.builtin.command:
+    argv:
+      - runuser
+      - -u
+      - "{{ code_ide_user }}"
+      - --
+      - env
+      - "HOME={{ code_ide_home }}"
+      - bash
+      - -c
+      - |
+        set -eu
+        mkdir -p "$HOME/.continue"
+        if ! cmp -s /etc/coding-ide/continue-config.yaml "$HOME/.continue/config.yaml"; then
+          cp -f /etc/coding-ide/continue-config.yaml "$HOME/.continue/config.yaml"
+          echo changed
+        fi
+  register: code_ide_continue
+  changed_when: "'changed' in code_ide_continue.stdout"
 
 # --- origin firewall ---------------------------------------------------------------------
 - name: Write the nftables rules

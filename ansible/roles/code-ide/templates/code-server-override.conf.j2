@@ -8,4 +8,4 @@ After=nftables.service
 # The + prefix runs this one line as root: listing a table needs CAP_NET_ADMIN, which the IDE user lacks.
 ExecStartPre=+/usr/sbin/nft list table inet code_ide
 ExecStart=
-ExecStart=/usr/bin/code-server {{ code_ide_repo_dir }}
+ExecStart=/usr/bin/code-server --config /etc/coding-ide/code-server.yaml {{ code_ide_repo_dir }}

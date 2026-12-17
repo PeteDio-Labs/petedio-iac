@@ -7,7 +7,7 @@ A browser IDE on `code-ide-251` (LXC 251, `192.168.50.251`) for practicing codin
 | Piece | What it does | Where it is declared |
 |---|---|---|
 | LXC 251 | Debian 13, 2 cores, 3 GiB, pve03 | `environments/homelab/code-ide.tf`, `pool.tf`, `roles/lxc-features` |
-| code-server | The IDE, port 8443, no password | `roles/code-ide` |
+| code-server | The IDE, port 8443, no password. Its config is root-owned at `/etc/coding-ide/code-server.yaml` | `roles/code-ide` |
 | Route | `code.pdlab.dev` through the tunnel, Access with the Authentik login | `cloudflare-routes.tf` |
 | Origin firewall | nftables on 251 admits only LXC 112 on 8443 | `roles/code-ide/templates/nftables.conf.j2` |
 | Tutor | The Continue extension chats with `qwen3:8b` on Ollama 246 | `roles/code-ide/templates/continue-config.yaml.j2` |

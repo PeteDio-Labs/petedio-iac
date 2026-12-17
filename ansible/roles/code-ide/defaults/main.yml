@@ -2,6 +2,8 @@
 # code-ide (PET-1056) — a browser IDE for coding-interview practice.
 
 code_ide_user: coder
+# Root-owned. Downloads and staged config live here, never under the IDE user's home or /var/tmp.
+code_ide_cache: /var/cache/coding-ide
 code_ide_home: /home/coder
 code_ide_repo_url: git@github.com:PeteDio-Labs/coding-interview.git
 code_ide_repo_dir: "{{ code_ide_home }}/coding-interview"
