@@ -1,0 +1,11 @@
+# Managed by Ansible (roles/code-ide). code-server has no password, so it never starts without the
+# firewall that restricts its port: a failed nftables load keeps this unit down.
+[Unit]
+Requires=nftables.service
+After=nftables.service
+
+[Service]
+# The + prefix runs this one line as root: listing a table needs CAP_NET_ADMIN, which the IDE user lacks.
+ExecStartPre=+/usr/sbin/nft list table inet code_ide
+ExecStart=
+ExecStart=/usr/bin/code-server --config /etc/coding-ide/code-server.yaml {{ code_ide_repo_dir }}

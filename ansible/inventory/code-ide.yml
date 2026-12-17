@@ -1,0 +1,12 @@
+# code-ide — the coding-interview practice IDE on LXC 251 (PET-1056), declared in
+# environments/homelab/code-ide.tf. Its own file, like codex.yml, so an edit to hosts.yml does not
+# touch it. ansible.cfg loads the whole directory, so nothing registers this file.
+all:
+  children:
+    code_ide:
+      vars:
+        ansible_user: root
+        ansible_ssh_private_key_file: ~/.ssh/id_ed25519_ansible
+      hosts:
+        code-ide-251:
+          ansible_host: 192.168.50.251

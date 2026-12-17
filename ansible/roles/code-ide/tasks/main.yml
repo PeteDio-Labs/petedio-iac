@@ -1,0 +1,428 @@
+---
+# code-ide tasks (PET-1056). Idempotent: apt, the pinned downloads, the clone, the config files and
+# the timer all converge. The deploy key is the one input that needs Vault, and the deploy script
+# passes it as code_ide_deploy_key.
+#
+# The IDE user is reached with `runuser`, not `become_user`: the minimal LXC template has no sudo
+# (docs/GOTCHAS.md, "`become_user` needs sudo, and the minimal LXC template has none (PET-355)").
+
+- name: Refuse unpinned artifacts
+  ansible.builtin.assert:
+    that:
+      - code_ide_code_server_sha256 | length == 64
+      - code_ide_bun_sha256 | length == 64
+      - item.version | length > 0
+      - item.sha256 | length == 64
+    fail_msg: >-
+      {{ item.namespace }}.{{ item.name }} has no pinned version or sha256 in code_ide_extensions.
+      Run scripts/pin-code-ide-extensions.sh and commit its output.
+    quiet: true
+  loop: "{{ code_ide_extensions }}"
+  loop_control:
+    label: "{{ item.namespace }}.{{ item.name }}"
+
+- name: Install base packages
+  ansible.builtin.apt:
+    name:
+      - ca-certificates
+      - curl
+      - git
+      - jq
+      - nftables
+      - openssh-client
+      - unzip
+    state: present
+    update_cache: true
+    cache_valid_time: 3600
+
+# Root writes only into root-owned directories. The IDE user owns its home and can replace anything in it
+# with a link, so root never creates or changes a path under that home after the user exists.
+- name: Create the root-owned download cache
+  ansible.builtin.file:
+    path: "{{ code_ide_cache }}"
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: Create the IDE user
+  ansible.builtin.user:
+    name: "{{ code_ide_user }}"
+    home: "{{ code_ide_home }}"
+    shell: /bin/bash
+    create_home: true
+
+# --- Bun ---------------------------------------------------------------------------------
+- name: Download Bun
+  ansible.builtin.get_url:
+    url: "https://github.com/oven-sh/bun/releases/download/bun-v{{ code_ide_bun_version }}/bun-linux-x64.zip"
+    dest: "{{ code_ide_cache }}/bun-{{ code_ide_bun_version }}.zip"
+    checksum: "sha256:{{ code_ide_bun_sha256 }}"
+    mode: "0644"
+
+- name: Create the version-named Bun directory
+  ansible.builtin.file:
+    path: "{{ code_ide_cache }}/bun-{{ code_ide_bun_version }}"
+    state: directory
+    mode: "0755"
+
+- name: Unpack Bun into a directory named for its version
+  ansible.builtin.unarchive:
+    src: "{{ code_ide_cache }}/bun-{{ code_ide_bun_version }}.zip"
+    dest: "{{ code_ide_cache }}/bun-{{ code_ide_bun_version }}"
+    remote_src: true
+    creates: "{{ code_ide_cache }}/bun-{{ code_ide_bun_version }}/bun-linux-x64/bun"
+
+- name: Install Bun
+  ansible.builtin.copy:
+    src: "{{ code_ide_cache }}/bun-{{ code_ide_bun_version }}/bun-linux-x64/bun"
+    dest: /usr/local/bin/bun
+    remote_src: true
+    mode: "0755"
+    owner: root
+    group: root
+
+# --- code-server -------------------------------------------------------------------------
+- name: Download code-server
+  ansible.builtin.get_url:
+    url: "https://github.com/coder/code-server/releases/download/v{{ code_ide_code_server_version }}/code-server_{{ code_ide_code_server_version }}_amd64.deb"
+    dest: "{{ code_ide_cache }}/code-server_{{ code_ide_code_server_version }}_amd64.deb"
+    checksum: "sha256:{{ code_ide_code_server_sha256 }}"
+    mode: "0644"
+
+- name: Install code-server
+  ansible.builtin.apt:
+    deb: "{{ code_ide_cache }}/code-server_{{ code_ide_code_server_version }}_amd64.deb"
+    state: present
+  notify: Restart code-server
+
+- name: Create the root-owned config directory
+  ansible.builtin.file:
+    path: /etc/coding-ide
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: Write the code-server config
+  ansible.builtin.template:
+    src: config.yaml.j2
+    dest: /etc/coding-ide/code-server.yaml
+    owner: root
+    group: root
+    mode: "0644"
+  notify: Restart code-server
+
+# The unit opens the practice repo by default and needs the firewall loaded before it starts.
+- name: Create the code-server unit override directory
+  ansible.builtin.file:
+    path: "/etc/systemd/system/code-server@{{ code_ide_user }}.service.d"
+    state: directory
+    mode: "0755"
+
+- name: Write the code-server unit override
+  ansible.builtin.template:
+    src: code-server-override.conf.j2
+    dest: "/etc/systemd/system/code-server@{{ code_ide_user }}.service.d/override.conf"
+    owner: root
+    group: root
+    mode: "0644"
+  register: code_ide_override
+  notify: Restart code-server
+
+# --- git identity, the deploy key and the clone ------------------------------------------
+- name: Trust GitHub's SSH host key
+  ansible.builtin.copy:
+    content: "{{ code_ide_github_host_key }}\n"
+    dest: /etc/ssh/ssh_known_hosts
+    owner: root
+    group: root
+    mode: "0644"
+
+- name: Create the deploy key directory
+  ansible.builtin.file:
+    path: "{{ code_ide_key_path | dirname }}"
+    state: directory
+    owner: root
+    group: root
+    mode: "0700"
+
+- name: Place the deploy key
+  ansible.builtin.copy:
+    content: "{{ code_ide_deploy_key | trim }}\n"
+    dest: "{{ code_ide_key_path }}"
+    owner: root
+    group: root
+    mode: "0600"
+  no_log: true
+  when: code_ide_deploy_key | length > 0
+
+- name: Check for the deploy key
+  ansible.builtin.stat:
+    path: "{{ code_ide_key_path }}"
+  register: code_ide_key
+
+# Root owns a bare mirror and is the only party that talks to GitHub. The IDE user clones from the
+# mirror, which it cannot write, so its hooks and config never run with the key.
+- name: Create the mirror directory
+  ansible.builtin.file:
+    path: "{{ code_ide_mirror_dir | dirname }}"
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: Clone the practice repo into the root-owned mirror
+  ansible.builtin.command:
+    argv: [git, clone, --bare, --branch, "{{ code_ide_branch }}", "{{ code_ide_repo_url }}", "{{ code_ide_mirror_dir }}"]
+    creates: "{{ code_ide_mirror_dir }}/HEAD"
+  environment:
+    GIT_SSH_COMMAND: "ssh -i {{ code_ide_key_path }} -o IdentitiesOnly=yes -o BatchMode=yes"
+    GIT_CONFIG_GLOBAL: /dev/null
+    GIT_CONFIG_SYSTEM: /dev/null
+  when: code_ide_key.stat.exists
+
+# The system gitconfig is root-owned. The IDE user's own ~/.gitconfig can add to it.
+- name: Set the IDE user's git identity and trust the root-owned mirror
+  ansible.builtin.copy:
+    content: |
+      [user]
+        name = {{ code_ide_git_name }}
+        email = {{ code_ide_git_email }}
+      [pull]
+        rebase = true
+      [safe]
+        directory = {{ code_ide_mirror_dir }}
+    dest: /etc/gitconfig
+    owner: root
+    group: root
+    mode: "0644"
+
+- name: Clone the IDE user's working copy from the mirror
+  ansible.builtin.command:
+    argv:
+      - runuser
+      - -u
+      - "{{ code_ide_user }}"
+      - --
+      - env
+      - "HOME={{ code_ide_home }}"
+      - git
+      - clone
+      - "{{ code_ide_mirror_dir }}"
+      - "{{ code_ide_repo_dir }}"
+    creates: "{{ code_ide_repo_dir }}/.git"
+  when: code_ide_key.stat.exists
+
+- name: Warn that the clone waited for the deploy key
+  ansible.builtin.debug:
+    msg: "No deploy key on the host yet, so the repo is not cloned. Run scripts/deploy-code-ide-251.sh."
+  when: not code_ide_key.stat.exists
+
+# --- extensions and the tutor ------------------------------------------------------------
+# Each .vsix is downloaded from Open VSX and checked against its pinned sha256 before it installs.
+- name: Download the pinned extensions
+  ansible.builtin.get_url:
+    # An entry with `target` is a platform build: /api/<ns>/<name>/<target>/<ver>/file/<ns>.<name>-<ver>@<target>.vsix
+    url: >-
+      https://open-vsx.org/api/{{ item.namespace }}/{{ item.name }}/{{ (item.target ~ '/') if item.target | default('') else '' }}{{ item.version
+      }}/file/{{ item.namespace }}.{{ item.name }}-{{ item.version }}{{ ('@' ~ item.target) if item.target | default('') else '' }}.vsix
+    dest: "{{ code_ide_cache }}/{{ item.namespace }}.{{ item.name }}-{{ item.version }}.vsix"
+    checksum: "sha256:{{ item.sha256 }}"
+    mode: "0644"
+  loop: "{{ code_ide_extensions }}"
+  loop_control:
+    label: "{{ item.namespace }}.{{ item.name }}@{{ item.version }}"
+
+- name: List installed extensions with versions
+  ansible.builtin.command:
+    argv: [runuser, -u, "{{ code_ide_user }}", --, env, "HOME={{ code_ide_home }}", code-server, --list-extensions, --show-versions]
+  register: code_ide_installed
+  changed_when: false
+  check_mode: false  # lab-action: read-only
+
+- name: Install the pinned extensions
+  ansible.builtin.command:
+    argv:
+      - runuser
+      - -u
+      - "{{ code_ide_user }}"
+      - --
+      - env
+      - "HOME={{ code_ide_home }}"
+      - code-server
+      - --install-extension
+      - "{{ code_ide_cache }}/{{ item.namespace }}.{{ item.name }}-{{ item.version }}.vsix"
+      - --force
+  loop: "{{ code_ide_extensions }}"
+  loop_control:
+    label: "{{ item.namespace }}.{{ item.name }}@{{ item.version }}"
+  when: >-
+    (item.namespace ~ '.' ~ item.name ~ '@' ~ item.version) | lower
+    not in (code_ide_installed.stdout_lines | map('lower') | list)
+  changed_when: true
+  notify: Restart code-server
+
+# Continue reads ~/.continue, which the IDE user owns. Root stages the file in a root-owned directory and
+# the IDE user copies it, so a link planted in the home cannot redirect a root write.
+- name: Stage the tutor model config
+  ansible.builtin.template:
+    src: continue-config.yaml.j2
+    dest: /etc/coding-ide/continue-config.yaml
+    owner: root
+    group: root
+    mode: "0644"
+
+- name: Install the tutor model config as the IDE user
+  ansible.builtin.command:
+    argv:
+      - runuser
+      - -u
+      - "{{ code_ide_user }}"
+      - --
+      - env
+      - "HOME={{ code_ide_home }}"
+      - bash
+      - -c
+      - |
+        set -eu
+        mkdir -p "$HOME/.continue"
+        if ! cmp -s /etc/coding-ide/continue-config.yaml "$HOME/.continue/config.yaml"; then
+          cp -f /etc/coding-ide/continue-config.yaml "$HOME/.continue/config.yaml"
+          echo changed
+        fi
+  register: code_ide_continue
+  changed_when: "'changed' in code_ide_continue.stdout"
+
+# --- origin firewall ---------------------------------------------------------------------
+- name: Write the nftables rules
+  ansible.builtin.template:
+    src: nftables.conf.j2
+    dest: /etc/nftables.conf
+    owner: root
+    group: root
+    mode: "0644"
+  notify: Reload nftables
+
+- name: Enable nftables
+  ansible.builtin.systemd:
+    name: nftables
+    enabled: true
+    state: started
+
+- name: Flush handlers so the firewall loads before code-server starts
+  ansible.builtin.meta: flush_handlers
+
+# --- the commit timer --------------------------------------------------------------------
+- name: Install the sync script
+  ansible.builtin.template:
+    src: coding-ide-sync.sh.j2
+    dest: /usr/local/bin/coding-ide-sync
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: Install the sync units
+  ansible.builtin.template:
+    src: "{{ item }}.j2"
+    dest: "/etc/systemd/system/{{ item }}"
+    owner: root
+    group: root
+    mode: "0644"
+  loop:
+    - coding-ide-sync.service
+    - coding-ide-sync.timer
+  register: code_ide_units
+
+- name: Reload systemd after unit changes
+  ansible.builtin.systemd:
+    daemon_reload: true
+  when: code_ide_units is changed or code_ide_override is changed
+
+- name: Enable code-server and the sync timer
+  ansible.builtin.systemd:
+    name: "{{ item }}"
+    enabled: true
+    state: started
+  loop:
+    - "code-server@{{ code_ide_user }}"
+    - coding-ide-sync.timer
+
+- name: Run handlers before the health check
+  ansible.builtin.meta: flush_handlers
+
+# --- health check: every dependency ------------------------------------------------------
+- name: Check code-server answers
+  ansible.builtin.uri:
+    url: "http://127.0.0.1:{{ code_ide_port }}/healthz"
+    return_content: true
+  register: code_ide_health
+  until: code_ide_health.status == 200
+  retries: 10
+  delay: 3
+  check_mode: false  # lab-action: read-only
+
+- name: Check the firewall table is loaded
+  ansible.builtin.command: nft list table inet code_ide
+  register: code_ide_nft
+  changed_when: false
+  check_mode: false  # lab-action: read-only
+
+- name: Check Ollama answers and has the tutor model
+  ansible.builtin.uri:
+    url: "{{ code_ide_ollama_url }}/api/tags"
+    return_content: true
+  register: code_ide_ollama
+  failed_when: >-
+    code_ide_ollama.status != 200 or
+    (code_ide_ollama.json.models | map(attribute='name') | list | select('equalto', code_ide_tutor_model) | list | length) == 0
+  check_mode: false  # lab-action: read-only
+
+- name: Check the deploy key reaches the repo through the mirror
+  ansible.builtin.command:  # noqa: command-instead-of-module  # the git module has no ls-remote
+    argv: [git, "--git-dir={{ code_ide_mirror_dir }}", ls-remote, --exit-code, origin, HEAD]
+  environment:
+    GIT_SSH_COMMAND: "ssh -i {{ code_ide_key_path }} -o IdentitiesOnly=yes -o BatchMode=yes"
+    GIT_CONFIG_GLOBAL: /dev/null
+    GIT_CONFIG_SYSTEM: /dev/null
+  register: code_ide_lsremote
+  changed_when: false
+  check_mode: false  # lab-action: read-only
+
+- name: Check the IDE user cannot read the deploy key
+  ansible.builtin.command:
+    argv: [runuser, -u, "{{ code_ide_user }}", --, test, -r, "{{ code_ide_key_path }}"]
+  register: code_ide_keyread
+  changed_when: false
+  failed_when: code_ide_keyread.rc == 0
+  check_mode: false  # lab-action: read-only
+
+- name: Check the repo has no conflicts
+  ansible.builtin.command:  # noqa: command-instead-of-module  # the git module reports no unmerged paths
+    argv:
+      - runuser
+      - -u
+      - "{{ code_ide_user }}"
+      - --
+      - env
+      - "HOME={{ code_ide_home }}"
+      - git
+      - -C
+      - "{{ code_ide_repo_dir }}"
+      - diff
+      - --name-only
+      - --diff-filter=U
+  register: code_ide_conflicts
+  changed_when: false
+  failed_when: code_ide_conflicts.rc != 0 or code_ide_conflicts.stdout | length > 0
+  check_mode: false  # lab-action: read-only
+
+- name: Report what the health check read
+  ansible.builtin.debug:
+    msg:
+      - "code-server /healthz: {{ code_ide_health.status }}"
+      - "nftables table inet code_ide: loaded"
+      - "Ollama has {{ code_ide_tutor_model }}: yes"
+      - "deploy key reads {{ code_ide_repo_url }}: {{ code_ide_lsremote.stdout_lines | length }} ref(s)"
+      - "IDE user can read the deploy key: no"
+      - "conflicted files: 0"

@@ -64,6 +64,7 @@ locals {
     metrics      = module.metrics.vm_id
     ollama       = module.ollama.vm_id
     staging      = module.staging.vm_id
+    code_ide     = module.code_ide.vm_id
     # Lab Villains decoys (PET-954) join through pool_decoy_members below.
   } : {}
 

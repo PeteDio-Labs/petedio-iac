@@ -1,0 +1,9 @@
+[Unit]
+Description=Commit and push the coding-interview practice repo
+After=network-online.target
+
+[Service]
+Type=oneshot
+# Root, because only root holds the deploy key. The script runs git as root only against the
+# root-owned mirror, and runs everything that touches the IDE user's repository as the IDE user.
+ExecStart=/usr/local/bin/coding-ide-sync
