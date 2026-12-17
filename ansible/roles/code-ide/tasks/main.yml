@@ -334,6 +334,17 @@
   register: code_ide_settings
   changed_when: "'changed' in code_ide_settings.stdout"
 
+# Cron and at start jobs under their own units, outside the code-server cgroup and its CPU cap. An allow
+# file with only root bars the IDE user from both, and is harmless where neither is installed.
+- name: Bar the IDE user from cron and at
+  ansible.builtin.copy:
+    dest: "/etc/{{ item }}"
+    content: "root\n"
+    owner: root
+    group: root
+    mode: "0644"
+  loop: [cron.allow, at.allow]
+
 # --- origin firewall ---------------------------------------------------------------------
 - name: Require an IPv4 Ollama host for the firewall rule
   ansible.builtin.assert:
@@ -522,6 +533,27 @@
   changed_when: false
   check_mode: false  # lab-action: read-only
 
+- name: Read the CPU quota systemd applied to the code-server unit
+  ansible.builtin.command: "systemctl show -p CPUQuotaPerSecUSec --value code-server@{{ code_ide_user }}"
+  register: code_ide_cpuquota
+  changed_when: false
+  failed_when: code_ide_cpuquota.stdout | trim in ['', 'infinity']
+  check_mode: false  # lab-action: read-only
+
+# cpu.max reads "max 100000" when no quota applies, for instance when the cpu controller is not delegated
+# inside the container. Anything else, such as "100000 100000", is a cap.
+- name: Read the cgroup cpu.max the unit runs under
+  ansible.builtin.shell:
+    cmd: |
+      set -o pipefail
+      pid=$(systemctl show -p MainPID --value "code-server@{{ code_ide_user }}")
+      cat "/sys/fs/cgroup$(cut -d: -f3 "/proc/$pid/cgroup")/cpu.max"
+    executable: /bin/bash
+  register: code_ide_cpumax
+  changed_when: false
+  failed_when: code_ide_cpumax.stdout.split()[0] == 'max'
+  check_mode: false  # lab-action: read-only
+
 - name: Report what the health check read
   ansible.builtin.debug:
     msg:
@@ -531,6 +563,7 @@
       - "deploy key reads {{ code_ide_repo_url }}: {{ code_ide_lsremote.stdout_lines | length }} ref(s)"
       - "IDE user can read the deploy key: no"
       - "conflicted files: 0"
+      - "code-server CPU quota: {{ code_ide_cpuquota.stdout | trim }}, cgroup cpu.max: {{ code_ide_cpumax.stdout | trim }}"
       - "root reaches Vault and pve03 (so the two lines below read the firewall, not a dead host): yes"
       - "coder reaches Vault: no"
       - "coder reaches pve03: no"
