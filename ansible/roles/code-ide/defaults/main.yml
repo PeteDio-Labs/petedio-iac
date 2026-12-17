@@ -38,11 +38,16 @@ code_ide_tutor_model: qwen3:8b
 # The firewall's output chain admits the IDE user to this host and port, derived from the URL above.
 # It must be an IPv4 address: nftables would resolve a name once, at load time.
 code_ide_ollama_host: "{{ code_ide_ollama_url | urlsplit('hostname') }}"
+# An https URL with no port would read 80 here: name the port in the URL.
 code_ide_ollama_port: "{{ code_ide_ollama_url | urlsplit('port') | default(80, true) }}"
 
 # PET-1065: what the IDE user may reach. DNS, the Ollama host and port above, and TCP 443 to a public
 # address. Everything private is dropped: RFC 1918, link-local, tailnet (CGNAT), IPv6 ULA. root is not
 # filtered, because the sync job pushes to GitHub as root.
+# Known residuals: a lab service published through Cloudflare (*.pdlab.dev) answers on public 443; a
+# private host's port 53 answers; and an IDE user who stops code-server and binds source port 8443 can
+# reach any port on the allowed source (cloudflared on 112).
+# A --check run before the first apply fails the "cannot reach" probes, because the output chain is absent.
 # The health check proves the drops: each target below must answer root and must not answer the IDE user.
 code_ide_blocked_probes:
   - { name: Vault, host: 192.168.50.223, port: 8200 }
