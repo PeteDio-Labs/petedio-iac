@@ -1,0 +1,10 @@
+# Managed by Ansible (roles/code-ide). One CPU budget for everything that runs as the IDE user: code-server and
+# its terminals, and the autosave job, whose `git commit` runs any hook the IDE user wrote. The IDE user cannot
+# move a process out of its slice. CPUQuota is the cap. CPUWeight only ranks this slice against other units in
+# this container. Cron and at jobs start outside it, so the role bars them.
+[Unit]
+Description=CPU budget for the coding-interview IDE
+
+[Slice]
+CPUQuota={{ code_ide_cpu_quota }}
+CPUWeight={{ code_ide_cpu_weight }}

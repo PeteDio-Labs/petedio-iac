@@ -122,8 +122,8 @@
 
 - name: Write the IDE's CPU slice
   ansible.builtin.template:
-    src: coding-ide.slice.j2
-    dest: /etc/systemd/system/coding-ide.slice
+    src: codeide-slice.j2
+    dest: /etc/systemd/system/codeide.slice
     owner: root
     group: root
     mode: "0644"
@@ -544,7 +544,7 @@
 
 # The systemd module reads no unit properties, so these two reads use the command module.
 - name: Read the CPU quota systemd applied to the IDE slice
-  ansible.builtin.command: systemctl show -p CPUQuotaPerSecUSec --value coding-ide.slice  # noqa: command-instead-of-module
+  ansible.builtin.command: systemctl show -p CPUQuotaPerSecUSec --value codeide.slice  # noqa: command-instead-of-module
   register: code_ide_cpuquota
   changed_when: false
   failed_when: code_ide_cpuquota.stdout | trim in ['', 'infinity']
@@ -555,13 +555,19 @@
   loop: ["code-server@{{ code_ide_user }}.service", coding-ide-sync.service]
   register: code_ide_slices
   changed_when: false
-  failed_when: code_ide_slices.stdout | trim != 'coding-ide.slice'
+  failed_when: code_ide_slices.stdout | trim != 'codeide.slice'
   check_mode: false  # lab-action: read-only
 
 # cpu.max reads "max 100000" when no quota applies, for instance when the cpu controller is not delegated
 # inside the container. Anything else, such as "100000 100000", is a cap.
 - name: Read the cgroup cpu.max of the IDE slice
-  ansible.builtin.command: cat /sys/fs/cgroup/coding-ide.slice/cpu.max
+  ansible.builtin.shell:
+    cmd: |
+      set -o pipefail
+      cg=$(systemctl show -p ControlGroup --value codeide.slice)
+      test -n "$cg"
+      cat "/sys/fs/cgroup$cg/cpu.max"
+    executable: /bin/bash
   register: code_ide_cpumax
   changed_when: false
   failed_when: code_ide_cpumax.stdout.split()[0] == 'max'
@@ -577,7 +583,7 @@
       - "IDE user can read the deploy key: no"
       - "conflicted files: 0"
       - "IDE slice CPU quota: {{ code_ide_cpuquota.stdout | trim }}, cgroup cpu.max: {{ code_ide_cpumax.stdout | trim }}"
-      - "code-server and the autosave job both run in coding-ide.slice"
+      - "code-server and the autosave job both run in codeide.slice"
       - "root reaches Vault and pve03 (so the two lines below read the firewall, not a dead host): yes"
       - "coder reaches Vault: no"
       - "coder reaches pve03: no"

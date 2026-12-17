@@ -74,7 +74,7 @@ code_ide_outbox: /var/lib/coding-ide/outbox.bundle
 # GitHub's published ed25519 host key.
 code_ide_github_host_key: "github.com ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl"
 
-# PET-1063: the CPU cap for coding-ide.slice, which holds code-server (so every terminal process) and the autosave job.
+# PET-1063: the CPU cap for codeide.slice, which holds code-server (so every terminal process) and the autosave job.
 # 100% is one full core of the container's two. Proxmox's container `cpulimit` is not exposed by the
 # provider's container resource, so the cap lives in the slice. CPUWeight 50 (default 100) ranks the slice below
 # others inside the container.
