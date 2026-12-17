@@ -324,6 +324,9 @@
           cp -f /etc/coding-ide/code-server-settings.json "$d/settings.json"
           echo changed
         fi
+  # `$HOME` and `$d` belong to the IDE user's shell. Without this, Ansible expands root's `$HOME` into the
+  # argument before runuser runs (PET-1056).
+  expand_argument_vars: false
   register: code_ide_settings
   changed_when: "'changed' in code_ide_settings.stdout"
 
