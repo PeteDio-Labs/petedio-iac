@@ -172,6 +172,8 @@ branch_case("secretfile: a restrictive umask that is later relaxed no longer pro
             {"scripts/s6.sh": H + 'umask 077\numask 022\necho "$KEY" > /etc/app/private.key\n'}, "scripts/s6.sh:5", 1)
 branch_case("secretfile: a umask set after the write does not count",
             {"scripts/s5.sh": H + 'echo "$KEY" > /etc/app/private.key\numask 077\n'}, "scripts/s5.sh:3", 1)
+branch_case("download: a variable URL with no checksum is flagged",
+            {"scripts/d9.sh": H + 'URL=https://example.com/x.tgz\ncurl -fsSL -o /tmp/tool "$URL"\n'}, "scripts/d9.sh:4", 1)
 branch_case("download: curl piped to bash is flagged",
             {"scripts/d3.sh": H + 'curl -fsSL https://example.com/i.sh | bash\n'}, "scripts/d3.sh:3", 1)
 branch_case("download: a status-code probe to /dev/null passes",

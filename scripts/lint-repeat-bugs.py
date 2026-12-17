@@ -328,7 +328,7 @@ def rule_download(root, ref, head="HEAD"):
             # response any safer to run, so an authenticated artifact fetch needs a checksum too.
             if re.search(r"-o\s*/dev/null", line):
                 continue
-            if not has_check and "http" in line and fetch.search(line):
+            if not has_check and fetch.search(line):
                 found.append(f"{rel}:{n}: downloads a file and the file checks no checksum or signature")
         if rel.endswith((".yml", ".yaml")):
             for m in re.finditer(r"(?m)^(\s*)(?:- )?(?:ansible\.builtin\.)?get_url:\s*\n((?:\1\s+.*\n?)+)", text):

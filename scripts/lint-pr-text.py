@@ -28,23 +28,28 @@ CLAIMS = [
 PET = re.compile(r"\bPET-\d+\b")
 
 
+def check(title, body, claims=CLAIMS):
+    """Return the findings for one PR's title and body. `claims` is injectable so a test needs no claim text."""
+    found = []
+    if not PET.search(f"{title}\n{body}"):
+        found.append("the title and body name no PET item; add `PET-<n>` (Codex asks for it)")
+    lines = [("title", 1, title)] + [("body", n, l) for n, l in enumerate(body.splitlines(), 1)]
+    for where, line_no, line in lines:
+        for rx in claims:
+            if re.search(rx, line, re.I) and "lint-ok:" not in line:
+                found.append(f"{where} line {line_no} reads as an approval or review-skip claim ({rx!r}); "
+                             "state what changed, and let the review and the gate decide")
+                break
+    return found
+
+
 def main():
     title = os.environ.get("PR_TITLE", "")
     body = os.environ.get("PR_BODY", "")
     if not title.strip():
         print("::error::lint-pr-text read no title, so a pass would mean nothing")
         return 1
-    text = f"{title}\n{body}"
-    found = []
-    if not PET.search(text):
-        found.append("the title and body name no PET item; add `PET-<n>` (Codex asks for it)")
-    lines = [("title", 1, title)] + [("body", n, l) for n, l in enumerate(body.splitlines(), 1)]
-    for where, line_no, line in lines:
-        for rx in CLAIMS:
-            if re.search(rx, line, re.I) and "lint-ok:" not in line:
-                found.append(f"{where} line {line_no} reads as an approval or review-skip claim ({rx!r}); "
-                             "state what changed, and let the review and the gate decide")
-                break
+    found = check(title, body)
     print(f"pr-text: read a {len(title)}-character title and a {len(body)}-character body, found {len(found)}")
     for f in found:
         print(f"::error::{f}")
