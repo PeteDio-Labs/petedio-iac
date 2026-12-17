@@ -2,6 +2,11 @@
 // repo's own .vscode settings still win for the workspace. Edits made in the browser to this file
 // are replaced on the next deploy.
 {
+  // Night mode: a dark theme that stays dark whatever the phone's appearance setting says. The built-in
+  // Default Dark Modern needs no extension.
+  "workbench.colorTheme": "Default Dark Modern",
+  "window.autoDetectColorScheme": false,
+  "workbench.preferredDarkColorTheme": "Default Dark Modern",
   // Bigger type and touch targets.
   "editor.fontSize": 18,
   "editor.lineHeight": 28,
@@ -18,7 +23,10 @@
   "workbench.startupEditor": "none",
   "workbench.statusBar.visible": false,
   "window.commandCenter": false,
-  "workbench.layoutControl.enabled": false,
+  // Title bar buttons at the top right: one tap shows or hides the Explorer side bar, the panel and the
+  // right-hand side bar, so the editor can take the whole width. Home Screen mode shows a title bar.
+  "workbench.layoutControl.enabled": true,
+  "workbench.layoutControl.type": "toggles",
   // Reading and typing on a narrow screen.
   "editor.wordWrap": "on",
   "editor.glyphMargin": false,
