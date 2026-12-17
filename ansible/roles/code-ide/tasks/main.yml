@@ -335,6 +335,12 @@
   changed_when: "'changed' in code_ide_settings.stdout"
 
 # --- origin firewall ---------------------------------------------------------------------
+- name: Require an IPv4 Ollama host for the firewall rule
+  ansible.builtin.assert:
+    that: code_ide_ollama_host is match('^[0-9]{1,3}(\\.[0-9]{1,3}){3}$')
+    fail_msg: "code_ide_ollama_url must name an IPv4 address, not '{{ code_ide_ollama_host }}'."
+    quiet: true
+
 - name: Write the nftables rules
   ansible.builtin.template:
     src: nftables.conf.j2
@@ -457,6 +463,65 @@
   failed_when: code_ide_conflicts.rc != 0 or code_ide_conflicts.stdout | length > 0
   check_mode: false  # lab-action: read-only
 
+- name: Check each blocked target answers root
+  ansible.builtin.command:
+    argv: [timeout, "3", bash, -c, "exec 3<>/dev/tcp/{{ item.host }}/{{ item.port }}"]
+  loop: "{{ code_ide_blocked_probes }}"
+  loop_control:
+    label: "{{ item.name }}"
+  changed_when: false
+  check_mode: false  # lab-action: read-only
+
+- name: Check the IDE user cannot reach the blocked targets
+  ansible.builtin.command:
+    argv:
+      - runuser
+      - -u
+      - "{{ code_ide_user }}"
+      - --
+      - timeout
+      - "3"
+      - bash
+      - -c
+      - "exec 3<>/dev/tcp/{{ item.host }}/{{ item.port }}"
+  loop: "{{ code_ide_blocked_probes }}"
+  loop_control:
+    label: "{{ item.name }}"
+  register: code_ide_blocked
+  changed_when: false
+  failed_when: code_ide_blocked.rc == 0
+  check_mode: false  # lab-action: read-only
+
+- name: Check the IDE user reaches Ollama
+  ansible.builtin.command:
+    argv:
+      - runuser
+      - -u
+      - "{{ code_ide_user }}"
+      - --
+      - timeout
+      - "3"
+      - bash
+      - -c
+      - "exec 3<>/dev/tcp/{{ code_ide_ollama_host }}/{{ code_ide_ollama_port }}"
+  changed_when: false
+  check_mode: false  # lab-action: read-only
+
+- name: Check the IDE user reaches public HTTPS
+  ansible.builtin.command:
+    argv:
+      - runuser
+      - -u
+      - "{{ code_ide_user }}"
+      - --
+      - timeout
+      - "5"
+      - bash
+      - -c
+      - "exec 3<>/dev/tcp/{{ code_ide_public_probe }}/443"
+  changed_when: false
+  check_mode: false  # lab-action: read-only
+
 - name: Report what the health check read
   ansible.builtin.debug:
     msg:
@@ -466,3 +531,8 @@
       - "deploy key reads {{ code_ide_repo_url }}: {{ code_ide_lsremote.stdout_lines | length }} ref(s)"
       - "IDE user can read the deploy key: no"
       - "conflicted files: 0"
+      - "root reaches Vault and pve03 (so the two lines below read the firewall, not a dead host): yes"
+      - "coder reaches Vault: no"
+      - "coder reaches pve03: no"
+      - "coder reaches Ollama: yes"
+      - "coder reaches {{ code_ide_public_probe }}:443: yes"

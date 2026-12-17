@@ -1,5 +1,6 @@
 #!/usr/sbin/nft -f
-# Managed by Ansible (roles/code-ide). Only cloudflared (and loopback) reaches code-server.
+# Managed by Ansible (roles/code-ide). Only cloudflared (and loopback) reaches code-server, and the
+# IDE user ({{ code_ide_user }}) reaches only DNS, Ollama and public HTTPS (PET-1065). root is not filtered.
 table inet code_ide
 delete table inet code_ide
 table inet code_ide {
@@ -8,5 +9,31 @@ table inet code_ide {
     tcp dport {{ code_ide_port }} iif "lo" accept
     tcp dport {{ code_ide_port }} ip saddr { {{ code_ide_allowed_sources | join(', ') }} } accept
     tcp dport {{ code_ide_port }} drop
+  }
+
+  # Only packets from a socket of the IDE user enter ide_out. Kernel-sent packets (ICMP replies, RSTs,
+  # IPv6 neighbour discovery) have no socket, so a skuid test cannot match them and they must never reach
+  # the final drop. output keeps policy accept for the same reason.
+  chain output {
+    type filter hook output priority 0; policy accept;
+    meta skuid {{ code_ide_user }} jump ide_out
+  }
+
+  chain ide_out {
+    oif "lo" accept
+    # code-server listens on 0.0.0.0, so its replies to cloudflared are IDE-user traffic. Admit them
+    # by source port and destination.
+    tcp sport {{ code_ide_port }} ip daddr { {{ code_ide_allowed_sources | join(', ') }} } accept
+    # Name resolution. Known residual: any private host's port 53 answers too.
+    udp dport 53 accept
+    tcp dport 53 accept
+    # The tutor.
+    ip daddr {{ code_ide_ollama_host }} tcp dport {{ code_ide_ollama_port }} accept
+    # Nothing else private, on IPv4 or IPv6.
+    ip daddr { 10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, 169.254.0.0/16, 100.64.0.0/10 } drop
+    ip6 daddr { fc00::/7, fe80::/10 } drop
+    # Public HTTPS: package registries, the extension marketplace.
+    tcp dport 443 accept
+    drop
   }
 }

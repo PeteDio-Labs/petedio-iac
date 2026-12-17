@@ -44,3 +44,5 @@ ansible-playbook playbooks/services/configure-code-ide.yml -e "@$TMP/extra.json"
 
 step "Done"
 echo "  Run it again: a converged host reports changed=0. Then open https://code.pdlab.dev."
+echo "  The health check must print: coder reaches Vault: no / coder reaches pve03: no / coder reaches Ollama: yes."
+echo "  A run that fails there stops before this line, so a missing line is a failure."
