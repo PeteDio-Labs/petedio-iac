@@ -34,6 +34,8 @@ def tree(**files):
         ".github/workflows/callee.yml": "on: workflow_call\njobs:\n  j:\n    permissions:\n      contents: read\n    runs-on: x\n    steps: []\n",
         ".github/workflows/caller.yml": "on: push\njobs:\n  c:\n    permissions:\n      contents: read\n    uses: ./.github/workflows/callee.yml\n",
         "scripts/a.sh": "echo\n",
+        "ansible/roles/base/tasks/main.yml":
+            "- name: Run as the IDE user\n  ansible.builtin.command:\n    expand_argument_vars: false\n    argv: [runuser, -u, coder, --, bash, -c, 'echo \"$HOME\"']\n",
         "m.tf": 'runtime = "python3.13"\n',
         "ansible/roles/metric-alerts/defaults/main.yml":
             "alerts:\n  - name: ok\n    expr: 'node_filesystem_avail_bytes{a=\"b\"} / node_filesystem_size_bytes{a=\"b\"} < 0.1 and node_filesystem_avail_bytes{a=\"b\"} < 5 * 1024'\n",
@@ -208,6 +210,16 @@ branch_case("secretfile: a copy of a secret dest with no mode is flagged",
 branch_case("secretfile: a copy of a secret dest with mode passes",
             {"ansible/roles/x/tasks/main.yml": "- name: Place\n  ansible.builtin.copy:\n    content: x\n    dest: /etc/app/api.token\n    mode: \"0600\"\n"},
             "secretfile: examined", 0)
+
+RU = "- name: Install as the IDE user\n  ansible.builtin.command:\n    argv:\n      - runuser\n      - -u\n      - coder\n      - --\n      - bash\n      - -c\n      - 'mkdir -p \"$HOME/x\"'\n"
+expect("expandvars: a runuser command with $HOME and no expand_argument_vars is flagged (iac#931)",
+       tree(**{"ansible/roles/x/tasks/main.yml": RU}), "runs runuser with an environment variable", 1)
+expect("expandvars: expand_argument_vars false as a module option passes",
+       tree(**{"ansible/roles/x/tasks/main.yml": RU.replace("    argv:\n", "    expand_argument_vars: false\n    argv:\n")}), "expandvars: examined 2, found 0", 0)
+expect("expandvars: expand_argument_vars false under args passes",
+       tree(**{"ansible/roles/x/tasks/main.yml": RU + "  args:\n    expand_argument_vars: false\n"}), "expandvars: examined 2, found 0", 0)
+expect("expandvars: a jq variable in lower case passes",
+       tree(**{"ansible/roles/x/tasks/main.yml": RU.replace('\\"$HOME/x\\"', "'.[$d]'").replace("'mkdir -p \"$HOME/x\"'", "'.[$d]'")}), "expandvars: examined 2, found 0", 0)
 
 # The real tree must pass, and must say what it read.
 rc, out = run(ROOT)
