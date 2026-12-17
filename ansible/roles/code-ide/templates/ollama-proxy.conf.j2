@@ -4,8 +4,10 @@
 # would protect nothing. This proxy limits what a stolen IDE session can ask instead: it listens on
 # loopback only, passes the few paths Continue uses, and rate-limits and bounds each request. The IDE
 # user cannot reach Ollama directly (the firewall's ide_out chain drops it), so this is the only way.
-limit_req_zone $binary_remote_addr zone=code_ide_chat:1m rate={{ code_ide_ollama_chat_per_minute }}r/m;
-limit_conn_zone $binary_remote_addr zone=code_ide_conn:1m;
+# One constant key, so the budget is shared by every connection. A per-address key would give the IDE user a
+# fresh budget from each loopback address (127.0.0.2, 127.0.0.3, ...), which any process can bind.
+limit_req_zone $server_name zone=code_ide_chat:1m rate={{ code_ide_ollama_chat_per_minute }}r/m;
+limit_conn_zone $server_name zone=code_ide_conn:1m;
 
 server {
     listen 127.0.0.1:{{ code_ide_ollama_proxy_port }};
