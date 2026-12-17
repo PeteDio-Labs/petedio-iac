@@ -542,15 +542,16 @@
   changed_when: false
   check_mode: false  # lab-action: read-only
 
+# The systemd module reads no unit properties, so these two reads use the command module.
 - name: Read the CPU quota systemd applied to the IDE slice
-  ansible.builtin.command: "systemctl show -p CPUQuotaPerSecUSec --value coding-ide.slice"  # noqa: command-instead-of-module  # the systemd module reads no unit properties
+  ansible.builtin.command: systemctl show -p CPUQuotaPerSecUSec --value coding-ide.slice  # noqa: command-instead-of-module
   register: code_ide_cpuquota
   changed_when: false
   failed_when: code_ide_cpuquota.stdout | trim in ['', 'infinity']
   check_mode: false  # lab-action: read-only
 
 - name: Read which slice each IDE unit runs in
-  ansible.builtin.command: "systemctl show -p Slice --value {{ item }}"  # noqa: command-instead-of-module  # the systemd module reads no unit properties
+  ansible.builtin.command: systemctl show -p Slice --value {{ item }}  # noqa: command-instead-of-module
   loop: ["code-server@{{ code_ide_user }}.service", coding-ide-sync.service]
   register: code_ide_slices
   changed_when: false
@@ -575,7 +576,8 @@
       - "deploy key reads {{ code_ide_repo_url }}: {{ code_ide_lsremote.stdout_lines | length }} ref(s)"
       - "IDE user can read the deploy key: no"
       - "conflicted files: 0"
-      - "IDE slice CPU quota: {{ code_ide_cpuquota.stdout | trim }}, cgroup cpu.max: {{ code_ide_cpumax.stdout | trim }}, code-server and the autosave job both run in it"
+      - "IDE slice CPU quota: {{ code_ide_cpuquota.stdout | trim }}, cgroup cpu.max: {{ code_ide_cpumax.stdout | trim }}"
+      - "code-server and the autosave job both run in coding-ide.slice"
       - "root reaches Vault and pve03 (so the two lines below read the firewall, not a dead host): yes"
       - "coder reaches Vault: no"
       - "coder reaches pve03: no"
