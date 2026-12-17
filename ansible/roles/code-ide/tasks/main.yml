@@ -29,6 +29,7 @@
       - git
       - jq
       - nftables
+      - nginx
       - openssh-client
       - unzip
     state: present
@@ -343,7 +344,7 @@
   register: code_ide_settings
   changed_when: "'changed' in code_ide_settings.stdout"
 
-# Cron and at start jobs under their own units, outside the code-server cgroup and its CPU cap. An allow
+# Cron and at start jobs under their own units, outside codeide.slice and its CPU cap. An allow
 # file with only root bars the IDE user from both, and is harmless where neither is installed.
 - name: Bar the IDE user from cron and at
   ansible.builtin.copy:
@@ -353,6 +354,34 @@
     group: root
     mode: "0644"
   loop: [cron.allow, at.allow]
+
+# --- the tutor's proxy -------------------------------------------------------------------
+# nginx runs as www-data, which the firewall does not filter, and listens on loopback only.
+- name: Remove nginx's default site, which listens on every address
+  ansible.builtin.file:
+    path: /etc/nginx/sites-enabled/default
+    state: absent
+  notify: Reload nginx
+
+- name: Write the Ollama proxy
+  ansible.builtin.template:
+    src: ollama-proxy.conf.j2
+    dest: /etc/nginx/conf.d/code-ide-ollama.conf
+    owner: root
+    group: root
+    mode: "0644"
+  notify: Reload nginx
+
+- name: Validate the nginx configuration
+  ansible.builtin.command: nginx -t
+  changed_when: false
+  check_mode: false  # lab-action: read-only
+
+- name: Enable nginx
+  ansible.builtin.systemd:
+    name: nginx
+    enabled: true
+    state: started
 
 # --- origin firewall ---------------------------------------------------------------------
 - name: Require an IPv4 Ollama host for the firewall rule
@@ -444,6 +473,24 @@
     (code_ide_ollama.json.models | map(attribute='name') | list | select('equalto', code_ide_tutor_model) | list | length) == 0
   check_mode: false  # lab-action: read-only
 
+- name: Check Ollama answers through the proxy and has the tutor model
+  ansible.builtin.uri:
+    url: "{{ code_ide_tutor_api_base }}/api/tags"
+    return_content: true
+  register: code_ide_proxy_tags
+  failed_when: >-
+    code_ide_proxy_tags.status != 200 or
+    (code_ide_proxy_tags.json.models | map(attribute='name') | list | select('equalto', code_ide_tutor_model) | list | length) == 0
+  check_mode: false  # lab-action: read-only
+
+- name: Check the proxy refuses a model pull
+  ansible.builtin.uri:
+    url: "{{ code_ide_tutor_api_base }}/api/pull"
+    method: POST
+    body: "{}"
+    status_code: 403
+  check_mode: false  # lab-action: read-only
+
 - name: Check the deploy key reaches the repo through the mirror
   ansible.builtin.command:  # noqa: command-instead-of-module  # the git module has no ls-remote
     argv: [git, "--git-dir={{ code_ide_mirror_dir }}", ls-remote, --exit-code, origin, HEAD]
@@ -512,7 +559,7 @@
   failed_when: code_ide_blocked.rc == 0
   check_mode: false  # lab-action: read-only
 
-- name: Check the IDE user reaches Ollama
+- name: Check the IDE user reaches the Ollama proxy
   ansible.builtin.command:
     argv:
       - runuser
@@ -523,7 +570,7 @@
       - "3"
       - bash
       - -c
-      - "exec 3<>/dev/tcp/{{ code_ide_ollama_host }}/{{ code_ide_ollama_port }}"
+      - "exec 3<>/dev/tcp/127.0.0.1/{{ code_ide_ollama_proxy_port }}"
   changed_when: false
   check_mode: false  # lab-action: read-only
 
@@ -587,5 +634,6 @@
       - "root reaches Vault and pve03 (so the two lines below read the firewall, not a dead host): yes"
       - "coder reaches Vault: no"
       - "coder reaches pve03: no"
-      - "coder reaches Ollama: yes"
+      - "coder reaches Ollama directly: no"
+      - "coder reaches Ollama: yes (through the loopback proxy, which refuses /api/pull)"
       - "coder reaches {{ code_ide_public_probe }}:443: yes"

@@ -35,14 +35,26 @@ code_ide_extensions:
 # container cannot reach it; switch apiBase when the gateway has a LAN listener and a bearer token.
 code_ide_ollama_url: http://192.168.50.246:11434
 code_ide_tutor_model: qwen3:8b
-# The firewall's output chain admits the IDE user to this host and port, derived from the URL above.
-# It must be an IPv4 address: nftables would resolve a name once, at load time.
+# The proxy's upstream, and the target the health check proves the IDE user cannot reach directly. Derived
+# from the URL above. It must be an IPv4 address, so the check cannot pass on a name that did not resolve.
 code_ide_ollama_host: "{{ code_ide_ollama_url | urlsplit('hostname') }}"
 # An https URL with no port would read 80 here: name the port in the URL.
 code_ide_ollama_port: "{{ code_ide_ollama_url | urlsplit('port') | default(80, true) }}"
 
-# PET-1065: what the IDE user may reach. DNS, the Ollama host and port above, and TCP 443 to a public
-# address. Everything private is dropped: RFC 1918, link-local, tailnet (CGNAT), IPv6 ULA. root is not
+# The tutor reaches Ollama only through a loopback proxy that this role runs (templates/ollama-proxy.conf.j2),
+# because Ollama has no login and a token the IDE user can read protects nothing. Continue's apiBase is the
+# proxy. The limits below bound what a stolen session can ask Qwen. Known residual: a request can name any
+# model Ollama holds, because the proxy reads no request body.
+code_ide_ollama_proxy_port: 11434
+code_ide_tutor_api_base: "http://127.0.0.1:{{ code_ide_ollama_proxy_port }}"
+code_ide_ollama_chat_per_minute: 30
+code_ide_ollama_chat_burst: 5
+code_ide_ollama_max_conn: 2
+code_ide_ollama_max_body: 1m
+code_ide_ollama_read_timeout: 300s
+
+# PET-1061: what the IDE user may reach: loopback, DNS and TCP 443 to a public
+# address. Ollama is reached through the proxy above, not directly. Everything private is dropped: RFC 1918, link-local, tailnet (CGNAT), IPv6 ULA. root is not
 # filtered, because the sync job pushes to GitHub as root.
 # Known residuals: a lab service published through Cloudflare (*.pdlab.dev) answers on public 443; a
 # private host's port 53 answers; and an IDE user who stops code-server and binds source port 8443 can
@@ -52,6 +64,7 @@ code_ide_ollama_port: "{{ code_ide_ollama_url | urlsplit('port') | default(80, t
 code_ide_blocked_probes:
   - { name: Vault, host: 192.168.50.223, port: 8200 }
   - { name: pve03, host: 192.168.50.10, port: 8006 }
+  - { name: Ollama directly, host: "{{ code_ide_ollama_host }}", port: "{{ code_ide_ollama_port }}" }
 # A public HTTPS host the IDE user must reach, which proves DNS and the 443 rule (bun install).
 code_ide_public_probe: registry.npmjs.org
 
