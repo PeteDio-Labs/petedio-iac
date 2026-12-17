@@ -610,14 +610,14 @@
 - name: Read the cgroup cpu.max of the IDE slice
   ansible.builtin.shell:
     cmd: |
-      set -o pipefail
+      set -euo pipefail
       cg=$(systemctl show -p ControlGroup --value codeide.slice)
       test -n "$cg"
       cat "/sys/fs/cgroup$cg/cpu.max"
     executable: /bin/bash
   register: code_ide_cpumax
   changed_when: false
-  failed_when: code_ide_cpumax.stdout.split()[0] == 'max'
+  failed_when: code_ide_cpumax.rc != 0 or code_ide_cpumax.stdout.split()[0] == 'max'
   check_mode: false  # lab-action: read-only
 
 - name: Report what the health check read
