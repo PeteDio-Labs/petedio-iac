@@ -64,5 +64,29 @@ check("every rule a pattern names exists in the lint scripts", all(p["rule"] in 
 with open(os.path.join(HERE, "..", "docs", "codex-findings.md"), encoding="utf-8") as fh:
     doc = fh.read()
 check("the catalog page names every rule a pattern names", all(f"`{p['rule']}`" in doc for p in pats if p.get("rule")))
+# A failed collection must not leave a cache that a later run would read as complete.
+import tempfile
+cache = os.path.join(tempfile.mkdtemp(), "cache.json")
+
+
+def partial(repos, state, days):
+    cs.ERRORS.append("repos/x/pulls: simulated failure")
+    return [{"repo": "petedio-iac", "n": 1, "state": "open", "head": "aaa", "limited": False, "reviews": []}]
+
+
+cs.collect = partial
+
+
+class A:
+    pass
+
+
+a = A()
+a.cache = cache
+import contextlib
+import io
+with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+    cs.cmd_catalog(a, ["petedio-iac"])
+check("a collection with errors writes no cache", not os.path.exists(cache) and bool(cs.ERRORS))
 print(f"{len(fails)} failed")
 sys.exit(1 if fails else 0)

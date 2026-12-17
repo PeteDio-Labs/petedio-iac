@@ -158,12 +158,18 @@ branch_case("argv: a secret header beside --data-binary @file is still flagged",
             {"scripts/a6.sh": H + 'curl -sS -H "Authorization: Bearer $GH_TOKEN" --data-binary @/tmp/body "$url"\n'}, "scripts/a6.sh:3", 1)
 branch_case("download: a release download with an Accept header and no checksum is flagged",
             {"scripts/d5.sh": H + 'curl -fsSL -H "Accept: application/octet-stream" -o /tmp/x.tgz https://example.com/x.tgz\n'}, "scripts/d5.sh:3", 1)
-branch_case("download: an authenticated API call that saves a response passes",
-            {"scripts/d6.sh": H + 'curl -sS -H "Authorization: Bearer $T" -o /tmp/r.json https://api.example.com/x\n'}, "download: examined", 0)
+branch_case("download: an authenticated artifact download with no checksum is flagged",
+            {"scripts/d6.sh": H + 'curl -sS -H "Authorization: Bearer $T" -o /tmp/tool https://api.example.com/x\n'}, "scripts/d6.sh:3", 1)
+branch_case("download: an authenticated installer piped to bash is flagged",
+            {"scripts/d7.sh": H + 'curl -sS -H "Authorization: Bearer $T" https://api.example.com/i.sh | bash\n'}, "scripts/d7.sh:3", 1)
+branch_case("download: an authenticated API call that saves a response may carry a waiver",
+            {"scripts/d8.sh": H + 'curl -sS -H "Authorization: Bearer $T" -o /tmp/r.json https://api.example.com/x  # lint-ok: JSON API response\n'}, "download: examined", 0)
 branch_case("secretfile: an unrelated mktemp does not protect a key write",
             {"scripts/s3.sh": H + 'd=$(mktemp -d)\necho "$KEY" > /etc/app/private.key\n'}, "scripts/s3.sh:4", 1)
 branch_case("secretfile: umask 007 leaves the file world-readable, so it is flagged",
             {"scripts/s4.sh": H + 'umask 007\necho "$KEY" > /etc/app/private.key\n'}, "scripts/s4.sh:4", 1)
+branch_case("secretfile: a restrictive umask that is later relaxed no longer protects the write",
+            {"scripts/s6.sh": H + 'umask 077\numask 022\necho "$KEY" > /etc/app/private.key\n'}, "scripts/s6.sh:5", 1)
 branch_case("secretfile: a umask set after the write does not count",
             {"scripts/s5.sh": H + 'echo "$KEY" > /etc/app/private.key\numask 077\n'}, "scripts/s5.sh:3", 1)
 branch_case("download: curl piped to bash is flagged",

@@ -148,7 +148,7 @@ def cmd_catalog(a, repos):
             prs = json.load(fh)
     else:
         prs = collect(repos, "all", 0)
-        if a.cache:
+        if a.cache and not ERRORS:  # a cache of a partial read would later pass as a complete one
             with open(a.cache, "w", encoding="utf-8") as fh:
                 json.dump(prs, fh)
     pats = patterns()
