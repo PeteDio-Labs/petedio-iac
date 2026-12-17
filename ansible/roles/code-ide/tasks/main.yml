@@ -534,7 +534,7 @@
   check_mode: false  # lab-action: read-only
 
 - name: Read the CPU quota systemd applied to the code-server unit
-  ansible.builtin.command: "systemctl show -p CPUQuotaPerSecUSec --value code-server@{{ code_ide_user }}"
+  ansible.builtin.command: "systemctl show -p CPUQuotaPerSecUSec --value code-server@{{ code_ide_user }}"  # noqa: command-instead-of-module  # the systemd module reads no unit properties
   register: code_ide_cpuquota
   changed_when: false
   failed_when: code_ide_cpuquota.stdout | trim in ['', 'infinity']
