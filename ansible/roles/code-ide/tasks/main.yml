@@ -121,6 +121,15 @@
     state: directory
     mode: "0755"
 
+- name: Write the IDE's CPU slice
+  ansible.builtin.template:
+    src: codeide-slice.j2
+    dest: /etc/systemd/system/codeide.slice
+    owner: root
+    group: root
+    mode: "0644"
+  notify: Restart code-server
+
 - name: Write the code-server unit override
   ansible.builtin.template:
     src: code-server-override.conf.j2
@@ -334,6 +343,17 @@
     expand_argument_vars: false
   register: code_ide_settings
   changed_when: "'changed' in code_ide_settings.stdout"
+
+# Cron and at start jobs under their own units, outside codeide.slice and its CPU cap. An allow
+# file with only root bars the IDE user from both, and is harmless where neither is installed.
+- name: Bar the IDE user from cron and at
+  ansible.builtin.copy:
+    dest: "/etc/{{ item }}"
+    content: "root\n"
+    owner: root
+    group: root
+    mode: "0644"
+  loop: [cron.allow, at.allow]
 
 # --- the tutor's proxy -------------------------------------------------------------------
 # nginx runs as www-data, which the firewall does not filter, and listens on loopback only.
@@ -569,6 +589,37 @@
   changed_when: false
   check_mode: false  # lab-action: read-only
 
+# The systemd module reads no unit properties, so these two reads use the command module.
+- name: Read the CPU quota systemd applied to the IDE slice
+  ansible.builtin.command: systemctl show -p CPUQuotaPerSecUSec --value codeide.slice  # noqa: command-instead-of-module
+  register: code_ide_cpuquota
+  changed_when: false
+  failed_when: code_ide_cpuquota.stdout | trim in ['', 'infinity']
+  check_mode: false  # lab-action: read-only
+
+- name: Read which slice each IDE unit runs in
+  ansible.builtin.command: systemctl show -p Slice --value {{ item }}  # noqa: command-instead-of-module
+  loop: ["code-server@{{ code_ide_user }}.service", coding-ide-sync.service]
+  register: code_ide_slices
+  changed_when: false
+  failed_when: code_ide_slices.stdout | trim != 'codeide.slice'
+  check_mode: false  # lab-action: read-only
+
+# cpu.max reads "max 100000" when no quota applies, for instance when the cpu controller is not delegated
+# inside the container. Anything else, such as "100000 100000", is a cap.
+- name: Read the cgroup cpu.max of the IDE slice
+  ansible.builtin.shell:
+    cmd: |
+      set -euo pipefail
+      cg=$(systemctl show -p ControlGroup --value codeide.slice)
+      test -n "$cg"
+      cat "/sys/fs/cgroup$cg/cpu.max"
+    executable: /bin/bash
+  register: code_ide_cpumax
+  changed_when: false
+  failed_when: code_ide_cpumax.rc != 0 or code_ide_cpumax.stdout.split()[0] == 'max'
+  check_mode: false  # lab-action: read-only
+
 - name: Report what the health check read
   ansible.builtin.debug:
     msg:
@@ -578,6 +629,8 @@
       - "deploy key reads {{ code_ide_repo_url }}: {{ code_ide_lsremote.stdout_lines | length }} ref(s)"
       - "IDE user can read the deploy key: no"
       - "conflicted files: 0"
+      - "IDE slice CPU quota: {{ code_ide_cpuquota.stdout | trim }}, cgroup cpu.max: {{ code_ide_cpumax.stdout | trim }}"
+      - "code-server and the autosave job both run in codeide.slice"
       - "root reaches Vault and pve03 (so the two lines below read the firewall, not a dead host): yes"
       - "coder reaches Vault: no"
       - "coder reaches pve03: no"

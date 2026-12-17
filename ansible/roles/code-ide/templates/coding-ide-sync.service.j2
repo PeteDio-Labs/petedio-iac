@@ -4,6 +4,10 @@ After=network-online.target
 
 [Service]
 Type=oneshot
+# The IDE user's git hooks run in this job, so it shares the IDE's CPU budget. A oneshot has no start timeout
+# by default, so give a runaway hook an end.
+Slice=codeide.slice
+TimeoutStartSec=10min
 # Root, because only root holds the deploy key. The script runs git as root only against the
 # root-owned mirror, and runs everything that touches the IDE user's repository as the IDE user.
 ExecStart=/usr/local/bin/coding-ide-sync
