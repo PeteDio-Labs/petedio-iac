@@ -17,7 +17,7 @@
   register: nvidia_driver_before
   changed_when: false
   failed_when: false
-  check_mode: false
+  check_mode: false  # lab-action: read-only
 
 - name: Decide whether the installer must run
   ansible.builtin.set_fact:
@@ -63,7 +63,22 @@
         executable: /bin/bash
       register: nvidia_nouveau_loaded
       changed_when: false
-      check_mode: false
+      check_mode: false  # lab-action: read-only
+
+    - name: Stop after the preparation, so the node reboots in a window
+      when:
+        - nvidia_driver_prepare_only | bool
+        - (nvidia_nouveau_loaded.stdout | int) > 0
+      block:
+        - name: Say what is left
+          ansible.builtin.debug:
+            msg: >-
+              {{ inventory_hostname }} is prepared: nouveau is blacklisted and the initramfs is rebuilt,
+              but nouveau is still loaded. Reboot the node in a window you chose, then run this play again.
+              Nothing was installed.
+
+        - name: End this host's run here
+          ansible.builtin.meta: end_host
 
     # Structured status from the API, not `pct list` and `qm list` text: the two print
     # their status in different columns, and a parse that misses one would count a
@@ -74,7 +89,7 @@
       loop: [lxc, qemu]
       register: nvidia_guests
       changed_when: false
-      check_mode: false
+      check_mode: false  # lab-action: read-only
 
     - name: Refuse a reboot that was not allowed
       when: (nvidia_nouveau_loaded.stdout | int) > 0

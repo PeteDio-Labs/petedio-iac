@@ -28,7 +28,13 @@ module "staging" {
   target_node      = "pve03"
   template_file_id = "local:vztmpl/debian-13-standard_13.6-1_amd64.tar.zst"
   ssh_public_key   = var.ssh_public_key
-  description      = "Staging copy of pdlab.dev (portfolio). Managed by Terraform; app by services/configure-staging.yml."
+
+  # False, so a reboot of pve03 does not start staging. staging-power.yml starts and stops this
+  # container on demand, and a node boot must not undo that clock (pve03 GPU reboot, 2026-12-18).
+  # An apply never starts or stops an existing container, so this changes onboot only.
+  start_on_boot = false
+
+  description = "Staging copy of pdlab.dev (portfolio). Managed by Terraform; app by services/configure-staging.yml."
 }
 
 output "staging_id" {

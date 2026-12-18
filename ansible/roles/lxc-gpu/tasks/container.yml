@@ -7,13 +7,13 @@
   ansible.builtin.command: pct config {{ lxc_gpu_ct.vmid }}
   register: lxc_gpu_conf
   changed_when: false
-  check_mode: false
+  check_mode: false  # lab-action: read-only
 
 - name: Read the container state ({{ lxc_gpu_ct.vmid }})
   ansible.builtin.command: pct status {{ lxc_gpu_ct.vmid }}
   register: lxc_gpu_status
   changed_when: false
-  check_mode: false
+  check_mode: false  # lab-action: read-only
 
 # Compare the path and the mode, each on its own. Proxmox stores the entry as
 # "devN: <path>,mode=0666" and may reorder the options, so a whole-line match would rewrite
@@ -42,7 +42,7 @@
   ansible.builtin.command: pct config {{ lxc_gpu_ct.vmid }} --current
   register: lxc_gpu_current
   changed_when: false
-  check_mode: false
+  check_mode: false  # lab-action: read-only
 
 - name: Find devices not in the running config ({{ lxc_gpu_ct.vmid }})
   ansible.builtin.set_fact:

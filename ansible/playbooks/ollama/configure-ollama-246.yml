@@ -1,6 +1,9 @@
 ---
 # ollama/configure-ollama-246.yml — bring Ollama up inside CT 246 on pve01. (PET-528)
 #
+# configure-ollama-252.yml imports this play for the container on pve03, with ollama_target and
+# ollama_allow_search set, so the two containers share one allowlist and one set of proofs.
+#
 # Run it after proxmox/configure-pve01.yml has passed both GPUs into the container. Run from
 # ansible/:
 #
@@ -11,19 +14,21 @@
 # which reads its secrets from Vault on the Mac.
 
 - name: Prepare the container
-  hosts: ollama
+  hosts: "{{ ollama_target | default('ollama') }}"
   become: true
   vars:
     # Every port the old host's ufw opened to the LAN alone: both Ollama lanes and
     # petedio-search. The allowlist loads before any of them starts.
-    ollama_allow_ports: "{{ [ollama_port | default(11434)] + (ollama_extra_instances | map(attribute='port') | list) + [8526] }}"
+    ollama_allow_ports: >-
+      {{ [ollama_port | default(11434)] + (ollama_extra_instances | map(attribute='port') | list)
+         + ([8526] if ollama_allow_search | default(true) | bool else []) }}
     ollama_allow_subnet: 192.168.50.0/24
     # Every unit that listens on one of those ports. Each gets a drop-in that requires the
     # allowlist, so none can start while the table is missing.
     ollama_allow_guarded_units: >-
       {{ [(ollama_service_name | default('ollama')) ~ '.service']
          + (ollama_extra_instances | map(attribute='name') | map('regex_replace', '$', '.service') | list)
-         + ['petedio-search.service'] }}
+         + (['petedio-search.service'] if ollama_allow_search | default(true) | bool else []) }}
   handlers:
     # reloaded, not restarted: a restart propagates through Requires= to every guarded
     # service. See the unit's header.
@@ -108,7 +113,7 @@
       ansible.builtin.command: nft list table inet ollama_allow
       register: ollama_allow_live
       changed_when: false
-      check_mode: false
+      check_mode: false  # lab-action: read-only
 
     - name: Assert the allowlist guards every port
       ansible.builtin.assert:
@@ -123,9 +128,7 @@
         name: nvidia-driver
       vars:
         nvidia_driver_mode: container
-        nvidia_driver_expected_uuids:
-          - "{{ ollama_coder_gpu }}"
-          - "{{ ollama_gemma_gpu }}"
+        nvidia_driver_expected_uuids: "{{ ollama_expected_uuids | default([ollama_coder_gpu, ollama_gemma_gpu]) }}"
 
 - name: Install Ollama and its pinned lanes
   ansible.builtin.import_playbook: ollama-service.yml
@@ -137,7 +140,7 @@
 # the Ollama units are installed. petedio-search.service arrives later with
 # scripts/deploy-search.sh, so a guarded unit that isn't loaded yet is reported, not failed.
 - name: Prove every installed guarded service requires the allowlist
-  hosts: ollama
+  hosts: "{{ ollama_target | default('ollama') }}"
   become: true
   tasks:
     # noqa reason: systemd_service fails on a unit that isn't installed, and
@@ -147,7 +150,7 @@
       loop: "{{ ollama_allow_guarded }}"
       register: ollama_allow_deps
       changed_when: false
-      check_mode: false
+      check_mode: false  # lab-action: read-only
 
     - name: Assert each loaded unit requires and follows the allowlist
       ansible.builtin.assert:

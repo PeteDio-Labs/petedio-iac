@@ -120,11 +120,10 @@
   register: nvidia_smi_out
   changed_when: false
 
-- name: Assert both GPUs are detected
-  ansible.builtin.assert:
-    that: nvidia_smi_out.stdout_lines | length >= 2
-    fail_msg: "Expected 2 GPUs (GTX 1660 SUPER + RTX 3060 Ti), found {{ nvidia_smi_out.stdout_lines | length }}: {{ nvidia_smi_out.stdout }}"
-    success_msg: "Both GPUs detected:\n{{ nvidia_smi_out.stdout }}"
+# ollama_expected_gpu_count is 2 for CT 246 and 1 for CT 252 (host_vars). The assertion lives in its
+# own file so tests/ollama-gpu-count.yml can run it on fixtures.
+- name: Assert the expected number of GPUs is detected
+  ansible.builtin.include_tasks: assert-gpu-count.yml
 
 # ── Ollama ────────────────────────────────────────────────────────────────────
 - name: Check current Ollama version
@@ -138,12 +137,15 @@
     url: "{{ ollama_install_script_url }}"
     dest: /tmp/ollama-install.sh
     mode: '0755'
+    checksum: "sha256:{{ ollama_install_script_sha256 }}"
   when: ollama_update_enabled | bool
 
 - name: Update Ollama via official installer
   ansible.builtin.shell: /tmp/ollama-install.sh
   args:
     executable: /bin/sh
+  environment:
+    OLLAMA_VERSION: "{{ ollama_version }}"
   register: ollama_install_result
   changed_when: true
   when: ollama_update_enabled | bool

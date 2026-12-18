@@ -1,0 +1,24 @@
+---
+# One case of tests/ollama-gpu-count.yml. It runs the assertion, records whether it passed, and fails
+# when that differs from what the case expects. A null count stands for "not set", which means 2.
+- name: "Run the assertion: {{ gpu_case.name }}"
+  vars:
+    nvidia_smi_out: "{{ gpu_case.out }}"
+    ollama_expected_gpu_count: "{{ gpu_case.count }}"
+  block:
+    - name: Include the assertion
+      ansible.builtin.include_tasks: "{{ gpu_task_file }}"
+
+    - name: Record a pass
+      ansible.builtin.set_fact:
+        gpu_passed: true
+  rescue:
+    - name: Record a failure
+      ansible.builtin.set_fact:
+        gpu_passed: false
+
+- name: "Check the result against the case: {{ gpu_case.name }}"
+  ansible.builtin.assert:
+    that: gpu_passed == gpu_case.passes
+    fail_msg: "Case '{{ gpu_case.name }}': the assertion {{ 'passed' if gpu_passed else 'failed' }}, and the case expected the opposite."
+    quiet: true

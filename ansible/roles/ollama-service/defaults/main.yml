@@ -15,7 +15,14 @@ ollama_service_name: ollama
 # True on a bare-metal host: WoL, no-sleep and the Ubuntu NVIDIA 550 packages. False in
 # an LXC, where the node owns the hardware (PET-528).
 ollama_manage_host: true
-ollama_install_script_url: https://ollama.com/install.sh
+# The installer is pinned twice: the script is fetched from the tag in ollama's repository and must match
+# the SHA-256 below, and the script installs exactly ollama_version through OLLAMA_VERSION. Both move
+# together. To upgrade, read the new tag's scripts/install.sh, change the version and the checksum in one
+# commit, and say what the diff of the script changed. The script still downloads the release archive from
+# ollama.com and does not verify it, which a checksum here cannot cover.
+ollama_version: "0.40.24"
+ollama_install_script_url: "https://raw.githubusercontent.com/ollama/ollama/v{{ ollama_version }}/scripts/install.sh"
+ollama_install_script_sha256: "17659c2456c9e65a3b11056b76da51774911cb822f47bf44f7f3ecc0c40528a8"
 ollama_update_enabled: true
 
 # Bind to all interfaces so LAN dev machines and the CI runner can reach Ollama.

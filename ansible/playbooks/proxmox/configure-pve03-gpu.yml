@@ -1,0 +1,91 @@
+---
+# proxmox/configure-pve03-gpu.yml — put pve03's RTX 3050 Mobile in the GPU pool. (Pedro, 2026-12-18)
+#
+# The card is the last-resort lane: llm-gateway tries the laptop, then the 3060 Ti on CT 246, and falls
+# to ollama-252 on this card when both are down. pve03 holds Vault, Postgres, Plane and the runners,
+# so the play never reboots it. It runs twice, with a reboot in a window someone chose between the runs:
+#
+#   1. First run. nouveau holds the card, so the play installs the build tools, blacklists nouveau,
+#      rebuilds the initramfs and stops with "prepared". It changes nothing a running guest can see.
+#   2. A reboot of pve03, taken as a Host step (docs/runbooks/pve03-gpu-lane.md). Not by this play,
+#      and not from the runner: runner-232 is a guest of pve03 and would die with the node.
+#   3. Second run, same command. nouveau is gone, so the play installs the pinned driver with DKMS,
+#      creates the device nodes, asserts one card, and passes it into CT 252.
+#
+#   ansible-playbook playbooks/proxmox/configure-pve03-gpu.yml --check
+#   ansible-playbook playbooks/proxmox/configure-pve03-gpu.yml
+#
+# WHAT IT REFUSES. It stops before it changes anything when the cluster is not quorate with three
+# nodes, because the reboot leaves two. It stops when staging-249 is set to start on boot, because the
+# reboot would start it (environments/homelab/staging.tf sets onboot off, so merge and apply that first).
+# The nvidia-driver role itself refuses to reboot a node that runs a guest.
+
+- name: Configure pve03's GPU
+  hosts: pve03
+  become: true
+
+  vars:
+    pve03_gpu_ct: 252
+    # Only the card pve03 has. The role's default list names two cards.
+    pve03_gpu_devices:
+      - /dev/nvidia0
+      - /dev/nvidiactl
+      - /dev/nvidia-uvm
+      - /dev/nvidia-uvm-tools
+
+  pre_tasks:
+    # Reads the cluster and staging-249 and fails when either read cannot be made, or the answer is not safe for a
+    # reboot. tests/pve03-gpu-preflight.yml runs the assertions on fixtures.
+    - name: Check that a reboot of pve03 is safe
+      ansible.builtin.include_role:
+        name: pve03-gpu-preflight
+
+  tasks:
+    - name: Install the NVIDIA driver on the node, or prepare for the reboot
+      ansible.builtin.include_role:
+        name: nvidia-driver
+      vars:
+        nvidia_driver_mode: host
+        nvidia_driver_prepare_only: true
+        # The one card. Its UUID is not known before the first read-back, so the role asserts the
+        # driver version on every card, and the next task asserts there is exactly one.
+        nvidia_driver_expected_uuids: []
+
+    - name: Read the cards back
+      when: not ansible_check_mode
+      ansible.builtin.command: nvidia-smi -L
+      register: pve03_cards
+      changed_when: false
+
+    - name: Assert the node sees exactly the RTX 3050
+      when: not ansible_check_mode
+      ansible.builtin.assert:
+        that:
+          - pve03_cards.stdout_lines | length == 1
+          - pve03_cards.stdout is search('3050')
+        fail_msg: "nvidia-smi -L on pve03 said {{ pve03_cards.stdout_lines }}. Expected one RTX 3050."
+        success_msg: "{{ pve03_cards.stdout_lines | first }}"
+
+    - name: Check whether CT 252 exists yet
+      ansible.builtin.command: pct status {{ pve03_gpu_ct }}
+      register: pve03_ct
+      changed_when: false
+      failed_when: false
+      check_mode: false  # lab-action: read-only
+
+    - name: Pass the card into CT 252
+      when: pve03_ct.rc == 0
+      ansible.builtin.include_role:
+        name: lxc-gpu
+      vars:
+        lxc_gpu_allow_restart: true
+        lxc_gpu_containers:
+          - vmid: "{{ pve03_gpu_ct }}"
+            devices: "{{ pve03_gpu_devices }}"
+
+    - name: Report a missing CT 252
+      when: pve03_ct.rc != 0
+      ansible.builtin.fail:
+        msg: >-
+          The driver is in place, but CT 252 does not exist yet, so no GPU was passed through.
+          Merge the Terraform change that declares ollama-252, let apply-on-merge create it, then run this play again.

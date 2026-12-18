@@ -1,0 +1,24 @@
+---
+# One case of tests/pve03-gpu-preflight.yml. It runs the production assertions on the case's fixtures, records whether they
+# passed, and fails when that differs from what the case expects.
+- name: "Run the assertions: {{ pf_case.name }}"
+  vars:
+    pve03_pvecm: "{{ pf_case.pvecm }}"
+    pve03_staging: "{{ pf_case.staging }}"
+  block:
+    - name: Include the assertions
+      ansible.builtin.include_tasks: "{{ playbook_dir }}/../roles/pve03-gpu-preflight/tasks/assert.yml"
+
+    - name: Record a pass
+      ansible.builtin.set_fact:
+        pf_passed: true
+  rescue:
+    - name: Record a failure
+      ansible.builtin.set_fact:
+        pf_passed: false
+
+- name: "Check the result against the case: {{ pf_case.name }}"
+  ansible.builtin.assert:
+    that: pf_passed == pf_case.passes
+    fail_msg: "Case '{{ pf_case.name }}': the preflight {{ 'passed' if pf_passed else 'failed' }}, and the case expected the opposite."
+    quiet: true

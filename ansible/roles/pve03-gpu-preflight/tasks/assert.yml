@@ -1,0 +1,24 @@
+---
+# Reads pve03_pvecm and pve03_staging, the registered results of the two reads in main.yml.
+- name: Assert pve03 is in a quorate cluster of three nodes
+  ansible.builtin.assert:
+    that:
+      - pve03_pvecm.rc == 0
+      - pve03_pvecm.stdout is search('Quorate:\s+Yes')
+      - pve03_pvecm.stdout is search('Nodes:\s+3')
+    fail_msg: >-
+      pve03 is not in a quorate cluster of three nodes, or pvecm could not be read (rc {{ pve03_pvecm.rc }}), so a reboot
+      would leave less than quorum. pvecm said:
+      {{ pve03_pvecm.stdout_lines | default([]) | select('search', 'Quorate|Nodes|Expected') | list }}
+    quiet: true
+
+- name: Assert staging-249 does not start on boot
+  ansible.builtin.assert:
+    that:
+      - pve03_staging.rc == 0
+      - pve03_staging.stdout is not search('(?m)^onboot:\s*1\s*$')
+    fail_msg: >-
+      Either staging-249's config could not be read (pct config 249 returned {{ pve03_staging.rc }}), or it is set to
+      start on boot, so the reboot would start it and restart its 24-hour clock. A config that cannot be read is not a
+      pass. Merge and apply environments/homelab/staging.tf (start_on_boot = false) first.
+    quiet: true

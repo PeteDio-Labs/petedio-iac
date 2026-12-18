@@ -1,0 +1,17 @@
+---
+# ollama/configure-ollama-252.yml — bring Ollama up inside CT 252 on pve03, on the RTX 3050 Mobile.
+#
+# Run it after proxmox/configure-pve03-gpu.yml has installed the driver and passed the card into the
+# container, and after the card's UUID is in host_vars/ollama-252.yml. From ansible/:
+#
+#   ansible-playbook playbooks/ollama/configure-ollama-252.yml
+#
+# It runs the same plays as configure-ollama-246.yml against the `ollama_pve03` group: the LAN
+# allowlist, the NVIDIA userspace that matches pve03's module, the service, and the model. The group
+# is separate because the plays that name `ollama` converge CT 246, and this container must not
+# join them. A model pull needs the internet, so the play cannot run while pve03 has no route out.
+
+- name: Converge Ollama on CT 252
+  ansible.builtin.import_playbook: configure-ollama-246.yml
+  vars:
+    ollama_target: ollama_pve03

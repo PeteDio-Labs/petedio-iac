@@ -1,0 +1,42 @@
+# pve03-gpu-preflight.yml — the reboot preflight fails on a read it could not make.
+#
+# Runs on localhost. Run it from `ansible/`:
+#
+#   ansible-playbook tests/pve03-gpu-preflight.yml
+#
+# WHAT THIS EXISTS TO CATCH. Codex's P1 on PET-1067: the staging-249 check accepted every nonzero return code from
+# `pct config 249`, so a failed read passed as "staging does not start on boot". Each case runs
+# roles/pve03-gpu-preflight/tasks/assert.yml on fixtures of the two reads:
+#
+#   1. three quorate nodes, staging onboot 0: passes.      2. staging with no onboot line: passes.
+#   3. staging onboot 1: fails.                            4. staging config not readable (rc 2): fails.
+#   5. pvecm not readable (rc 1): fails.                   6. two nodes: fails.
+---
+- name: The pve03 reboot preflight, roles/pve03-gpu-preflight/tasks/assert.yml
+  hosts: localhost
+  gather_facts: false
+  become: false
+  vars:
+    ok_pvecm: { rc: 0, stdout: "Nodes:            3\nQuorate:          Yes", stdout_lines: [] }
+    ok_staging: { rc: 0, stdout: "onboot: 0\nhostname: staging-249" }
+    cases:
+      - { name: all safe, pvecm: "{{ ok_pvecm }}", staging: "{{ ok_staging }}", passes: true }
+      - { name: no onboot line, pvecm: "{{ ok_pvecm }}", staging: { rc: 0, stdout: "hostname: staging-249" }, passes: true }
+      - { name: onboot 1, pvecm: "{{ ok_pvecm }}", staging: { rc: 0, stdout: "hostname: staging-249\nonboot: 1" }, passes: false }
+      - { name: staging not readable, pvecm: "{{ ok_pvecm }}", staging: { rc: 2, stdout: "" }, passes: false }
+      - { name: pvecm not readable, pvecm: { rc: 1, stdout: "", stdout_lines: [] }, staging: "{{ ok_staging }}", passes: false }
+      - name: two nodes
+        pvecm: { rc: 0, stdout: "Nodes:            2\nQuorate:          Yes", stdout_lines: [] }
+        staging: "{{ ok_staging }}"
+        passes: false
+  tasks:
+    - name: Run every case
+      ansible.builtin.include_tasks: cases/pve03-gpu-preflight-case.yml
+      loop: "{{ cases }}"
+      loop_control:
+        loop_var: pf_case
+        label: "{{ pf_case.name }}"
+
+    - name: Say what was examined
+      ansible.builtin.debug:
+        msg: "Examined {{ cases | length }} cases: the preflight passed and failed as expected on each."

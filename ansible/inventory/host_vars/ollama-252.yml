@@ -1,0 +1,51 @@
+---
+# ollama-252 — Ollama on pve03's RTX 3050 Mobile (about 4 GB). The last-resort lane of the GPU pool,
+# declared in environments/homelab/ollama-pve03.tf. The card reaches it through roles/lxc-gpu, run
+# by proxmox/configure-pve03-gpu.yml, and the service comes from ollama/configure-ollama-252.yml.
+ansible_user: root
+ansible_ssh_private_key_file: ~/.ssh/id_ed25519_ansible
+
+# The node owns the hardware, as for ollama-246, and the nftables allowlist replaces ufw.
+ollama_manage_host: false
+ollama_firewall_enabled: false
+search_manage_ufw: false
+
+# One model, small enough to sit in about 4 GB with its context. A 3B to 4B model at 4-bit is
+# 2 to 2.5 GB, so qwen3:4b leaves room for an 8K context. This is a choice, not a measurement: the
+# benchmark on PET-1065 decides it before the pull. The pool sends it short jobs whose output must
+# pass the same schema check as 8B, or the skill falls to its template.
+ollama_coder_model: "qwen3:4b"
+
+# The card's UUID, from `nvidia-smi -L` on pve03 after the driver play. Until it is filled, the
+# ollama-service role refuses to apply, so a lane never starts on the wrong card.
+ollama_coder_gpu: "REPLACE_WITH_UUID_FROM_nvidia-smi_-L_ON_PVE03"
+
+ollama_base_models:
+  - "{{ ollama_coder_model }}"
+
+# The pinned card, a q8_0 KV cache and an 8K context, as the 3060 Ti lane on CT 246 does. keep_alive
+# is 10 minutes here, not forever: the lane idles until both others fail, and 4 GB is too small to
+# hold a model for a lane that is rarely used.
+ollama_extra_env:
+  - "CUDA_VISIBLE_DEVICES={{ ollama_coder_gpu }}"
+  - "OLLAMA_FLASH_ATTENTION=1"
+  - "OLLAMA_KV_CACHE_TYPE=q8_0"
+  - "OLLAMA_CONTEXT_LENGTH=8192"
+  - "OLLAMA_KEEP_ALIVE=10m"
+
+ollama_extra_instances: []
+
+# No resident model: the lane loads on first use.
+ollama_resident_models: []
+
+ssh_ca_root_extra_principals: []
+
+# One card, so the userspace install asserts one UUID. The 246 play's default names two.
+# The card count roles/ollama-service asserts. CT 246 holds two, so the default there is 2.
+ollama_expected_gpu_count: 1
+
+ollama_expected_uuids:
+  - "{{ ollama_coder_gpu }}"
+
+# petedio-search lives on CT 246 only, so its port and unit stay out of this container's allowlist.
+ollama_allow_search: false
