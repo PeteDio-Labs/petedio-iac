@@ -34,39 +34,11 @@
       - /dev/nvidia-uvm-tools
 
   pre_tasks:
-    - name: Read the cluster membership
-      ansible.builtin.command: pvecm status
-      register: pve03_pvecm
-      changed_when: false
-      failed_when: false
-      check_mode: false  # lab-action: read-only
-
-    - name: Assert pve03 is in a quorate cluster of three nodes
-      ansible.builtin.assert:
-        that:
-          - pve03_pvecm.rc == 0
-          - pve03_pvecm.stdout is search('Quorate:\s+Yes')
-          - pve03_pvecm.stdout is search('Nodes:\s+3')
-        fail_msg: >-
-          pve03 is not in a quorate cluster of three nodes, so a reboot would leave less than quorum.
-          pvecm said: {{ pve03_pvecm.stdout_lines | default([]) | select('search', 'Quorate|Nodes|Expected') | list }}
-        quiet: true
-
-    - name: Read staging-249's config
-      ansible.builtin.command: pct config 249
-      register: pve03_staging
-      changed_when: false
-      failed_when: false
-      check_mode: false  # lab-action: read-only
-
-    - name: Assert staging-249 does not start on boot
-      ansible.builtin.assert:
-        that:
-          - pve03_staging.rc != 0 or pve03_staging.stdout is not search('(?m)^onboot:\s*1\s*$')
-        fail_msg: >-
-          staging-249 is set to start on boot, so the reboot would start it and restart its 24-hour clock.
-          Merge and apply environments/homelab/staging.tf (start_on_boot = false) first.
-        quiet: true
+    # Reads the cluster and staging-249 and fails when either read cannot be made, or the answer is not safe for a
+    # reboot. tests/pve03-gpu-preflight.yml runs the assertions on fixtures.
+    - name: Check that a reboot of pve03 is safe
+      ansible.builtin.include_role:
+        name: pve03-gpu-preflight
 
   tasks:
     - name: Install the NVIDIA driver on the node, or prepare for the reboot

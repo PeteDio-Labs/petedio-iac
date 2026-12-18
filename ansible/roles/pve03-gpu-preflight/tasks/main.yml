@@ -1,0 +1,19 @@
+---
+# pve03-gpu-preflight — what must hold before pve03 is prepared for a reboot (PET-1067).
+# The reads are here and the assertions are in assert.yml, so tests/pve03-gpu-preflight.yml can run them on fixtures.
+- name: Read the cluster membership
+  ansible.builtin.command: pvecm status
+  register: pve03_pvecm
+  changed_when: false
+  failed_when: false
+  check_mode: false  # lab-action: read-only
+
+- name: Read staging-249's config
+  ansible.builtin.command: pct config 249
+  register: pve03_staging
+  changed_when: false
+  failed_when: false
+  check_mode: false  # lab-action: read-only
+
+- name: Assert the reads are safe for a reboot
+  ansible.builtin.include_tasks: assert.yml
