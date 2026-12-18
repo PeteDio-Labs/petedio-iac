@@ -43,9 +43,9 @@ and the lab's public address. Read the Kuma `vault` monitor after the node retur
 
 1. Run `lab_verify` and compare it with the baseline. Check that `lsmod | grep nouveau` prints nothing on pve03. Look at quorum, `vault-223`, `postgres-rds-231`,
    `plane-235` and the runners.
-2. Run `configure-lxc-features.yml` as a Host step, so CT 252 has `nesting` before its service starts. Then run `playbook_apply` for `configure-pve03-gpu.yml` again, after your tap. Nouveau is gone, so the play installs
+2. Run `configure-lxc-features.yml` as a Host step with `-e lxc_features_allow_restart_pending=true`. Terraform started CT 252 without `nesting`, so the play writes it and cannot apply it to the running container. Without that variable the play fails its last assertion. The next step restarts CT 252, which applies it. Then run `playbook_apply` for `configure-pve03-gpu.yml` again, after your tap. Nouveau is gone, so the play installs
    driver 580.178.04 with DKMS, creates the device nodes, asserts that `nvidia-smi -L` shows one RTX 3050, and passes
-   the card into CT 252. CT 252 restarts once to take the devices.
+   the card into CT 252. CT 252 restarts once to take the devices, which also applies `nesting`. Run `configure-lxc-features.yml` once more, without the variable, as the read-back: it must report CT 252 running with its features.
 3. Copy the card's UUID from `nvidia-smi -L` into `ansible/inventory/host_vars/ollama-252.yml`, as
    `ollama_coder_gpu`, in a small PR. Until then the Ollama play refuses to run.
 4. From the Mac, run `ansible-playbook playbooks/ollama/configure-ollama-252.yml`. It pulls the model, so the

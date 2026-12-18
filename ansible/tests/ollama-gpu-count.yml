@@ -1,0 +1,39 @@
+# ollama-gpu-count.yml — the GPU-count assertion accepts one card on CT 252 and still demands two on CT 246.
+#
+# Runs on localhost. Run it from `ansible/`:
+#
+#   ansible-playbook tests/ollama-gpu-count.yml
+#
+# WHAT THIS EXISTS TO CATCH. Codex's P1 on PET-1067: roles/ollama-service asserted two cards
+# unconditionally, so configure-ollama-252.yml, whose container holds one, would fail before it installed
+# Ollama. The four cases run roles/ollama-service/tasks/assert-gpu-count.yml on fixtures of nvidia-smi output:
+#
+#   1. two cards, no count set: passes (CT 246).
+#   2. one card, no count set: fails (CT 246 lost a card).
+#   3. one card, count 1: passes (CT 252).
+#   4. zero cards, count 1: fails (CT 252 lost its card).
+---
+- name: The ollama-service GPU-count assertion, roles/ollama-service/tasks/assert-gpu-count.yml
+  hosts: localhost
+  gather_facts: false
+  become: false
+  vars:
+    two: { stdout: "0, GTX 1660 SUPER, GPU-a\n1, RTX 3060 Ti, GPU-b", stdout_lines: ["0, GTX 1660 SUPER, GPU-a", "1, RTX 3060 Ti, GPU-b"] }
+    one: { stdout: "0, RTX 3050, GPU-c", stdout_lines: ["0, RTX 3050, GPU-c"] }
+    zero: { stdout: "", stdout_lines: [] }
+    gpu_task_file: "{{ playbook_dir }}/../roles/ollama-service/tasks/assert-gpu-count.yml"
+  tasks:
+    - name: Run the assertion on each fixture and record whether it passed
+      ansible.builtin.include_tasks: cases/ollama-gpu-count-case.yml
+      loop:
+        - { name: two cards, default count, out: "{{ two }}", count: ~, passes: true }
+        - { name: one card, default count, out: "{{ one }}", count: ~, passes: false }
+        - { name: one card, count 1, out: "{{ one }}", count: 1, passes: true }
+        - { name: no card, count 1, out: "{{ zero }}", count: 1, passes: false }
+      loop_control:
+        loop_var: gpu_case
+        label: "{{ gpu_case.name }}"
+
+    - name: Say what was examined
+      ansible.builtin.debug:
+        msg: "Examined 4 cases: the assertion passed and failed as expected on each."

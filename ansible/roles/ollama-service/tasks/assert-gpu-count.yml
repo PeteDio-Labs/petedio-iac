@@ -1,0 +1,10 @@
+---
+# Reads nvidia_smi_out. Fails unless nvidia-smi listed at least ollama_expected_gpu_count cards; the
+# default of 2 is CT 246's GTX 1660 SUPER and RTX 3060 Ti, and CT 252 sets 1 for its RTX 3050.
+- name: Assert the expected number of GPUs is detected
+  ansible.builtin.assert:
+    that: nvidia_smi_out.stdout_lines | length >= (ollama_expected_gpu_count | default(2, true) | int)
+    fail_msg: >-
+      Expected {{ ollama_expected_gpu_count | default(2, true) }} GPU(s), found
+      {{ nvidia_smi_out.stdout_lines | length }}: {{ nvidia_smi_out.stdout }}
+    success_msg: "{{ nvidia_smi_out.stdout_lines | length }} GPU(s) detected:\n{{ nvidia_smi_out.stdout }}"

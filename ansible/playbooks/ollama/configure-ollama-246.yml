@@ -19,7 +19,9 @@
   vars:
     # Every port the old host's ufw opened to the LAN alone: both Ollama lanes and
     # petedio-search. The allowlist loads before any of them starts.
-    ollama_allow_ports: "{{ [ollama_port | default(11434)] + (ollama_extra_instances | map(attribute='port') | list) + ([8526] if ollama_allow_search | default(true) else []) }}"
+    ollama_allow_ports: >-
+      {{ [ollama_port | default(11434)] + (ollama_extra_instances | map(attribute='port') | list)
+         + ([8526] if ollama_allow_search | default(true) else []) }}
     ollama_allow_subnet: 192.168.50.0/24
     # Every unit that listens on one of those ports. Each gets a drop-in that requires the
     # allowlist, so none can start while the table is missing.

@@ -41,6 +41,9 @@ ollama_resident_models: []
 ssh_ca_root_extra_principals: []
 
 # One card, so the userspace install asserts one UUID. The 246 play's default names two.
+# The card count roles/ollama-service asserts. CT 246 holds two, so the default there is 2.
+ollama_expected_gpu_count: 1
+
 ollama_expected_uuids:
   - "{{ ollama_coder_gpu }}"
 
