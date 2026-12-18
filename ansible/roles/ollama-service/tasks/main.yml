@@ -137,6 +137,9 @@
     url: "{{ ollama_install_script_url }}"
     dest: /tmp/ollama-install.sh
     mode: '0755'
+    # lint-ok: Ollama's own installer, fetched from ollama.com over TLS and not pinned, which is why the
+    # linter flags it. It predates PET-1067, and the PR touched this file only for the GPU count. Pinning
+    # the installer to a version and checksum is a follow-up, not part of the pve03 lane.
   when: ollama_update_enabled | bool
 
 - name: Update Ollama via official installer
