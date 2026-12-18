@@ -11,7 +11,9 @@ Type=oneshot
 RemainAfterExit=yes
 # nvidia-smi run as root creates /dev/nvidiactl and one /dev/nvidiaN per card.
 # nvidia-modprobe -u creates /dev/nvidia-uvm and /dev/nvidia-uvm-tools.
-ExecStart=/usr/bin/nvidia-smi -pm 1
+# The leading dash lets a card that refuses persistence mode (a laptop GPU may) skip it, so the
+# next line still creates /dev/nvidia-uvm.
+ExecStart=-/usr/bin/nvidia-smi -pm 1
 ExecStart=/usr/bin/nvidia-modprobe -u -c 0
 
 [Install]
