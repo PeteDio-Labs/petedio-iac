@@ -126,6 +126,9 @@ lxc_features_declared:
   # sandboxed, so systemd builds mount namespaces: nesting. Nothing here runs Docker, so
   # no keyctl. The GPU device nodes are roles/lxc-gpu's, not a feature flag.
   "246": { nesting: "1" }                # ollama-246 — Ollama (both GPUs) + petedio-search
+  # ollama-252 on pve03: Debian 13, systemd 257, like 246 and for the same reason. The GPU device node
+  # entries are roles/lxc-gpu's.
+  "252": { nesting: "1" }                # ollama-252 — Ollama on the RTX 3050 Mobile (last-resort lane)
   # bazarr-222 on pve03 (PET-852), Debian 13, systemd 257. Bazarr runs as a plain unit, but
   # the three mount units fail without nesting, as in 231 and 237. Nothing here runs
   # Docker, so no keyctl. petedio-media-iac's scripts/lxc-mounts-222.sh sets nesting=1 at

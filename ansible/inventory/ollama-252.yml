@@ -1,0 +1,13 @@
+# ollama-pve03 — the small Ollama container on pve03's RTX 3050 Mobile, LXC 252, declared in
+# environments/homelab/ollama-pve03.tf. Its own group and file, deliberately: the plays that
+# target the `ollama` group converge CT 246, and this container must not be reached by them.
+# ollama/configure-ollama-252.yml names this group. ansible.cfg loads the whole directory.
+all:
+  children:
+    ollama_pve03:
+      vars:
+        ansible_user: root
+        ansible_ssh_private_key_file: ~/.ssh/id_ed25519_ansible
+      hosts:
+        ollama-252:
+          ansible_host: 192.168.50.252

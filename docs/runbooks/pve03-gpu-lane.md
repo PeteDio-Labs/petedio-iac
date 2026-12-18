@@ -1,0 +1,67 @@
+# pve03 GPU lane (ollama-252)
+
+This runbook puts pve03's RTX 3050 Mobile in the GPU pool as the last-resort lane (PET-1067).
+llm-gateway tries the laptop, then the 3060 Ti on CT 246, and uses this card when both are down.
+The change needs one reboot of pve03, which holds 29 of the lab's 30 guests. A tap gates the reboot.
+
+## What changes
+
+| Piece | Where | Who runs it |
+|---|---|---|
+| CT 252 `ollama-252`, and `staging-249` set to stay off at boot | `environments/homelab/ollama-pve03.tf`, `staging.tf` | apply on merge |
+| Nouveau blacklist and initramfs, then the pinned driver with DKMS | `playbooks/proxmox/configure-pve03-gpu.yml` | `lab-action.yml` `playbook_apply`, two runs |
+| The reboot | a Host step (Mac) | you, by a tap |
+| Card passed into CT 252, with `nesting` | `roles/lxc-gpu`, `roles/lxc-features` | the same play |
+| Ollama, the allowlist and the model inside CT 252 | `playbooks/ollama/configure-ollama-252.yml` | the Mac, because the runner cannot reach guests |
+
+## Before the reboot
+
+1. Merge this change, so apply-on-merge creates CT 252 and sets `onboot` off on `staging-249`.
+2. Run `playbook_check` for `proxmox/configure-pve03-gpu.yml`. It asserts that the cluster has three quorate nodes
+   and that `staging-249` does not start on boot. It refuses to go on if either fails.
+3. Run `playbook_apply` for the same play, after your tap on `lab-write`. On the first run nouveau still holds the
+   card, so the play blacklists nouveau, rebuilds the initramfs and stops with "prepared". It installs build tools
+   and changes no running guest.
+4. Run `lab_verify` and keep its summary line. It is the baseline for the read-back.
+
+## The reboot
+
+Pick a window with no backup, no media session and no deploy. A reboot of pve03 stops the runners,
+so run it from the Mac, not from a job on pve03.
+
+1. Check that no `vzdump` task runs and that `pvecm status` shows three quorate nodes.
+2. Reboot pve03. Two nodes keep quorum while it is down, and no guest has an HA rule.
+3. Wait for the node. Every guest with `onboot=1` starts. `staging-249` stays off.
+
+Vault opens itself through AWS KMS since 2026-11-18 (PET-946), so nobody unseals it by hand. KMS needs the internet
+and the lab's public address. Read the Kuma `vault` monitor after the node returns. If Vault stays sealed,
+`docs/runbooks/vault-kms-seal.md` has the recovery.
+
+## After the reboot
+
+1. Run `lab_verify` and compare it with the baseline. Look at quorum, `vault-223`, `postgres-rds-231`,
+   `plane-235` and the runners.
+2. Run `playbook_apply` for `configure-pve03-gpu.yml` again, after your tap. Nouveau is gone, so the play installs
+   driver 580.178.04 with DKMS, creates the device nodes, asserts that `nvidia-smi -L` shows one RTX 3050, and passes
+   the card into CT 252. CT 252 restarts once to take the devices.
+3. Copy the card's UUID from `nvidia-smi -L` into `ansible/inventory/host_vars/ollama-252.yml`, as
+   `ollama_coder_gpu`, in a small PR. Until then the Ollama play refuses to run.
+4. From the Mac, run `ansible-playbook playbooks/ollama/configure-ollama-252.yml`. It pulls the model, so the
+   Mac needs the internet. It prints what it examined.
+5. Check `curl http://192.168.50.252:11434/api/ps` from the lab. A second check from outside `192.168.50.0/24`
+   must get no answer.
+
+## Roll back
+
+- **Before the reboot:** delete `/etc/modprobe.d/blacklist-nouveau.conf` on pve03 and run `update-initramfs -u -k all`.
+- **After it:** the node boots without the NVIDIA module, and no guest depends on it. Remove the devices from CT 252
+  with `pct set 252 --delete dev0,dev1,dev2,dev3`, and stop the container. Terraform keeps the empty CT.
+
+## Limits
+
+- The card has about 4 GB. HP ships this model with 4 GB, and nouveau could not read the memory, so the first
+  `nvidia-smi` read decides the model. `ollama_coder_model` in `host_vars/ollama-252.yml` is `qwen3:4b`, a choice and
+  not a measurement.
+- pve03 commits about three times its RAM to guests. CT 252 has 2 GiB, so a second model competes with Vault and Postgres.
+- A kernel upgrade pending on pve03 needs DKMS to build for it. The role installs `proxmox-default-headers` for that,
+  and it asserts that the running kernel is covered.

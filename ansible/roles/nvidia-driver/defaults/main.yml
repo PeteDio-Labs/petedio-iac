@@ -37,6 +37,12 @@ nvidia_driver_container_flags: "--silent --no-kernel-modules --no-questions --ui
 # role refuses to reboot a node unless this is true and no guest is running on it.
 nvidia_driver_allow_reboot: false
 
+# On a node that holds running guests, set this to true to stop after the nouveau blacklist and the
+# initramfs rebuild, which change nothing a running guest can see. The role then ends the host with a
+# message, and the node reboots in a window someone chose, with no guest left to lose to the role.
+# The next run, with this still true, finds nouveau gone and installs the driver. (pve03, 2026-12-18)
+nvidia_driver_prepare_only: false
+
 # Every UUID listed must appear in `nvidia-smi -L`, or the role fails. Ollama pins each
 # lane by UUID, so a card that is missing or renumbered must stop the run here.
 nvidia_driver_expected_uuids: []

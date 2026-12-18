@@ -7,7 +7,7 @@
 #   ansible-playbook playbooks/ollama/ollama-service.yml --limit ollama-246
 
 - name: Update native Ollama service
-  hosts: ollama
+  hosts: "{{ ollama_target | default('ollama') }}"
   become: true
   roles:
     - ollama-service
