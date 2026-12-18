@@ -11,7 +11,8 @@ The change needs one reboot of pve03, which holds 29 of the lab's 30 guests. A t
 | CT 252 `ollama-252`, and `staging-249` set to stay off at boot | `environments/homelab/ollama-pve03.tf`, `staging.tf` | apply on merge |
 | Nouveau blacklist and initramfs, then the pinned driver with DKMS | `playbooks/proxmox/configure-pve03-gpu.yml` | `lab-action.yml` `playbook_apply`, two runs |
 | The reboot | a Host step (Mac) | you, by a tap |
-| Card passed into CT 252, with `nesting` | `roles/lxc-gpu`, `roles/lxc-features` | the same play |
+| Card passed into CT 252 | `roles/lxc-gpu` | the same play |
+| `nesting` on CT 252 | `roles/lxc-features`, entry `"252"` | `playbooks/proxmox/configure-lxc-features.yml`, as a Host step. It is not in the lab allowlist. |
 | Ollama, the allowlist and the model inside CT 252 | `playbooks/ollama/configure-ollama-252.yml` | the Mac, because the runner cannot reach guests |
 
 ## Before the reboot
@@ -20,8 +21,9 @@ The change needs one reboot of pve03, which holds 29 of the lab's 30 guests. A t
 2. Run `playbook_check` for `proxmox/configure-pve03-gpu.yml`. It asserts that the cluster has three quorate nodes
    and that `staging-249` does not start on boot. It refuses to go on if either fails.
 3. Run `playbook_apply` for the same play, after your tap on `lab-write`. On the first run nouveau still holds the
-   card, so the play blacklists nouveau, rebuilds the initramfs and stops with "prepared". It installs build tools
-   and changes no running guest.
+   card, so the play blacklists nouveau, rebuilds the initramfs and ends the host. The run is green. Read its log for
+   the line "is prepared", which is the only sign that it stopped early and that no driver is installed. The play
+   installs build tools and changes no running guest.
 4. Run `lab_verify` and keep its summary line. It is the baseline for the read-back.
 
 ## The reboot
@@ -30,7 +32,7 @@ Pick a window with no backup, no media session and no deploy. A reboot of pve03 
 so run it from the Mac, not from a job on pve03.
 
 1. Check that no `vzdump` task runs and that `pvecm status` shows three quorate nodes.
-2. Reboot pve03. Two nodes keep quorum while it is down, and no guest has an HA rule.
+2. Reboot pve03. Two nodes keep quorum while it is down. The Mac read no HA resources on 2026-12-18; check `ha-manager status` again.
 3. Wait for the node. Every guest with `onboot=1` starts. `staging-249` stays off.
 
 Vault opens itself through AWS KMS since 2026-11-18 (PET-946), so nobody unseals it by hand. KMS needs the internet
@@ -39,9 +41,9 @@ and the lab's public address. Read the Kuma `vault` monitor after the node retur
 
 ## After the reboot
 
-1. Run `lab_verify` and compare it with the baseline. Look at quorum, `vault-223`, `postgres-rds-231`,
+1. Run `lab_verify` and compare it with the baseline. Check that `lsmod | grep nouveau` prints nothing on pve03. Look at quorum, `vault-223`, `postgres-rds-231`,
    `plane-235` and the runners.
-2. Run `playbook_apply` for `configure-pve03-gpu.yml` again, after your tap. Nouveau is gone, so the play installs
+2. Run `configure-lxc-features.yml` as a Host step, so CT 252 has `nesting` before its service starts. Then run `playbook_apply` for `configure-pve03-gpu.yml` again, after your tap. Nouveau is gone, so the play installs
    driver 580.178.04 with DKMS, creates the device nodes, asserts that `nvidia-smi -L` shows one RTX 3050, and passes
    the card into CT 252. CT 252 restarts once to take the devices.
 3. Copy the card's UUID from `nvidia-smi -L` into `ansible/inventory/host_vars/ollama-252.yml`, as
@@ -54,8 +56,10 @@ and the lab's public address. Read the Kuma `vault` monitor after the node retur
 ## Roll back
 
 - **Before the reboot:** delete `/etc/modprobe.d/blacklist-nouveau.conf` on pve03 and run `update-initramfs -u -k all`.
-- **After it:** the node boots without the NVIDIA module, and no guest depends on it. Remove the devices from CT 252
-  with `pct set 252 --delete dev0,dev1,dev2,dev3`, and stop the container. Terraform keeps the empty CT.
+- **After it:** no guest depends on the NVIDIA module. Remove the devices from CT 252 with
+  `pct set 252 --delete dev0,dev1,dev2,dev3`, and stop the container. Terraform keeps the empty CT. To remove the driver,
+  run `dkms remove nvidia/580.178.04 --all`, delete `/etc/modules-load.d/nvidia.conf` and the nouveau blacklist, run
+  `update-initramfs -u -k all`, and reboot in a window.
 
 ## Limits
 
