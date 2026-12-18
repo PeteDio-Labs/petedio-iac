@@ -25,7 +25,10 @@
       - { name: onboot 1, pvecm: "{{ ok_pvecm }}", staging: { rc: 0, stdout: "hostname: staging-249\nonboot: 1" }, passes: false }
       - { name: staging not readable, pvecm: "{{ ok_pvecm }}", staging: { rc: 2, stdout: "" }, passes: false }
       - { name: pvecm not readable, pvecm: { rc: 1, stdout: "", stdout_lines: [] }, staging: "{{ ok_staging }}", passes: false }
-      - { name: two nodes, pvecm: { rc: 0, stdout: "Nodes:            2\nQuorate:          Yes", stdout_lines: [] }, staging: "{{ ok_staging }}", passes: false }
+      - name: two nodes
+        pvecm: { rc: 0, stdout: "Nodes:            2\nQuorate:          Yes", stdout_lines: [] }
+        staging: "{{ ok_staging }}"
+        passes: false
   tasks:
     - name: Run every case
       ansible.builtin.include_tasks: cases/pve03-gpu-preflight-case.yml
