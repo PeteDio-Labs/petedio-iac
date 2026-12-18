@@ -21,14 +21,14 @@
     # petedio-search. The allowlist loads before any of them starts.
     ollama_allow_ports: >-
       {{ [ollama_port | default(11434)] + (ollama_extra_instances | map(attribute='port') | list)
-         + ([8526] if ollama_allow_search | default(true) else []) }}
+         + ([8526] if ollama_allow_search | default(true) | bool else []) }}
     ollama_allow_subnet: 192.168.50.0/24
     # Every unit that listens on one of those ports. Each gets a drop-in that requires the
     # allowlist, so none can start while the table is missing.
     ollama_allow_guarded_units: >-
       {{ [(ollama_service_name | default('ollama')) ~ '.service']
          + (ollama_extra_instances | map(attribute='name') | map('regex_replace', '$', '.service') | list)
-         + (['petedio-search.service'] if ollama_allow_search | default(true) else []) }}
+         + (['petedio-search.service'] if ollama_allow_search | default(true) | bool else []) }}
   handlers:
     # reloaded, not restarted: a restart propagates through Requires= to every guarded
     # service. See the unit's header.
