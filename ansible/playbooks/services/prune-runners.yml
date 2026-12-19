@@ -36,7 +36,8 @@
       ansible.builtin.shell:
         cmd: |
           set -o pipefail
-          for d in "{{ runner_prune_work_dir }}" "{{ runner_prune_work_dir }}/_temp" "{{ runner_prune_work_dir }}/_actions" /var/lib/docker /var/cache/apt /var/log; do
+          for d in "{{ runner_prune_work_dir }}" "{{ runner_prune_work_dir }}/_temp" \
+                   "{{ runner_prune_work_dir }}/_actions" /var/lib/docker /var/cache/apt /var/log; do
             if [ -d "$d" ]; then printf '%s %s\n' "$(du -sxB1 "$d" 2>/dev/null | cut -f1)" "$d"; else printf 'absent %s\n' "$d"; fi
           done
           printf 'workspaces %s\n' "$(find "{{ runner_prune_work_dir }}" -mindepth 1 -maxdepth 1 -type d ! -name '_*' 2>/dev/null | wc -l)"
