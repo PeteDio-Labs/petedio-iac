@@ -312,14 +312,15 @@ IRIS=$(on $PVE03 "readlink -f /dev/dri/by-path/pci-0000:00:02.0-render")
 # corrected dev0 that has not restarted the container would pass.
 DEV0=$(on $PVE03 "sudo /usr/sbin/pct config 244 --current" | sed -n 's/^dev0: \([^,]*\).*/\1/p')
 DEV0_PENDING=$(pct_config $PVE03 244 | sed -n 's/^dev0: \([^,]*\).*/\1/p')
-if [ -z "$IRIS" ] || [ -z "$DEV0" ]; then
-  bad "plex-remote render node" "could not read pve03 (Iris Xe '${IRIS:-?}', dev0 '${DEV0:-?}')"
-elif [ "$IRIS" = "$DEV0" ] && [ "$DEV0_PENDING" != "$DEV0" ] && [ -n "$DEV0_PENDING" ]; then
-  bad "plex-remote render node" "running dev0 is $DEV0 but a pending change sets $DEV0_PENDING; restart CT 244 to apply it"
-elif [ "$IRIS" = "$DEV0" ]; then
-  ok "plex-remote render node" "dev0 $DEV0 is the Iris Xe"
-else
+# CT 244 always has a dev0 line, so an empty value of any of the three means a read failed.
+if [ -z "$IRIS" ] || [ -z "$DEV0" ] || [ -z "$DEV0_PENDING" ]; then
+  bad "plex-remote render node" "could not read pve03 (Iris Xe '${IRIS:-?}', running dev0 '${DEV0:-?}', pending dev0 '${DEV0_PENDING:-?}')"
+elif [ "$IRIS" != "$DEV0" ]; then
   bad "plex-remote render node" "dev0 is $DEV0 but the Iris Xe is $IRIS; re-run configure-lxc-passthrough.yml with lxc_passthrough_allow_restart=true"
+elif [ "$DEV0_PENDING" != "$DEV0" ]; then
+  bad "plex-remote render node" "running dev0 is the Iris Xe ($DEV0) but a pending change sets $DEV0_PENDING; re-run configure-lxc-passthrough.yml before any restart of CT 244"
+else
+  ok "plex-remote render node" "dev0 $DEV0 is the Iris Xe, with no pending change"
 fi
 
 for e in "104|sonarr" "105|radarr" "109|prowlarr" "110|qbittorrent" "236|plex-gpu"; do
