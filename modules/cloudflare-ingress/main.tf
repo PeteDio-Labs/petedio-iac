@@ -139,6 +139,9 @@ resource "cloudflare_zero_trust_access_policy" "route_agents" {
   decision   = "non_identity"
   include    = [for a in each.value.agents : { service_token = { token_id = lookup(local.agent_token_ids, a, "") } }]
 
+  # The live value. From provider 5.24.0 an unset value plans "24h" -> null (PET-839).
+  session_duration = "24h"
+
   lifecycle {
     precondition {
       condition     = alltrue([for a in each.value.agents : length(try(local.agent_token_id_lists[a], [])) <= 1])
