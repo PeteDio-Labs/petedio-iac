@@ -300,6 +300,14 @@ check("the apply guard passes the real plan shape: an unknown last_modified and 
 _sub = {"address": 'aws_sns_topic_subscription.alarm_email["someone@example.com"]', "change": {"actions": ["create"]}}
 rc, out = _gate({"resource_changes": [_sub]})
 check("the apply guard refuses a subscription change and never prints the instance key", rc == 1 and "aws_sns_topic_subscription.alarm_email" in out and "someone@example.com" not in out, out)
+import stat, shutil
+_bin = tempfile.mkdtemp()
+with open(os.path.join(_bin, "terraform"), "w") as fh:
+    fh.write('#!/usr/bin/env bash\ncase "$1" in init) exit 0;; plan) echo "Error: refresh aws_sns_topic_subscription.alarm_email[\\"someone@example.com\\"] denied" >&2; exit 1;; *) exit 0;; esac\n')
+os.chmod(os.path.join(_bin, "terraform"), 0o755)
+_r = subprocess.run(["bash", _guard], env=dict(_env, PATH=_bin + os.pathsep + os.environ["PATH"]), capture_output=True, text=True, cwd=_bin)
+check("a failed plan prints neither stdout nor stderr from terraform", _r.returncode == 1 and "someone@example.com" not in _r.stdout + _r.stderr and "ABORT" in _r.stdout, _r.stdout + _r.stderr)
+shutil.rmtree(_bin)
 
 print("\n%d failure(s)" % len(failures))
 sys.exit(1 if failures else 0)

@@ -77,11 +77,18 @@ PY
 if [ "$MODE" = guard-test ]; then guard "$2"; exit $?; fi
 
 T="$(mktemp -d)"; trap 'rm -rf "$T"' EXIT
-terraform init -input=false -no-color >/dev/null
-terraform plan -input=false -no-color -detailed-exitcode -out="$T/plan" -var "permissions_boundary_arn=$BOUNDARY_ARN" > "$T/plan.txt" && rc=0 || rc=$?
-[ "$rc" -ne 1 ] || { echo "ABORT: terraform plan failed (exit 1). Its output is not printed, because this log is public. Run the plan on 247 to read it."; exit 1; }
-terraform show -json "$T/plan" > "$T/plan.json"
+# Terraform writes errors to stderr, and its diagnostics name resource instances, some keyed by a
+# private email address. This log is public, so every call captures both streams to a file and a
+# failure prints a fixed message. Only the apply output is shown, with bracketed keys redacted.
+redact() { sed -E 's/\[[^]]*\]/[...]/g'; }
+fail() { echo "ABORT: $1 Its output is not printed, because this log is public. Run it on 247 to read it."; exit 1; }
+terraform init -input=false -no-color >"$T/init.txt" 2>&1 || fail "terraform init failed."
+terraform plan -input=false -no-color -detailed-exitcode -out="$T/plan" -var "permissions_boundary_arn=$BOUNDARY_ARN" >"$T/plan.txt" 2>&1 && rc=0 || rc=$?
+[ "$rc" -ne 1 ] || fail "terraform plan failed (exit 1)."
+terraform show -json "$T/plan" >"$T/plan.json" 2>"$T/show.err" || fail "terraform show failed."
 if [ "$rc" -eq 0 ]; then echo "offsite-watchdog: no changes, the deployed function matches main."; guard "$T/plan.json" || { echo "ABORT: the plan has no change but the guard refused it. Nothing was applied."; exit 1; }; exit 0; fi
 guard "$T/plan.json" || { echo "ABORT: the plan is more than a Lambda code update. Nothing was applied."; exit 1; }
-terraform apply -input=false -no-color "$T/plan"
-terraform plan -input=false -no-color -detailed-exitcode -var "permissions_boundary_arn=$BOUNDARY_ARN" >/dev/null && echo "offsite-watchdog: applied, and a fresh plan shows no changes." || { echo "ABORT: a plan after the apply still shows changes."; exit 1; }
+terraform apply -input=false -no-color "$T/plan" >"$T/apply.txt" 2>&1 && arc=0 || arc=$?
+redact < "$T/apply.txt"
+[ "$arc" -eq 0 ] || { echo "ABORT: terraform apply failed (exit $arc)."; exit 1; }
+terraform plan -input=false -no-color -detailed-exitcode -var "permissions_boundary_arn=$BOUNDARY_ARN" >"$T/after.txt" 2>&1 && echo "offsite-watchdog: applied, and a fresh plan shows no changes." || { echo "ABORT: a plan after the apply still shows changes or failed."; exit 1; }
