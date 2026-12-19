@@ -86,6 +86,9 @@ resource "cloudflare_zero_trust_access_policy" "authentik_aws" {
   name       = "auth-aws.pdlab.dev - allow Pedro"
   decision   = "allow"
   include    = [{ email = { email = "pedelgadillo@gmail.com" } }]
+
+  # The live value. From provider 5.24.0 an unset value plans "24h" -> null (PET-839).
+  session_duration = "24h"
 }
 
 # No allowed_idps: the login page offers every Access login method, so a sign-in does not depend

@@ -72,9 +72,14 @@ resource "cloudflare_zero_trust_access_ai_controls_mcp_portal" "pdlab" {
   description = "Plane, lab and media MCP servers behind one URL (PET-839)."
   hostname    = "mcp.pdlab.dev"
 
-  # Off on purpose. The beta runs remote code in Dynamic Workers, and the provider defaults
-  # it to true. Pedro turns it on in a later change if he wants it.
-  allow_code_mode = false
+  # Code Mode collapses the portal's tool list into a search tool and a run-code tool, so a
+  # client loads two short descriptions instead of every server's full list (Pedro, PET-839,
+  # 2026-12-19). default_on serves Code Mode at the plain /mcp URL; a client opts out with
+  # ?codemode=off. opt_in, the API default, needs ?codemode=search_and_execute on the URL.
+  # Code Mode runs the model's code in Cloudflare Dynamic Workers. It changes no Access
+  # application, policy or server below. code_mode needs provider 5.24.0 or later. It
+  # replaces allow_code_mode, which the provider deprecates, so this file sets only code_mode.
+  code_mode = "default_on"
 
   servers = [
     { server_id = cloudflare_zero_trust_access_ai_controls_mcp_server.plane.id },
