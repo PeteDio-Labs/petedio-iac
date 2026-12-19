@@ -33,7 +33,8 @@ if [ -z "$MU" ] && [ -r "$MINIO_CREDS_FILE" ]; then MU="$(sed -n 1p "$MINIO_CRED
 T="$(mktemp -d)"; trap 'rm -rf "$T"' EXIT
 export MC_CONFIG_DIR="$T/mc"
 # The admin pair reaches mc as an environment value, not argv, and mc has no prompt to fail on.
-export MC_HOST_adm="http://$(jq -rn --arg v "$MU" '$v|@uri'):$(jq -rn --arg v "$MP" '$v|@uri')@${MINIO_ENDPOINT#http://}"
+MU_ENC="$(jq -rn --arg v "$MU" '$v|@uri')"; MP_ENC="$(jq -rn --arg v "$MP" '$v|@uri')"
+MC_HOST_adm="http://${MU_ENC}:${MP_ENC}@${MINIO_ENDPOINT#http://}"; export MC_HOST_adm
 mc admin info adm >/dev/null 2>&1 || die "could not reach MinIO at $MINIO_ENDPOINT as the admin."
 
 # Prove the path state before a write: a 403 and an absent path both exit 2 on `vault kv get`.
