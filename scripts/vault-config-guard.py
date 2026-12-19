@@ -115,6 +115,7 @@ KV_READS = {
     "deploy-mcp-portal-sync": {"services/mcp-portal-sync"},
     "deploy-mcp-portal-sync-reflex": {"services/mcp-portal-sync"},
     "deploy-aws-plan": {"services/aws-ci/dashboard-plan", "services/aws-ci/portfolio-plan", "services/aws-ci/authentik-plan"},
+    "deploy-offsite-watchdog": {"services/aws-watchdog", "services/aws-ci/offsite-watchdog-apply"},
     "deploy-aws-apply": {"services/aws-ci/dashboard-apply", "services/aws-ci/portfolio-apply", "services/aws-ci/authentik-apply"},
 }
 # A role attaches the policy of its own name and no other, so a role cannot collect policies.

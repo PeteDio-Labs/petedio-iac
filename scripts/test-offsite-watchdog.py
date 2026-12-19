@@ -264,5 +264,35 @@ names = [m["Name"] for e in emfs for m in e["_aws"]["CloudWatchMetrics"][0]["Met
 check("a run emits HeartbeatAgeSeconds and CheckUp per check", names == ["HeartbeatAgeSeconds", "CheckUp", "CheckUp"], str(names))
 check("CheckUp carries its Check dimension", [e.get("Check") for e in emfs] == [None, "lab-heartbeat", "pdlab"])
 
+# PET-1004: the plan guard in offsite-watchdog-apply.sh passes a Lambda code update and nothing else.
+import subprocess, tempfile
+_guard = os.path.join(os.path.dirname(os.path.abspath(__file__)), "offsite-watchdog-apply.sh")
+_env = dict(os.environ, AWS_ACCESS_KEY_ID="x", AWS_SECRET_ACCESS_KEY="x", VAULT_TOKEN="x", BOUNDARY_ARN="x")
+def _gate(plan):
+    with tempfile.NamedTemporaryFile("w", suffix=".json", delete=False) as fh:
+        json.dump(plan, fh)
+    r = subprocess.run(["bash", _guard, "guard-test", fh.name], env=_env, capture_output=True, text=True)
+    os.unlink(fh.name)
+    return r.returncode, r.stdout
+_fn = lambda b, a, acts=("update",): {"address": "aws_lambda_function.fn", "change": {"actions": list(acts), "before": b, "after": a, "after_unknown": {}}}
+rc, out = _gate({"resource_changes": [_fn({"source_code_hash": "a", "timeout": 3}, {"source_code_hash": "b", "timeout": 3}), {"address": "aws_dynamodb_table.t", "change": {"actions": ["no-op"]}}]})
+check("the apply guard passes a code-hash-only update", rc == 0 and "1 with a change, 0 refused" in out, out)
+rc, out = _gate({"resource_changes": [_fn({"source_code_hash": "a", "timeout": 3}, {"source_code_hash": "b", "timeout": 30})]})
+check("the apply guard refuses another changed attribute", rc == 1 and "timeout differs" in out, out)
+rc, out = _gate({"resource_changes": [_fn({}, {}, ("delete", "create"))]})
+check("the apply guard refuses a replace", rc == 1 and "delete+create" in out, out)
+rc, out = _gate({"resource_changes": [{"address": "aws_iam_role.r", "change": {"actions": ["create"]}}]})
+check("the apply guard refuses any other resource", rc == 1 and "aws_iam_role.r" in out, out)
+rc, out = _gate({"resource_changes": []})
+check("the apply guard refuses a plan that read nothing", rc == 1 and "compared nothing" in out, out)
+rc, out = _gate({"resource_changes": [_fn({"source_code_hash": "a"}, {"source_code_hash": "b"})], "action_invocations": [{"address": "action.x"}]})
+check("the apply guard refuses an action invocation", rc == 1 and "action_invocations" in out, out)
+_imp = _fn({"source_code_hash": "a"}, {"source_code_hash": "b"}); _imp["change"]["importing"] = {"id": "x"}
+rc, out = _gate({"resource_changes": [_imp]})
+check("the apply guard refuses an import", rc == 1 and "import" in out, out)
+_nest = _fn({"environment": [{"variables": {"A": "1"}}]}, {"environment": [{"variables": {"A": "2"}}]}); _nest["change"]["after_unknown"] = {"environment": [{"variables": {"A": True}}]}
+rc, out = _gate({"resource_changes": [_nest]})
+check("the apply guard refuses an unknown value outside the code-hash keys", rc == 1 and "environment" in out, out)
+
 print("\n%d failure(s)" % len(failures))
 sys.exit(1 if failures else 0)

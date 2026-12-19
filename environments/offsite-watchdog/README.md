@@ -15,7 +15,10 @@ unless the plan is upgraded. This module spends cents a month, so the date is th
 plan ends, the watchdog stops without warning: the lab's heartbeat gets no answer, and the
 `lab-watchdog` unit shows the failed beat on 247.
 
-Nothing here runs from CI. Apply it by hand from claude-247, on Pedro's word.
+A code change to the function ships through `deploy-offsite-watchdog.yml` (PET-1004). Dispatch it on `main`
+and Pedro taps `lab-write`. The job plans, refuses any plan that is more than a Lambda code update, and
+applies the rest. It needs `scripts/seed-offsite-watchdog-state.sh` run once. Any other change (IAM,
+alarms, budgets, new resources) still applies by hand from claude-247, on Pedro's word.
 
 ## Account rules
 
