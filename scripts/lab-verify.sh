@@ -308,9 +308,14 @@ pct_config() {  # node, vmid
 # blocks the start or hands Plex the RTX 3050. To move dev0, re-run
 # configure-lxc-passthrough.yml with -e lxc_passthrough_allow_restart=true.
 IRIS=$(on $PVE03 "readlink -f /dev/dri/by-path/pci-0000:00:02.0-render")
-DEV0=$(pct_config $PVE03 244 | sed -n 's/^dev0: \([^,]*\).*/\1/p')
+# --current reads what the running container holds. Plain `pct config` adds pending changes, so a
+# corrected dev0 that has not restarted the container would pass.
+DEV0=$(on $PVE03 "sudo /usr/sbin/pct config 244 --current" | sed -n 's/^dev0: \([^,]*\).*/\1/p')
+DEV0_PENDING=$(pct_config $PVE03 244 | sed -n 's/^dev0: \([^,]*\).*/\1/p')
 if [ -z "$IRIS" ] || [ -z "$DEV0" ]; then
   bad "plex-remote render node" "could not read pve03 (Iris Xe '${IRIS:-?}', dev0 '${DEV0:-?}')"
+elif [ "$IRIS" = "$DEV0" ] && [ "$DEV0_PENDING" != "$DEV0" ] && [ -n "$DEV0_PENDING" ]; then
+  bad "plex-remote render node" "running dev0 is $DEV0 but a pending change sets $DEV0_PENDING; restart CT 244 to apply it"
 elif [ "$IRIS" = "$DEV0" ]; then
   ok "plex-remote render node" "dev0 $DEV0 is the Iris Xe"
 else
@@ -397,7 +402,7 @@ done
 QBNODE=$(node_for 110)
 NS=$(pct_on "${QBNODE:-$PVE02}" 110 "docker inspect qbittorrent --format '{{.HostConfig.NetworkMode}}'" 2>/dev/null)
 case "$NS" in container:*) ok "qbit inside gluetun netns" "no path out if the tunnel drops";; *) bad "qbit netns" "got '${NS:-unknown}' — traffic may bypass the VPN";; esac
-VPN=$(pct_on "${QBNODE:-$PVE02}" 110 "docker exec gluetun wget -qO- -T 10 https://api.ipify.org" 2>/dev/null)
+VPN=$(pct_on "${QBNODE:-$PVE02}" 110 "docker exec gluetun wget -q -O - -T 10 https://api.ipify.org" 2>/dev/null)
 WAN=$(curl -s -m 10 https://api.ipify.org 2>/dev/null)
 if [ -n "$VPN" ] && [ -n "$WAN" ]; then
   [ "$VPN" != "$WAN" ] && ok "vpn exit differs from wan" "$VPN" || bad "VPN LEAK" "torrent traffic leaves on your own address"
