@@ -59,7 +59,7 @@
 
     - name: Install the prune script
       ansible.builtin.copy:
-        src: ../files/runner-prune.sh
+        src: "{{ playbook_dir | dirname }}/files/runner-prune.sh"
         dest: /usr/local/sbin/runner-prune
         owner: root
         group: root
