@@ -76,8 +76,8 @@ done
 
 # ---------------------------------------------------------------- the key file
 [ -n "$PEM_FILE" ] || die "Pass the .pem downloaded from the App settings page. See --help."
-[ -f "$PEM_FILE" ] || die "No such file: $PEM_FILE"  # lint-ok: a presence check for curl; the script downloads nothing, it reads GitHub JSON
-for t in vault openssl curl jq gh security; do command -v "$t" >/dev/null || die "$t not in PATH"; done
+[ -f "$PEM_FILE" ] || die "No such file: $PEM_FILE"
+for t in vault openssl curl jq gh security; do command -v "$t" >/dev/null || die "$t not in PATH"; done  # lint-ok: a presence check for curl; the script downloads nothing, it reads GitHub JSON
 
 step "Checking the private key"
 LINES="$(wc -l < "$PEM_FILE" | tr -d ' ')"
