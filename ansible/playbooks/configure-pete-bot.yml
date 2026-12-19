@@ -54,6 +54,8 @@
     #   pete_bot_owner_user_id, pete_bot_alert_bearer, pete_bot_notify_bearer (PET-584)
     # Optional (PET-395): pete_bot_github_updates_token, for /update. Empty leaves
     # /update answering that it is not configured.
+    # Optional (PET-1069): pete_bot_github_lab_action_token, for the DOWN alert's restart card.
+    # Empty leaves the card off.
     #
     # The merge desk (PET-645). Optional: pete_bot_desk_app_id,
     # pete_bot_desk_installation_id and pete_bot_desk_app_pem, from kv/services/pete-bot
