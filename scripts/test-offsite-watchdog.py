@@ -285,6 +285,14 @@ rc, out = _gate({"resource_changes": [{"address": "aws_iam_role.r", "change": {"
 check("the apply guard refuses any other resource", rc == 1 and "aws_iam_role.r" in out, out)
 rc, out = _gate({"resource_changes": []})
 check("the apply guard refuses a plan that read nothing", rc == 1 and "compared nothing" in out, out)
+rc, out = _gate({"resource_changes": [_fn({"source_code_hash": "a"}, {"source_code_hash": "b"})], "action_invocations": [{"address": "action.x"}]})
+check("the apply guard refuses an action invocation", rc == 1 and "action_invocations" in out, out)
+_imp = _fn({"source_code_hash": "a"}, {"source_code_hash": "b"}); _imp["change"]["importing"] = {"id": "x"}
+rc, out = _gate({"resource_changes": [_imp]})
+check("the apply guard refuses an import", rc == 1 and "import" in out, out)
+_nest = _fn({"environment": [{"variables": {"A": "1"}}]}, {"environment": [{"variables": {"A": "2"}}]}); _nest["change"]["after_unknown"] = {"environment": [{"variables": {"A": True}}]}
+rc, out = _gate({"resource_changes": [_nest]})
+check("the apply guard refuses an unknown value outside the code-hash keys", rc == 1 and "environment" in out, out)
 
 print("\n%d failure(s)" % len(failures))
 sys.exit(1 if failures else 0)

@@ -5,7 +5,9 @@
 # The guard reads the plan as JSON. It passes only when every resource change is an in-place update
 # of aws_lambda_function.fn whose only differing attributes are the code hash and the zip path
 # fields. A create, delete, replace, IAM change or any other resource makes the script stop before
-# the apply, with the reason. The script prints what it examined.
+# the apply, with the reason. The script prints what it examined and each changed address.
+# The guard reads the plan, not the configuration: a provider block, a provisioner or a -var edit
+# on main is for the pull request review and the tap to catch.
 #
 # Needs: AWS_ACCESS_KEY_ID and AWS_SECRET_ACCESS_KEY (the MinIO state key), VAULT_ADDR, VAULT_TOKEN
 # (the root's Vault provider reads kv/services/aws-watchdog), run from environments/offsite-watchdog.
@@ -21,8 +23,16 @@ import json, sys
 plan, addr, keys = json.load(open(sys.argv[1])), sys.argv[2], set(sys.argv[3].split())
 changes = plan.get("resource_changes") or []
 examined, bad, todo = len(changes), [], 0
+for key in ("action_invocations", "deferred_changes", "resource_drift"):
+    if plan.get(key):
+        bad.append("the plan carries %s" % key)
+if plan.get("errored"):
+    bad.append("the plan is marked errored")
 for c in changes:
     acts = c["change"]["actions"]
+    if c["change"].get("importing") or c.get("previous_address") or c.get("deposed"):
+        bad.append("%s is an import, a move or a deposed object" % c["address"])
+        continue
     if acts == ["no-op"] or acts == ["read"]:
         continue
     todo += 1
@@ -32,10 +42,15 @@ for c in changes:
     before, after = c["change"]["before"] or {}, c["change"]["after"] or {}
     unknown = c["change"].get("after_unknown") or {}
     for k in set(before) | set(after):
-        if before.get(k) != after.get(k) and k not in keys and not unknown.get(k):
-            bad.append("%s attribute %s differs" % (c["address"], k))
+        if k in keys:
+            continue
+        if before.get(k) != after.get(k) or unknown.get(k):
+            bad.append("%s attribute %s differs or is unknown" % (c["address"], k))
 if plan.get("output_changes") and any(o["actions"] not in (["no-op"], ["read"]) for o in plan["output_changes"].values()):
     bad.append("an output changes")
+for c in changes:
+    if c["change"]["actions"] not in (["no-op"], ["read"]):
+        print("  change: %s %s" % (c["address"], "+".join(c["change"]["actions"])))
 print("guard: examined %d resource change(s), %d with a change, %d refused" % (examined, todo, len(bad)))
 for b in bad:
     print("  refused: " + b)
@@ -50,7 +65,7 @@ if [ "$MODE" = guard-test ]; then guard "$2"; exit $?; fi
 T="$(mktemp -d)"; trap 'rm -rf "$T"' EXIT
 terraform init -input=false -no-color >/dev/null
 terraform plan -input=false -no-color -detailed-exitcode -out="$T/plan" -var "permissions_boundary_arn=$BOUNDARY_ARN" > "$T/plan.txt" && rc=0 || rc=$?
-[ "$rc" -ne 1 ] || { sed -E 's/(key|secret|token)[^ ]*/[redacted]/Ig' "$T/plan.txt" | tail -40; echo "ABORT: terraform plan failed."; exit 1; }
+[ "$rc" -ne 1 ] || { echo "ABORT: terraform plan failed (exit 1). Its output is not printed, because this log is public. Run the plan on 247 to read it."; exit 1; }
 terraform show -json "$T/plan" > "$T/plan.json"
 if [ "$rc" -eq 0 ]; then echo "offsite-watchdog: no changes, the deployed function matches main."; guard "$T/plan.json" || true; exit 0; fi
 guard "$T/plan.json" || { echo "ABORT: the plan is more than a Lambda code update. Nothing was applied."; exit 1; }
