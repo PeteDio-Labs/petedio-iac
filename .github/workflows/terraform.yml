@@ -169,6 +169,7 @@ jobs:
           python3 scripts/test-villain-node.py
           scripts/test-lab-villain-action.sh
           python3 scripts/test-lab-guest-bounce.py
+          python3 scripts/test-lab-guest-restart.py
           scripts/test-authentik-sync.sh
           scripts/test-seed-authentik-aws.sh
           scripts/test-authentik-standby.sh
