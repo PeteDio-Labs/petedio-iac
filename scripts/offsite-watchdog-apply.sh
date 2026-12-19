@@ -1,0 +1,58 @@
+#!/usr/bin/env bash
+# offsite-watchdog-apply.sh — plan environments/offsite-watchdog, refuse any change but a Lambda code
+# update, and apply the saved plan (PET-1004). deploy-offsite-watchdog.yml runs it after Pedro's tap.
+#
+# The guard reads the plan as JSON. It passes only when every resource change is an in-place update
+# of aws_lambda_function.fn whose only differing attributes are the code hash and the zip path
+# fields. A create, delete, replace, IAM change or any other resource makes the script stop before
+# the apply, with the reason. The script prints what it examined.
+#
+# Needs: AWS_ACCESS_KEY_ID and AWS_SECRET_ACCESS_KEY (the MinIO state key), VAULT_ADDR, VAULT_TOKEN
+# (the root's Vault provider reads kv/services/aws-watchdog), run from environments/offsite-watchdog.
+set -euo pipefail
+: "${AWS_ACCESS_KEY_ID:?}" "${AWS_SECRET_ACCESS_KEY:?}" "${VAULT_TOKEN:?}" "${BOUNDARY_ARN:?}"
+MODE="${1:-run}"   # run | guard-test <plan.json>
+ALLOWED_ADDR='aws_lambda_function.fn'
+ALLOWED_KEYS='source_code_hash last_modified source_code_size version qualified_arn qualified_invoke_arn invoke_arn'
+
+guard() { # $1 = plan JSON file; prints a reason and exits 1 when the plan is not just a code update
+  python3 - "$1" "$ALLOWED_ADDR" "$ALLOWED_KEYS" <<'PY'
+import json, sys
+plan, addr, keys = json.load(open(sys.argv[1])), sys.argv[2], set(sys.argv[3].split())
+changes = plan.get("resource_changes") or []
+examined, bad, todo = len(changes), [], 0
+for c in changes:
+    acts = c["change"]["actions"]
+    if acts == ["no-op"] or acts == ["read"]:
+        continue
+    todo += 1
+    if c["address"] != addr or acts != ["update"]:
+        bad.append("%s %s" % (c["address"], "+".join(acts)))
+        continue
+    before, after = c["change"]["before"] or {}, c["change"]["after"] or {}
+    unknown = c["change"].get("after_unknown") or {}
+    for k in set(before) | set(after):
+        if before.get(k) != after.get(k) and k not in keys and not unknown.get(k):
+            bad.append("%s attribute %s differs" % (c["address"], k))
+if plan.get("output_changes") and any(o["actions"] not in (["no-op"], ["read"]) for o in plan["output_changes"].values()):
+    bad.append("an output changes")
+print("guard: examined %d resource change(s), %d with a change, %d refused" % (examined, todo, len(bad)))
+for b in bad:
+    print("  refused: " + b)
+if examined == 0:
+    print("  refused: the plan read 0 resources, so it compared nothing"); sys.exit(1)
+sys.exit(1 if bad else 0)
+PY
+}
+
+if [ "$MODE" = guard-test ]; then guard "$2"; exit $?; fi
+
+T="$(mktemp -d)"; trap 'rm -rf "$T"' EXIT
+terraform init -input=false -no-color >/dev/null
+terraform plan -input=false -no-color -detailed-exitcode -out="$T/plan" -var "permissions_boundary_arn=$BOUNDARY_ARN" > "$T/plan.txt" && rc=0 || rc=$?
+[ "$rc" -ne 1 ] || { sed -E 's/(key|secret|token)[^ ]*/[redacted]/Ig' "$T/plan.txt" | tail -40; echo "ABORT: terraform plan failed."; exit 1; }
+terraform show -json "$T/plan" > "$T/plan.json"
+if [ "$rc" -eq 0 ]; then echo "offsite-watchdog: no changes, the deployed function matches main."; guard "$T/plan.json" || true; exit 0; fi
+guard "$T/plan.json" || { echo "ABORT: the plan is more than a Lambda code update. Nothing was applied."; exit 1; }
+terraform apply -input=false -no-color "$T/plan"
+terraform plan -input=false -no-color -detailed-exitcode -var "permissions_boundary_arn=$BOUNDARY_ARN" >/dev/null && echo "offsite-watchdog: applied, and a fresh plan shows no changes." || { echo "ABORT: a plan after the apply still shows changes."; exit 1; }
