@@ -76,7 +76,7 @@ variable "search_repo" {
 variable "pete_bot_repo" {
   description = "owner/repo whose CD mints the pete-bot-cd role."
   type        = string
-  default     = "PeteDio-Labs/pete-bot"
+  default     = "PeteDio-Labs/reflex"
 }
 
 # GitHub's numeric IDs, used to build the IMMUTABLE OIDC subject form. GitHub is

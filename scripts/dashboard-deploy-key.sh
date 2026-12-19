@@ -24,7 +24,7 @@
 set -uo pipefail
 set +x
 
-repo="PeteDio-Labs/pete-bot"
+repo="PeteDio-Labs/reflex"
 user="petedio-dash-deploy"
 env_name="dashboard-aws"
 profile=""

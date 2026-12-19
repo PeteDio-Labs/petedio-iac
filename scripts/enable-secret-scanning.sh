@@ -16,7 +16,7 @@ set -uo pipefail
 
 owner="PeteDio-Labs"
 repos=("$@")
-[ "${#repos[@]}" -gt 0 ] || repos=(petedio-iac pete-bot)
+[ "${#repos[@]}" -gt 0 ] || repos=(petedio-iac reflex)
 
 command -v gh >/dev/null || { echo "gh is not installed." >&2; exit 1; }
 gh auth status >/dev/null 2>&1 || { echo "gh is not signed in." >&2; exit 1; }

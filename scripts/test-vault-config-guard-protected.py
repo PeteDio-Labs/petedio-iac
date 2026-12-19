@@ -288,7 +288,7 @@ for why, text in GRANTS:
 check("a role keeps a privileged policy it already had", ok(jwt(token_ttl=300, token_max_ttl=300)))
 for sub in ("repo:PeteDio-Labs/petedio-pm:pull_request", "repo:PeteDio-Labs/petedio-pm:environment:any", "repo:petedillo/scratch:pull_request"):
     check("a sub of %s is refused: any branch could sign in" % sub.split(":", 2)[2], no([jwt(before=None, bound_claims={"sub": sub}), held("terraform")]))
-for k, v in (("repository", "PeteDio-Labs/pete-bot"), ("workflow_ref", IAC + "/.github/workflows/other.yml@refs/heads/main")):
+for k, v in (("repository", "PeteDio-Labs/reflex"), ("workflow_ref", IAC + "/.github/workflows/other.yml@refs/heads/main")):
     check("an update may not move %s" % k, no(jwt(bound_claims=dict(JWT["bound_claims"], **{k: v}))))
 check("an update may not swap a workflow binding for a sub",
       no(jwt(bound_claims={"sub": "repo:PeteDio-Labs/petedio-iac:ref:refs/heads/main"})))
