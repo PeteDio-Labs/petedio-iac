@@ -24,6 +24,7 @@
       allowed: "{{ vault_audit_watch_allowed }}"
       announce: "{{ vault_audit_watch_announce }}"
       known_addresses: "{{ vault_audit_watch_known_addresses }}"
+      root_changes: "{{ vault_audit_watch_root_changes }}"
       read_failures_before_page: "{{ vault_audit_watch_read_failures_before_page | int }}"
 
 # The textfile directory comes with Debian's prometheus-node-exporter. A missing directory means

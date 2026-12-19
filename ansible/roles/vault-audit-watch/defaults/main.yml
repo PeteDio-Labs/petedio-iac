@@ -102,6 +102,21 @@ vault_audit_watch_announce:
 # rule off. Fill it from the first day of observe findings, not from a guess.
 vault_audit_watch_known_addresses: []
 
+# Root use that traces to a change (PET-1060). A root request is recorded with its change ID and not
+# paged only when ALL of these hold: the token carries metadata `chg` and `pet` equal to an entry
+# here, the request comes from the entry's address, and Loki saw it inside the entry's window. A
+# raw root token, a root token with the wrong or no ID, and root outside the window still page.
+# Add one entry in the pull request that adds the host step, with a CHG ID from petedio-pm's change
+# registry (docs/changes.md) and the step's PET key. A window lasts at most four hours. An entry the
+# watch cannot read is ignored, so a typo pages. Remove the entry when the step is done.
+#   - chg: CHG-0002
+#     pet: PET-1070
+#     addr: 192.168.50.4
+#     from: "2026-12-19T05:00:00Z"
+#     until: "2026-12-19T07:00:00Z"
+# The Mac gets such a token from scripts/mint-root-change-token.sh, never the raw root token.
+vault_audit_watch_root_changes: []
+
 # A Loki read that fails this many runs in a row pages once (page mode only).
 vault_audit_watch_read_failures_before_page: 3
 

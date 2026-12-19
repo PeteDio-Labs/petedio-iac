@@ -10,6 +10,7 @@ Run:  python3 scripts/test-vault-audit-watch.py
 """
 import importlib.util
 import json
+import time
 import os
 import sys
 
@@ -775,6 +776,46 @@ import hashlib as _h
 def _k(fs): return "\n".join(sorted("%s|%s|%s|%s|%s" % (f.get("rule"), f.get("caller", ""), f.get("op", ""), f.get("path", ""), f.get("addr", "")) for f in fs))
 check("the hub key tells apart the same finding from another address", _k(_f1) != _k(_f2) and "10.0.0.9" in _k(_f2))
 check("the hub key is built from addr and op in the source", 'f.get("addr", "")' in open(os.path.join(ROLE, "files", "vault-audit-watch.py")).read())
+
+
+# PET-1060: root that traces to a declared change is recorded with its ID and does not page.
+_now = 1_800_000_000.0
+_t0 = int(_now - w.LAG - w.FIRST_WINDOW)
+def _iso(t): return time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(t))
+_decl = {"chg": "CHG-0002", "pet": "PET-1070", "addr": "192.168.50.250", "from": _iso(_t0 - 60), "until": _iso(_t0 + 3600)}
+_tag = {"chg": "CHG-0002", "pet": "PET-1070"}
+_old = RULES.get("root_changes")
+RULES["root_changes"] = [_decl]
+code, _, findings, _, posts, events = go([line("read", "kv" + "/data/x", "", ("root",), addr="192.168.50.250", meta=_tag)])
+check("tagged root inside its declared change is recorded, not paged",
+      code == 0 and not posts and [f["rule"] for f in findings] == ["root-change"] and len(events) == 1
+      and findings[0].get("change_id") == "CHG-0002" and findings[0].get("pet") == "PET-1070", (code, findings, posts))
+code, _, findings, _, posts, _ = go([line("read", "kv" + "/data/x", "", ("root",), addr="192.168.50.250")])
+check("raw root with no ID still pages inside the window", code == 1 and len(posts) == 1 and [f["rule"] for f in findings] == ["root-token"], findings)
+code, _, findings, _, posts, _ = go([line("read", "kv" + "/data/x", "", ("root",), addr="192.168.50.250", meta={"chg": "CHG-0003", "pet": "PET-1070"})])
+check("root with another change ID pages", code == 1 and [f["rule"] for f in findings] == ["root-token"], findings)
+code, _, findings, _, posts, _ = go([line("read", "kv" + "/data/x", "", ("root",), addr="192.168.50.232", meta=_tag)])
+check("tagged root from another address pages", code == 1 and [f["rule"] for f in findings] == ["root-token"], findings)
+RULES["root_changes"] = [dict(_decl, until=_iso(_t0 - 30), **{"from": _iso(_t0 - 3600)})]
+code, _, findings, _, posts, _ = go([line("read", "kv" + "/data/x", "", ("root",), addr="192.168.50.250", meta=_tag)])
+check("tagged root after its window ended pages", code == 1 and [f["rule"] for f in findings] == ["root-token"], findings)
+for name, bad in (("a window over four hours", dict(_decl, until=_iso(_t0 + 5 * 3600))), ("a backwards window", dict(_decl, until=_iso(_t0 - 600))),
+                  ("a bad change ID", dict(_decl, chg="CHG-2")), ("a typo in a time", dict(_decl, until="soon")), ("no address", {k: v for k, v in _decl.items() if k != "addr"})):
+    RULES["root_changes"] = [bad]
+    code, _, findings, _, posts, _ = go([line("read", "kv" + "/data/x", "", ("root",), addr="192.168.50.250", meta=_tag)])
+    check(name + " is ignored, so root pages", code == 1 and [f["rule"] for f in findings] == ["root-token"], findings)
+RULES["root_changes"] = [_decl]
+code, _, findings, _, posts, _ = go([line("read", "kv" + "/data/x", "", ("root",), addr="192.168.50.250", meta=_tag),
+                                    line("read", "kv" + "/data/y", "", ("root",), addr="192.168.50.250")])
+check("a tagged and a raw root request in one run: only the raw one pages",
+      code == 1 and len(posts) == 1 and sorted(f["rule"] for f in findings) == ["root-change", "root-token"] and "CHG-0002" not in posts[0], (findings, posts))
+code, _, findings, _, posts, _ = go([line("update", "sys/policies/acl/x", "", ("root",), addr="192.168.50.250", meta=_tag)])
+check("a tagged root privileged write is still not a privileged-write page (root has no row)", [f["rule"] for f in findings] == ["root-change"], findings)
+if _old is None:
+    RULES.pop("root_changes", None)
+else:
+    RULES["root_changes"] = _old
+check("the default declares no root change", D["vault_audit_watch_root_changes"] == [])
 
 print("vault-audit-watch tests: ran %d checks, %d failed" % (ran, len(failures)))
 sys.exit(1 if failures or ran < 145 else 0)
