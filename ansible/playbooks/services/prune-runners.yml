@@ -1,0 +1,140 @@
+---
+# services/prune-runners.yml — report what fills a runner's root disk and install a daily prune (PET-1117).
+#
+# WHY. runner-233's 20 GiB root filesystem reached 85% (alert AL-F3WBN, 2026-12-19). A runner keeps
+# job workspaces, Actions temp files and Docker layers between jobs, and nothing removed them.
+#
+# WHAT IT DOES.
+#   1. Reports used and free space on `/`, the size of the runner's `_work` tree and `_temp`, and
+#      Docker's own `system df`. It prints sizes and counts only, never file names, because the run
+#      log of lab-action.yml is public.
+#   2. Installs /usr/local/sbin/runner-prune and a systemd timer that runs it daily at 04:20.
+#      The script skips the run while a job is active, removes workspaces and temp files that no
+#      job touched for 14 and 2 days, prunes Docker images and build cache older than 7 days, and
+#      prints one summary line with the bytes freed.
+#
+# REACH. The `runner` group is reached through its node (`pct exec`), as scripts/lab-guest-playbooks.txt
+# says. A check reads the report and installs nothing. `--limit runner-233` runs one box.
+- name: Report disk use and install the prune timer on the runners
+  hosts: runner
+  become: true
+
+  vars:
+    runner_prune_work_dir: /home/runner/actions-runner/_work
+    runner_prune_workspace_days: 14
+    runner_prune_temp_days: 2
+    runner_prune_docker_hours: 168
+
+  tasks:
+    - name: Read the root filesystem
+      ansible.builtin.command: df -B1 --output=size,used,avail,pcent /
+      register: runner_df
+      changed_when: false
+      check_mode: false  # lab-action: read-only
+
+    - name: Read the size of the work tree and its temp directory
+      ansible.builtin.shell:
+        cmd: |
+          set -o pipefail
+          for d in "{{ runner_prune_work_dir }}" "{{ runner_prune_work_dir }}/_temp" "{{ runner_prune_work_dir }}/_actions" /var/lib/docker /var/cache/apt /var/log; do
+            if [ -d "$d" ]; then printf '%s %s\n' "$(du -sxB1 "$d" 2>/dev/null | cut -f1)" "$d"; else printf 'absent %s\n' "$d"; fi
+          done
+          printf 'workspaces %s\n' "$(find "{{ runner_prune_work_dir }}" -mindepth 1 -maxdepth 1 -type d ! -name '_*' 2>/dev/null | wc -l)"
+        executable: /bin/bash
+      register: runner_du
+      changed_when: false
+      check_mode: false  # lab-action: read-only
+
+    - name: Read Docker's own accounting
+      ansible.builtin.command: docker system df
+      register: runner_docker_df
+      changed_when: false
+      failed_when: false
+      check_mode: false  # lab-action: read-only
+
+    - name: Print what was read
+      ansible.builtin.debug:
+        msg:
+          - "{{ inventory_hostname }} root: {{ runner_df.stdout_lines | last }} (bytes: size used avail use%)"
+          - "{{ runner_du.stdout_lines }}"
+          - "{{ runner_docker_df.stdout_lines if runner_docker_df.rc == 0 else ['docker did not answer, rc=' ~ runner_docker_df.rc] }}"
+
+    - name: Install the prune script
+      ansible.builtin.copy:
+        dest: /usr/local/sbin/runner-prune
+        owner: root
+        group: root
+        mode: "0755"
+        content: |
+          #!/usr/bin/env bash
+          # Managed by ansible/playbooks/services/prune-runners.yml (PET-1117).
+          set -euo pipefail
+          work="{{ runner_prune_work_dir }}"
+          before=$(df -B1 --output=avail / | tail -1 | tr -d ' ')
+          # Never prune under a running job: a workspace in use looks idle by mtime for a long step.
+          if pgrep -f 'Runner.Worker' >/dev/null; then
+            echo "runner-prune: skipped, a job is running (examined nothing)"
+            exit 0
+          fi
+          removed=0
+          if [ -d "$work" ]; then
+            while IFS= read -r -d '' d; do
+              rm -rf --one-file-system -- "$d"; removed=$((removed + 1))
+            done < <(find "$work" -mindepth 1 -maxdepth 1 -type d ! -name '_*' -mtime +{{ runner_prune_workspace_days }} -print0)
+            find "$work/_temp" -mindepth 1 -mtime +{{ runner_prune_temp_days }} -delete 2>/dev/null || true
+          fi
+          if command -v docker >/dev/null; then
+            docker image prune -af --filter "until={{ runner_prune_docker_hours }}h" >/dev/null
+            docker builder prune -af --filter "until={{ runner_prune_docker_hours }}h" >/dev/null
+          fi
+          apt-get clean
+          after=$(df -B1 --output=avail / | tail -1 | tr -d ' ')
+          echo "runner-prune: examined ${work}, removed ${removed} workspaces, freed $((after - before)) bytes, $((after / 1048576)) MiB free"
+
+    - name: Install the prune service
+      ansible.builtin.copy:
+        dest: /etc/systemd/system/runner-prune.service
+        owner: root
+        group: root
+        mode: "0644"
+        content: |
+          [Unit]
+          Description=Prune old runner workspaces and Docker layers (PET-1117)
+
+          [Service]
+          Type=oneshot
+          ExecStart=/usr/local/sbin/runner-prune
+      notify: Reload systemd
+
+    - name: Install the prune timer
+      ansible.builtin.copy:
+        dest: /etc/systemd/system/runner-prune.timer
+        owner: root
+        group: root
+        mode: "0644"
+        content: |
+          [Unit]
+          Description=Daily runner prune (PET-1117)
+
+          [Timer]
+          OnCalendar=*-*-* 04:20:00
+          RandomizedDelaySec=600
+          Persistent=true
+
+          [Install]
+          WantedBy=timers.target
+      notify: Reload systemd
+
+    - name: Flush handlers so the timer unit is known
+      ansible.builtin.meta: flush_handlers
+
+    - name: Enable the prune timer
+      ansible.builtin.systemd:
+        name: runner-prune.timer
+        enabled: true
+        state: started
+
+  handlers:
+    - name: Reload systemd
+      ansible.builtin.systemd:
+        daemon_reload: true

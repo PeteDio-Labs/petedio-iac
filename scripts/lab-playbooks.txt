@@ -57,3 +57,5 @@ villain/ultron.yml
 # pve03's RTX 3050 (GPU pool lane D). The first run only prepares: it blacklists nouveau and stops, with no
 # reboot. The reboot is a Host step, because runner-232 is a guest of pve03. The second run installs the driver.
 proxmox/configure-pve03-gpu.yml
+# The runners' disk report and daily prune (PET-1117). Each check_mode: false task only reads.
+services/prune-runners.yml
