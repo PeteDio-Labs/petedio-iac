@@ -33,7 +33,7 @@ name: lab-action
 
 # The run's title names the action and the target, so a caller that dispatched one can find its own run among
 # the others (Reflex's restart card does, PET-1069). Both values are validated by lab-action.sh before they act.
-run-name: lab-action ${{ inputs.action }} ${{ inputs.target }}
+run-name: lab-action ${{ inputs.action }} ${{ inputs.target }}${{ inputs.pet != '' && format(' ({0})', inputs.pet) || '' }}
 
 on:
   workflow_dispatch:
