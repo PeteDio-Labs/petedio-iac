@@ -297,6 +297,9 @@ _real = _fn({"source_code_hash": "a", "last_modified": "t0", "environment": [{"v
 _real["change"]["after_unknown"] = {"last_modified": True, "environment": [{"variables": {}}]}
 rc, out = _gate({"resource_changes": [_real]})
 check("the apply guard passes the real plan shape: an unknown last_modified and empty unknown containers", rc == 0 and "0 refused" in out, out)
+_sub = {"address": 'aws_sns_topic_subscription.alarm_email["someone@example.com"]', "change": {"actions": ["create"]}}
+rc, out = _gate({"resource_changes": [_sub]})
+check("the apply guard refuses a subscription change and never prints the instance key", rc == 1 and "aws_sns_topic_subscription.alarm_email" in out and "someone@example.com" not in out, out)
 
 print("\n%d failure(s)" % len(failures))
 sys.exit(1 if failures else 0)

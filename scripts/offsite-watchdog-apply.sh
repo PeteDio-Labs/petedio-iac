@@ -20,7 +20,7 @@ ALLOWED_KEYS='source_code_hash last_modified source_code_size version qualified_
 
 guard() { # $1 = plan JSON file; prints a reason and exits 1 when the plan is not just a code update
   python3 - "$1" "$ALLOWED_ADDR" "$ALLOWED_KEYS" <<'PY'
-import json, sys
+import json, re, sys
 plan, addr, keys = json.load(open(sys.argv[1])), sys.argv[2], set(sys.argv[3].split())
 changes = plan.get("resource_changes") or []
 def has_unknown(v):
@@ -31,6 +31,9 @@ def has_unknown(v):
     if isinstance(v, list):
         return any(has_unknown(x) for x in v)
     return False
+def red(a):
+    # An instance key can be a private value, such as an email address. This log is public.
+    return re.sub(r"\[[^\]]*\]", "[...]", a)
 examined, bad, todo = len(changes), [], 0
 for key in ("action_invocations", "deferred_changes", "resource_drift"):
     if plan.get(key):
@@ -40,13 +43,13 @@ if plan.get("errored"):
 for c in changes:
     acts = c["change"]["actions"]
     if c["change"].get("importing") or c.get("previous_address") or c.get("deposed"):
-        bad.append("%s is an import, a move or a deposed object" % c["address"])
+        bad.append("%s is an import, a move or a deposed object" % red(c["address"]))
         continue
     if acts == ["no-op"] or acts == ["read"]:
         continue
     todo += 1
     if c["address"] != addr or acts != ["update"]:
-        bad.append("%s %s" % (c["address"], "+".join(acts)))
+        bad.append("%s %s" % (red(c["address"]), "+".join(acts)))
         continue
     before, after = c["change"]["before"] or {}, c["change"]["after"] or {}
     unknown = c["change"].get("after_unknown") or {}
@@ -56,12 +59,12 @@ for c in changes:
         # after_unknown mirrors the structure of the value, so a known nested value leaves an empty
         # container behind. Only a true leaf is an unknown value.
         if before.get(k) != after.get(k) or has_unknown(unknown.get(k)):
-            bad.append("%s attribute %s differs or is unknown" % (c["address"], k))
+            bad.append("%s attribute %s differs or is unknown" % (red(c["address"]), k))
 if plan.get("output_changes") and any(o["actions"] not in (["no-op"], ["read"]) for o in plan["output_changes"].values()):
     bad.append("an output changes")
 for c in changes:
     if c["change"]["actions"] not in (["no-op"], ["read"]):
-        print("  change: %s %s" % (c["address"], "+".join(c["change"]["actions"])))
+        print("  change: %s %s" % (red(c["address"]), "+".join(c["change"]["actions"])))
 print("guard: examined %d resource change(s), %d with a change, %d refused" % (examined, todo, len(bad)))
 for b in bad:
     print("  refused: " + b)
