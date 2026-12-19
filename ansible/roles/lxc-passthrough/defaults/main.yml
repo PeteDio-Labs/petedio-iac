@@ -21,8 +21,10 @@
 #   node        the Proxmox node that holds the container. Other nodes skip it.
 #   host_mounts paths that must be mount points on the node. A bind of an unmounted
 #               path ships an empty library into the guest and every check still passes.
-#   render      optional: a /dev/dri/by-path link and the node it must resolve to. It
-#               stops a wrong GPU from passing as the right one.
+#   render      optional: a GPU named by its /dev/dri/by-path link (its PCI address). The
+#               role resolves the link and writes `entry` as `<node>,<options>`, so the
+#               container gets that GPU whatever renderD number it holds. A re-run moves
+#               the entry when the number moves. lab-verify reports the drift.
 #   entries     config key -> exact value. `pct config` is read as written, so write the
 #               value in the form Proxmox stores it.
 lxc_passthrough_declared:
@@ -30,18 +32,19 @@ lxc_passthrough_declared:
   # serves it: Sonarr and Radarr write it, and plex-gpu 236 owns any edit Plex makes.
   # shared=1 matches bazarr 222, because /mnt/media exists on both nodes.
   #
-  # renderD129, NOT renderD128. On pve03 renderD128 is the RTX 3050 on nouveau, which has
-  # no usable hardware encode. gid 44 is `video` inside the container, the group the Plex
-  # package puts its service user in, as on 236.
+  # The render node is the Iris Xe at pci-0000:00:02.0, not the RTX 3050 at 01:00.0. Its
+  # number moves with the DRM drivers loaded: renderD129 while nouveau held renderD128,
+  # renderD128 after PET-1067 blacklisted nouveau. gid 44 is `video` inside the container,
+  # the group the Plex package puts its service user in, as on 236.
   "244":
     node: pve03
     host_mounts: [/mnt/media]
     render:
       by_path: /dev/dri/by-path/pci-0000:00:02.0-render
-      expect: /dev/dri/renderD129
+      entry: dev0
+      options: gid=44,mode=0660
     entries:
       mp0: /mnt/media,mp=/mnt/media,ro=1,shared=1
-      dev0: /dev/dri/renderD129,gid=44,mode=0660
 
 # Stop a running container to apply a change, then start it. Leave false to fail with the
 # pending change named, and pick a window with whoever streams from it.

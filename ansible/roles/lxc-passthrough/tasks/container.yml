@@ -34,14 +34,26 @@
   check_mode: false
   when: lxc_passthrough_ct.render is defined
 
-- name: Refuse a render node that is not the declared GPU ({{ lxc_passthrough_vmid }})
+# The by-path link names the GPU by PCI address, which does not move. The renderD number
+# does: it follows the order the DRM drivers load, so blacklisting nouveau on pve03 moved
+# the Iris Xe from renderD129 to renderD128 (PET-1067), and the NVIDIA driver may move it
+# back. The role writes the node the link resolves to, so a re-run follows the GPU.
+- name: Refuse a render link that does not resolve to a render node ({{ lxc_passthrough_vmid }})
   ansible.builtin.assert:
-    that: lxc_passthrough_render.stdout | trim == lxc_passthrough_ct.render.expect
+    that: lxc_passthrough_render.stdout | trim is match('^/dev/dri/renderD[0-9]+$')
     fail_msg: >-
       {{ lxc_passthrough_ct.render.by_path }} resolves to
-      '{{ lxc_passthrough_render.stdout | trim }}', not {{ lxc_passthrough_ct.render.expect }}.
-      Check lspci, then update the declaration.
+      '{{ lxc_passthrough_render.stdout | trim }}', not a /dev/dri/renderD node. The GPU
+      at that PCI address has no DRM driver bound. Check lspci -k on {{ inventory_hostname }}.
   when: lxc_passthrough_ct.render is defined
+
+- name: Add the resolved render node to the entries ({{ lxc_passthrough_vmid }})
+  ansible.builtin.set_fact:
+    lxc_passthrough_entries: >-
+      {{ lxc_passthrough_ct.entries | combine(
+           {lxc_passthrough_ct.render.entry:
+              (lxc_passthrough_render.stdout | trim) ~ ',' ~ lxc_passthrough_ct.render.options}
+         ) if lxc_passthrough_ct.render is defined else lxc_passthrough_ct.entries }}
 
 # pct prints one `key: value` line per setting. Matching the whole line, key included,
 # keeps a value that sits under another key from passing as this one.
@@ -52,7 +64,7 @@
 - name: Find the entries that differ ({{ lxc_passthrough_vmid }})
   ansible.builtin.set_fact:
     lxc_passthrough_differs: "{{ lxc_passthrough_differs + [item] }}"
-  loop: "{{ lxc_passthrough_ct.entries | dict2items }}"
+  loop: "{{ lxc_passthrough_entries | dict2items }}"
   loop_control:
     label: "{{ item.key }}"
   when: "(item.key ~ ': ' ~ item.value) not in lxc_passthrough_conf.stdout_lines"
@@ -107,7 +119,7 @@
 - name: Find declared entries missing from the running config ({{ lxc_passthrough_vmid }})
   ansible.builtin.set_fact:
     lxc_passthrough_undone: "{{ lxc_passthrough_undone + [item] }}"
-  loop: "{{ lxc_passthrough_ct.entries | dict2items }}"
+  loop: "{{ lxc_passthrough_entries | dict2items }}"
   loop_control:
     label: "{{ item.key }}"
   when: "(item.key ~ ': ' ~ item.value) not in lxc_passthrough_current.stdout_lines"
@@ -116,7 +128,7 @@
   ansible.builtin.assert:
     that: lxc_passthrough_undone | length == 0
     success_msg: >-
-      CT {{ lxc_passthrough_vmid }} holds {{ lxc_passthrough_ct.entries | length }}
+      CT {{ lxc_passthrough_vmid }} holds {{ lxc_passthrough_entries | length }}
       declared entries in its running config.
     fail_msg: >-
       CT {{ lxc_passthrough_vmid }} differs from its declaration:

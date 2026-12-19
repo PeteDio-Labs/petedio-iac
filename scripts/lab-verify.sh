@@ -303,6 +303,20 @@ pct_config() {  # node, vmid
   if [ "$1" = "$PVE03" ]; then on "$1" "sudo /usr/sbin/pct config $2"
   else on "$1" "pct config $2"; fi
 }
+# plex-remote 244 must hold the Iris Xe, which /dev/dri/by-path names by PCI address. Its
+# renderD number moves with the DRM drivers pve03 loads (PET-1067), and a stale dev0 either
+# blocks the start or hands Plex the RTX 3050. To move dev0, re-run
+# configure-lxc-passthrough.yml with -e lxc_passthrough_allow_restart=true.
+IRIS=$(on $PVE03 "readlink -f /dev/dri/by-path/pci-0000:00:02.0-render")
+DEV0=$(pct_config $PVE03 244 | sed -n 's/^dev0: \([^,]*\).*/\1/p')
+if [ -z "$IRIS" ] || [ -z "$DEV0" ]; then
+  bad "plex-remote render node" "could not read pve03 (Iris Xe '${IRIS:-?}', dev0 '${DEV0:-?}')"
+elif [ "$IRIS" = "$DEV0" ]; then
+  ok "plex-remote render node" "dev0 $DEV0 is the Iris Xe"
+else
+  bad "plex-remote render node" "dev0 is $DEV0 but the Iris Xe is $IRIS; re-run configure-lxc-passthrough.yml with lxc_passthrough_allow_restart=true"
+fi
+
 for e in "104|sonarr" "105|radarr" "109|prowlarr" "110|qbittorrent" "236|plex-gpu"; do
   IFS='|' read -r id nm <<< "$e"
   hostnode=$(node_for "$id")
