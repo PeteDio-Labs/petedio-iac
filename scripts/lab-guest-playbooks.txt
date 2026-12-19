@@ -12,4 +12,3 @@
 # secret on the runner cannot run here, because the runner holds none.
 # authentik is left off: its static connection in inventory/hosts.yml already uses pct, and its plays target pve03.
 base/guest-reach.yml runner:runner_write:vault:postgres:plane:minio:ollama
-services/prune-runners.yml runner
