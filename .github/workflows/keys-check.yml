@@ -69,3 +69,5 @@ jobs:
         run: python3 scripts/test-villain-node.py
       - name: Drive the one-guest bounce
         run: python3 scripts/test-lab-guest-bounce.py
+      - name: Drive the one-guest restart
+        run: python3 scripts/test-lab-guest-restart.py
