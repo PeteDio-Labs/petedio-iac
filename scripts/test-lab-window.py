@@ -91,11 +91,35 @@ for day, entries in (("2026-12-12", (A8, A9, P9, P10)), ("2026-07-11", (A8, A9, 
           f"on {day} exactly one entry per slot is live: {names}")
 check(refuses(lw.plan, utc("2026-12-12T09:30:00Z"), "30 8,9 * * 6"), "a two-hour entry is refused: it cannot tell the firings apart")
 check(refuses(lw.plan, utc("2026-12-12T09:30:00Z"), "*/5 * * * *"), "an unsupported schedule entry is refused")
+print("== plan --slot: Reflex dispatches at the slot, and the clock decides")
+check(lw.plan_slot(utc("2026-12-12T09:30:05Z"), "apps")[:1] == ("apps",) and not lw.plan_slot(utc("2026-12-12T09:30:05Z"), "apps")[2], "apps at 4:30:05 AM ET Saturday patches on time")
+check(lw.plan_slot(utc("2026-12-12T09:29:00Z"), "apps")[0] == "apps", "a dispatch a minute early still belongs to the slot")
+check(lw.plan_slot(utc("2026-12-12T09:20:00Z"), "apps")[0] == "none", "ten minutes early is none")
+check(lw.plan_slot(utc("2026-12-12T10:02:00Z"), "platform")[0] == "platform", "platform at 5:02 AM ET Saturday")
+check(lw.plan_slot(utc("2026-12-14T09:31:00Z"), "plex")[0] == "plex", "plex Monday 4:31 AM ET")
+check(lw.plan_slot(utc("2026-12-14T09:31:00Z"), "apps")[0] == "none", "naming the wrong slot at Monday 4:31 plans none: the clock decides")
+check(lw.plan_slot(utc("2026-12-15T09:31:00Z"), "plex")[0] == "none", "plex dispatched on a Tuesday plans none")
+b_, _, late_ = lw.plan_slot(utc("2026-12-12T09:55:00Z"), "apps")
+check(b_ == "apps" and late_, "a dispatch 25 minutes late keeps its batch and is marked late: the workflow refuses and alerts")
+check(lw.plan_slot(utc("2026-12-12T14:00:00Z"), "apps")[0] == "none", "a dispatch hours after the slot is none, never a patch")
+check(lw.plan_slot(utc("2026-07-11T08:31:00Z"), "apps")[0] == "apps" and lw.plan_slot(utc("2026-07-11T09:31:00Z"), "apps")[2] and lw.plan_slot(utc("2026-07-11T13:00:00Z"), "apps")[0] == "none",
+      "summer: the slot is 08:30 UTC; 09:31 UTC is an hour late and refused, and 13:00 UTC is none")
+check(refuses(lw.plan_slot, utc("2026-12-12T09:30:00Z"), "watch"), "a slot that is not a patch batch is refused")
+check(refuses(lw.plan_slot, utc("2026-12-12T09:30:00Z"), "apps;rm"), "a slot with shell characters is refused")
+print("== the dispatch trigger")
 sched = yaml.safe_load((ROOT / ".github/workflows/lab-window.yml").read_text())
 crons = [e["cron"] for e in sched[True]["schedule"]]
 check(all(len(c.split()[1].split(",")) == 1 for c in crons), f"every cron in the workflow names one hour: {crons}")
 check(set(crons) - {"0 17 * * 2"} == set(lw.SCHEDULE_BATCH), "the watch's map and the workflow's crons list the same entries")
 check(sched["defaults"]["run"]["shell"] == "bash", "the workflow runs bash, so every `| tee` keeps pipefail")
+disp = sched[True]["workflow_dispatch"]["inputs"]["slot"]
+check(disp["options"] == ["apps", "platform", "plex"] and disp["type"] == "choice", "the dispatch takes one of the three patch batches, nothing free-form")
+check(set(sched[True]) == {"schedule", "workflow_dispatch"}, "the workflow starts on a schedule or a dispatch and nothing else")
+mint = next(s_ for s_ in sched["jobs"]["patch"]["steps"] if "mint lab-window" in s_.get("name", ""))
+check("lab-window-dispatch" in mint["with"]["role"] and "workflow_dispatch" in mint["with"]["role"], "a dispatch signs in as lab-window-dispatch, a schedule run as lab-window")
+tf = (ROOT / "environments/homelab/vault-config/ssh.tf").read_text()
+check('event_name   = "workflow_dispatch"' in tf and 'role_name         = "lab-window-dispatch"' in tf, "the Vault role for the dispatch event is declared")
+check(sched["jobs"]["watch"]["if"].count("schedule") == 1 and "dispatch" not in sched["jobs"]["watch"]["if"], "the watch stays on its schedule")
 late_step = next((s_ for s_ in sched["jobs"]["patch"]["steps"] if "started after its Kuma window" in s_.get("name", "")), None)
 patch_step = next(s_ for s_ in sched["jobs"]["patch"]["steps"] if s_.get("name") == "Patch the batch")
 steps_ = sched["jobs"]["patch"]["steps"]
@@ -333,9 +357,16 @@ p = sh("bash", "scripts/lab-playbook.sh", "apply", "base/patch-guests.yml", LAB_
 check(p.returncode == 2 and "comma-separated VMIDs" in p.stderr, "a non-numeric VMID list is refused before Docker")
 p = sh("bash", "scripts/lab-playbook.sh", "apply", "services/upgrade-authentik.yml", LAB_PATCH_ONLY="101", LAB_PATCH_KNOWN="101")
 check(p.returncode == 2 and "only to base/patch-guests.yml" in p.stderr, "window variables apply to the patch play and no other")
-p = sh("bash", "scripts/lab-action.sh", "playbook_window", "apps", GITHUB_EVENT_NAME="workflow_dispatch",
+p = sh("bash", "scripts/lab-action.sh", "playbook_window", "../etc", GITHUB_EVENT_NAME="workflow_dispatch",
        GITHUB_WORKFLOW_REF="x/y/.github/workflows/lab-window.yml@refs/heads/main")
-check(p.returncode == 2 and "only from lab-window.yml on a schedule" in p.stderr, "a dispatch cannot run playbook_window")
+check(p.returncode == 2 and "only from lab-window.yml" not in p.stderr, "a dispatch of lab-window.yml passes the event check and still meets the batch check")
+p = sh("bash", "scripts/lab-action.sh", "playbook_window", "apps", GITHUB_EVENT_NAME="workflow_dispatch",
+       GITHUB_WORKFLOW_REF="x/y/.github/workflows/lab-action.yml@refs/heads/main")
+check(p.returncode == 2 and "only from lab-window.yml" in p.stderr, "a dispatch of another workflow cannot run playbook_window")
+for ev in ("push", "pull_request", "workflow_run"):
+    p = sh("bash", "scripts/lab-action.sh", "playbook_window", "apps", GITHUB_EVENT_NAME=ev,
+           GITHUB_WORKFLOW_REF="x/y/.github/workflows/lab-window.yml@refs/heads/main")
+    check(p.returncode == 2 and "only from lab-window.yml" in p.stderr, f"a {ev} event cannot run playbook_window")
 p = sh("bash", "scripts/lab-action.sh", "playbook_window", "apps", GITHUB_EVENT_NAME="schedule",
        GITHUB_WORKFLOW_REF="x/y/.github/workflows/lab-action.yml@refs/heads/main")
 check(p.returncode == 2, "another workflow's schedule cannot run playbook_window")

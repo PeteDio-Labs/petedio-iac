@@ -321,6 +321,28 @@ resource "vault_jwt_auth_backend_role" "lab_window" {
   token_max_ttl  = 900
 }
 
+# lab-window-dispatch: the same policy, for the dispatch event. GitHub starts a schedule run hours late,
+# so Reflex (pete-bot on 237) dispatches lab-window.yml at the slot instead. The run still picks its
+# batch from the clock, never from the dispatch: a dispatch outside a slot plans `none` and signs
+# nothing. It is a second role because an update to lab-window may not widen its event_name.
+resource "vault_jwt_auth_backend_role" "lab_window_dispatch" {
+  backend           = vault_jwt_auth_backend.github.path
+  role_name         = "lab-window-dispatch"
+  role_type         = "jwt"
+  user_claim        = "actor"
+  bound_audiences   = [var.github_oidc_audience]
+  bound_claims_type = "string"
+  bound_claims = {
+    repository   = var.github_repo
+    ref          = "refs/heads/main"
+    event_name   = "workflow_dispatch"
+    workflow_ref = "${var.github_repo}/.github/workflows/lab-window.yml@refs/heads/main"
+  }
+  token_policies = [vault_policy.lab_window.name]
+  token_ttl      = 900
+  token_max_ttl  = 900
+}
+
 # lab-window-watch: the Tuesday watch in lab-window.yml reads run history and sends one message. It
 # needs the notify token and nothing else, so it does not get the role that signs root certificates.
 resource "vault_policy" "lab_window_watch" {

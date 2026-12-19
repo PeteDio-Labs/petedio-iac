@@ -71,11 +71,12 @@ case "$ACTION" in
     CMD=("$REPO_ROOT/scripts/lab-playbook.sh" "${ACTION#playbook_}" "$TARGET")
     SUMMARY='^playbook (check|apply) ([a-z0-9-]+/)?[a-z0-9-]+\.yml: [0-9]+ of [0-9]+ hosts' ;;
   # The unattended weekly patch (PET window). Only .github/workflows/lab-window.yml may run it, with
-  # the `schedule` event: the Vault role binds both. It runs ONE playbook, with VMIDs read from
+  # the `schedule` or `workflow_dispatch` event: each has its own Vault role, and both bind this file. It runs ONE playbook, with VMIDs read from
   # scripts/lab-window-batches.txt, and takes the batch name from the argument, never the VMIDs.
   playbook_window)
-    [ "${GITHUB_EVENT_NAME:-}" = schedule ] && [[ "${GITHUB_WORKFLOW_REF:-}" == */.github/workflows/lab-window.yml@refs/heads/main ]] \
-      || { echo "REFUSED: playbook_window runs only from lab-window.yml on a schedule." >&2; exit 2; }
+    { [ "${GITHUB_EVENT_NAME:-}" = schedule ] || [ "${GITHUB_EVENT_NAME:-}" = workflow_dispatch ]; } \
+      && [[ "${GITHUB_WORKFLOW_REF:-}" == */.github/workflows/lab-window.yml@refs/heads/main ]] \
+      || { echo "REFUSED: playbook_window runs only from lab-window.yml, on its schedule or a dispatch." >&2; exit 2; }
     BATCH="$TARGET"
     WINDOW_VARS="$(python3 "$REPO_ROOT/scripts/lab-window.py" vmids "$BATCH")" || exit 2
     LAB_PATCH_ONLY="$(sed -n 's/^ONLY=//p' <<<"$WINDOW_VARS")"
