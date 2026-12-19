@@ -59,6 +59,15 @@ Refused = B.Refused
 Failed = B.Failed
 
 
+def marker_cmd(vmid, gap_dir=GAP_DIR):
+    """The remote command that reads the restart marker. Exit 7: no marker directory. Exit 8: `find` failed, so
+    nothing is known. Otherwise it prints 1 for a marker younger than GAP_MINUTES and 0 for none. The `find` status
+    is kept apart from the count: a pipe into `wc -l` would print 0 for a `find` that could not read the directory."""
+    return (f"test -d {gap_dir} || exit 7; "
+            f"out=$(find {gap_dir} -maxdepth 1 -name {vmid} -mmin -{GAP_MINUTES} -print) || exit 8; "
+            'if [ -n "$out" ]; then echo 1; else echo 0; fi')
+
+
 def preflight(vmid, now):
     name = REPAIR_GUESTS[vmid]
     if G.in_quiet_hours(now):
@@ -96,7 +105,7 @@ def preflight(vmid, now):
         raise Refused(f"a dead-man timer for {vmid} is already armed on {node}")
     # Fail closed: only a clear "0" (or no marker directory at all, exit 7) means no recent restart. A dropped
     # ssh, a find error or any other output refuses, so an unreadable marker never reads as "not restarted".
-    recent = B.ssh(node, f"test -d {GAP_DIR} || exit 7; n=$(find {GAP_DIR} -maxdepth 1 -name {vmid} -mmin -{GAP_MINUTES} | wc -l); echo $n", check=False)
+    recent = B.ssh(node, marker_cmd(vmid), check=False)
     seen = recent.stdout.strip()
     if recent.returncode == 7:
         pass

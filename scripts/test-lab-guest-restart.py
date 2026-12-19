@@ -64,7 +64,7 @@ class Lab:
             rc, out = (0, "status: running" if self.running else "status: stopped") if node == self.node else (2, "")
         elif "is-active --quiet lab-bounce" in cmd:
             rc = 0 if self.timer else 3
-        elif cmd.startswith("test -d "):
+        elif cmd.startswith("test -d "):  # the marker read
             rc, out = (self.find_rc, self.find_out if self.find_out is not None else ("1" if self.recent else "0"))
         elif cmd.startswith("systemd-run"):
             self.timer = True
@@ -133,13 +133,34 @@ class T(unittest.TestCase):
                     self.assertEqual(lab.changed(), [])
 
     def test_an_unreadable_marker_refuses_and_a_missing_directory_does_not(self):
-        for label, kw, want in (("ssh dropped", dict(find_rc=255, find_out=""), 1), ("garbage output", dict(find_out="boom"), 1), ("no marker directory", dict(find_rc=7, find_out=""), 0)):
+        for label, kw, want in (("ssh dropped", dict(find_rc=255, find_out=""), 1), ("find failed", dict(find_rc=8, find_out=""), 1), ("garbage output", dict(find_out="boom"), 1), ("no marker directory", dict(find_rc=7, find_out=""), 0)):
             with self.subTest(case=label):
                 m = load(); lab = Lab(m, **kw)
                 rc, out = run(m, "check", "222")
                 self.assertEqual(rc, want, out)
                 if want:
                     self.assertIn("could not read the restart marker", out); self.assertEqual(lab.changed(), [])
+
+    def test_the_marker_command_keeps_a_find_failure_apart_from_the_count(self):
+        """Runs the real remote command in bash, with a real directory and a find that fails."""
+        import os, subprocess, tempfile
+        m = load()
+        with tempfile.TemporaryDirectory() as d:
+            def go(gap_dir, path=None):
+                env = dict(os.environ, **({"PATH": path} if path else {}))
+                p = subprocess.run(["bash", "-c", m.marker_cmd("222", gap_dir)], capture_output=True, text=True, env=env)
+                return p.returncode, p.stdout.strip()
+            self.assertEqual(go(os.path.join(d, "none"))[0], 7)
+            os.mkdir(os.path.join(d, "gap"))
+            self.assertEqual(go(os.path.join(d, "gap")), (0, "0"))
+            Path(d, "gap", "222").touch()
+            self.assertEqual(go(os.path.join(d, "gap")), (0, "1"))
+            os.utime(os.path.join(d, "gap", "222"), (0, 0))
+            self.assertEqual(go(os.path.join(d, "gap")), (0, "0"))
+            bindir = os.path.join(d, "bin"); os.mkdir(bindir)
+            fake = os.path.join(bindir, "find"); Path(fake).write_text("#!/bin/sh\necho 'find: cannot read' >&2\nexit 1\n"); os.chmod(fake, 0o755)
+            rc, out = go(os.path.join(d, "gap"), path=bindir + os.pathsep + os.environ["PATH"])
+            self.assertEqual((rc, out), (8, ""))
 
     def test_the_guest_on_another_node_is_found(self):
         m = load(); lab = Lab(m, node="192.168.50.11")
