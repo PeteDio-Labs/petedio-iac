@@ -21,3 +21,4 @@ services/configure-warehouse.yml warehouse
 ollama/configure-gpu-metrics-246.yml ollama
 ollama/configure-whisper-246.yml ollama
 ollama/configure-ollama-246.yml ollama
+services/prune-runners.yml runner

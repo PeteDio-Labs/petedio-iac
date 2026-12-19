@@ -53,6 +53,8 @@ jobs:
         run: bash scripts/test-upgrade-vault.sh
       - name: Drive the Synapse bot token seed against a fake Vault
         run: bash scripts/test-seed-synapse-bot-token.sh
+      - name: Drive the runner prune script against fake systemctl, pgrep and docker
+        run: bash scripts/test-runner-prune.sh
       - name: Drive the internal-callers reader against a fake Vault
         run: bash scripts/test-internal-callers.sh
       - name: Drive the maintenance windows, the alert and the Kuma mute against fakes
