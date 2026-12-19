@@ -48,6 +48,12 @@ for line in "bounce check 222 bazarr: preflight ok; nothing changed" \
   mode="$(cut -d' ' -f2 <<<"$line")"
   check "the summary regex matches: $line" "$(grep -cE "^bounce $mode $RE" <<<"$line")" 1
 done
+# guest_restart (PET-1069): the same job rule, a VMID pattern and no arguments.
+clean scripts/lab-action.sh guest_restart 222 >/dev/null 2>&1; check "a restart outside lab-action's jobs is refused" "$?" 2
+clean GITHUB_JOB=build scripts/lab-action.sh guest_restart 222 >/dev/null 2>&1; check "a restart in another job is refused" "$?" 2
+clean GITHUB_JOB=apply scripts/lab-action.sh guest_restart "222;id" >/dev/null 2>&1; check "a restart target that is not a VMID is refused" "$?" 2
+clean GITHUB_JOB=apply scripts/lab-action.sh guest_restart 222 "x=1" >/dev/null 2>&1; check "a restart with arguments is refused" "$?" 2
+OUT="$(clean GITHUB_JOB=apply scripts/lab-action.sh guest_restart 222 2>&1)"; check "a valid restart reaches the Vault check" "$(grep -c 'VAULT_ADDR is not set' <<<"$OUT")" 1
 
 # lab-playbook.sh: a fake docker prints what Ansible would receive.
 mkdir -p "$T/bin" "$T/home/.ssh"

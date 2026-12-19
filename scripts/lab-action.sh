@@ -128,13 +128,26 @@ case "$ACTION" in
     [ -z "$PROBE_ARGS" ] || { echo "REFUSED: guest_bounce takes no arguments." >&2; exit 2; }
     CMD=(python3 "$REPO_ROOT/scripts/lab-guest-bounce.py" "$BOUNCE_MODE" "$TARGET")
     SUMMARY="^bounce $BOUNCE_MODE [0-9]+[ :]" ;;
+  # The repair twin (PET-1069): restart one guest from scripts/lab-guest-restart.py's one-row table, and only
+  # while its Kuma monitor has been DOWN for several beats. The same two jobs as the bounce: the run job checks,
+  # and the apply job, behind Pedro's lab-write tap, restarts. Any other job is refused.
+  guest_restart)
+    case "${GITHUB_JOB:-}" in
+      run) RESTART_MODE=check ;;
+      apply) RESTART_MODE=apply ;;
+      *) echo "REFUSED: guest_restart runs only in lab-action.yml's run or apply job." >&2; exit 2 ;;
+    esac
+    [[ "$TARGET" =~ ^[0-9]{3}$ ]] || { echo "REFUSED: '$TARGET' is not a VMID." >&2; exit 2; }
+    [ -z "$PROBE_ARGS" ] || { echo "REFUSED: guest_restart takes no arguments." >&2; exit 2; }
+    CMD=(python3 "$REPO_ROOT/scripts/lab-guest-restart.py" "$RESTART_MODE" "$TARGET")
+    SUMMARY="^restart $RESTART_MODE [0-9]+[ :]" ;;
   # A read-only probe inside LXC 237 (PET-878, PET-879). scripts/lab-probe.sh validates each value against a
   # strict pattern and reads lab-agent's own token inside 237; nothing is placed.
   lab_probe)
     [[ "$TARGET" =~ ^(journal|mtrace|media_ask|guests|health|backup_jobs|vzdump_log|node_tasks|ollama_ps|prometheus|guest_unit|schedule|gateway|vault_audit|loki_hosts|loki_top)$ ]] || { echo "REFUSED: '$TARGET' is not a probe (journal, mtrace, media_ask, guests, health, backup_jobs, vzdump_log, node_tasks, ollama_ps, prometheus, guest_unit, schedule, gateway, vault_audit, loki_hosts, loki_top)." >&2; exit 2; }
     CMD=("$REPO_ROOT/scripts/lab-probe.sh" "$TARGET" "$PROBE_ARGS")
     SUMMARY='^probe (journal|mtrace|media_ask|guests|health|backup_jobs|vzdump_log|node_tasks|ollama_ps|prometheus|guest_unit|schedule|gateway|vault_audit|loki_hosts|loki_top):' ;;
-  *) echo "REFUSED: '$ACTION' is not an allowlisted action (lab_verify, lab_updates, lab_probe, repo_vars, playbook_check, playbook_apply, villain_strike, villain_undo, guest_bounce)." >&2; exit 2 ;;
+  *) echo "REFUSED: '$ACTION' is not an allowlisted action (lab_verify, lab_updates, lab_probe, repo_vars, playbook_check, playbook_apply, villain_strike, villain_undo, guest_bounce, guest_restart)." >&2; exit 2 ;;
 esac
 
 for v in VAULT_ADDR VAULT_CACERT VAULT_TOKEN; do

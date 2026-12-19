@@ -13,6 +13,7 @@
 #   villain_strike  a check, then one Lab Villains strike           lab-write environment
 #   villain_undo    a check, then every decoy put back              lab-write environment
 #   guest_bounce    a check, then one real guest stopped ~1 minute  lab-write environment
+#   guest_restart   a check, then one DOWN guest restarted           lab-write environment
 #
 # lab_verify also creates and deletes temporary files to prove storage works; scripts/lab-action.sh
 # lists them. A playbook must be in scripts/lab-playbooks.txt and pass
@@ -47,8 +48,9 @@ on:
           - villain_strike
           - villain_undo
           - guest_bounce
+          - guest_restart
       target:
-        description: "guest_bounce: 222 (Bazarr). villain actions: joker, thanos, bane or ultron (scripts/lab-playbooks.txt lists them). playbook actions: a file name from scripts/lab-playbooks.txt. lab_probe: journal, mtrace, media_ask, guests, health, backup_jobs, vzdump_log, node_tasks, schedule, vault_audit, loki_hosts or loki_top"
+        description: "guest_bounce and guest_restart: 222 (Bazarr). villain actions: joker, thanos, bane or ultron (scripts/lab-playbooks.txt lists them). playbook actions: a file name from scripts/lab-playbooks.txt. lab_probe: journal, mtrace, media_ask, guests, health, backup_jobs, vzdump_log, node_tasks, schedule, vault_audit, loki_hosts or loki_top"
         required: false
         type: string
         default: ""
@@ -143,7 +145,7 @@ jobs:
     if: >-
       github.ref == 'refs/heads/main' &&
       (inputs.action == 'playbook_apply' || inputs.action == 'villain_strike' || inputs.action == 'villain_undo' ||
-       inputs.action == 'guest_bounce')
+       inputs.action == 'guest_bounce' || inputs.action == 'guest_restart')
     environment: lab-write
     # Two applies never run on the nodes at once. A newer apply that queues behind a pending one
     # cancels it, and the thread reads that run as cancelled, never as applied.
