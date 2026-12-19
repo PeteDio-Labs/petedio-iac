@@ -9,8 +9,8 @@
 #      Docker's own `system df`. It prints sizes and counts only, never file names, because the run
 #      log of lab-action.yml is public.
 #   2. Installs /usr/local/sbin/runner-prune and a systemd timer that runs it daily at 04:20.
-#      The script skips the run while a job is active, removes workspaces and temp files that no
-#      job touched for 14 and 2 days, prunes Docker images and build cache older than 7 days, and
+#      The script stops the runner listener, skips the run if a job is active, removes workspaces with no file changed
+#      for 14 days and temp files older than 2 days, prunes Docker images and build cache older than 7 days, and
 #      prints one summary line with the bytes freed.
 #
 # REACH. The `runner` group is reached through its node (`pct exec`), as scripts/lab-guest-playbooks.txt
@@ -21,9 +21,6 @@
 
   vars:
     runner_prune_work_dir: /home/runner/actions-runner/_work
-    runner_prune_workspace_days: 14
-    runner_prune_temp_days: 2
-    runner_prune_docker_hours: 168
 
   tasks:
     - name: Read the root filesystem
@@ -62,35 +59,11 @@
 
     - name: Install the prune script
       ansible.builtin.copy:
+        src: ../files/runner-prune.sh
         dest: /usr/local/sbin/runner-prune
         owner: root
         group: root
         mode: "0755"
-        content: |
-          #!/usr/bin/env bash
-          # Managed by ansible/playbooks/services/prune-runners.yml (PET-1117).
-          set -euo pipefail
-          work="{{ runner_prune_work_dir }}"
-          before=$(df -B1 --output=avail / | tail -1 | tr -d ' ')
-          # Never prune under a running job: a workspace in use looks idle by mtime for a long step.
-          if pgrep -f 'Runner.Worker' >/dev/null; then
-            echo "runner-prune: skipped, a job is running (examined nothing)"
-            exit 0
-          fi
-          removed=0
-          if [ -d "$work" ]; then
-            while IFS= read -r -d '' d; do
-              rm -rf --one-file-system -- "$d"; removed=$((removed + 1))
-            done < <(find "$work" -mindepth 1 -maxdepth 1 -type d ! -name '_*' -mtime +{{ runner_prune_workspace_days }} -print0)
-            find "$work/_temp" -mindepth 1 -mtime +{{ runner_prune_temp_days }} -delete 2>/dev/null || true
-          fi
-          if command -v docker >/dev/null; then
-            docker image prune -af --filter "until={{ runner_prune_docker_hours }}h" >/dev/null
-            docker builder prune -af --filter "until={{ runner_prune_docker_hours }}h" >/dev/null
-          fi
-          apt-get clean
-          after=$(df -B1 --output=avail / | tail -1 | tr -d ' ')
-          echo "runner-prune: examined ${work}, removed ${removed} workspaces, freed $((after - before)) bytes, $((after / 1048576)) MiB free"
 
     - name: Install the prune service
       ansible.builtin.copy:
