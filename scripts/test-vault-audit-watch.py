@@ -817,5 +817,24 @@ else:
     RULES["root_changes"] = _old
 check("the default declares no root change", D["vault_audit_watch_root_changes"] == [])
 
+
+# PET-1060 review: a forged tagged twin must not hide a raw root cut line that shares its request ID.
+_old = RULES.get("root_changes")
+RULES["root_changes"] = [dict(_decl, **{"from": _iso(1_799_998_000), "until": _iso(1_800_000_000)})]
+_raw = long_line("read", "kv" + "/data/x", "", policies=("root",), addr="192.168.50.250")
+_tagged = long_line("read", "kv" + "/data/x", "", policies=("root",), addr="192.168.50.250", meta=_tag)
+_rid = json.loads(_raw[_raw.index("{"):])["request"]["id"]
+_tid = json.loads(_tagged[_tagged.index("{"):])["request"]["id"]
+_tagged = _tagged.replace(_tid, _rid)
+for _name, _order in (("tagged first", [_tagged, _raw]), ("raw first", [_raw, _tagged])):
+    _rows = [x for t in _order for x in cut(t)]
+    code, summary, findings, _, posts, _ = go(None, read=stamped(_rows), state=START)
+    check("twin cut root lines with the same ID but different change tags are both judged (" + _name + ")",
+          sorted(f["rule"] for f in findings) == ["root-change", "root-token"] and len(posts) == 1, (findings, summary))
+if _old is None:
+    RULES.pop("root_changes", None)
+else:
+    RULES["root_changes"] = _old
+
 print("vault-audit-watch tests: ran %d checks, %d failed" % (ran, len(failures)))
 sys.exit(1 if failures or ran < 145 else 0)

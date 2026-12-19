@@ -9,7 +9,7 @@
 # vault_audit_watch_root_changes declares the same ID, address and hours. A raw root token pages.
 #
 #   bash scripts/mint-root-change-token.sh CHG-0002 PET-1070 [ttl]   # ttl: 30m default, 5m to 60m
-#   bash scripts/mint-root-change-token.sh --check                    # read only
+#   bash scripts/mint-root-change-token.sh --check CHG-0002 PET-1070   # read only: does the saved token match?
 #
 # It prints no token. It writes the child to ~/.vault-token-root-change, mode 0600, and leaves
 # ~/.vault-token alone. Use it with: VAULT_TOKEN="$(cat ~/.vault-token-root-change)" <the step>.
@@ -25,17 +25,23 @@ export VAULT_CACERT="${VAULT_CACERT:-$SCRIPT_DIR/../environments/homelab/vault-c
 die() { printf 'ABORT: %s\n' "$*" >&2; exit 1; }
 for t in vault jq; do command -v "$t" >/dev/null || die "$t not in PATH"; done
 
+# check <chg> <pet> <max-seconds>: the saved token must carry the root policy and exactly these
+# chg and pet values, and a ttl above 0 and at most max-seconds.
 check() {
+  local chg="$1" pet="$2" max="$3" info
   [ -s "$FILE" ] || die "no token file at $FILE"
-  local info
   info="$(VAULT_TOKEN="$(cat "$FILE")" vault token lookup -format=json 2>/dev/null)" \
     || die "the saved token does not look up (expired or revoked)"
-  printf '%s' "$info" | jq -r '"checked: chg=\(.data.meta.chg // "none") pet=\(.data.meta.pet // "none") ttl=\(.data.ttl)s"'
-  printf '%s' "$info" | jq -e '(.data.meta.chg // "") != "" and (.data.meta.pet // "") != ""' >/dev/null \
-    || die "the saved token carries no chg and pet"
+  printf '%s' "$info" | jq -r '"checked: chg=\(.data.meta.chg // "none") pet=\(.data.meta.pet // "none") policies=\(.data.policies|join(",")) ttl=\(.data.ttl)s"'
+  printf '%s' "$info" | jq -e --arg chg "$chg" --arg pet "$pet" --argjson max "$max" \
+    '(.data.meta.chg == $chg) and (.data.meta.pet == $pet) and (.data.policies | index("root") != null) and (.data.ttl | type == "number" and . > 0 and . <= $max)' >/dev/null \
+    || die "the saved token does not match chg=$chg pet=$pet with the root policy and a ttl of 1 to $max seconds"
 }
 
-if [ "${1:-}" = "--check" ]; then check; exit 0; fi
+if [ "${1:-}" = "--check" ]; then
+  [ $# -eq 3 ] || die "usage: $0 --check CHG-nnnn PET-n  (the IDs the step declared)"
+  check "$2" "$3" 3600; exit 0
+fi
 
 chg="${1:-}"; pet="${2:-}"; ttl="${3:-30m}"
 printf '%s' "$chg" | grep -Eq '^CHG-[0-9]{4,}$' || die "usage: $0 CHG-nnnn PET-n [ttl]  (the change ID comes from petedio-pm, scripts/change.py)"
@@ -51,4 +57,4 @@ vault token create -orphan -policy=root -ttl="$ttl" -explicit-max-ttl="$ttl" \
 mv "$tmp" "$FILE"; trap - EXIT
 chmod 600 "$FILE"
 echo "wrote $FILE (mode 600); ~/.vault-token is unchanged"
-check
+check "$chg" "$pet" $(( ${ttl%m} * 60 ))

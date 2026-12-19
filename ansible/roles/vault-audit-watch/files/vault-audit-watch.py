@@ -805,6 +805,7 @@ def run(rules, state, now, mode, read=loki_range, post_fn=post, event_fn=push_ev
     old = state.get("seen") or {}
     lines, fresh, unparsed, requests, seen = 0, 0, 0, [], {}
     cut_judged, short, not_audit, audit_fresh = 0, 0, 0, 0
+    declared = root_changes(rules)
     twins = set()  # cut lines already judged in this run: a cut request entry and its response read the same
     findings = []
     reached = end_ns
@@ -830,14 +831,18 @@ def run(rules, state, now, mode, read=loki_range, post_fn=post, event_fn=push_ev
         audit_fresh += 1
         if r is None or r.get("damaged"):
             unparsed += 1
+        if r is not None:
+            # The line's Loki time, in seconds. Vault's own "time" can be cut off a long line.
+            r["ts"] = int(ts) / 1e9 if str(ts).isdigit() else None
         if r is not None and cut and r["id"]:
-            twin = (r["id"], r["op"], r["path"], r["addr"], r["name"], r["role"], r["role_name"], tuple(r["policies"]), r["error"])
+            # The twin key carries the root-change decision too, so a forged twin that is tagged and
+            # inside a window cannot make the watch drop a raw root twin that is not (PET-1060).
+            twin = (r["id"], r["op"], r["path"], r["addr"], r["name"], r["role"], r["role_name"], tuple(r["policies"]), r["error"],
+                    r.get("chg", ""), r.get("pet", ""), declared_change(r, declared) if "root" in r["policies"] else None)
             if twin in twins:
                 return
             twins.add(twin)
         if r is not None:
-            # The line's Loki time, in seconds. Vault's own "time" can be cut off a long line.
-            r["ts"] = int(ts) / 1e9 if str(ts).isdigit() else None
             requests.append(r)
 
     try:
