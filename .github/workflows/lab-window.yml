@@ -172,12 +172,14 @@ jobs:
           ignoreNotFound: true
           secrets: |
             kv/data/services/secrets-register notify_bearer_token | NOTIFY_TOKEN
+      # Every event: a dispatched run that patched counts as much as a scheduled one. A run whose title
+      # the watch does not know counts for nothing.
       - name: Read this workflow's runs and which of them patched
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          gh api "repos/${GITHUB_REPOSITORY}/actions/workflows/lab-window.yml/runs?per_page=30&event=schedule" \
+          gh api "repos/${GITHUB_REPOSITORY}/actions/workflows/lab-window.yml/runs?per_page=60" \
             --jq '.workflow_runs[] | [.id, .display_title, (.conclusion // ""), .run_started_at] | @tsv' > runs.tsv
           : > runs.ndjson
           while IFS=$'\t' read -r id title conclusion created; do

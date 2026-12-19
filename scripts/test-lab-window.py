@@ -119,6 +119,13 @@ mint = next(s_ for s_ in sched["jobs"]["patch"]["steps"] if "mint lab-window" in
 check("lab-window-dispatch" in mint["with"]["role"] and "workflow_dispatch" in mint["with"]["role"], "a dispatch signs in as lab-window-dispatch, a schedule run as lab-window")
 tf = (ROOT / "environments/homelab/vault-config/ssh.tf").read_text()
 check('event_name   = "workflow_dispatch"' in tf and 'role_name         = "lab-window-dispatch"' in tf, "the Vault role for the dispatch event is declared")
+wf_text = (ROOT / ".github/workflows/lab-window.yml").read_text()
+check("event=schedule" not in wf_text.split("Read this workflow's runs")[1].split("Check no window was missed")[0],
+      "the watch reads runs of every event, so a dispatched run that patched is counted")
+now_ = utc("2026-12-16T17:00:00Z")
+runs_ = [{"title": f"lab-window dispatch {b}", "conclusion": "success", "created": "2026-12-14T09:30:30Z", "patched": True} for b in ("apps", "platform", "plex")]
+check("every batch has a run that patched" in lw.watch(runs_, now_), "the watch counts a dispatched run that patched, by its title")
+check(refuses(lw.watch, runs_[:2] + [dict(runs_[2], patched=False)], now_), "a dispatched run that patched nothing counts for nothing")
 check(sched["jobs"]["watch"]["if"].count("schedule") == 1 and "dispatch" not in sched["jobs"]["watch"]["if"], "the watch stays on its schedule")
 late_step = next((s_ for s_ in sched["jobs"]["patch"]["steps"] if "started after its Kuma window" in s_.get("name", "")), None)
 patch_step = next(s_ for s_ in sched["jobs"]["patch"]["steps"] if s_.get("name") == "Patch the batch")
