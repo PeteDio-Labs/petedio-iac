@@ -33,8 +33,8 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 REPOS = {
     "petedio-iac": "PeteDio-Labs", "petedio-workspace": "PeteDio-Labs", "petedio-media-iac": "PeteDio-Labs",
     "petedio-media-control": "PeteDio-Labs", "petedio-vault": "petedio-labs", "petedio-pm": "petedio-labs",
-    "pete-bot": "petedio-labs", "petedio-usaa": "petedio-labs", "petedio-search": "petedio-labs",
-    "pdlabs-portfolio": "petedio-labs", "toonish-ui": "petedio-labs", "llm-gateway": "petedio-labs",
+    "reflex": "petedio-labs", "petedio-usaa": "petedio-labs", "petedio-search": "petedio-labs",
+    "pdlabs-portfolio": "petedio-labs", "toonish-ui": "petedio-labs", "thalamus": "petedio-labs",
     "docs": "petedio-labs",
 }
 BOT = "petedio-codex-review[bot]"

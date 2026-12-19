@@ -33,7 +33,7 @@ SRC="${PETE_BOT_SRC:-$REPO_ROOT/../pete-bot}"
 BIN="$SRC/dist/pete-bot"
 LAB_BIN="$SRC/dist/lab-agent"
 DOCTOR_BIN="$SRC/dist/media-doctor"
-# llm-gateway (repo PeteDio-Labs/llm-gateway), the model gateway (PET-964). Built and installed only when kv/services/llm-gateway is seeded.
+# llm-gateway (repo PeteDio-Labs/thalamus), the model gateway (PET-964). Built and installed only when kv/services/llm-gateway is seeded.
 LLM_SRC="${LLM_GATEWAY_SRC:-$REPO_ROOT/../llm-gateway}"
 LLM_BIN="$LLM_SRC/dist/petedio-llm"
 VAULT_TOKEN_KEYCHAIN_ITEM="${VAULT_TOKEN_KEYCHAIN_ITEM:-vault-root-token}"

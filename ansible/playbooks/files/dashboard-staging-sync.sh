@@ -11,7 +11,7 @@
 # result of the last run. Caddy serves it at /__staging.json.
 set -euo pipefail
 
-BASE_URL="https://github.com/petedio-labs/pete-bot/releases/download/dashboard-staging"
+BASE_URL="https://github.com/petedio-labs/reflex/releases/download/dashboard-staging"
 ASSET="dashboard-dist.tar.gz"
 BASE=/srv/dashboard-staging
 STATUS="$BASE/status.json"

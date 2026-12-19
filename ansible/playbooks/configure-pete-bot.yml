@@ -88,7 +88,7 @@
     # Repos a thread may ask Codex to review (request_codex_review) where the desk never decides or
     # merges. pete-bot is here because its PRs need a second opinion, and its own merges stay off the
     # desk. A repo needs the desk App installed on it, because the request reads the PR through it.
-    pete_bot_desk_review_only_repos: pete-bot,llm-gateway
+    pete_bot_desk_review_only_repos: reflex,thalamus
     # The Codex-out fallback (PET-751, Pedro 2026-11-07). When the Codex queue fails or stays
     # silent for two hours, tier 0 merges on CI and tier 1 on CI plus a clean Qwen review from
     # this Ollama. A Qwen answer can only hold a PR. Tier 2 never falls back. Empty turns it off.
@@ -113,7 +113,7 @@
     # The scheduled reports (PET-701). They read GitHub as the desk's App and Plane with
     # pete_bot_plane_api_key (scripts/seed-pete-bot-plane-key.sh). Without both, the reports
     # stay off, so a deploy before the seed changes nothing.
-    pete_bot_reports_repos: "petedio-iac,petedio-workspace,petedio-vault,petedio-pm,pete-bot,\
+    pete_bot_reports_repos: "petedio-iac,petedio-workspace,petedio-vault,petedio-pm,reflex,\
       petedio-media-control,petedio-media-iac,skills"
     # Written by observability/collect-cve-inventory.yml. The directory is root:pete-bot 0750, so the unit's
     # Group= reads it, and ProtectSystem=strict leaves it readable.
@@ -225,7 +225,7 @@
     lab_agent_ready: "{{ (lab_agent_set_count | int) == (lab_agent_values | length) }}"
 
     # ── llm-gateway (PET-964) ──
-    # llm-gateway (repo PeteDio-Labs/llm-gateway): the queue and audit in front of Ollama. It listens on loopback, and lab-agent and
+    # llm-gateway (repo PeteDio-Labs/thalamus): the queue and audit in front of Ollama. It listens on loopback, and lab-agent and
     # pete-bot send their model calls to it. The deploy passes llm_gateway_binary_src and, from
     # kv/services/llm-gateway, llm_gateway_ask_token. Both set installs it; both empty leaves 237 as it was.
     llm_gateway_user: llm-gateway
