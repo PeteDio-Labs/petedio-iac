@@ -39,11 +39,16 @@ env:
 
 jobs:
   apply:
-    if: github.ref == 'refs/heads/main'
     environment: lab-write
     runs-on: [self-hosted, linux, x64, homelab]
     timeout-minutes: 30
     steps:
+      # A dispatch from another ref must fail, not skip: a skipped job reads as a green deploy that
+      # never ran. The tap is asked first, then Vault refuses the login anyway (ref is bound to main).
+      - name: Refuse any ref but main
+        shell: bash
+        run: |
+          [ "$GITHUB_REF" = refs/heads/main ] || { echo "::error title=deploy::this workflow deploys main only, not $GITHUB_REF"; exit 1; }
       - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
         with:
           persist-credentials: false
