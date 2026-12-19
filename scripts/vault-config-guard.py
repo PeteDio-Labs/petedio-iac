@@ -544,16 +544,21 @@ PROTECTED_GRANTS = {
 ATTACH_GRANTS = {
     "lab-window": {"ssh-client-signer/sign/lab-runner": {"update"}},
 }
-# Who may gain such a policy: one JWT role, by name, with these exact claims. A name alone is not
-# enough, because the guard judges a policy by its name and would otherwise hand root signing to any
-# role that attached it. An AppRole, a token role or a JWT role with other claims is refused.
+# Who may gain such a policy: these JWT roles, each by name, with its exact claims. A name alone is
+# not enough, because the guard judges a policy by its name and would otherwise hand root signing to
+# any role that attached it. An AppRole, a token role or a JWT role with other claims is refused.
+# lab-window signs in on the schedule event. lab-window-dispatch is a second role for the dispatch
+# event Reflex sends at the slot, because an update may not widen a role's event_name.
+_LAB_WINDOW_CLAIMS = {
+    "repository": "PeteDio-Labs/petedio-iac",
+    "ref": "refs/heads/main",
+    "workflow_ref": "PeteDio-Labs/petedio-iac/.github/workflows/lab-window.yml@refs/heads/main",
+}
 ATTACH_ROLES = {
-    "lab-window": ("lab-window", {
-        "repository": "PeteDio-Labs/petedio-iac",
-        "ref": "refs/heads/main",
-        "event_name": "schedule",
-        "workflow_ref": "PeteDio-Labs/petedio-iac/.github/workflows/lab-window.yml@refs/heads/main",
-    }),
+    "lab-window": [
+        ("lab-window", dict(_LAB_WINDOW_CLAIMS, event_name="schedule")),
+        ("lab-window-dispatch", dict(_LAB_WINDOW_CLAIMS, event_name="workflow_dispatch")),
+    ],
 }
 GITHUB_OWNERS = ("PeteDio-Labs", "petedillo")
 PROTECTED_MAX_TTL = 86400
@@ -755,12 +760,12 @@ def _names(v):
 
 
 def attach_role_ok(policy, role):
-    """True when `role` is the one role ATTACH_ROLES names for `policy`. role is (kind, name, claims)."""
-    want = ATTACH_ROLES.get(policy)
-    if not want or not role:
+    """True when `role` is one of the roles ATTACH_ROLES names for `policy`. role is (kind, name, claims)."""
+    wanted = ATTACH_ROLES.get(policy)
+    if not wanted or not role:
         return False
     kind, name, claims = role
-    return kind == "jwt" and name == want[0] and claims == want[1]
+    return kind == "jwt" and any(name == n and claims == c for n, c in wanted)
 
 
 def attach_problems(gained, texts, role=None):

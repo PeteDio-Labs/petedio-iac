@@ -152,6 +152,20 @@ LW_CLAIMS = {"repository": IAC, "ref": "refs/heads/main", "event_name": "schedul
 LW_ROLE = dict(role_name="lab-window", token_policies=["lab-window"], bound_claims=LW_CLAIMS)
 check("the lab-window role, with its exact claims, may gain the lab-window policy",
       ok([jwt(before=None, **LW_ROLE), held("lab-window", SIGN)]))
+LWD_CLAIMS = dict(LW_CLAIMS, event_name="workflow_dispatch")
+LWD_ROLE = dict(role_name="lab-window-dispatch", token_policies=["lab-window"], bound_claims=LWD_CLAIMS)
+check("the lab-window-dispatch role, with the dispatch event, may gain the lab-window policy",
+      ok([jwt(before=None, **LWD_ROLE), held("lab-window", SIGN)]))
+check("the lab-window role may not take the dispatch event by an update: a role may not widen",
+      no([jwt(before=dict(LW_ROLE), **dict(LW_ROLE, bound_claims=dict(LW_CLAIMS, event_name="schedule,workflow_dispatch"))), held("lab-window", SIGN)]))
+check("the dispatch role may not take the schedule event under its own name",
+      no([jwt(before=None, **dict(LWD_ROLE, bound_claims=dict(LWD_CLAIMS, event_name="schedule"))), held("lab-window", SIGN)]))
+check("the dispatch role with a list of events is refused",
+      no([jwt(before=None, **dict(LWD_ROLE, bound_claims=dict(LWD_CLAIMS, event_name="schedule,workflow_dispatch"))), held("lab-window", SIGN)]))
+check("the dispatch role on a branch other than main is refused",
+      no([jwt(before=None, **dict(LWD_ROLE, bound_claims=dict(LWD_CLAIMS, ref="refs/heads/evil"))), held("lab-window", SIGN)]))
+check("the dispatch role under another name is refused",
+      no([jwt(before=None, **dict(LWD_ROLE, role_name="lab-window-x")), held("lab-window", SIGN)]))
 check("a role of the right name with another workflow may not gain it",
       no([jwt(before=None, **dict(LW_ROLE, bound_claims=dict(LW_CLAIMS, workflow_ref=IAC + "/.github/workflows/evil.yml@refs/heads/main"))), held("lab-window", SIGN)]))
 check("a role of the right name that drops event_name may not gain it",

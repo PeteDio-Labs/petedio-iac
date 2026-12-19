@@ -6,6 +6,9 @@
 #   Sat 04:30 ET  batch apps      Sat 05:00 ET  batch platform      Mon 04:30 ET  batch plex
 #   Tue 17:00 UTC the watch: a batch with no finished run in 8 days sends one message
 #
+# Reflex (pete-bot on 237) dispatches each slot on time. The cron below is the backup, because GitHub
+# can start a schedule run hours late. A run that starts after its Kuma window refuses and alerts.
+#
 # GitHub cron is UTC, so each slot has two entries, one per UTC hour that can mean that ET time. Each
 # entry names one hour, so `plan` tells the firings apart however late a run starts. The entry in the
 # wrong DST hour plans `none`, says so and passes. The watch reads its own run history, so a window that never started cannot hide.
@@ -21,10 +24,21 @@
 # vault-config-watch job also uses. Success writes the run summary and nothing else.
 name: lab-window
 
-# The title carries the schedule entry, which is how the watch tells the batches apart.
-run-name: lab-window ${{ github.event.schedule }}
+# The title carries the schedule entry or the dispatched slot, which is how the watch tells the
+# batches apart.
+run-name: lab-window ${{ github.event.schedule || format('dispatch {0}', inputs.slot) }}
 
 on:
+  # GitHub starts a schedule run hours late (Monday 2026-12-14 started 21 hours after its slot), so
+  # Reflex on 237 dispatches the slot on time and the schedule stays as the backup. The slot input
+  # is a hint: `plan --slot` checks it against the clock, so a dispatch outside its slot does nothing.
+  workflow_dispatch:
+    inputs:
+      slot:
+        description: "Which window is due"
+        type: choice
+        required: true
+        options: [apps, platform, plex]
   schedule:
     - cron: "30 8 * * 6"
     - cron: "30 9 * * 6"
@@ -66,11 +80,17 @@ jobs:
         id: plan
         env:
           SCHEDULE: ${{ github.event.schedule }}
-        run: python3 scripts/lab-window.py plan --cron "$SCHEDULE" | tee -a "$GITHUB_OUTPUT"
+          SLOT: ${{ inputs.slot }}
+        run: |
+          if [ "$GITHUB_EVENT_NAME" = workflow_dispatch ]; then
+            python3 scripts/lab-window.py plan --slot "$SLOT" | tee -a "$GITHUB_OUTPUT"
+          else
+            python3 scripts/lab-window.py plan --cron "$SCHEDULE" | tee -a "$GITHUB_OUTPUT"
+          fi
 
-      - name: Say when this is the other hour
+      - name: Say when no window is due
         if: steps.plan.outputs.batch == 'none'
-        run: echo "No window is due at this hour. The same slot fires at the other UTC hour. Nothing ran."
+        run: echo "No window is due now (a schedule entry for the other DST hour, or a dispatch outside its slot). Nothing ran."
 
       - name: Encode Vault CA
         if: steps.plan.outputs.batch != 'none'
@@ -84,7 +104,7 @@ jobs:
           url: https://192.168.50.223:8200
           method: jwt
           path: jwt-github
-          role: lab-window
+          role: ${{ github.event_name == 'workflow_dispatch' && 'lab-window-dispatch' || 'lab-window' }}
           jwtGithubAudience: https://github.com/PeteDio-Labs
           caCertificate: ${{ steps.vault_ca.outputs.b64 }}
           exportToken: true
@@ -152,12 +172,14 @@ jobs:
           ignoreNotFound: true
           secrets: |
             kv/data/services/secrets-register notify_bearer_token | NOTIFY_TOKEN
+      # Every event: a dispatched run that patched counts as much as a scheduled one. A run whose title
+      # the watch does not know counts for nothing.
       - name: Read this workflow's runs and which of them patched
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          gh api "repos/${GITHUB_REPOSITORY}/actions/workflows/lab-window.yml/runs?per_page=30&event=schedule" \
+          gh api "repos/${GITHUB_REPOSITORY}/actions/workflows/lab-window.yml/runs?per_page=60" \
             --jq '.workflow_runs[] | [.id, .display_title, (.conclusion // ""), .run_started_at] | @tsv' > runs.tsv
           : > runs.ndjson
           while IFS=$'\t' read -r id title conclusion created; do

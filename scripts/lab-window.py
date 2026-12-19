@@ -84,6 +84,39 @@ def plan(now, cron):
     return "none", f"schedule '{cron}' is {local:%a %H:%M} ET today, which is no slot (the other DST hour fires too)", False
 
 
+DISPATCH_EARLY_MIN = 2
+DISPATCH_STALE_MIN = 180
+
+
+def plan_slot(now, slot):
+    """The batch for a dispatch that names a slot. The name is only a hint: the clock decides.
+
+    Reflex sends the dispatch at the slot because GitHub starts a schedule run hours late. The
+    dispatch is due when `now` is no more than DISPATCH_EARLY_MIN before the slot's ET time and
+    no more than DISPATCH_STALE_MIN after it. Inside that range a start later than MAX_LATE_MIN is
+    `late`, and the run refuses and alerts, as a late schedule run does. Outside it nothing is due,
+    so a stray dispatch signs nothing."""
+    rows = [(wd, sh, sm) for wd, sh, sm, b in SLOTS if b == slot]
+    if not rows:
+        raise Refused(f"unknown slot {slot!r}; a dispatch names apps, platform or plex")
+    wd, sh, sm = rows[0]
+    local = now.astimezone(ET)
+    best = None
+    for d in range(-8, 2):
+        day = (local + timedelta(days=d)).date()
+        if day.weekday() != wd:
+            continue
+        nominal = datetime(day.year, day.month, day.day, sh, sm, tzinfo=ET)
+        late = (local - nominal).total_seconds() / 60.0
+        if best is None or abs(late) < abs(best[1]):
+            best = (nominal, late)
+    nominal, late = best
+    if -DISPATCH_EARLY_MIN <= late <= DISPATCH_STALE_MIN:
+        why = f"dispatch for {slot}: {late:.0f} minutes after its {nominal:%a %H:%M} ET slot"
+        return slot, why, late > MAX_LATE_MIN
+    return "none", f"dispatch for {slot} at {local:%a %H:%M} ET is not in its slot ({nominal:%a %H:%M} ET)", False
+
+
 def vmids(batch, rows):
     if batch not in PATCH_BATCHES:
         raise Refused(f"'{batch}' is not a batch ({', '.join(PATCH_BATCHES)})")
@@ -146,6 +179,8 @@ def watch(runs, now):
     for r in runs:
         cron = r.get("title", "").replace("lab-window ", "", 1)
         batch = SCHEDULE_BATCH.get(cron)
+        if cron.startswith("dispatch ") and cron[9:] in PATCH_BATCHES:
+            batch = cron[9:]
         when = parse_now(r["created"])
         if batch and r.get("patched") and r.get("conclusion") in ("success", "failure") and now - when <= timedelta(days=8):
             seen[batch] += 1
@@ -166,7 +201,10 @@ def main(argv):
         cmd = argv[1] if len(argv) > 1 else ""
         now = parse_now(argv[argv.index("--now") + 1]) if "--now" in argv else parse_now("")
         if cmd == "plan":
-            b, why, late = plan(now, argv[argv.index("--cron") + 1])
+            if "--slot" in argv:
+                b, why, late = plan_slot(now, argv[argv.index("--slot") + 1])
+            else:
+                b, why, late = plan(now, argv[argv.index("--cron") + 1])
             print(f"batch={b}")
             print(f"late={'true' if late else 'false'}")
             print(f"plan: {why}", file=sys.stderr)
