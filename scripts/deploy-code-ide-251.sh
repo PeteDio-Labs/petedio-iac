@@ -23,6 +23,11 @@ step() { printf '\n\033[1;36m== %s ==\033[0m\n' "$*"; }
 die() { printf '\033[1;31mABORT: %s\033[0m\n' "$*" >&2; exit 1; }
 
 for t in vault jq ansible-playbook; do command -v "$t" >/dev/null || die "$t not in PATH"; done
+# Prefer the narrow step token (scripts/mint-mac-step-token.sh) over a saved root login.
+if [ -z "${VAULT_TOKEN:-}" ] && [ -s "$HOME/.vault-token-mac-steps" ]; then
+  VAULT_TOKEN="$(cat "$HOME/.vault-token-mac-steps")"; export VAULT_TOKEN
+  echo "  using the step token in ~/.vault-token-mac-steps"
+fi
 vault token lookup >/dev/null 2>&1 || die "no usable Vault token. Log in with 'vault login' or set VAULT_TOKEN, then run again."
 
 step "Reading the deploy key from Vault"

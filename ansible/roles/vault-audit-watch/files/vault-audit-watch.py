@@ -38,6 +38,7 @@ THE LAST LINE SAYS WHAT WAS EXAMINED: the window, the lines read, how many were 
 did not parse, the cut lines judged, the lines that are not audit responses, the requests judged, the privileged writes among them and the findings. An hour
 with no line is the `silence` finding. A first run that reads no line proves nothing yet.
 """
+import calendar
 import fnmatch
 import hashlib
 import json
@@ -520,6 +521,7 @@ def parse(line):
     out = {
         "id": req.get("id"), "op": req.get("operation"), "path": req.get("path"), "addr": req.get("remote_address"),
         "role": meta.get("role"), "role_name": meta.get("role_name"), "name": auth.get("display_name"),
+        "chg": meta.get("chg"), "pet": meta.get("pet"),
     }
     out = {k: "" if v is None else v for k, v in out.items()}
     if not all(isinstance(v, str) for v in out.values()):
@@ -590,12 +592,56 @@ def matches(path, patterns):
     return any(fnmatch.fnmatchcase(path, p) for p in patterns)
 
 
+ROOT_WINDOW_MAX = 4 * 3600  # a declared root change is at most four hours long
+CHG_ID = re.compile(r"CHG-\d{4,}\Z")
+PET_ID = re.compile(r"PET-\d+\Z")
+
+
+def root_changes(rules):
+    """The declared root changes that are well formed: (chg, pet, address, from, until).
+
+    A change comes from rules.json, which Ansible lands from a reviewed pull request, never from
+    Vault or Loki. It names a change ID from petedio-pm's registry, the PET item, the address the
+    session comes from and a window of hours. An entry with a bad ID, a missing address, a time that
+    does not parse, a window that runs backwards or lasts over ROOT_WINDOW_MAX is dropped, so a typo
+    pages instead of hiding root.
+    """
+    out = []
+    for c in rules.get("root_changes") or []:
+        try:
+            chg, pet, addr = c["chg"], c["pet"], c["addr"]
+            start = calendar.timegm(time.strptime(c["from"], "%Y-%m-%dT%H:%M:%SZ"))
+            end = calendar.timegm(time.strptime(c["until"], "%Y-%m-%dT%H:%M:%SZ"))
+        except (KeyError, TypeError, ValueError):
+            continue
+        if (isinstance(chg, str) and CHG_ID.match(chg) and isinstance(pet, str) and PET_ID.match(pet)
+                and isinstance(addr, str) and addr and 0 < end - start <= ROOT_WINDOW_MAX):
+            out.append((chg, pet, addr, start, end))
+    return out
+
+
+def declared_change(r, changes):
+    """The (chg, pet) of the declared change this root request belongs to, else None.
+
+    The token must carry the change ID and the PET key in its metadata, come from the declared
+    address, and be seen inside the window. A root token with no metadata never matches.
+    """
+    at = r.get("ts")
+    if not isinstance(at, (int, float)):
+        return None
+    for chg, pet, addr, lo, hi in changes:
+        if r.get("chg") == chg and r.get("pet") == pet and r["addr"] == addr and lo <= at <= hi:
+            return chg, pet
+    return None
+
+
 def evaluate(requests, rules):
     """Return (findings, privileged_count). A finding is a dict with rule, caller, op, path, addr."""
     findings, privileged = [], 0
     known = set(rules.get("known_addresses") or [])
     allowed = rules.get("allowed") or {}
     announce = set(rules.get("announce") or [])
+    changes = root_changes(rules)
     for r in requests:
         if r.get("damaged"):
             hit = [p for p in r["paths"] if matches(p, rules.get("privileged_paths") or [])]
@@ -604,7 +650,11 @@ def evaluate(requests, rules):
         base = {"caller": who, "op": r["op"], "path": r["path"], "addr": r["addr"]}
         # A root token and a strange address are worth a line even when Vault refused the request.
         if who == "root":
-            findings.append(dict(base, rule="root-token"))
+            # Root that carries a declared change ID, from the declared address and inside its
+            # window, is recorded with that ID and not paged. Every other root request is a
+            # root-token finding, whatever else is declared.
+            hit = declared_change(r, changes)
+            findings.append(dict(base, rule="root-change", chg=hit[0], pet=hit[1]) if hit else dict(base, rule="root-token"))
         if known and r["addr"] and r["addr"] not in known:
             findings.append(dict(base, rule="unknown-address"))
         if r["error"]:
@@ -633,12 +683,20 @@ def collapse(findings):
     seen = {}
     for f in findings:
         # A root session touches many paths. One line per address says it, and Loki has the rest.
-        if f["rule"] == "root-token":
+        if f["rule"] == "root-change":
+            key = (f["rule"], f["caller"], "requests " + f["chg"] + " " + f["pet"], "any path", f["addr"])
+        elif f["rule"] == "root-token":
             key = (f["rule"], f["caller"], "requests", "any path", f["addr"])
         else:
             key = (f["rule"], f["caller"], f["op"], f["path"], f["addr"])
         seen[key] = seen.get(key, 0) + 1
-    return [dict(rule=k[0], caller=k[1], op=k[2], path=k[3], addr=k[4], count=n) for k, n in sorted(seen.items())]
+    out = []
+    for k, n in sorted(seen.items()):
+        f = dict(rule=k[0], caller=k[1], op=k[2], path=k[3], addr=k[4], count=n)
+        if k[0] == "root-change":
+            f["change_id"], f["pet"] = k[2].split(" ")[1:3]  # the field the change log reads
+        out.append(f)
+    return out
 
 
 def text_of(f):
@@ -747,6 +805,7 @@ def run(rules, state, now, mode, read=loki_range, post_fn=post, event_fn=push_ev
     old = state.get("seen") or {}
     lines, fresh, unparsed, requests, seen = 0, 0, 0, [], {}
     cut_judged, short, not_audit, audit_fresh = 0, 0, 0, 0
+    declared = root_changes(rules)
     twins = set()  # cut lines already judged in this run: a cut request entry and its response read the same
     findings = []
     reached = end_ns
@@ -772,8 +831,14 @@ def run(rules, state, now, mode, read=loki_range, post_fn=post, event_fn=push_ev
         audit_fresh += 1
         if r is None or r.get("damaged"):
             unparsed += 1
+        if r is not None:
+            # The line's Loki time, in seconds. Vault's own "time" can be cut off a long line.
+            r["ts"] = int(ts) / 1e9 if str(ts).isdigit() else None
         if r is not None and cut and r["id"]:
-            twin = (r["id"], r["op"], r["path"], r["addr"], r["name"], r["role"], r["role_name"], tuple(r["policies"]), r["error"])
+            # The twin key carries the root-change decision too, so a forged twin that is tagged and
+            # inside a window cannot make the watch drop a raw root twin that is not (PET-1060).
+            twin = (r["id"], r["op"], r["path"], r["addr"], r["name"], r["role"], r["role_name"], tuple(r["policies"]), r["error"],
+                    r.get("chg", ""), r.get("pet", ""), declared_change(r, declared) if "root" in r["policies"] else None)
             if twin in twins:
                 return
             twins.add(twin)
@@ -890,18 +955,21 @@ def run(rules, state, now, mode, read=loki_range, post_fn=post, event_fn=push_ev
         findings = findings[:MAX_FINDINGS] + [{"rule": "overflow", "path": "%d more findings from this run are NOT recorded; "
                                                "read the audit lines for this window in Grafana" % dropped}]
     delivered = event_fn(findings, now)
-    if findings and mode == "page":
+    # A root-change finding is recorded in Loki above, with its change ID, and stays out of the page
+    # and the exit code.
+    loud = [f for f in findings if f["rule"] != "root-change"]
+    if loud and mode == "page":
         note = "" if delivered else "; the findings could NOT be written to Loki, so read journalctl -u vault-audit-watch on metrics-240"
         HUB_KEY["key"] = "vault-audit-watch:" + hashlib.sha256("\n".join(sorted(
             "%s|%s|%s|%s|%s" % (f.get("rule"), f.get("caller", ""), f.get("op", ""), f.get("path", ""), f.get("addr", ""))
-            for f in findings)).encode()).hexdigest()[:16]
-        delivered = post_fn(dm_text(findings, summary + note)) and delivered
+            for f in loud)).encode()).hexdigest()[:16]
+        delivered = post_fn(dm_text(loud, summary + note)) and delivered
     if findings and not delivered:
         # Keep the cursor and the seen set, so the same lines are judged and reported again.
         # Pin the cursor on a first run too, or the first window would slide past these lines.
         # Exit code 3 fails the unit: a pinned cursor behind a green unit would hide every later write.
         return 3, summary + "; delivery FAILED, the window stays unread", findings, dict(state, read_failures=0, read_paged=False, cursor_ns=cursor)
-    return (1 if findings else 0), summary, findings, new
+    return (1 if loud else 0), summary, findings, new
 
 
 def main(argv):

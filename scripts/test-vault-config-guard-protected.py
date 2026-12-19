@@ -126,6 +126,8 @@ check("the default policy is Mac-only", no(pol("default", P(("kv/data/iac/minio"
 check("a policy that sets a namespace is refused",
       no(rc("vault_policy.n", "vault_policy", ["create"], {"name": "ci-cache", "policy": P(("kv/data/iac/minio", ["read"])), "namespace": "x"})))
 check("a self-service path with more than its capability is refused", no(pol("ci-cache", P(("auth/token/renew-self", ["update", "sudo"])))))
+check("the mac-code-ide policy (mac-steps.tf, PET-1060) passes the protected apply",
+      ok(pol("mac-code-ide", P(("kv" + "/data/coding-interview/deploy-key", ["read"])), actions=("create",))))
 check("a new policy passes", ok(pol("new-thing", P(("kv" + "/data/services/new-thing", ["read"])), actions=("create",))))
 check("self-service token paths, a named signing path, a system read and a deny pass",
       ok(pol("media-ci", P(("auth/token/renew-self", ["update"]), ("auth/token/lookup-self", ["read"]),
