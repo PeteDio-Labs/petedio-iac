@@ -54,8 +54,9 @@
     #   pete_bot_owner_user_id, pete_bot_alert_bearer, pete_bot_notify_bearer (PET-584)
     # Optional (PET-395): pete_bot_github_updates_token, for /update. Empty leaves
     # /update answering that it is not configured.
-    # Optional (PET-1069): pete_bot_github_lab_action_token, for the DOWN alert's restart card.
-    # Empty leaves the card off.
+    # Optional (PET-1069): pete_bot_lab_restart_app_id, pete_bot_lab_restart_installation_id and
+    # pete_bot_lab_restart_app_pem, for the DOWN alert's restart card (scripts/seed-pete-bot-lab-restart-app.sh).
+    # Without all three the card stays off.
     #
     # The merge desk (PET-645). Optional: pete_bot_desk_app_id,
     # pete_bot_desk_installation_id and pete_bot_desk_app_pem, from kv/services/pete-bot
@@ -107,6 +108,10 @@
     # still need Codex. Empty keeps the Codex-only gate.
     pete_bot_desk_claude_reviewers: petedillo
     pete_bot_codex_host: 192.168.50.248
+    pete_bot_lab_restart_ready: >-
+      {{ (pete_bot_lab_restart_app_id | default('') | string | length > 0)
+         and (pete_bot_lab_restart_installation_id | default('') | string | length > 0)
+         and (pete_bot_lab_restart_app_pem | default('') | length > 0) }}
     pete_bot_desk_ready: >-
       {{ (pete_bot_desk_app_id | default('') | string | length > 0)
          and (pete_bot_desk_installation_id | default('') | string | length > 0)
@@ -597,6 +602,17 @@
         executable: /bin/bash
         creates: "{{ pete_bot_conf_dir }}/codex_known_hosts"
       when: pete_bot_desk_ready | bool
+
+    - name: Install the restart card's GitHub App key
+      ansible.builtin.copy:
+        content: "{{ pete_bot_lab_restart_app_pem | trim }}\n"
+        dest: "{{ pete_bot_conf_dir }}/lab-restart-app.pem"
+        owner: root
+        group: "{{ pete_bot_user }}"
+        mode: "0640"
+      no_log: true
+      when: pete_bot_lab_restart_ready | bool
+      notify: Restart pete-bot
 
     - name: Install the desk's GitHub App key
       ansible.builtin.copy:
