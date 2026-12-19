@@ -10,9 +10,10 @@
 # on main is for the pull request review and the tap to catch.
 #
 # Needs: AWS_ACCESS_KEY_ID and AWS_SECRET_ACCESS_KEY (the MinIO state key), VAULT_ADDR, VAULT_TOKEN
-# (the root's Vault provider reads kv/services/aws-watchdog), run from environments/offsite-watchdog.
+# (the root's Vault provider reads kv/services/aws-watchdog), TF_VAR_budget_alert_emails (the root
+# declares it with no default; the workflow reads it from Vault), run from environments/offsite-watchdog.
 set -euo pipefail
-: "${AWS_ACCESS_KEY_ID:?}" "${AWS_SECRET_ACCESS_KEY:?}" "${VAULT_TOKEN:?}" "${BOUNDARY_ARN:?}"
+: "${AWS_ACCESS_KEY_ID:?}" "${AWS_SECRET_ACCESS_KEY:?}" "${VAULT_TOKEN:?}" "${BOUNDARY_ARN:?}" "${TF_VAR_budget_alert_emails:?}"
 MODE="${1:-run}"   # run | guard-test <plan.json>
 ALLOWED_ADDR='aws_lambda_function.fn'
 ALLOWED_KEYS='source_code_hash last_modified source_code_size version qualified_arn qualified_invoke_arn invoke_arn'
@@ -22,6 +23,14 @@ guard() { # $1 = plan JSON file; prints a reason and exits 1 when the plan is no
 import json, sys
 plan, addr, keys = json.load(open(sys.argv[1])), sys.argv[2], set(sys.argv[3].split())
 changes = plan.get("resource_changes") or []
+def has_unknown(v):
+    if v is True:
+        return True
+    if isinstance(v, dict):
+        return any(has_unknown(x) for x in v.values())
+    if isinstance(v, list):
+        return any(has_unknown(x) for x in v)
+    return False
 examined, bad, todo = len(changes), [], 0
 for key in ("action_invocations", "deferred_changes", "resource_drift"):
     if plan.get(key):
@@ -44,7 +53,9 @@ for c in changes:
     for k in set(before) | set(after):
         if k in keys:
             continue
-        if before.get(k) != after.get(k) or unknown.get(k):
+        # after_unknown mirrors the structure of the value, so a known nested value leaves an empty
+        # container behind. Only a true leaf is an unknown value.
+        if before.get(k) != after.get(k) or has_unknown(unknown.get(k)):
             bad.append("%s attribute %s differs or is unknown" % (c["address"], k))
 if plan.get("output_changes") and any(o["actions"] not in (["no-op"], ["read"]) for o in plan["output_changes"].values()):
     bad.append("an output changes")
@@ -67,7 +78,7 @@ terraform init -input=false -no-color >/dev/null
 terraform plan -input=false -no-color -detailed-exitcode -out="$T/plan" -var "permissions_boundary_arn=$BOUNDARY_ARN" > "$T/plan.txt" && rc=0 || rc=$?
 [ "$rc" -ne 1 ] || { echo "ABORT: terraform plan failed (exit 1). Its output is not printed, because this log is public. Run the plan on 247 to read it."; exit 1; }
 terraform show -json "$T/plan" > "$T/plan.json"
-if [ "$rc" -eq 0 ]; then echo "offsite-watchdog: no changes, the deployed function matches main."; guard "$T/plan.json" || true; exit 0; fi
+if [ "$rc" -eq 0 ]; then echo "offsite-watchdog: no changes, the deployed function matches main."; guard "$T/plan.json" || { echo "ABORT: the plan has no change but the guard refused it. Nothing was applied."; exit 1; }; exit 0; fi
 guard "$T/plan.json" || { echo "ABORT: the plan is more than a Lambda code update. Nothing was applied."; exit 1; }
 terraform apply -input=false -no-color "$T/plan"
 terraform plan -input=false -no-color -detailed-exitcode -var "permissions_boundary_arn=$BOUNDARY_ARN" >/dev/null && echo "offsite-watchdog: applied, and a fresh plan shows no changes." || { echo "ABORT: a plan after the apply still shows changes."; exit 1; }

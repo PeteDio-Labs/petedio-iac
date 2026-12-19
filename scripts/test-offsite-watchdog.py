@@ -267,7 +267,7 @@ check("CheckUp carries its Check dimension", [e.get("Check") for e in emfs] == [
 # PET-1004: the plan guard in offsite-watchdog-apply.sh passes a Lambda code update and nothing else.
 import subprocess, tempfile
 _guard = os.path.join(os.path.dirname(os.path.abspath(__file__)), "offsite-watchdog-apply.sh")
-_env = dict(os.environ, AWS_ACCESS_KEY_ID="x", AWS_SECRET_ACCESS_KEY="x", VAULT_TOKEN="x", BOUNDARY_ARN="x")
+_env = dict(os.environ, AWS_ACCESS_KEY_ID="x", AWS_SECRET_ACCESS_KEY="x", VAULT_TOKEN="x", BOUNDARY_ARN="x", TF_VAR_budget_alert_emails="[]")
 def _gate(plan):
     with tempfile.NamedTemporaryFile("w", suffix=".json", delete=False) as fh:
         json.dump(plan, fh)
@@ -293,6 +293,10 @@ check("the apply guard refuses an import", rc == 1 and "import" in out, out)
 _nest = _fn({"environment": [{"variables": {"A": "1"}}]}, {"environment": [{"variables": {"A": "2"}}]}); _nest["change"]["after_unknown"] = {"environment": [{"variables": {"A": True}}]}
 rc, out = _gate({"resource_changes": [_nest]})
 check("the apply guard refuses an unknown value outside the code-hash keys", rc == 1 and "environment" in out, out)
+_real = _fn({"source_code_hash": "a", "last_modified": "t0", "environment": [{"variables": {"A": "1"}}]}, {"source_code_hash": "b", "last_modified": None, "environment": [{"variables": {"A": "1"}}]})
+_real["change"]["after_unknown"] = {"last_modified": True, "environment": [{"variables": {}}]}
+rc, out = _gate({"resource_changes": [_real]})
+check("the apply guard passes the real plan shape: an unknown last_modified and empty unknown containers", rc == 0 and "0 refused" in out, out)
 
 print("\n%d failure(s)" % len(failures))
 sys.exit(1 if failures else 0)

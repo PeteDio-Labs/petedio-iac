@@ -71,7 +71,8 @@ jobs:
           exportToken: true
           secrets: |
             kv/data/services/aws-ci/offsite-watchdog-apply minio_access_key | MINIO_KEY ;
-            kv/data/services/aws-ci/offsite-watchdog-apply minio_secret_key | MINIO_SECRET
+            kv/data/services/aws-ci/offsite-watchdog-apply minio_secret_key | MINIO_SECRET ;
+            kv/data/services/aws-ci/offsite-watchdog-apply budget_alert_emails | TF_VAR_budget_alert_emails
       - name: Plan, guard and apply
         working-directory: environments/offsite-watchdog
         shell: bash
