@@ -131,7 +131,7 @@ module "runner_2" {
   # 40 GiB since the root filesystem reached 85% of 20 GiB (alert AL-F3WBN, 2026-12-19). A
   # runner keeps job workspaces, tool caches and Docker layers between jobs. The disk grows in
   # place and never shrinks, and local-lvm's thin pool has room (24.8% used of 111 GB free).
-  disk_size        = 40
+  disk_size = 40
   # Rebuilt on local-lvm 2026-09-04: the original disk lived on pve02-shared and
   # was lost with it. Declaring pve02-shared here reads as destroy-and-recreate
   # of the runner that is executing the apply.
