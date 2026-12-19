@@ -157,11 +157,12 @@ trust-boundary change that needs Pedro's approval.
    last 3 beats are not all down (a blip), when its newest beat is over 120 seconds old, when 3 or more
    real monitors are down (a shared cause, so one guest is not restarted), when a dead-man timer is
    armed, and when the guest was restarted in the last 30 minutes. The 30-minute marker lives in
-   `/run/lab-restart` on the node, so a node reboot clears it.
+   `/run/lab-restart` on the holding node, so a node reboot or a guest that moves nodes clears it. That limit is
+   accepted. A marker that cannot be read refuses.
 3. The `apply` job waits for Pedro's tap on `lab-write`. It writes the marker, arms the same 10-minute
-   dead-man as the bounce, shuts the guest down if it runs, starts it, and stops the dead-man only after
-   a start that exited 0 and a guest that reads running. It then reads Kuma until the monitor is up.
-4. It exits 0 only when Kuma shows the monitor up again. A guest that runs while its monitor stays down
+   dead-man as the bounce, shuts the guest down if it runs (with `--forceStop`, because a hung guest is the usual cause), starts it, and stops the dead-man only after
+   a start that exited 0 and a guest that reads running. It then reads Kuma until two beats in a row after the start are up and the guest still runs.
+4. It exits 0 only when Kuma shows the monitor up again on two beats. A guest that runs while its monitor stays down
    after 300 seconds exits 1 and says the restart did not repair it. A refusal says nothing changed. A
    failure from the arm on reads the node back and names `guest running` and `dead-man armed`.
 

@@ -20,12 +20,15 @@ PREFLIGHT, in order, each a refusal:
     restarting one guest would only add noise to it;
   - no node holds the guest, or a dead-man timer for it is already armed (the bounce shares the unit);
   - this guest was restarted in the last GAP_MINUTES, so a guest that keeps failing is a person's
-    problem, not a loop.
+    problem, not a loop. The marker is in /run on the holding node, so a node reboot or a guest that
+    moves nodes clears it: that limit is accepted and written in docs/lab-villains.md. An unreadable
+    marker refuses.
 
 THE RESTART. It records the time, arms the same dead-man the bounce uses (a systemd timer on the
 node that starts the guest after DEADMAN_MINUTES even if this job dies), shuts the guest down if it
 is running, starts it, and stops the dead-man only after a start that exited 0 and a guest that
-reads running. It then reads Kuma until the monitor is up.
+reads running. It then reads Kuma until two beats in a row after the start are up and the guest still
+runs. The shutdown uses --forceStop, because a hung guest is the usual reason for a DOWN monitor.
 
 It exits 0 only when the guest runs and Kuma shows its monitor up again. A guest that runs while its
 monitor stays down exits 1 and says so: the restart did not repair it. The last line is the summary
@@ -91,8 +94,15 @@ def preflight(vmid, now):
         raise Refused(f"no node holds CT {vmid}")
     if B.ssh(node, f"systemctl is-active --quiet lab-bounce-{vmid}.timer", check=False).returncode == 0:
         raise Refused(f"a dead-man timer for {vmid} is already armed on {node}")
-    recent = B.ssh(node, f"find {GAP_DIR} -maxdepth 1 -name {vmid} -mmin -{GAP_MINUTES} 2>/dev/null | grep -q .", check=False)
-    if recent.returncode == 0:
+    # Fail closed: only a clear "0" (or no marker directory at all, exit 7) means no recent restart. A dropped
+    # ssh, a find error or any other output refuses, so an unreadable marker never reads as "not restarted".
+    recent = B.ssh(node, f"test -d {GAP_DIR} || exit 7; n=$(find {GAP_DIR} -maxdepth 1 -name {vmid} -mmin -{GAP_MINUTES} | wc -l); echo $n", check=False)
+    seen = recent.stdout.strip()
+    if recent.returncode == 7:
+        pass
+    elif recent.returncode != 0 or seen not in ("0", "1"):
+        raise Refused(f"could not read the restart marker on {node} (exit {recent.returncode}), so I cannot tell whether {name} was just restarted")
+    elif seen == "1":
         raise Refused(f"{name} was restarted in the last {GAP_MINUTES} minutes; a guest that fails again needs a person")
     print(f"lab-guest-restart: preflight ok: {vmid} {name} on {node}; Kuma read {read} monitors, {real} non-decoy, "
           f"{len(down)} down, {name} down for {DOWN_BEATS}+ beats")
@@ -114,7 +124,8 @@ def restart(vmid, node, name):
 def stop_start_and_score(vmid, node, name):
     now_state = B.ssh(node, f"pct status {vmid}", check=False).stdout
     if "status: running" in now_state:
-        B.ssh(node, f"pct shutdown {vmid} --timeout 60")
+        # --forceStop: a hung guest is the usual reason for a DOWN monitor, and a plain shutdown would leave it hung.
+        B.ssh(node, f"pct shutdown {vmid} --timeout 60 --forceStop 1")
         print(f"lab-guest-restart: shut down {vmid}")
     start = B.ssh(node, f"pct start {vmid}", check=False)
     status = B.ssh(node, f"pct status {vmid}", check=False)
@@ -134,8 +145,12 @@ def stop_start_and_score(vmid, node, name):
     while True:
         kstatus, kbeats = G.read_kuma()
         _, st, bl = B.monitor(kstatus, kbeats, name)
-        if st == 1 and max(b.get("time", "") for b in bl) > since:
-            return start_at, True
+        # Two up beats after the start, then the guest still running: one beat is not a repair, and a guest
+        # that comes up and falls over again must not report green.
+        after = [b for b in bl if b.get("time", "") > since]
+        if st == 1 and len(after) >= 2 and all(b.get("status") == 1 for b in after[-2:]):
+            if "status: running" in B.ssh(node, f"pct status {vmid}", check=False).stdout:
+                return start_at, True
         if B.time.monotonic() > deadline:
             return start_at, False
         B.time.sleep(B.POLL_SECONDS)

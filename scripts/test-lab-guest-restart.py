@@ -32,11 +32,12 @@ class Lab:
     """A fake node and Kuma. The monitor comes up after the guest starts, unless never_up."""
 
     def __init__(self, m, beats=None, others=None, running=True, timer=False, recent=False, never_up=False,
-                 start_fails=False, timer_stop_fails=False):
+                 start_fails=False, timer_stop_fails=False, find_rc=0, find_out=None, node="192.168.50.10", flap=False, shutdown_fails=False):
         self.m, self.calls, self.running, self.timer, self.recent = m, [], running, timer, recent
         self.beats = list(beats if beats is not None else DOWN3)
         self.others = others if others is not None else [(2, "vault", [("2026-12-19 16:59:00", 1)])]
         self.never_up, self.start_fails, self.timer_stop_fails, self.clock = never_up, start_fails, timer_stop_fails, 0
+        self.find_rc, self.find_out, self.node, self.flap, self.shutdown_fails, self.ups = find_rc, find_out, node, flap, shutdown_fails, 0
         b = m.B
         b.utcnow = lambda: NOON + timedelta(seconds=self.clock)
         b.ssh = self.ssh
@@ -47,7 +48,11 @@ class Lab:
     def sleep(self, s):
         self.clock += int(s)
         t = f"2026-12-19 17:{self.clock // 60:02d}:{self.clock % 60:02d}"
-        self.beats.append((t, 1 if (self.running and not self.never_up) else 0))
+        up = self.running and not self.never_up
+        if self.flap and up:
+            self.ups += 1
+            up = self.ups == 1
+        self.beats.append((t, 1 if up else 0))
 
     def read_kuma(self):
         return kuma([(1, "bazarr", self.beats)] + self.others)
@@ -56,15 +61,18 @@ class Lab:
         self.calls.append((node, cmd))
         rc, out = 0, ""
         if cmd.startswith("pct status"):
-            rc, out = (0, "status: running" if self.running else "status: stopped") if node == "192.168.50.10" else (2, "")
+            rc, out = (0, "status: running" if self.running else "status: stopped") if node == self.node else (2, "")
         elif "is-active --quiet lab-bounce" in cmd:
             rc = 0 if self.timer else 3
-        elif cmd.startswith("find "):
-            rc = 0 if self.recent else 1
+        elif cmd.startswith("test -d "):
+            rc, out = (self.find_rc, self.find_out if self.find_out is not None else ("1" if self.recent else "0"))
         elif cmd.startswith("systemd-run"):
             self.timer = True
         elif cmd.startswith("pct shutdown"):
-            self.running = False
+            if self.shutdown_fails:
+                rc = 255
+            else:
+                self.running = False
         elif cmd.startswith("pct start"):
             if self.start_fails:
                 rc = 1
@@ -124,6 +132,47 @@ class T(unittest.TestCase):
                     self.assertEqual(rc, 1, out); self.assertIn(f"restart {mode} 222: refused, nothing changed", out)
                     self.assertEqual(lab.changed(), [])
 
+    def test_an_unreadable_marker_refuses_and_a_missing_directory_does_not(self):
+        for label, kw, want in (("ssh dropped", dict(find_rc=255, find_out=""), 1), ("garbage output", dict(find_out="boom"), 1), ("no marker directory", dict(find_rc=7, find_out=""), 0)):
+            with self.subTest(case=label):
+                m = load(); lab = Lab(m, **kw)
+                rc, out = run(m, "check", "222")
+                self.assertEqual(rc, want, out)
+                if want:
+                    self.assertIn("could not read the restart marker", out); self.assertEqual(lab.changed(), [])
+
+    def test_the_guest_on_another_node_is_found(self):
+        m = load(); lab = Lab(m, node="192.168.50.11")
+        rc, out = run(m, "apply", "222")
+        self.assertEqual(rc, 0, out); self.assertTrue(all(n == "192.168.50.11" for n, c in lab.calls if c.startswith(("pct shutdown", "pct start", "systemd-run"))))
+
+    def test_no_node_holding_the_guest_refuses(self):
+        m = load(); lab = Lab(m, node="10.9.9.9")
+        rc, out = run(m, "apply", "222")
+        self.assertEqual(rc, 1); self.assertIn("refused, nothing changed", out); self.assertEqual(lab.changed(), [])
+
+    def test_a_pending_beat_among_the_last_three_is_not_an_outage(self):
+        m = load(); lab = Lab(m, beats=[("2026-12-19 16:58:00", 0), ("2026-12-19 16:58:40", 2), ("2026-12-19 16:59:20", 0)])
+        rc, out = run(m, "check", "222")
+        self.assertEqual(rc, 1); self.assertEqual(lab.changed(), [])
+
+    def test_shutdown_is_forced_and_the_marker_is_written_first(self):
+        m = load(); lab = Lab(m)
+        run(m, "apply", "222")
+        cmds = lab.changed()
+        self.assertTrue(cmds[0].startswith("mkdir -p /run/lab-restart && touch /run/lab-restart/222"))
+        self.assertTrue(any(c.startswith("pct shutdown 222 --timeout 60 --forceStop 1") for c in cmds))
+
+    def test_a_failed_shutdown_leaves_the_dead_man_armed_and_says_so(self):
+        m = load(); lab = Lab(m, shutdown_fails=True)
+        rc, out = run(m, "apply", "222")
+        self.assertEqual(rc, 1); self.assertIn("restart apply 222: failed;", out); self.assertIn("dead-man armed: yes", out); self.assertTrue(lab.timer)
+
+    def test_one_up_beat_then_down_again_is_not_a_repair(self):
+        m = load(); lab = Lab(m, flap=True)
+        rc, out = run(m, "apply", "222")
+        self.assertEqual(rc, 1, out); self.assertIn("the restart did not repair it", out)
+
     def test_quiet_hours_refuse(self):
         m = load(); lab = Lab(m)
         rc, out = run(m, "apply", "222", quiet=True)
@@ -164,7 +213,8 @@ class T(unittest.TestCase):
     def test_a_dead_man_that_will_not_stop_is_a_failure(self):
         m = load(); lab = Lab(m, timer_stop_fails=True)
         rc, out = run(m, "apply", "222")
-        self.assertEqual(rc, 1); self.assertIn("restart apply 222: failed;", out)
+        self.assertEqual(rc, 1); self.assertIn("restart apply 222: failed;", out); self.assertIn("dead-man armed: yes", out)
+        self.assertTrue(lab.timer)
 
     def test_every_summary_line_has_the_shape_lab_action_requires(self):
         sh = (HERE / "lab-action.sh").read_text()
