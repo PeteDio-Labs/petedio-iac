@@ -181,7 +181,7 @@ python3 -c 'import json,sys; print(json.dumps({"public_key": open(sys.argv[1]).r
 printf 'X-Vault-Token: %s\n' "$VAULT_TOKEN" > "$WORK/vault.hdr"
 if ! curl -sS --fail-with-body --cacert "$VAULT_CACERT" -m 15 \
     -H @"$WORK/vault.hdr" -X POST --data @"$WORK/sign.json" \
-    "$VAULT_ADDR/v1/ssh-client-signer/sign/lab-runner" > "$WORK/signed.json"; then
+    "$VAULT_ADDR/v1/ssh-client-signer/sign/lab-runner" > "$WORK/signed.json"; then  # lint-ok: a POST to the lab's own Vault for a signed cert, not an artifact download
   echo "ABORT: Vault refused to sign the lab-runner key: $(head -c 300 "$WORK/signed.json")" >&2
   exit 1
 fi
