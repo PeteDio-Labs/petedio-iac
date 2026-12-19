@@ -9,7 +9,8 @@
 #      Docker's own `system df`. It prints sizes and counts only, never file names, because the run
 #      log of lab-action.yml is public.
 #   2. Installs /usr/local/sbin/runner-prune and a systemd timer that runs it daily at 04:20.
-#      The script stops the runner listener, skips the run if a job is active, removes workspaces with no file changed
+#      The script holds a lock that the runner's job-started hook also takes, so a job that starts mid-prune waits.
+#      It skips if a job is active, removes workspaces with no file changed
 #      for 14 days and temp files older than 2 days, prunes Docker images and build cache older than 7 days, and
 #      prints one summary line with the bytes freed.
 #
@@ -65,6 +66,32 @@
         group: root
         mode: "0755"
 
+    - name: Install the job-started hook
+      ansible.builtin.copy:
+        src: "{{ playbook_dir | dirname }}/files/runner-prune-gate.sh"
+        dest: /usr/local/sbin/runner-prune-gate
+        owner: root
+        group: root
+        mode: "0755"
+
+    - name: Create the state directory the prune and the hook share
+      ansible.builtin.file:
+        path: /var/lib/runner-prune
+        state: directory
+        owner: runner
+        group: runner
+        mode: "0755"
+
+    - name: Name the hook in the runner's environment file
+      ansible.builtin.lineinfile:
+        path: "{{ runner_prune_work_dir | dirname }}/.env"
+        regexp: '^ACTIONS_RUNNER_HOOK_JOB_STARTED='
+        line: ACTIONS_RUNNER_HOOK_JOB_STARTED=/usr/local/sbin/runner-prune-gate
+        owner: runner
+        group: runner
+        mode: "0644"
+      notify: Restart the runner listener when idle
+
     - name: Install the prune service
       ansible.builtin.copy:
         dest: /etc/systemd/system/runner-prune.service
@@ -109,6 +136,18 @@
         state: started
 
   handlers:
+    # A restart cancels an accepted job, so this refuses while a worker runs. A refusal fails the play
+    # with the reason, and a rerun when the runner is idle finishes the change.
+    - name: Restart the runner listener when idle
+      ansible.builtin.shell:
+        cmd: |
+          if pgrep -f Runner.Worker >/dev/null; then
+            echo "a job is running: rerun this play when the runner is idle" >&2
+            exit 3
+          fi
+          systemctl restart 'actions.runner.*'
+      changed_when: true
+
     - name: Reload systemd
       ansible.builtin.systemd:
         daemon_reload: true

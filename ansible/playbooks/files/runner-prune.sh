@@ -2,41 +2,42 @@
 # runner-prune: remove idle job workspaces, old Actions temp files and old Docker layers on a
 # self-hosted runner (PET-1117). Installed by ansible/playbooks/services/prune-runners.yml.
 #
-# ORDER MATTERS. Checking for a job and then deleting leaves the runner free to accept one in
-# between. So the script stops the runner listener first, which admits no new job, and checks for a
-# running job after the stop. If a job is running it starts the listener again and deletes nothing.
-# A trap starts the listener again on every exit, so a failed prune never leaves CI without a runner.
+# NO LISTENER STOP. Stopping the runner service cancels an accepted job (the service's shutdown
+# handler signals the listener, which cancels its worker). So this script never stops it. It takes
+# STATE_DIR/lock for the whole of its work, and the runner's job-started hook (runner-prune-gate)
+# takes the same lock before a job's steps run. A job that starts during the prune waits for it.
+# Inside the lock the script checks for a running worker and skips if it finds one.
 #
-# A workspace counts as idle when no file under it changed in WORKSPACE_DAYS days, which reads the
-# whole tree, not only the outer directory, whose mtime does not move when a job edits a file inside.
+# THE HOOK MUST BE PROVEN. The script deletes only when STATE_DIR/hook-seen is newer than the
+# runner's .env, which means a job ran through the hook since the hook was configured. Until then it
+# prints a skip line and exits 0, because a first run is not a failure, and the line says why.
+#
+# A workspace counts as idle when no file under it changed in WORKSPACE_DAYS days. That reads the
+# whole tree, because the outer directory's mtime does not move when a job edits a file inside.
 set -euo pipefail
 
 work=${RUNNER_WORK:-/home/runner/actions-runner/_work}
+runner_env=${RUNNER_ENV:-/home/runner/actions-runner/.env}
+state=${STATE_DIR:-/var/lib/runner-prune}
 workspace_days=${WORKSPACE_DAYS:-14}
 temp_days=${TEMP_DAYS:-2}
 docker_hours=${DOCKER_HOURS:-168}
 
-mapfile -t units < <(systemctl list-units --type=service --no-legend --plain 'actions.runner.*' | awk '{print $1}')
-if [ "${#units[@]}" -eq 0 ]; then
-  echo "runner-prune: FAILED, no actions.runner.* unit found, examined nothing" >&2
-  exit 1
+exec 9>"$state/lock"
+if ! flock -n 9; then
+  echo "runner-prune: skipped, another prune holds the lock (examined nothing)"
+  exit 0
 fi
-
-restart() { systemctl start "${units[@]}" || echo "runner-prune: FAILED to start ${units[*]}" >&2; }
-
 if pgrep -f 'Runner.Worker' >/dev/null; then
   echo "runner-prune: skipped, a job is running (examined nothing)"
   exit 0
 fi
-
-before=$(df -B1 --output=avail / | tail -1 | tr -d ' ')
-trap restart EXIT
-systemctl stop "${units[@]}"
-if pgrep -f 'Runner.Worker' >/dev/null; then
-  echo "runner-prune: skipped, a job started before the listener stopped (examined nothing)"
+if [ ! -e "$state/hook-seen" ] || [ ! "$state/hook-seen" -nt "$runner_env" ]; then
+  echo "runner-prune: skipped, no job has run through the job-started hook since ${runner_env} changed (examined nothing)"
   exit 0
 fi
 
+before=$(df -B1 --output=avail / | tail -1 | tr -d ' ')
 removed=0
 kept=0
 if [ -d "$work" ]; then
@@ -47,7 +48,7 @@ if [ -d "$work" ]; then
       kept=$((kept + 1))
     fi
   done < <(find "$work" -mindepth 1 -maxdepth 1 -type d ! -name '_*' -print0)
-  [ -d "$work/_temp" ] && find "$work/_temp" -mindepth 1 -mtime "+${temp_days}" -delete
+  if [ -d "$work/_temp" ]; then find "$work/_temp" -mindepth 1 -mtime "+${temp_days}" -delete; fi
 fi
 if command -v docker >/dev/null; then
   docker image prune -af --filter "until=${docker_hours}h" >/dev/null
