@@ -2,8 +2,8 @@
 # configure-cloudflared-112.yml — pin the cloudflared connector on LXC 112, take its token out of
 # argv, and serve metrics (PET-768, PET-718).
 #
-#   scripts/lab-action.sh playbook_check configure-cloudflared-112.yml   # no approval; prints the plan
-#   scripts/lab-action.sh playbook_apply configure-cloudflared-112.yml   # after Pedro's lab-write tap
+#   scripts/lab-action.sh playbook_check services/configure-cloudflared-112.yml   # no approval; prints the plan
+#   scripts/lab-action.sh playbook_apply services/configure-cloudflared-112.yml   # after Pedro's lab-write tap
 #
 # audit-cloudflared-112.yml read the live host on 2026-11-07: one connector, image
 # cloudflare/cloudflared:2026.10.4, restart unless-stopped, bridge network, and the tunnel token in
@@ -91,7 +91,7 @@
           - "{{ cloudflared_metrics_bind }}"
           - "{{ cloudflared_metrics_port }}"
           - "{{ cloudflared_env_file }}"
-        stdin: "{{ lookup('ansible.builtin.file', 'cloudflared-converge.sh') }}"
+        stdin: "{{ lookup('ansible.builtin.file', playbook_dir ~ '/../files/cloudflared-converge.sh') }}"
       register: cf_converge
       changed_when: "'already converged' not in cf_converge.stdout"
 
