@@ -647,6 +647,18 @@ def closed_changes(read, now):
     return out
 
 
+def keep_closed(closed, needed):
+    """The closes to keep in state: every one a declared change or a tracked request refers to, then the
+    newest others up to CLOSED_KEEP. A cut by age alone could drop the close of a change still declared."""
+    need = set(needed)
+    kept = {k: v for k, v in closed.items() if k in need}
+    for k, v in sorted(closed.items(), key=lambda kv: kv[1], reverse=True):
+        if len(kept) >= max(CLOSED_KEEP, len(need)):
+            break
+        kept.setdefault(k, v)
+    return kept
+
+
 def declared_change(r, changes, closed=None):
     """The (chg, pet) of the declared change this root request belongs to, else None.
 
@@ -967,14 +979,31 @@ def run(rules, state, now, mode, read=loki_range, post_fn=post, event_fn=push_ev
     found, privileged = evaluate(requests, rules, closed, exempt_new)
     # A request let through in an earlier run is judged again when its change has since closed: the feed
     # lags a close by up to ten minutes. Requests at or after the close page like any raw root request.
-    exempt_keep, late = [], 0
+    exempt_keep, late = {}, 0
+
+    def remember(e):
+        # One entry per change and address, holding the latest request time: a close that falls before any
+        # earlier request also falls before the latest one, so the latest decides. That bounds the list by the
+        # declared changes and addresses.
+        k = (e["chg"], e["addr"])
+        exempt_keep[k] = dict(e, ts=max(e["ts"], exempt_keep[k]["ts"])) if k in exempt_keep else dict(e)
+
     for e in [e for e in (state.get("exempt") or []) if isinstance(e, dict) and now - e["ts"] < EXEMPT_KEEP_S]:
         if closed is not None and e["chg"] in closed and e["ts"] >= closed[e["chg"]]:
             found.append({"rule": "root-token", "caller": "root", "op": "read", "path": "any path", "addr": e["addr"]})
             late += 1
         else:
-            exempt_keep.append(e)
-    exempt_keep = (exempt_keep + [e for e in exempt_new if now - e["ts"] < EXEMPT_KEEP_S])[-EXEMPT_MAX:]
+            remember(e)
+    for e in exempt_new:
+        if now - e["ts"] < EXEMPT_KEEP_S:
+            remember(e)
+    exempt_keep = sorted(exempt_keep.values(), key=lambda e: e["ts"])
+    exempt_overflow = max(0, len(exempt_keep) - EXEMPT_MAX)
+    if exempt_overflow:
+        # Fail closed: a let-through request the watch can no longer track would never be judged again.
+        exempt_keep = exempt_keep[exempt_overflow:]
+        findings.append({"rule": "overflow", "path": "%d let-through root request group(s) are NOT tracked for a later close; "
+                                                     "read the audit lines in Grafana" % exempt_overflow})
     findings += collapse(found)
     if state.get("state_lost"):
         findings.append({"rule": "overflow", "path": "the watch's state file was unreadable, so it started again from the last "
@@ -1009,7 +1038,7 @@ def run(rules, state, now, mode, read=loki_range, post_fn=post, event_fn=push_ev
     keep_from = reached - overlap_ns
     kept = {k: ts for k, ts in list(old.items()) + list(seen.items()) if ts >= keep_from}
     new = {"cursor_ns": reached, "last_line": last_line, "silent": silent, "read_failures": 0, "seen": kept, "overlap_blind": overlap_blind,
-           "closed": dict(sorted(feed_closed.items(), key=lambda kv: kv[1])[-CLOSED_KEEP:]), "exempt": exempt_keep}
+           "closed": keep_closed(feed_closed, [c[0] for c in declared] + [e["chg"] for e in exempt_keep]), "exempt": exempt_keep}
     if not commit:
         return (1 if findings else 0), summary, findings, state
     # The watch's own notices go first, so a burst of findings cannot push them past the cut.

@@ -880,6 +880,23 @@ _feed["closed"] = {"CHG-0002": 0}
 code, _, findings, _st4, _, _ = go([], state=_old_exempt, now=1_800_000_000.0 + 60)
 check("a request older than a day is dropped, not judged again", not findings and not _st4.get("exempt"), (findings, _st4.get("exempt")))
 check("a bad closed or exempt field in the state marks it lost", w.sound({"closed": {"CHG-0002": "x"}}) == {"state_lost": True} and w.sound({"exempt": [1]}) == {"state_lost": True})
+# PET-1098 review: the cut on closes never drops one a declared change refers to; exemptions are one per change and address, and overflow fails closed.
+_cache = w.keep_closed({"CHG-0002": 10, "CHG-0003": 20, "CHG-0004": 30}, ["CHG-0002"])
+w.CLOSED_KEEP = 1
+_cut = w.keep_closed({"CHG-0002": 10, "CHG-0003": 20, "CHG-0004": 30}, ["CHG-0002"])
+w.CLOSED_KEEP = 500
+check("keep_closed keeps a referenced close past the limit and fills the rest by age", _cut == {"CHG-0002": 10} and len(_cache) == 3, (_cut, _cache))
+w.CLOSED_KEEP = 2
+_cut = w.keep_closed({"CHG-0002": 10, "CHG-0003": 20, "CHG-0004": 30}, ["CHG-0002"])
+w.CLOSED_KEEP = 500
+check("keep_closed fills up to the limit with the newest others", _cut == {"CHG-0002": 10, "CHG-0004": 30}, _cut)
+_feed["closed"] = {}
+_, _, _, _stm, _, _ = go([line("read", "kv" + "/data/x", "", ("root",), addr="192.168.50.250", meta=_tag), line("read", "kv" + "/data/y", "", ("root",), addr="192.168.50.250", meta=_tag)])
+check("two let-through requests for one change and address are one entry", len(_stm.get("exempt") or []) == 1, _stm.get("exempt"))
+w.EXEMPT_MAX = 0
+code, summary, findings, _stn, posts, _ = go([line("read", "kv" + "/data/x", "", ("root",), addr="192.168.50.250", meta=_tag)])
+w.EXEMPT_MAX = 500
+check("more exemptions than the limit page as an overflow", code == 1 and "overflow" in [f["rule"] for f in findings] and len(posts) == 1, (findings, summary))
 def _feed_read(lines):
     return lambda q, a, b: iter([(i + 1, l) for i, l in enumerate(lines)])
 _good = '{"kind":"change.closed","change_id":"CHG-0002","at":"2026-12-19T01:00:00Z"}'
