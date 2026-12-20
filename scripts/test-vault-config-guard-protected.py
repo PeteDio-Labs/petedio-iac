@@ -522,5 +522,19 @@ for why, opts in (("a path outside the log directory", {"file_path": "/etc/cron.
 check("a second address under a live audit device's path is refused",
       no([audit(), rc("vault_audit.old", "vault_audit", ["no-op"], {"type": "file", "path": "syslog", "options": {}}, {"type": "file", "path": "syslog", "options": {}})]))
 
+# Claude's home deploy (PET-1152): the three real resources of vault-config/hippocampus-cd.tf, applied together.
+HC_POL = P(("kv/data/services/hippocampus", ["read"]), ("ssh-client-signer/sign/deploy-hippocampus", ["update"]))
+HC_JWT = dict(JWT, role_name="deploy-hippocampus", token_policies=["deploy-hippocampus"], token_ttl=900, token_max_ttl=900,
+              bound_claims={"repository": "PeteDio-Labs/hippocampus", "ref": "refs/heads/main", "event_name": "push,workflow_dispatch",
+                            "workflow_ref": "PeteDio-Labs/hippocampus/.github/workflows/deploy.yml@refs/heads/main"})
+HC = lambda **kw: [ssh(name="deploy-hippocampus", allowed_users="deploy-hippocampus", default_user="deploy-hippocampus"),
+                   pol("deploy-hippocampus", HC_POL, actions=("create",)),
+                   rc("vault_jwt_auth_backend_role.hc", "vault_jwt_auth_backend_role", ["create"], dict(HC_JWT, **kw), None)]
+check("the hippocampus deploy identity (ssh role, policy, jwt role) passes the protected apply", ok(HC()))
+check("the hippocampus deploy role bound to another repository is refused", no(HC(bound_claims=dict(HC_JWT["bound_claims"], repository="PeteDio-Labs/other"))))
+check("the hippocampus deploy role bound to another workflow file may not gain the signing policy",
+      no(HC(bound_claims=dict(HC_JWT["bound_claims"], workflow_ref="PeteDio-Labs/hippocampus/.github/workflows/other.yml@refs/heads/main"))))
+check("the hippocampus deploy role with no token_max_ttl is refused", no(HC(token_max_ttl=None)))
+
 print("protected guard tests: ran %d checks, %d failed" % (ran, len(failures)))
 sys.exit(1 if failures or ran < 315 else 0)

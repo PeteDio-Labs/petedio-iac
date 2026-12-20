@@ -1,8 +1,9 @@
 ---
 # services/configure-hippocampus.yml: Claude's home: journal, notes and nightly tidy on LXC 253 (PET-1152). Everything is in roles/hippocampus.
 #
-# ORDER, ONCE: terraform apply creates the container, playbooks/proxmox/configure-lxc-features.yml
-# sets its features, the operator restarts it, then run this play. The health check at the end of
+# ORDER, ONCE: terraform apply creates the container, access/configure-ssh-ca-hippocampus-253.yml
+# (lab-action, lab-write tap) makes it trust the Vault SSH CA, then the hippocampus repo's deploy.yml
+# runs this play. The container needs no features and no restart. The health check at the end of
 # the role fails until the service answers and every dependency flag is true.
 #
 #   ansible-playbook playbooks/services/configure-hippocampus.yml [--check --diff]

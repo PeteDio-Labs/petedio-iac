@@ -19,3 +19,7 @@ hippocampus_health_flags:
 # Thalamus, the model gateway the nightly tidy asks. It listens on 127.0.0.1 on 237, so a blank
 # value keeps the tidy off until Thalamus has a LAN listener and a caller token for this host.
 hippocampus_thalamus_url: ""
+
+# Path on the control node of the compiled binary. The hippocampus repo's deploy.yml sets it. Blank
+# means the binary is already on the host.
+hippocampus_binary_src: ""

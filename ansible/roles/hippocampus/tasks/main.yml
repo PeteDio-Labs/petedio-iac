@@ -55,8 +55,19 @@
   no_log: true
   notify: Restart hippocampus
 
-# The app repo's CI places the binary. Name the missing piece instead of failing on a unit
-# that cannot start.
+# The app repo's deploy.yml builds the binary on the runner and passes its path. Without it the
+# play expects the binary already there.
+- name: Place the service binary
+  ansible.builtin.copy:
+    src: "{{ hippocampus_binary_src }}"
+    dest: "{{ hippocampus_exec_start }}"
+    owner: root
+    group: root
+    mode: "0755"
+  when: hippocampus_binary_src | length > 0
+  notify: Restart hippocampus
+
+# Name the missing piece instead of failing on a unit that cannot start.
 - name: Read the service binary
   ansible.builtin.stat:
     path: "{{ hippocampus_exec_start }}"

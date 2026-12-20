@@ -128,6 +128,7 @@ lxc_features_declared:
   "246": { nesting: "1" }                # ollama-246 — Ollama (both GPUs) + petedio-search
   # ollama-252 on pve03: Debian 13, systemd 257, like 246 and for the same reason. The GPU device node
   # entries are roles/lxc-gpu's.
+  "253": { nesting: "0" }                # hippocampus-253: declared with no features; its unit uses no mount-namespace sandboxing (PET-1152)
   "252": { nesting: "1" }                # ollama-252 — Ollama on the RTX 3050 Mobile (last-resort lane)
   # bazarr-222 on pve03 (PET-852), Debian 13, systemd 257. Bazarr runs as a plain unit, but
   # the three mount units fail without nesting, as in 231 and 237. Nothing here runs
@@ -144,7 +145,6 @@ lxc_features_declared:
   # roles/lxc-passthrough. lxc-oob-244.sh set nesting=1 by hand until MED-14.
   "244": { nesting: "1" }                # plex-remote — remote-only Plex
   "106": { nesting: "1", keyctl: "1" }   # registry (zot) — docker.pdlab.dev
-  "253": { nesting: "1" }                # hippocampus-253: Claude's home: journal, notes and nightly tidy; scaffolded, Debian 13
 
 # The play converges config and refuses to call that success while a container is
 # still RUNNING without the features. Set true only for a run whose whole point is

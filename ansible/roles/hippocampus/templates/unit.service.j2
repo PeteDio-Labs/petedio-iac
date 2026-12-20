@@ -13,10 +13,9 @@ ExecStart={{ hippocampus_exec_start }}
 Restart=on-failure
 RestartSec=5
 NoNewPrivileges=true
-ProtectSystem=strict
-ProtectHome=true
-PrivateTmp=true
-ReadWritePaths={{ hippocampus_home }}/data
+# No ProtectSystem, PrivateTmp or ReadWritePaths: an unprivileged LXC needs nesting=1 to build the mount
+# namespace they use, and converging that feature is a host step. Root owns the binary and the env
+# file, and the service user can write only data/.
 
 [Install]
 WantedBy=multi-user.target
