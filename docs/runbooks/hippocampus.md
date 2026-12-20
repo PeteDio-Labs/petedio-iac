@@ -16,7 +16,7 @@ Hippocampus holds Claude's append-only journal and its notes, and a nightly tidy
 
 1. Merge the PR. The apply on merge creates LXC 253 with no approval, because the plan removes nothing and the `lab-write` wait covers removals only. The new container runs nothing until the play.
 2. Trust the CA: dispatch `lab-action.yml` with `playbook_check`, then `playbook_apply`, on
-   `access/configure-ssh-ca-hippocampus-253.yml`. The apply waits for the `lab-write` tap. The container needs no
+   `access/ssh-ca-hippocampus-253.yml`. The apply waits for the `lab-write` tap. The container needs no
    features and no restart: the unit uses no mount-namespace sandboxing.
 3. Apply `vault-config` through the protected apply, for `deploy-hippocampus.tf` (JWT role, policy, SSH signing role).
 4. Pedro runs `scripts/seed-hippocampus-vault.sh create`. It mints both tokens in one check-and-set write.

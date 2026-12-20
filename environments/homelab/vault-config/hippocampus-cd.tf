@@ -5,7 +5,7 @@
 # from kv/services/hippocampus, signs a 30-minute SSH certificate for the deploy-hippocampus principal
 # and runs services/configure-hippocampus.yml against LXC 253. workflow_ref pins deploy.yml, the only
 # workflow in that repo that mints this role. Only 253 lists the principal in root's principals file
-# (access/configure-ssh-ca-hippocampus-253.yml), so the certificate opens that one host.
+# (access/ssh-ca-hippocampus-253.yml), so the certificate opens that one host.
 
 variable "hippocampus_repo" {
   description = "owner/repo whose CD mints the deploy-hippocampus JWT role (PET-1152)."
@@ -15,6 +15,10 @@ variable "hippocampus_repo" {
 
 resource "vault_policy" "deploy_hippocampus" {
   name = "deploy-hippocampus"
+
+  # The provider defaults an omitted allow_overwrite to true and plans it unknown on a create, which the
+  # protected apply guard refuses: a create must never overwrite a live policy of the same name.
+  allow_overwrite = false
 
   policy = <<-EOT
     path "kv/data/services/hippocampus" {
@@ -67,6 +71,14 @@ resource "vault_ssh_secret_backend_role" "deploy_hippocampus" {
 
   ttl     = "1800"
   max_ttl = "1800"
+
+  # The provider plans these four as unknown on a create, which the protected apply guard refuses.
+  # Each is set to a value the guard reads: the default signer, the 30 second backdate, and the two
+  # fields that only OTP and dynamic roles use, left unset (false and 0 read as unset).
+  algorithm_signer         = "default"
+  not_before_duration      = "30"
+  allowed_domains_template = false
+  port                     = 0
 
   allowed_user_key_config {
     type    = "ed25519"

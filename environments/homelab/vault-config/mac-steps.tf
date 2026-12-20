@@ -12,6 +12,10 @@
 resource "vault_policy" "mac_code_ide" {
   name = "mac-code-ide"
 
+  # The provider defaults an omitted allow_overwrite to true and plans it unknown on a create, which the
+  # protected apply guard refuses: a create must never overwrite a live policy of the same name.
+  allow_overwrite = false
+
   policy = <<-EOT
     path "kv/data/coding-interview/deploy-key" {
       capabilities = ["read"]
