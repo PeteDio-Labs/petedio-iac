@@ -71,6 +71,8 @@ if [ "$managed" = yes ]; then
     say "started $name, it was $cur_state"
   fi
   if wait_ready "$bind"; then
+    # The managed connector answers, so a candidate retained by an earlier failed run is obsolete.
+    docker rm -f "$new" "$name-up" >/dev/null 2>&1 || true
     [ "$cur_state" = running ] && say "already converged image=$cur_image" || say "recovered image=$cur_image"
     exit 0
   fi

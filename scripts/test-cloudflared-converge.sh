@@ -70,7 +70,7 @@ line() { grep -n "$1" "$T/calls" | head -1 | cut -d: -f1; }
 
 # old <image> <status> <held-port> <token: yes|no>: the running connector as audit-cloudflared-112 found it.
 old() {
-  : > "$T/calls"; rm -rf "$T/etc" "$T/final_pub"; echo '{}' > "$T/ports.json"
+  : > "$T/calls"; rm -rf "${T:?}/etc" "${T:?}/final_pub"; echo '{}' > "$T/ports.json"
   [ "${KEEP_CAND:-0}" = 1 ] || rm -f "$T"/c_*
   echo "$1" > "$T/image"; echo "$2" > "$T/status"; echo "$3" > "$T/held"
   if [ "$4" = yes ]; then
@@ -165,6 +165,12 @@ old "$img" running none no; managed
 out=$(run_script)
 grep -q 'already converged' <<<"$out" || fail "did not detect convergence"
 grep -q '^docker run' "$T/calls" && fail "ran a container on a converged host"
+
+# 5b. a managed connector that answers removes a candidate retained by an earlier failed run.
+echo "$img 20241" > "$T/c_cloudflared-new"; echo "$img 20241" > "$T/c_cloudflared-up"
+KEEP_CAND=1 old "$img" running none no; managed
+run_script >/dev/null || fail "managed no-op with retained candidates failed"
+[ ! -e "$T/c_cloudflared-new" ] && [ ! -e "$T/c_cloudflared-up" ] || fail "retained candidates left beside a ready managed connector"
 
 # 6. same configuration but stopped: start it, and say recovered, never converged.
 old "$img" exited none no; managed
