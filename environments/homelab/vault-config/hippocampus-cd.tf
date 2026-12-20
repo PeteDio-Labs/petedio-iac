@@ -72,6 +72,14 @@ resource "vault_ssh_secret_backend_role" "deploy_hippocampus" {
   ttl     = "1800"
   max_ttl = "1800"
 
+  # The provider plans these four as unknown on a create, which the protected apply guard refuses.
+  # Each is set to a value the guard reads: the default signer, the 30 second backdate, and the two
+  # fields that only OTP and dynamic roles use, left unset (false and 0 read as unset).
+  algorithm_signer         = "default"
+  not_before_duration      = "30"
+  allowed_domains_template = false
+  port                     = 0
+
   allowed_user_key_config {
     type    = "ed25519"
     lengths = [0]

@@ -468,6 +468,8 @@ def ssh(**kw):
 
 
 check("a deploy SSH role in the first gate's shape passes", ok(ssh()))
+check("a deploy SSH role that sets the four provider-computed fields to their inert values passes",
+      ok(ssh(algorithm_signer="default", not_before_duration="30", allowed_domains_template=False, port=0)))
 for attr in ("allowed_extensions", "allow_user_key_ids", "algorithm_signer", "not_before_duration"):
     check("an SSH role whose %s is unknown until apply is refused" % attr,
           no(rc("vault_ssh_secret_backend_role.deploy_x", "vault_ssh_secret_backend_role", ["create"], dict(SSH, **{attr: None}), None, {attr: True})))
