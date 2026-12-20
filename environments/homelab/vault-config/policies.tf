@@ -381,6 +381,13 @@ resource "vault_policy" "pete_bot_cd" {
       capabilities = ["read"]
     }
 
+    # Hippocampus's `claude` bearer for the lab MCP journal tools (PET-1158, CHG-0005). Optional: an absent
+    # path leaves the tools off. The path also holds the `tidy` bearer, which the deploy never exports: the
+    # step names one key. Chosen over a copy path so no seed script (a Mac step) is needed.
+    path "kv/data/services/hippocampus" {
+      capabilities = ["read"]
+    }
+
     # lab-agent's mtrace caller token and Bazarr key, for the media assistant (PET-869). Optional:
     # an absent path leaves the assistant off. A copy of one caller token, so pete-bot-cd never
     # reads kv/services/media/dashboard itself.

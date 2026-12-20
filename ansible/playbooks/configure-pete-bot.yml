@@ -169,6 +169,7 @@
     # /health fails when the model is missing: `ollama pull qwen3:8b` on :11434.
     lab_agent_ollama_url: http://192.168.50.246:11434
     lab_agent_search_url: http://192.168.50.246:8526
+    lab_agent_hippocampus_url: http://192.168.50.253:8530
     lab_agent_ollama_model: qwen3:8b
     # The template reads this. lab-agent refuses gateway at startup (PET-744), so the assert below stops it first.
     lab_agent_provider: ollama
@@ -802,6 +803,26 @@
               lab_agent_search_token, so the render would remove it and lab-agent would lose
               search_knowledge. Deploy with scripts/deploy-pete-bot.sh, which reads
               kv/services/lab-agent-search.
+
+        # Same rule for the Hippocampus token (PET-1158): never render it away.
+        - name: Look for an installed Hippocampus token
+          ansible.builtin.command: grep -q '^LAB_HIPPOCAMPUS_TOKEN=.' {{ lab_agent_env_file | quote }}
+          register: lab_agent_hippocampus_installed
+          changed_when: false
+          failed_when: lab_agent_hippocampus_installed.rc > 1
+          check_mode: false
+          no_log: true
+          when: lab_agent_env_stat.stat.exists
+
+        - name: Refuse a deploy that would drop the installed Hippocampus token
+          ansible.builtin.assert:
+            that:
+              - (lab_agent_hippocampus_token | default('') | length > 0) or (lab_agent_hippocampus_installed.rc | default(1)) != 0
+            fail_msg: >-
+              lab-agent's env file holds LAB_HIPPOCAMPUS_TOKEN, but this deploy passed no
+              lab_agent_hippocampus_token, so the render would remove it and the lab MCP would lose
+              the journal tools. Deploy with scripts/deploy-pete-bot.sh, which reads
+              kv/services/hippocampus.
 
         # Same rule for the Codex review bearer: never render it away. A deploy that could not read
         # codex_review_bearer_token (a Vault hiccup, or a deploy path that omits it) would switch off
