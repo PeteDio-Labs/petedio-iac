@@ -1,0 +1,103 @@
+---
+# hippocampus role. Scaffolded by scripts/new-service.py. Replace the unit's ExecStart with the real
+# command, add the tasks that place its files, and keep the health check as the last step.
+
+- name: Create the hippocampus group
+  ansible.builtin.group:
+    name: "{{ hippocampus_group }}"
+    system: true
+
+- name: Create the hippocampus user
+  ansible.builtin.user:
+    name: "{{ hippocampus_user }}"
+    group: "{{ hippocampus_group }}"
+    system: true
+    shell: /usr/sbin/nologin
+    home: "{{ hippocampus_home }}"
+    create_home: false
+
+- name: Create the hippocampus directory
+  ansible.builtin.file:
+    path: "{{ hippocampus_home }}"
+    state: directory
+    owner: "{{ hippocampus_user }}"
+    group: "{{ hippocampus_group }}"
+    mode: "0750"
+
+- name: Create the data directory
+  ansible.builtin.file:
+    path: "{{ hippocampus_home }}/data"
+    state: directory
+    owner: "{{ hippocampus_user }}"
+    group: "{{ hippocampus_group }}"
+    mode: "0750"
+
+# The tokens reach the file from Vault through extra vars. The file holds them at 0600 and the
+# task never logs them (iac/.claude/rules/ansible.md).
+- name: Render the environment file
+  ansible.builtin.template:
+    src: hippocampus.env.j2
+    dest: "{{ hippocampus_home }}/hippocampus.env"
+    owner: "{{ hippocampus_user }}"
+    group: "{{ hippocampus_group }}"
+    mode: "0600"
+  no_log: true
+  notify: Restart hippocampus
+
+# The app repo's CI places the binary. Name the missing piece instead of failing on a unit
+# that cannot start.
+- name: Read the service binary
+  ansible.builtin.stat:
+    path: "{{ hippocampus_exec_start }}"
+  register: hippocampus_binary
+
+- name: Require the service binary
+  ansible.builtin.assert:
+    that: hippocampus_binary.stat.exists
+    fail_msg: "{{ hippocampus_exec_start }} is missing. Deploy the hippocampus repo's binary first."
+    quiet: true
+
+# A unit with sandboxing (ProtectSystem, PrivateTmp, ProtectHome) needs nesting=1 on the
+# container. roles/lxc-features declares it, and the container restarts before this play.
+- name: Install the hippocampus unit
+  ansible.builtin.template:
+    src: unit.service.j2
+    dest: /etc/systemd/system/hippocampus.service
+    owner: root
+    group: root
+    mode: "0644"
+  notify: Restart hippocampus
+
+# Handlers run only on a change. Start the unit here so a converged host with a stopped
+# service does not pass the health check by luck.
+- name: Enable and start hippocampus
+  ansible.builtin.systemd:
+    name: hippocampus
+    enabled: true
+    state: started
+    daemon_reload: true
+
+# Anything that handles a secret goes above this line with `no_log: true`, and never on argv.
+
+- name: Run handlers before the health check
+  ansible.builtin.meta: flush_handlers
+
+# The health check is the last step, so it tests the files this play wrote.
+- name: Read the hippocampus health route
+  ansible.builtin.uri:
+    url: "http://127.0.0.1:{{ hippocampus_port }}{{ hippocampus_health_path }}"
+    return_content: true
+  register: hippocampus_health
+  until: hippocampus_health.status == 200
+  retries: 10
+  delay: 3
+  check_mode: false  # lab-action: read-only
+
+- name: Require every dependency flag to be true
+  ansible.builtin.assert:
+    that:
+      - hippocampus_health.json[item] is defined
+      - hippocampus_health.json[item] | bool
+    fail_msg: "Health route flag {{ item }} is not true: {{ hippocampus_health.json | to_json }}"
+    quiet: true
+  loop: "{{ hippocampus_health_flags }}"

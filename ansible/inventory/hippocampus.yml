@@ -1,0 +1,13 @@
+# hippocampus: its own inventory source, so an edit to hosts.yml does not re-run playbooks that
+# target it. LXC 253 is created by Terraform (environments/homelab/hippocampus.tf) and configured by
+# playbooks/services/configure-hippocampus.yml.
+---
+all:
+  children:
+    hippocampus:
+      vars:
+        ansible_user: root
+        ansible_ssh_private_key_file: ~/.ssh/id_ed25519_ansible
+      hosts:
+        hippocampus-253:
+          ansible_host: 192.168.50.253
