@@ -1,0 +1,90 @@
+# deploy-offsite-watchdog — apply environments/offsite-watchdog (the AWS off-site watchdog Lambda) from CI (PET-1004).
+#
+# Before this, the root had no CI path: a change to the function waited for a hand apply from
+# claude-247. A thread dispatches this workflow, Pedro taps the `lab-write` environment, and the job
+# applies the plan only when it is a Lambda code update and nothing else
+# (scripts/offsite-watchdog-apply.sh prints what the guard examined).
+#
+#   gh workflow run deploy-offsite-watchdog.yml --ref main
+#
+# ⚠ DISPATCH ONLY, MAIN ONLY, AFTER THE TAP. The deploy-offsite-watchdog Vault role binds the
+# repository, main, workflow_dispatch, this file and the `lab-write` environment
+# (vault-config/offsite-watchdog-apply.tf), so Vault refuses the keys until the job is approved.
+# ⚠ NO pull_request TRIGGER, EVER (PET-407): the job runs on the LAN runner and the repository is public.
+#
+# Needs: vault-config applied, and scripts/seed-offsite-watchdog-state.sh run once.
+name: deploy-offsite-watchdog
+
+on:
+  workflow_dispatch:
+    inputs:
+      pet:
+        description: "The PET item this run answers"
+        required: false
+        type: string
+        default: ""
+
+permissions:
+  contents: read
+  id-token: write
+
+concurrency:
+  group: lab-write
+  cancel-in-progress: false
+
+env:
+  VAULT_ADDR: https://192.168.50.223:8200
+  VAULT_CACERT: ${{ github.workspace }}/environments/homelab/vault-ca.crt
+  BOUNDARY_ARN: arn:aws:iam::847547470418:policy/petedio-watchdog-boundary
+
+jobs:
+  apply:
+    environment: lab-write
+    runs-on: [self-hosted, linux, x64, homelab]
+    timeout-minutes: 30
+    steps:
+      # A dispatch from another ref must fail, not skip: a skipped job reads as a green deploy that
+      # never ran. The tap is asked first, then Vault refuses the login anyway (ref is bound to main).
+      - name: Refuse any ref but main
+        shell: bash
+        run: |
+          [ "$GITHUB_REF" = refs/heads/main ] || { echo "::error title=deploy::this workflow deploys main only, not $GITHUB_REF"; exit 1; }
+      - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
+        with:
+          persist-credentials: false
+      - uses: hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e # v4.0.1
+        with:
+          terraform_version: 1.16.3
+          terraform_wrapper: false
+      - name: Encode Vault CA
+        id: vault_ca
+        working-directory: environments/homelab
+        shell: bash
+        run: echo "b64=$(base64 -w0 vault-ca.crt)" >> "$GITHUB_OUTPUT"
+      # exportToken: the root's own Vault provider reads kv/services/aws-watchdog (the AWS key and
+      # the Discord fields) with this token. The MinIO key reaches the S3 backend as the standard
+      # AWS variables, and the aws provider ignores them because it takes its own key from Vault.
+      - name: Vault — keys via OIDC login
+        uses: hashicorp/vault-action@892a26828f195e65540a40b4768ae4571f51ebfc # v4.0.0
+        with:
+          url: https://192.168.50.223:8200
+          method: jwt
+          path: jwt-github
+          role: deploy-offsite-watchdog
+          jwtGithubAudience: https://github.com/PeteDio-Labs
+          caCertificate: ${{ steps.vault_ca.outputs.b64 }}
+          exportToken: true
+          secrets: |
+            kv/data/services/aws-ci/offsite-watchdog-apply minio_access_key | MINIO_KEY ;
+            kv/data/services/aws-ci/offsite-watchdog-apply minio_secret_key | MINIO_SECRET ;
+            kv/data/services/aws-ci/offsite-watchdog-apply budget_alert_emails | TF_VAR_budget_alert_emails
+      - name: Plan, guard and apply
+        working-directory: environments/offsite-watchdog
+        shell: bash
+        env:
+          AWS_ACCESS_KEY_ID: ${{ env.MINIO_KEY }}
+          AWS_SECRET_ACCESS_KEY: ${{ env.MINIO_SECRET }}
+          PET: ${{ inputs.pet }}
+        run: |
+          echo "deploy-offsite-watchdog: pet=${PET:-none} sha=$GITHUB_SHA"
+          ../../scripts/offsite-watchdog-apply.sh
