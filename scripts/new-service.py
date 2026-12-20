@@ -297,14 +297,6 @@ resource "vault_ssh_secret_backend_role" "deploy_@@MOD@@" {
   default_user            = "deploy-@@NAME@@"
   allow_user_key_ids      = false
 
-  # The provider plans these four as unknown on a create, which the protected apply guard refuses.
-  # Each is set to a value the guard reads: the default signer, the 30 second backdate, and the two
-  # fields that only OTP and dynamic roles use, left unset (false and 0 read as unset).
-  algorithm_signer         = "default"
-  not_before_duration      = "30"
-  allowed_domains_template = false
-  port                     = 0
-
   allowed_extensions = ""
   default_extensions = {}
 
@@ -315,6 +307,13 @@ resource "vault_ssh_secret_backend_role" "deploy_@@MOD@@" {
 
   ttl     = "1800"
   max_ttl = "1800"
+
+  # The provider plans these as unknown on a create, which the protected apply guard refuses.
+  # Each is set to a value the guard reads: the default signer, the 30 second backdate, and the
+  # templating flag off. port is left unset: the provider plans it unknown and the guard ignores it for a ca role.
+  algorithm_signer         = "default"
+  not_before_duration      = "30"
+  allowed_domains_template = false
 
   allowed_user_key_config {
     type    = "ed25519"

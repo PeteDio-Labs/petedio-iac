@@ -244,7 +244,7 @@ except ImportError:
 # is the reference: a provider field it sets and the template omits is a plan the guard refuses.
 ref = open(os.path.join(REPO, "environments/homelab/vault-config/hippocampus-cd.tf"), encoding="utf-8").read()
 for field in ("allow_overwrite = false", 'algorithm_signer         = "default"', 'not_before_duration      = "30"',
-              "allowed_domains_template = false", "port                     = 0"):
+              "allowed_domains_template = false"):
     check(field in ref and field in vtf, "the generated Vault identity sets `%s` as the reference does" % field)
 rc, _, err = run(root, "long-service-name-here-x", "--vmid", str(free_vmid(root)), "--cd")
 check(rc == 1 and "masks 32" in err, "a name whose SSH CA play reaches 32 characters is refused")
