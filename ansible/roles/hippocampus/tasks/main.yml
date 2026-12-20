@@ -2,6 +2,14 @@
 # hippocampus role. Scaffolded by scripts/new-service.py. Replace the unit's ExecStart with the real
 # command, add the tasks that place its files, and keep the health check as the last step.
 
+# The service keeps its notes in git, so a note edit can be reverted.
+- name: Install git
+  ansible.builtin.apt:
+    name: git
+    state: present
+    update_cache: true
+    cache_valid_time: 3600
+
 - name: Create the hippocampus group
   ansible.builtin.group:
     name: "{{ hippocampus_group }}"
