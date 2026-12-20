@@ -33,7 +33,12 @@ fi
 export VAULT_TOKEN
 vault token lookup >/dev/null 2>&1 || die "Vault token invalid or Vault unreachable."
 
-EXISTING="$(vault kv get -format=json "$SECRET_PATH" 2>/dev/null || echo '{}')"
+# Only "no value found" means the path is new. Any other failure (permission, Vault down) stops here.
+ERRF="$(mktemp)"; trap 'rm -f "$ERRF"' EXIT
+if ! EXISTING="$(vault kv get -format=json "$SECRET_PATH" 2>"$ERRF")"; then
+  grep -q "No value found" "$ERRF" || die "cannot read $SECRET_PATH: $(head -c 200 "$ERRF")"
+  EXISTING='{}'
+fi
 has_data() { printf '%s' "$EXISTING" | jq -e '.data.data' >/dev/null 2>&1; }
 
 if has_data; then
@@ -49,7 +54,9 @@ fi
 # this one instead of being clobbered. `tr -d '\n'` keeps each value on one line of the env file.
 T1="$(openssl rand -hex 32 | tr -d '\n')"
 T2="$(openssl rand -hex 32 | tr -d '\n')"
-RESULT="$(jq -n --arg a "$T1" --arg b "$T2" '{token_claude:$a, token_tidy:$b}' | vault kv put -format=json "$CAS" "$SECRET_PATH" -)"
+# jq reads the values from its environment, never from argv, where ps would show them.
+export T1 T2
+RESULT="$(jq -n '{token_claude: env.T1, token_tidy: env.T2}' | vault kv put -format=json "$CAS" "$SECRET_PATH" -)"
 unset T1 T2
 echo "version: $(printf '%s' "$RESULT" | jq -r '.data.version')"
 

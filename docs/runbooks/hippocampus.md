@@ -20,7 +20,7 @@ Hippocampus holds Claude's append-only journal and its notes, and a nightly tidy
 3. Restart the container: `pct reboot 253` on pve03. Check the running flag:
    `grep allow_nesting /var/lib/lxc/253/config`. The `features:` line of `pct config` is not proof.
 4. Pedro runs `scripts/seed-hippocampus-vault.sh create`. It mints both tokens in one check-and-set write.
-5. The `hippocampus` repo's deploy places `/opt/hippocampus/hippocampus`. The play fails with that
+5. The `hippocampus` repo's deploy, running as root, places `/opt/hippocampus/hippocampus`. The play fails with that
    path in its message until the binary exists.
 6. Run `scripts/deploy-hippocampus.sh`. Run it a second time and read `changed=0`.
 

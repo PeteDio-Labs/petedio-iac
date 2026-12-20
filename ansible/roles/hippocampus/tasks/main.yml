@@ -16,11 +16,13 @@
     home: "{{ hippocampus_home }}"
     create_home: false
 
+# Root owns the directory, the binary and the env file. The service writes only to data/, so a
+# compromised service cannot replace its own executable or its tokens.
 - name: Create the hippocampus directory
   ansible.builtin.file:
     path: "{{ hippocampus_home }}"
     state: directory
-    owner: "{{ hippocampus_user }}"
+    owner: root
     group: "{{ hippocampus_group }}"
     mode: "0750"
 
@@ -38,9 +40,9 @@
   ansible.builtin.template:
     src: hippocampus.env.j2
     dest: "{{ hippocampus_home }}/hippocampus.env"
-    owner: "{{ hippocampus_user }}"
+    owner: root
     group: "{{ hippocampus_group }}"
-    mode: "0600"
+    mode: "0640"
   no_log: true
   notify: Restart hippocampus
 
