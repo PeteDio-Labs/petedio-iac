@@ -10,6 +10,8 @@
 
 Closes **PET-____**.
 
+Change: <!-- CHG-nnnn when this PR belongs to an open change; delete the line for solo work (petedio-pm docs/changes.md). Put it in the commit message too, so the thread-pr check sees it. -->
+
 ## What was done
 
 <!-- Bullet the concrete changes (files / resources / roles touched). -->
