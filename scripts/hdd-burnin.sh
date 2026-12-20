@@ -83,7 +83,10 @@ inspect_target(){
   local dev="$1" real="$2"
   # Refuse anything mounted, partitioned, carrying a filesystem or a ZFS label. Every
   # inspection must itself succeed: a read that failed has not shown the drive is safe.
-  local mounts sigs pools
+  local mounts sigs pools kind
+  # A partition shares its parent's serial, so the confirmation would match. Require a whole disk.
+  kind="$(lsblk -dnr -o TYPE "$real")" || die "$dev ($real): lsblk failed; cannot prove this is a whole disk"
+  [ "$kind" = disk ] || die "$dev ($real) is type '${kind:-unknown}', not a whole disk"
   mounts="$(lsblk -nr -o MOUNTPOINTS "$real")" || die "$dev ($real): lsblk failed; cannot prove the drive is unmounted"
   if printf '%s' "$mounts" | grep -q '[^[:space:]]'; then
     die "$dev ($real) or a partition of it is mounted"
@@ -140,6 +143,26 @@ burn_one(){
   echo "done $(date -Is)" >> "$log/status"
 }
 
+# Poll until the self-test is no longer in progress. A failed or empty read is not "finished":
+# only output that carries the status line counts, and three bad reads in a row abort.
+wait_selftest(){
+  local dev="$1" out bad=0
+  while :; do
+    if out="$(smartctl -c "$dev" 2>/dev/null)" || [ -n "$out" ]; then
+      if printf '%s' "$out" | grep -q 'Self-test execution status'; then
+        bad=0
+        printf '%s' "$out" | grep -q 'Self-test routine in progress' || return 0
+      else
+        bad=$((bad+1))
+      fi
+    else
+      bad=$((bad+1))
+    fi
+    [ "$bad" -lt 3 ] || return 1
+    sleep "${SELFTEST_POLL:-300}"
+  done
+}
+
 # Start a SMART self-test and poll until it is no longer in progress. The result is
 # read from the self-test log, never assumed.
 smart_test(){
@@ -147,14 +170,14 @@ smart_test(){
   echo "smart $label: start $(date -Is)" >> "$log/status"
   smartctl -t "$kind" "$dev" > "$log/smart-$label-start.txt" || die "smartctl -t $kind failed on $dev"
   sleep 60
-  while smartctl -c "$dev" | grep -q 'Self-test routine in progress'; do sleep 300; done
+  wait_selftest "$dev" || die "$dev: cannot read the self-test status; the $label test may still be running"
   smartctl -l selftest "$dev" > "$log/smart-$label-result.txt" || true
   echo "smart $label: end $(date -Is)" >> "$log/status"
 }
 
 verdict_one(){
   local dev="$1" tag log; tag="$(tag_of "$1")"; log="$LOG_DIR/$tag"
-  local fails=() f
+  local fails=() f readable=0
   for f in baseline.txt status smart-long1-result.txt smart-long2-result.txt; do
     [ -s "$log/$f" ] || fails+=("missing or empty log $f")
   done
@@ -167,8 +190,8 @@ verdict_one(){
     local n
     for n in 1 2; do
       # The newest self-test is the first numbered line of the log.
-      awk '/^# *1 /' "$log/smart-long$n-result.txt" | grep -q 'Completed without error' \
-        || fails+=("long test $n did not complete without error")
+      awk '/^# *1 /' "$log/smart-long$n-result.txt" | grep -q 'Extended offline.*Completed without error' \
+        || fails+=("long test $n is not an extended test that completed without error")
     done
     local a b af
     for a in $WATCH_ATTRS; do
@@ -176,9 +199,14 @@ verdict_one(){
       af="$(sed -n "s/^after_$a=//p" "$log/baseline.txt")"
       [ -n "$af" ] || { fails+=("no after value for attribute $a"); continue; }
       [ "$af" = NA ] && continue
+      readable=$((readable+1))
       case "$a" in 5|197|198) [ "$af" = 0 ] || fails+=("attribute $a is $af, expected 0") ;; esac
       [ "$b" = NA ] || [ "$af" -le "$b" ] || fails+=("attribute $a rose from $b to $af")
     done
+  fi
+  # Every attribute reading NA means the drive reported no ATA table, so nothing was checked.
+  if [ ${#fails[@]} -eq 0 ] && [ "$readable" -eq 0 ]; then
+    fails+=("no watched SMART attribute was readable; nothing was checked")
   fi
   if [ ${#fails[@]} -eq 0 ]; then
     printf 'PASS  %s  serial %s\n' "$tag" "$(sed -n 's/^serial=//p' "$log/baseline.txt")"
