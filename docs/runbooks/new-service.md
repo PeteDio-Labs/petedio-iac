@@ -21,6 +21,32 @@ scripts/new-service.py code-ide --vmid 251 --route code.pdlab.dev --port 8443 \
 | `secrets/register.yml` and `scripts/deploy-<name>.sh` | Only with `--secret kv/<path>` (repeat per path): a register entry, and a deploy script that reads each path with your Vault token, passes it as an extra var in a 0700 temp directory and stops on a missing value |
 | `docs/runbooks/<name>.md` | The operator steps, with `TODO` where you add facts |
 
+## Deploy from the service's own repo
+
+To make a service deploy by CI from its own repository, add `--cd`. The service's repository is
+`PeteDio-Labs/<name>` unless you pass `--cd-repo`. The flag adds the pieces that each earlier build
+had to learn, so the first deploy needs two taps and one seed, and no host session.
+
+| File | Content |
+|---|---|
+| `ansible/playbooks/access/ssh-ca-<name>-<vmid>.yml` | Installs sshd in the guest through its node and trusts the Vault SSH CA for the `deploy-<name>` principal |
+| `scripts/lab-playbooks.txt` | The allowlist entry for that play (edit), so `lab-action` accepts it |
+| `environments/homelab/vault-config/deploy-<name>.tf` | The `deploy-<name>` policy, JWT role and SSH signing role, pinned to the repo's `deploy.yml` on `main` |
+| `scripts/vault-config-guard.py` | The `KV_READS`, `ROLE_PINS` and `SSH_SIGNERS_OWN` rows for `deploy-<name>` (edit), so the protected apply accepts the role |
+| `ansible/inventory/host_vars/<name>-<vmid>.yml` | The principal, so a later `access/configure-ssh-ca.yml` run keeps it |
+
+With `--cd` the scaffold writes no `lxc-features` entry, drops the sandbox lines that need `nesting=1`
+from the unit, and makes root own the binary. That removes the features run and the container
+restart. The role copies the binary when the deploy workflow passes `<name>_binary_src`.
+
+It refuses a name whose play name reaches 32 characters, because `scripts/lab-action.sh` masks every
+word of that length in its log and the run then fails with "without its summary line" (PET-1152,
+[petedio-iac#955](https://github.com/PeteDio-Labs/petedio-iac/pull/955)). It refuses a `--secret` outside
+`kv/services` and `kv/db`, which the protected apply guard cannot call safe.
+
+The repository's own `deploy.yml` comes from `petedio-bun-template`. The `new-repo.yml` workflow in
+`petedio-workspace` creates the repository from that template inside `PeteDio-Labs`.
+
 ## What it refuses
 
 - A VMID that a tracked file, the vault host notes or (with `--check-prs`) an open PR already names.

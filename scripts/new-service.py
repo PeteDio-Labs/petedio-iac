@@ -44,6 +44,273 @@ NODES = {
     "pve02": ("local-lvm", "debian-13-standard_13.1-2_amd64.tar.zst"),
 }
 
+SSHCA = r'''---
+# access/ssh-ca-@@NAME@@-@@VMID@@.yml: make @@NAME@@-@@VMID@@ trust the Vault SSH CA, through its node.@@PET_REF@@
+# Scaffolded by scripts/new-service.py from the play that bootstrapped Claude's home (PET-1152).
+#
+#   scripts/lab-action.sh playbook_apply access/ssh-ca-@@NAME@@-@@VMID@@.yml   (lab-action.yml, lab-write tap)
+#
+# WHY NOT roles/ssh-ca. That role connects to the guest over SSH, and @@NAME@@-@@VMID@@ trusts no CA
+# yet, so only the shared kv/iac/lxc-ssh key opens it. This play reaches the guest the way the
+# lab-runner certificate already reaches pve03: it logs in to the node as root and runs
+# `pct exec 253`. It writes the same three files roles/ssh-ca writes, with the same content, so a
+# later run of access/configure-ssh-ca.yml (ssh_ca_targets=@@NAME@@-@@VMID@@) finds nothing to change except
+# what host_vars/@@NAME@@-@@VMID@@.yml adds. After this play, the Claude-home deploy job signs a
+# `deploy-@@NAME@@` certificate and connects to the guest directly.
+#
+# WHAT IT CHANGES on @@NAME@@-@@VMID@@: /etc/ssh/trusted-user-ca-keys.pem, /etc/ssh/auth_principals/root
+# and /etc/ssh/sshd_config.d/10-ssh-ca.conf, then a reload of sshd. It never edits
+# authorized_keys, so every key that logs in before the run still logs in after it.
+#
+# WHAT IT PRINTS. Counts and status only, never file contents beyond the public CA key's presence.
+# The last task says what was examined. sshd -t gates the drop-in, and a rejected drop-in is removed.
+
+- name: Trust the Vault SSH CA on @@NAME@@-@@VMID@@ through @@NODE@@
+  hosts: @@NODE@@
+  gather_facts: false
+  become: false
+  vars:
+    guest_vmid: @@VMID@@
+    guest_root_principals: [pedro, deploy-@@NAME@@]
+    ca_file: /etc/ssh/trusted-user-ca-keys.pem
+    principals_dir: /etc/ssh/auth_principals
+    dropin: /etc/ssh/sshd_config.d/10-ssh-ca.conf
+    # Writes stdin to $1 if it differs, and prints `changed` or `unchanged`. The path arrives as
+    # a positional argument, never as shell source.
+    land: >-
+      f="$1"; cat > "$f.new"; if cmp -s "$f.new" "$f"; then rm -f "$f.new"; echo unchanged;
+      else chmod 0644 "$f.new"; mv "$f.new" "$f"; echo changed; fi
+  tasks:
+    - name: Fail unless this node holds a running @@NAME@@-@@VMID@@
+      ansible.builtin.command: "pct status {{ guest_vmid }}"
+      register: guest_status
+      changed_when: false
+      check_mode: false  # lab-action: read-only
+      failed_when: "'status: running' not in guest_status.stdout"
+
+    # The Debian 13 template may ship without a daemon. apt-get install is idempotent, and it
+    # enables ssh.service. The output is read for the count only.
+    - name: Install openssh-server in the guest
+      ansible.builtin.command:
+        argv:
+          - pct
+          - exec
+          - "{{ guest_vmid }}"
+          - --
+          - sh
+          - -c
+          - >-
+            dpkg -s openssh-server >/dev/null 2>&1 && echo present ||
+            (apt-get update -q >/dev/null &&
+            DEBIAN_FRONTEND=noninteractive apt-get install -y -q openssh-server >/dev/null && echo installed)
+      register: sshd_install
+      changed_when: sshd_install.stdout | trim == 'installed'
+
+    - name: Read the CA public key from Vault
+      ansible.builtin.uri:
+        url: "https://192.168.50.223:8200/v1/ssh-client-signer/public_key"
+        ca_path: "{{ playbook_dir }}/../../../environments/homelab/vault-ca.crt"
+        return_content: true
+        status_code: 200
+      register: ca_public_key
+      delegate_to: localhost
+      become: false
+      check_mode: false  # lab-action: read-only
+
+    # A sealed Vault answers 503 and fails the task above. An empty or HTML body must fail too, or
+    # the guest would trust nothing and the play would still read as a success.
+    - name: Check the CA public key is one SSH key
+      ansible.builtin.assert:
+        that:
+          - ca_public_key.content | trim is match('^ssh-ed25519 [A-Za-z0-9+/=]+( [^ ]+)?$')
+        fail_msg: "Vault returned no usable CA key."
+
+    - name: Make the principals directory
+      ansible.builtin.command: "pct exec {{ guest_vmid }} -- mkdir -p {{ principals_dir }}"
+      changed_when: false
+
+    - name: Land the CA public key
+      ansible.builtin.command:
+        argv: [pct, exec, "{{ guest_vmid }}", --, sh, -c, "{{ land }}", sh, "{{ ca_file }}"]
+        stdin: "{{ ca_public_key.content | trim }}\n"
+      register: land_ca
+      changed_when: land_ca.stdout | trim == 'changed'
+
+    - name: Land root's principals file
+      ansible.builtin.command:
+        argv: [pct, exec, "{{ guest_vmid }}", --, sh, -c, "{{ land }}", sh, "{{ principals_dir }}/root"]
+        stdin: "{{ guest_root_principals | join('\n') }}\n"
+      register: land_principals
+      changed_when: land_principals.stdout | trim == 'changed'
+
+    # The drop-in goes live only with a config sshd accepts. A bad file left in place would stop the
+    # next sshd start.
+    - name: Land the sshd drop-in, and take it out again if sshd rejects the config
+      block:
+        - name: Land the sshd drop-in
+          ansible.builtin.command:
+            argv: [pct, exec, "{{ guest_vmid }}", --, sh, -c, "{{ land }}", sh, "{{ dropin }}"]
+            stdin: |
+              # Managed by petedio-iac roles/ssh-ca (PET-771).
+              TrustedUserCAKeys {{ ca_file }}
+              AuthorizedPrincipalsFile {{ principals_dir }}/%u
+          register: land_dropin
+          changed_when: land_dropin.stdout | trim == 'changed'
+
+        - name: Test the sshd configuration
+          ansible.builtin.command: "pct exec {{ guest_vmid }} -- /usr/sbin/sshd -t"
+          changed_when: false
+      rescue:
+        - name: Remove the rejected drop-in
+          ansible.builtin.command: "pct exec {{ guest_vmid }} -- rm -f {{ dropin }}"
+          changed_when: true
+
+        - name: Prove sshd accepts the config without it
+          ansible.builtin.command: "pct exec {{ guest_vmid }} -- /usr/sbin/sshd -t"
+          changed_when: false
+
+        - name: Fail the play
+          ansible.builtin.fail:
+            msg: "@@NAME@@-@@VMID@@: sshd -t rejected {{ dropin }}; removed it, so sshd runs as before."
+
+    # Debian runs sshd as ssh.service, socket-activated as ssh.socket on some images. A SIGHUP to a
+    # socket-activated ssh.service makes it re-exec and fail to rebind the port (PET-794), so
+    # restart it there. A reload keeps open sessions; a restart keeps them too (KillMode=process).
+    - name: Read whether sshd is socket-activated
+      ansible.builtin.command: "pct exec {{ guest_vmid }} -- systemctl is-active ssh.socket"
+      register: ssh_socket
+      changed_when: false
+      failed_when: false
+      check_mode: false  # lab-action: read-only
+
+    - name: Reload or restart sshd on the guest
+      ansible.builtin.command: >-
+        pct exec {{ guest_vmid }} -- systemctl
+        {{ 'restart' if ssh_socket.stdout | trim == 'active' else 'reload' }} ssh.service
+      changed_when: false
+
+    # A check run writes nothing (command tasks are skipped), so sshd -T cannot show the CA yet.
+    # Reading it back then would fail a correct plan, so the read-back runs on a real apply only.
+    - name: Read back the effective sshd configuration
+      when: not ansible_check_mode
+      ansible.builtin.shell: |
+        set -o pipefail
+        pct exec {{ guest_vmid }} -- /usr/sbin/sshd -T | grep -E '^(trustedusercakeys|authorizedprincipalsfile) '
+      args: { executable: /bin/bash }
+      register: effective
+      changed_when: false
+
+    - name: Assert the CA and the principals file are the effective ones
+      when: not ansible_check_mode
+      ansible.builtin.assert:
+        that:
+          - ('trustedusercakeys ' ~ ca_file) in effective.stdout_lines
+          - ('authorizedprincipalsfile ' ~ principals_dir ~ '/%u') in effective.stdout_lines
+        fail_msg: "@@NAME@@-@@VMID@@: sshd -T reports {{ effective.stdout_lines }}"
+
+    # A reload or a bad config can leave sshd down, and a green play over a dead sshd locks you
+    # out. Read the listener back from the guest.
+    # Skipped in a check run: Ansible reports a shell task as failed there ("would have run"), and
+    # the retry loop below would turn that into ten failed attempts.
+    - name: Prove sshd still listens on port 22
+      when: not ansible_check_mode
+      ansible.builtin.shell: |
+        set -o pipefail
+        pct exec {{ guest_vmid }} -- ss -H -ltn 'sport = :22' | grep -c LISTEN
+      args: { executable: /bin/bash }
+      register: listeners
+      changed_when: false
+      retries: 10
+      delay: 2
+      until: listeners.stdout | trim | int > 0
+
+    - name: Report what was examined
+      ansible.builtin.debug:
+        msg: >-
+          {{ 'CHECK RUN: nothing was written and the sshd read-back was skipped. ' if ansible_check_mode else '' }}
+          @@NAME@@-@@VMID@@ (vmid {{ guest_vmid }}) on {{ inventory_hostname }}:
+          CA key {{ land_ca.stdout | default('not written in a check') | trim }},
+          root principals {{ guest_root_principals | join(', ') }}
+          {{ land_principals.stdout | default('not written in a check') | trim }},
+          drop-in {{ land_dropin.stdout | default('not written in a check') | trim }};
+          {{ '' if ansible_check_mode else 'sshd -T names the CA and the principals file; ' }}
+          {{ (listeners.stdout | trim ~ ' listener(s) on port 22.') if not ansible_check_mode else 'The port-22 listener probe was skipped.' }}
+          Prove the daemon with a certificate login.
+'''
+
+VAULT_CD = r'''# @@NAME@@ deploy by CI@@PET_REF@@. Names follow deploy-@@NAME@@, so the protected apply guard accepts them
+# (scripts/vault-config-guard.py: KV_READS, ROLE_PINS and SSH_SIGNERS_OWN each carry one row for deploy-@@NAME@@).
+# Scaffolded by scripts/new-service.py from the identity that Claude's home uses (PET-1152).
+#
+# The app repo's deploy.yml mints this role through GitHub OIDC, reads the service's secrets, signs a
+# 30-minute SSH certificate for the deploy-@@NAME@@ principal and runs services/configure-@@NAME@@.yml
+# against LXC @@VMID@@. workflow_ref pins deploy.yml, the only workflow that mints this role. Only
+# @@VMID@@ lists the principal in root's principals file (access/ssh-ca-@@NAME@@-@@VMID@@.yml).
+
+variable "@@MOD@@_repo" {
+  description = "owner/repo whose CD mints the deploy-@@NAME@@ JWT role."
+  type        = string
+  default     = "@@CD_REPO@@"
+}
+
+resource "vault_policy" "deploy_@@MOD@@" {
+  name = "deploy-@@NAME@@"
+
+  policy = <<-EOT
+@@KV_BLOCKS@@    path "${vault_mount.ssh_client_signer.path}/sign/${vault_ssh_secret_backend_role.deploy_@@MOD@@.name}" {
+      capabilities = ["update"]
+    }
+  EOT
+}
+
+resource "vault_jwt_auth_backend_role" "deploy_@@MOD@@" {
+  backend           = vault_jwt_auth_backend.github.path
+  role_name         = "deploy-@@NAME@@"
+  role_type         = "jwt"
+  user_claim        = "actor"
+  bound_audiences   = [var.github_oidc_audience]
+  bound_claims_type = "string"
+  bound_claims = {
+    repository   = var.@@MOD@@_repo
+    ref          = "refs/heads/main"
+    event_name   = "push,workflow_dispatch"
+    workflow_ref = "${var.@@MOD@@_repo}/.github/workflows/deploy.yml@refs/heads/main"
+  }
+  token_policies = [vault_policy.deploy_@@MOD@@.name]
+  token_ttl      = 900
+  token_max_ttl  = 900
+}
+
+resource "vault_ssh_secret_backend_role" "deploy_@@MOD@@" {
+  backend  = vault_mount.ssh_client_signer.path
+  name     = "deploy-@@NAME@@"
+  key_type = "ca"
+
+  depends_on = [vault_policy.breakglass_247]
+
+  allow_user_certificates = true
+  allowed_users           = "deploy-@@NAME@@"
+  default_user            = "deploy-@@NAME@@"
+  allow_user_key_ids      = false
+
+  allowed_extensions = ""
+  default_extensions = {}
+
+  allowed_critical_options = "petedio-no-overrides"
+  default_critical_options = {
+    "source-address" = "192.168.50.232/32,192.168.50.233/32"
+  }
+
+  ttl     = "1800"
+  max_ttl = "1800"
+
+  allowed_user_key_config {
+    type    = "ed25519"
+    lengths = [0]
+  }
+}
+'''
+
 TF = '''# @@NAME@@ (LXC @@VMID@@): @@DESC@@@@PET_REF@@
 #
 # Scaffolded by scripts/new-service.py. Read before you merge:
@@ -121,7 +388,7 @@ DEFAULTS = '''---
 # The unit starts this command. The scaffold names a binary that does not exist yet, so the
 # service fails to start and the health check fails: a green run needs the real command.
 @@PFX@@_exec_start: /opt/@@NAME@@/@@NAME@@
-
+@@BINARY_DEFAULT@@
 # The health route and every flag it must return true. A route that returns 200 with
 # {"ok":true,"db":false} must fail the play, so list each dependency's flag (PET-590).
 @@PFX@@_health_path: @@HEALTH_PATH@@
@@ -147,17 +414,7 @@ TASKS = '''---
     home: "{{ @@PFX@@_home }}"
     create_home: false
 
-- name: Create the @@NAME@@ directory
-  ansible.builtin.file:
-    path: "{{ @@PFX@@_home }}"
-    state: directory
-    owner: "{{ @@PFX@@_user }}"
-    group: "{{ @@PFX@@_group }}"
-    mode: "0750"
-
-# A unit with sandboxing (ProtectSystem, PrivateTmp, ProtectHome) needs nesting=1 on the
-# container. roles/lxc-features declares it, and the container restarts before this play.
-- name: Install the @@NAME@@ unit
+@@DIR_TASK@@@@BINARY_TASKS@@@@UNIT_NOTE@@- name: Install the @@NAME@@ unit
   ansible.builtin.template:
     src: unit.service.j2
     dest: /etc/systemd/system/@@NAME@@.service
@@ -223,11 +480,7 @@ ExecStart={{ @@PFX@@_exec_start }}
 Restart=on-failure
 RestartSec=5
 NoNewPrivileges=true
-ProtectSystem=strict
-ProtectHome=true
-PrivateTmp=true
-ReadWritePaths={{ @@PFX@@_home }}
-
+@@SANDBOX@@
 [Install]
 WantedBy=multi-user.target
 '''
@@ -248,16 +501,7 @@ Scaffolded by `scripts/new-service.py`. Replace each `TODO` before you merge.
 
 ## First deploy: operator steps
 
-1. Merge the PR. The apply on merge creates LXC @@VMID@@@@ROUTE_APPLY@@.
-2. Converge the features: run `ansible-playbook playbooks/proxmox/configure-lxc-features.yml`
-   from the Mac or 247. `lab-action` does not list this playbook.
-3. Restart the container: `pct reboot @@VMID@@` on @@NODE@@. Check the running flag:
-   `grep allow_nesting /var/lib/lxc/@@VMID@@/config`. The `features:` line of `pct config` is not proof.
-4. TODO: any seed script runs here, after the Terraform that creates its policy and before the deploy
-   that reads the value (`vault-seed` skill). Name who runs it.
-5. Run `ansible-playbook playbooks/services/configure-@@NAME@@.yml`. Run it a second time and read
-   `changed=0`.
-
+@@FIRST_DEPLOY@@
 ## Prove it
 
 - TODO: one check that only success leaves behind, such as a real request through the route.
@@ -336,6 +580,108 @@ ROUTE = '''
       access_emails = ["pedelgadillo@gmail.com"]
     }
 '''
+
+
+# Fragments that differ with --cd. A service deployed by its own repo's CI runs with no features step: an
+# unprivileged LXC needs nesting=1 for ProtectSystem and PrivateTmp, and converging it is a restart. Root
+# owns the binary instead, so a compromised service cannot replace its own executable (PET-1152, #954).
+DIR_PLAIN = """- name: Create the @@NAME@@ directory
+  ansible.builtin.file:
+    path: "{{ @@PFX@@_home }}"
+    state: directory
+    owner: "{{ @@PFX@@_user }}"
+    group: "{{ @@PFX@@_group }}"
+    mode: "0750"
+
+"""
+DIR_CD = """# Root owns the directory and the binary. The service writes only to data/.
+- name: Create the @@NAME@@ directory
+  ansible.builtin.file:
+    path: "{{ @@PFX@@_home }}"
+    state: directory
+    owner: root
+    group: "{{ @@PFX@@_group }}"
+    mode: "0750"
+
+- name: Create the @@NAME@@ data directory
+  ansible.builtin.file:
+    path: "{{ @@PFX@@_home }}/data"
+    state: directory
+    owner: "{{ @@PFX@@_user }}"
+    group: "{{ @@PFX@@_group }}"
+    mode: "0750"
+
+"""
+BINARY_CD = """# The app repo's deploy.yml builds the binary on the runner and passes its path. Without it the
+# play expects the binary already there.
+- name: Place the @@NAME@@ binary
+  ansible.builtin.copy:
+    src: "{{ @@PFX@@_binary_src }}"
+    dest: "{{ @@PFX@@_exec_start }}"
+    owner: root
+    group: root
+    mode: "0755"
+  when: @@PFX@@_binary_src | length > 0
+  notify: Restart @@NAME@@
+
+# Name the missing piece instead of failing on a unit that cannot start.
+- name: Read the @@NAME@@ binary
+  ansible.builtin.stat:
+    path: "{{ @@PFX@@_exec_start }}"
+  register: @@PFX@@_binary
+
+- name: Require the @@NAME@@ binary
+  ansible.builtin.assert:
+    that: @@PFX@@_binary.stat.exists
+    fail_msg: "{{ @@PFX@@_exec_start }} is missing. Deploy the @@NAME@@ repo's binary first."
+    quiet: true
+
+"""
+UNIT_NOTE_PLAIN = """# A unit with sandboxing (ProtectSystem, PrivateTmp, ProtectHome) needs nesting=1 on the
+# container. roles/lxc-features declares it, and the container restarts before this play.
+"""
+UNIT_NOTE_CD = """# The unit has no ProtectSystem, PrivateTmp or ReadWritePaths: they need nesting=1, and converging
+# that feature is a restart. Root owns the binary, and the service user can write only data/.
+"""
+SANDBOX_PLAIN = """ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+ReadWritePaths={{ @@PFX@@_home }}
+"""
+BINARY_DEFAULT_CD = """
+# The deploy workflow passes the compiled binary's path here. Empty means the binary is already in place.
+@@PFX@@_binary_src: ""
+"""
+FIRST_PLAIN = """1. Merge the PR. The apply on merge creates LXC @@VMID@@@@ROUTE_APPLY@@.
+2. Converge the features: run `ansible-playbook playbooks/proxmox/configure-lxc-features.yml`
+   from the Mac or 247. `lab-action` does not list this playbook.
+3. Restart the container: `pct reboot @@VMID@@` on @@NODE@@. Check the running flag:
+   `grep allow_nesting /var/lib/lxc/@@VMID@@/config`. The `features:` line of `pct config` is not proof.
+4. TODO: any seed script runs here, after the Terraform that creates its policy and before the deploy
+   that reads the value (`vault-seed` skill). Name who runs it.
+5. Run `ansible-playbook playbooks/services/configure-@@NAME@@.yml`. Run it a second time and read
+   `changed=0`.
+"""
+FIRST_CD = """The merge applies Terraform and creates LXC @@VMID@@@@ROUTE_APPLY@@, with no features step and no restart.
+Run these in order. Pedro does the two taps and the seed.
+
+1. Dispatch `lab-action` with `playbook_check`, then `playbook_apply`, on `access/ssh-ca-@@NAME@@-@@VMID@@.yml`.
+   Pedro taps `lab-write`. The guest then trusts the Vault SSH CA for the `deploy-@@NAME@@` principal.
+2. Run the protected apply of `vault-config`. It adds the `deploy-@@NAME@@` policy, JWT role and SSH role.
+3. TODO: run the seed script for @@SECRETS_TEXT@@ once (`vault-seed` skill). Pedro runs it.
+4. Push to `main` in `@@CD_REPO@@`. Its `deploy.yml` mints the role, signs a certificate and runs
+   `services/configure-@@NAME@@.yml`. Run the workflow a second time and read `changed=0`.
+
+Commit this `deploy.json` to `@@CD_REPO@@` (the template's file is empty and keeps the workflow dormant). Replace each
+`TODO`: the workflow's gate job fails closed on one.
+
+```json
+@@DEPLOY_JSON@@
+```
+
+Every gate in this list is a tap or a seed. A step that needs a host session is a defect in the scaffold:
+report it on the change.
+"""
 
 
 class Refusal(Exception):
@@ -476,6 +822,29 @@ def edit_features(text, vmid, name, desc):
     return insert_after_last(text, r'^  "\d+":\s*\{', new, r"^lxc_features_declared:", "lxc-features")
 
 
+def edit_allowlist(text, play_rel, name, vmid, pet_ref):
+    entry = "access/" + play_rel
+    if re.search(r"^%s\s*$" % re.escape(entry), text, re.M):
+        raise Refusal("lab-playbooks.txt already lists %s" % entry)
+    note = "# LXC %d trusts the Vault SSH CA so %s's own repo can deploy%s. Installs sshd, writes the CA and one principal." % (vmid, name, pet_ref)
+    return text.rstrip("\n") + "\n" + note + "\n" + entry + "\n"
+
+
+def edit_guard(text, name, cd_repo, secrets):
+    role = "deploy-" + name
+    for table in ("KV_READS", "ROLE_PINS"):
+        if re.search(r'^\s+"%s":' % re.escape(role), text[text.index(table + " = {"):].split("\n}\n")[0], re.M):
+            raise Refusal("vault-config-guard.py %s already has a row for %s" % (table, role))
+    reads = "{%s}" % ", ".join('"%s"' % sp[3:] for sp in secrets)
+    text = insert_after_last(text, r'^    "deploy-[a-z0-9-]+": \{', '    "%s": %s,' % (role, reads), r"^KV_READS = \{", "vault-config-guard.py KV_READS")
+    text = insert_after_last(text, r'^    "deploy-[a-z0-9-]+": \{', '    "%s": {"%s"},' % (role, cd_repo), r"^ROLE_PINS = \{", "vault-config-guard.py ROLE_PINS")
+    start = text.find("SSH_SIGNERS_OWN = {")
+    end = text.find("\n}\n", start)
+    if start < 0 or end < 0:
+        raise Refusal("anchor not found in vault-config-guard.py: SSH_SIGNERS_OWN. Edit it by hand.")
+    return text[:end] + '\n    "%s",' % role + text[end:]
+
+
 def edit_routes(text, host, vmid, port, desc, pet_ref):
     if '"%s"' % host in text:
         raise Refusal("cloudflare-routes.tf already has %s" % host)
@@ -514,6 +883,10 @@ def main(argv):
                     help="a flag the health route must return true; repeat for each dependency (default: ok)")
     ap.add_argument("--secret", action="append", default=[], metavar="KV_PATH",
                     help="a Vault path the service reads, such as kv/services/<name>; repeat for each. Adds a secrets/register.yml entry and scripts/deploy-<name>.sh")
+    ap.add_argument("--cd", action="store_true",
+                    help="the service deploys from its own repo's CI: adds the SSH CA play and its allowlist entry, the deploy-<name> Vault identity with its guard rows, and drops the features step")
+    ap.add_argument("--cd-repo", default=None, metavar="OWNER/REPO",
+                    help="the app repo that deploys the service (default: PeteDio-Labs/<name>); implies --cd")
     ap.add_argument("--route", help="public host under pdlab.dev; adds an Access route behind Authentik")
     ap.add_argument("--root", default=os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."),
                     help="the petedio-iac checkout (default: this script's repo)")
@@ -551,9 +924,25 @@ def teardown(a):
     edits["environments/homelab/pool.tf"] = pool_new
     feat = read(root, "ansible/roles/lxc-features/defaults/main.yml")
     feat_new, n = re.subn(r'^  "%d":[^\n]*\n' % vmid, "", feat, flags=re.M)
-    if n != 1:
-        raise Refusal("the features map names %d %d times, not once. Tear down by hand." % (vmid, n))
-    edits["ansible/roles/lxc-features/defaults/main.yml"] = feat_new
+    cd_play = "ssh-ca-%s-%d.yml" % (a.name, vmid)
+    cd = os.path.exists(os.path.join(root, "ansible/playbooks/access", cd_play))
+    if n != (0 if cd else 1):
+        raise Refusal("the features map names %d %d times, not %d. Tear down by hand." % (vmid, n, 0 if cd else 1))
+    if n:
+        edits["ansible/roles/lxc-features/defaults/main.yml"] = feat_new
+    if cd:
+        al = read(root, "scripts/lab-playbooks.txt")
+        al_new, n1 = re.subn(r"^# LXC %d trusts the Vault SSH CA so [^\n]*\naccess/%s\n" % (vmid, re.escape(cd_play)), "", al, flags=re.M)
+        if n1 != 1:
+            raise Refusal("lab-playbooks.txt does not hold the scaffolded entry for %s once. Tear down by hand." % cd_play)
+        edits["scripts/lab-playbooks.txt"] = al_new
+        g = read(root, "scripts/vault-config-guard.py")
+        role = "deploy-" + a.name
+        g_new, n2 = re.subn(r'^    "%s": [^\n]*\n' % re.escape(role), "", g, flags=re.M)
+        g_new, n3 = re.subn(r'^    "%s",\n' % re.escape(role), "", g_new, flags=re.M)
+        if (n2, n3) != (2, 1):
+            raise Refusal("vault-config-guard.py holds %d table rows and %d signer entries for %s, not 2 and 1. Tear down by hand." % (n2, n3, role))
+        edits["scripts/vault-config-guard.py"] = g_new
     routes = read(root, "environments/homelab/cloudflare-routes.tf")
     lines = routes.split("\n")
     removed_routes = 0
@@ -593,6 +982,9 @@ def teardown(a):
             edits["secrets/register.yml"] = reg_new
     removals = [tf_rel, "scripts/deploy-%s.sh" % a.name, "ansible/inventory/%s.yml" % a.name, "ansible/playbooks/services/configure-%s.yml" % a.name,
                 "ansible/roles/%s" % a.name]
+    if cd:
+        removals += ["ansible/playbooks/access/" + cd_play, "environments/homelab/vault-config/deploy-%s.tf" % a.name,
+                     "ansible/inventory/host_vars/%s-%d.yml" % (a.name, vmid)]
     verb = "would remove" if a.dry_run else "removed"
     if not a.dry_run:
         for rel, text in edits.items():
@@ -642,6 +1034,18 @@ def run(a):
                             raise Refusal("%s already names %s" % (fn, a.route))
     if a.pet and not re.match(r"^(PET|MED)-\d+$", a.pet):
         raise Refusal("--pet %r must look like PET-1234" % a.pet)
+    cd = a.cd or bool(a.cd_repo)
+    cd_repo = a.cd_repo or "PeteDio-Labs/%s" % a.name
+    if cd:
+        if not re.match(r"^PeteDio-Labs/[A-Za-z0-9._-]+$", cd_repo):
+            raise Refusal("--cd-repo %r must be PeteDio-Labs/<repo>: the Vault role binds this repository and the guard allows the org only" % cd_repo)
+        # lab-action.sh masks every run of 32 or more word characters in its log, so a play named
+        # that long fails with "without its summary line" (PET-1152, petedio-iac#955).
+        for word in ("ssh-ca-%s-%d" % (a.name, a.vmid), "configure-%s" % a.name, "deploy-%s" % a.name):
+            if len(word) >= 32:
+                raise Refusal("%r is %d characters. lab-action masks 32 or more in its log, which fails the run. Pick a shorter service name (at most %d characters)." % (word, len(word), 31 - len("ssh-ca--") - len(str(a.vmid))))
+        if a.pet is None:
+            print("WARNING: --cd without --pet. The PR and the runbook name no work item.", file=sys.stderr)
     flags = a.health_flag or ["ok"]
     for f in flags:
         if not FLAG_RE.match(f):
@@ -657,6 +1061,8 @@ def run(a):
     for sp in a.secret:
         if not re.match(r"^kv/[a-z0-9][a-z0-9/_-]*$", sp):
             raise Refusal("--secret %r must be a Vault KV path such as kv/services/%s" % (sp, a.name))
+        if cd and not re.match(r"^kv/(services|db)/[a-z0-9][a-z0-9_-]*(/[a-z0-9][a-z0-9_-]*)*$", sp):
+            raise Refusal("--secret %r is outside kv/services and kv/db. The protected apply guard refuses a deploy policy that reads it (KV_GRANT)." % sp)
     root = os.path.abspath(a.root)
     mod = a.name.replace("-", "_")
     pfx = mod
@@ -699,6 +1105,17 @@ def run(a):
         "ROUTE": a.route or "",
     }
 
+    m.update({"CD_REPO": cd_repo,
+              "SECRETS_TEXT": ", ".join("`%s`" % x for x in a.secret) if a.secret else "the service's secrets, if any",
+              "KV_BLOCKS": "".join('    path "kv/data/%s" {\n      capabilities = ["read"]\n    }\n\n' % sp[3:] for sp in a.secret)})
+    m["DEPLOY_JSON"] = json.dumps({
+        "service": a.name, "playbook": "services/configure-%s.yml" % a.name, "binary": "dist/%s" % a.name,
+        "secrets": [{"path": sp[3:], "field": "TODO", "var": "%s_TODO" % pfx} for sp in a.secret]}, indent=2)
+    for key, plain, cdv in (("DIR_TASK", DIR_PLAIN, DIR_CD), ("BINARY_TASKS", "", BINARY_CD),
+                            ("UNIT_NOTE", UNIT_NOTE_PLAIN, UNIT_NOTE_CD), ("SANDBOX", SANDBOX_PLAIN, ""),
+                            ("BINARY_DEFAULT", "", BINARY_DEFAULT_CD), ("FIRST_DEPLOY", FIRST_PLAIN, FIRST_CD)):
+        m[key] = sub(cdv if cd else plain, dict(m, DIR_TASK="", BINARY_TASKS="", UNIT_NOTE="", SANDBOX="", BINARY_DEFAULT="", FIRST_DEPLOY=""))
+
     edits = {}
     new_files = {
         "environments/homelab/%s.tf" % mod: sub(TF, m),
@@ -726,10 +1143,26 @@ def run(a):
         if os.path.exists(os.path.join(root, rel)):
             raise Refusal("%s already exists. This script never overwrites." % rel)
 
+    if cd:
+        new_files["ansible/playbooks/access/ssh-ca-%s-%d.yml" % (a.name, a.vmid)] = sub(SSHCA, m)
+        new_files["environments/homelab/vault-config/deploy-%s.tf" % a.name] = sub(VAULT_CD, m)
+        new_files["ansible/inventory/host_vars/%s-%d.yml" % (a.name, a.vmid)] = (
+            "---\n# %s-%d: the certificate principal that %s's deploy signs. access/configure-ssh-ca.yml keeps it\n"
+            "# in root's principals file, as the bootstrap play access/ssh-ca-%s-%d.yml writes it.\n"
+            "ssh_ca_root_extra_principals: [deploy-%s]\n" % (a.name, a.vmid, cd_repo, a.name, a.vmid, a.name))
+    for rel in new_files:
+        if os.path.exists(os.path.join(root, rel)):
+            raise Refusal("%s already exists. This script never overwrites." % rel)
+    if cd:
+        play_rel = "ssh-ca-%s-%d.yml" % (a.name, a.vmid)
+        edits["scripts/lab-playbooks.txt"] = edit_allowlist(read(root, "scripts/lab-playbooks.txt"), play_rel, a.name, a.vmid, pet_ref)
+        edits["scripts/vault-config-guard.py"] = edit_guard(read(root, "scripts/vault-config-guard.py"), a.name, cd_repo, a.secret)
+
     pool = read(root, "environments/homelab/pool.tf")
     edits["environments/homelab/pool.tf"] = edit_pool(pool, mod)
-    feat = read(root, "ansible/roles/lxc-features/defaults/main.yml")
-    edits["ansible/roles/lxc-features/defaults/main.yml"] = edit_features(feat, a.vmid, a.name, a.description)
+    if not cd:
+        feat = read(root, "ansible/roles/lxc-features/defaults/main.yml")
+        edits["ansible/roles/lxc-features/defaults/main.yml"] = edit_features(feat, a.vmid, a.name, a.description)
     if a.route:
         routes = read(root, "environments/homelab/cloudflare-routes.tf")
         edits["environments/homelab/cloudflare-routes.tf"] = edit_routes(routes, a.route, a.vmid, a.port, a.description, pet_ref)
@@ -751,6 +1184,9 @@ def run(a):
     for rel in edits:
         print("  %s edit  %s" % (verb, rel))
     print("examined: " + ", ".join("%d %s" % (v, k) for k, v in examined.items() if v) + "; VMID %d is unused there" % a.vmid)
+    if cd:
+        print("deploy.json for %s (also in docs/runbooks/%s.md):" % (cd_repo, a.name))
+        print(m["DEPLOY_JSON"])
     print("Next: replace each TODO, run `terraform fmt -recursive` and `terraform validate` in environments/homelab,")
     print("      `ansible-lint roles/ playbooks/` in ansible/, then follow docs/runbooks/%s.md." % a.name)
     return 0
