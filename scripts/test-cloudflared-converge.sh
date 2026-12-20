@@ -21,17 +21,23 @@ cat > "$tmp/bin/docker" <<'D'
 echo "docker $*" >> "$T/calls"
 case "$1" in
   inspect)
+    case "$4" in
+      cloudflared-new|cloudflared-up) [ -e "$T/c_$4" ] || exit 1 ;;
+    esac
     case "$3" in
-      *Config.Image*)      cat "$T/image" ;;
+      *Config.Image*)      case "$4" in cloudflared-new|cloudflared-up) cat "$T/c_$4" ;; *) cat "$T/image" ;; esac ;;
       *State.Status*)      cat "$T/status" ;;
-      *NetworkSettings*)   case "$4" in *-new) echo 172.17.0.9 ;; *) echo 172.17.0.8 ;; esac ;;
+      *NetworkSettings*)   case "$4" in *-new) echo 172.17.0.9 ;; *-up) echo 172.17.0.7 ;; *) echo 172.17.0.8 ;; esac ;;
       *PortBindings*)      cat "$T/ports.json" ;;
       *json*)              cat "$T/cmd.json" ;;
       *range*)             cat "$T/cmd.lines" ;;
     esac ;;
+  rm) for a in "$@"; do case "$a" in cloudflared-new|cloudflared-up) rm -f "$T/c_$a" ;; esac; done ;;
   run)
-    pub=""
-    while [ $# -gt 0 ]; do [ "$1" = -p ] && pub=$2; shift; done
+    pub=""; nm=""; im=""
+    for a in "$@"; do case "$a" in cloudflare/cloudflared:*) im=$a ;; esac; done
+    while [ $# -gt 0 ]; do [ "$1" = -p ] && pub=$2; [ "$1" = --name ] && nm=$2; shift; done
+    case "$nm" in cloudflared-new|cloudflared-up) echo "$im" > "$T/c_$nm" ;; esac
     if [ -n "$pub" ] && [ "$pub" = "$(cat "$T/held")" ]; then echo "port is already allocated" >&2; exit 125; fi
     [ -z "$pub" ] || echo "$pub" > "$T/final_pub" ;;
   stop) echo none > "$T/held"; echo exited > "$T/status" ;;
@@ -42,7 +48,7 @@ D
 cat > "$tmp/bin/wget" <<'D'  # lint-ok: a stub that downloads nothing
 #!/bin/sh
 case "$*" in
-  *172.17.0.9*) [ "${READY_CAND:-1}" = 1 ] || exit 1 ;;
+  *172.17.0.9*|*172.17.0.7*) [ "${READY_CAND:-1}" = 1 ] || exit 1 ;;
   *172.17.0.8*) [ "${READY_RESTORED:-1}" = 1 ] || exit 1 ;;
   *)            [ "${READY_FINAL:-1}" = 1 ] || exit 1 ;;
 esac
@@ -53,13 +59,14 @@ export T="$tmp" PATH="$tmp/bin:$PATH" READY_SLEEP=0 READY_TRIES=2
 envfile="$tmp/etc/tunnel.env"
 img=cloudflare/cloudflared:2026.10.4
 bind=192.168.50.112
-run_script() { sh "$script" "$img" cloudflared "$bind" 20241 "$envfile"; }
+run_script() { sh "$script" "${1:-$img}" cloudflared "$bind" 20241 "$envfile"; }
 fail() { echo "FAIL: $*"; cat "$T/calls"; exit 1; }
 line() { grep -n "$1" "$T/calls" | head -1 | cut -d: -f1; }
 
 # old <image> <status> <held-port> <token: yes|no>: the running connector as audit-cloudflared-112 found it.
 old() {
   : > "$T/calls"; rm -rf "$T/etc" "$T/final_pub"; echo '{}' > "$T/ports.json"
+  [ "${KEEP_CAND:-0}" = 1 ] || rm -f "$T"/c_*
   echo "$1" > "$T/image"; echo "$2" > "$T/status"; echo "$3" > "$T/held"
   if [ "$4" = yes ]; then
     printf '%s\n' tunnel --no-autoupdate --edge-ip-version 4 --protocol quic run --token SECRETTOKENVALUE > "$T/cmd.lines"
@@ -110,6 +117,19 @@ sed -n '/^docker start cloudflared$/,$p' "$T/calls" | grep -q '^docker rm -f clo
 old "$img" running none yes
 if READY_FINAL=0 READY_RESTORED=0 run_script >/dev/null 2>&1; then fail "unverified restore exited zero"; fi
 sed -n '/^docker start cloudflared$/,$p' "$T/calls" | grep -q '^docker rm -f cloudflared-new$' && fail "candidate removed while the restored connector was not ready"
+
+# 4c. a retry after 4b: the retained candidate is the only ready connector, so it is never removed first.
+# Another image: the new candidate starts beside it, and the old one goes only after the new one is ready.
+KEEP_CAND=1 old "$img" running none yes
+READY_FINAL=1 run_script cloudflare/cloudflared:2026.11.0 >/dev/null || fail "retry with a retained candidate failed"
+first_rm=$(grep -n '^docker rm -f cloudflared-new$' "$T/calls" | head -1 | cut -d: -f1)
+up_run=$(grep -n -- '^docker run.*--name cloudflared-up' "$T/calls" | head -1 | cut -d: -f1)
+[ -n "$up_run" ] && [ -n "$first_rm" ] && [ "$up_run" -lt "$first_rm" ] || fail "retained candidate removed before its replacement ran"
+# Same image: reuse it, with no second candidate.
+READY_FINAL=0 READY_RESTORED=0 run_script >/dev/null 2>&1 || true
+KEEP_CAND=1 old "$img" running none yes
+run_script >/dev/null || fail "retry with a same-image retained candidate failed"
+grep -q -- '^docker run.*--name cloudflared-new' "$T/calls" && fail "ready same-image candidate was replaced, not reused"
 
 # 5. converged, running and ready: change nothing.
 old "$img" running none no; managed

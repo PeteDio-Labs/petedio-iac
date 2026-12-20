@@ -104,17 +104,41 @@ set -- tunnel --no-autoupdate --metrics "0.0.0.0:$port"
 [ -z "$proto" ] || set -- "$@" --protocol "$proto"
 set -- "$@" run
 
-# Candidate: no published port, probed by its bridge address.
-docker rm -f "$new" >/dev/null 2>&1 || true
-docker run -d --name "$new" --restart unless-stopped --env-file "$envfile" "$image" "$@" >/dev/null
-say "started $new image=$image edge=${edge:-default} protocol=${proto:-default}"
-cand_ip=$(docker inspect --format '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}' "$new")
+# Candidate: no published port, probed by its bridge address. A candidate retained by an earlier failed
+# run may be the only ready connector, so it is never removed before another connector is ready:
+#   - same image and ready: reuse it;
+#   - not ready: nothing to protect, replace it;
+#   - ready on another image: start the new one beside it as <name>-up and remove the old candidate after.
+cand=$new
+if docker inspect --format '{{.Config.Image}}' "$new" >/dev/null 2>&1; then
+  keep_ip=$(docker inspect --format '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}' "$new")
+  keep_image=$(docker inspect --format '{{.Config.Image}}' "$new")
+  if [ -n "$keep_ip" ] && wait_ready "$keep_ip"; then
+    if [ "$keep_image" = "$image" ]; then
+      reuse=yes
+    else
+      cand="$name-up"
+      docker rm -f "$cand" >/dev/null 2>&1 || true
+    fi
+  else
+    docker rm -f "$new" >/dev/null 2>&1 || true
+  fi
+fi
+if [ "${reuse:-no}" = yes ]; then
+  say "reusing the retained ready candidate $new image=$image"
+else
+  docker run -d --name "$cand" --restart unless-stopped --env-file "$envfile" "$image" "$@" >/dev/null
+  say "started $cand image=$image edge=${edge:-default} protocol=${proto:-default}"
+fi
+cand_ip=$(docker inspect --format '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}' "$cand")
 if [ -z "$cand_ip" ] || ! wait_ready "$cand_ip"; then
-  docker rm -f "$new" >/dev/null 2>&1 || true
-  say "ERROR $new reported no ready connection after $tries tries; old connector left running"
+  docker rm -f "$cand" >/dev/null 2>&1 || true
+  say "ERROR $cand reported no ready connection after $tries tries; old connector left running"
   exit 1
 fi
-say "$new ready"
+say "$cand ready"
+# The new candidate is ready, so a retained one on another image is no longer needed.
+[ "$cand" = "$new" ] || docker rm -f "$new" >/dev/null 2>&1 || true
 
 # Hand over: the candidate carries the tunnel while the final connector takes the stable port.
 docker stop "$name" >/dev/null
@@ -129,12 +153,12 @@ if ! docker run -d --name "$name" --restart unless-stopped --env-file "$envfile"
   # confirmed ready, until the restored one answers /ready on its own address.
   restored_ip=$(docker inspect --format '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}' "$name")
   if [ -n "$restored_ip" ] && wait_ready "$restored_ip"; then
-    docker rm -f "$new" >/dev/null 2>&1 || true
+    docker rm -f "$cand" >/dev/null 2>&1 || true
     say "ERROR the final connector did not become ready on $bind:$port; restored the old connector"
   else
-    say "ERROR the final connector did not become ready and the restored connector is not ready; $new left running"
+    say "ERROR the final connector did not become ready and the restored connector is not ready; $cand left running"
   fi
   exit 1
 fi
-docker rm -f "$new" >/dev/null
+docker rm -f "$cand" >/dev/null
 say "done image=$image old=$prev metrics=$bind:$port"
