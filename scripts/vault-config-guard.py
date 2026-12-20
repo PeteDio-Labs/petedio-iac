@@ -284,9 +284,11 @@ JWT_READ = {"id", "backend", "role_name", "role_type", "user_claim", "token_poli
             "bound_claims_type", "bound_audiences", "token_ttl", "token_max_ttl", "token_no_default_policy",
             "token_type"}
 # allowed_user_key_config only narrows which keys a caller may present, so any value is safe.
+# port is read only to be ignored: Vault uses it for OTP and dynamic roles, and this guard requires key_type ca. The
+# provider cannot be made to plan it as known, because 0 is its own zero value for "not set" (run 50678516298).
 SSH_READ = {"id", "backend", "name", "key_type", "allowed_users", "default_user", "allow_user_certificates",
             "allow_user_key_ids", "default_critical_options", "allowed_critical_options", "allowed_extensions",
-            "ttl", "max_ttl", "allowed_user_key_config", "algorithm_signer", "not_before_duration"}
+            "ttl", "max_ttl", "allowed_user_key_config", "algorithm_signer", "not_before_duration", "port"}
 SSH_SIGNERS = (None, "", "default", "rsa-sha2-256", "rsa-sha2-512")
 
 
@@ -1091,7 +1093,8 @@ def examine_protected(plan):
         elif typ == "vault_ssh_secret_backend_role":
             # The first gate's rules, unchanged: a deploy-<name> role for the two runners.
             # A value unknown until apply is one the guard and the approver never read.
-            hidden = sorted(k for k, v in unknown.items() if k != "id" and has_unknown(v))
+            # port is the one exception: it is read to be ignored, because a ca role never uses it.
+            hidden = sorted(k for k, v in unknown.items() if k not in ("id", "port") and has_unknown(v))
             if hidden:
                 why.append(f"{hidden} unknown until apply, so the guard cannot read them")
             why += ssh_role_problems(after, unknown)
