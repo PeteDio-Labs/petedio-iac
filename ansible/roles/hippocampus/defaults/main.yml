@@ -20,6 +20,17 @@ hippocampus_health_flags:
 # value keeps the tidy off until Thalamus has a LAN listener and a caller token for this host.
 hippocampus_thalamus_url: ""
 
+# The nightly tidy's Ollama path (service option HIPPOCAMPUS_OLLAMA_URL). Blank keeps the tidy off. Pedro
+# has not picked the tidy's route yet (2026-12-20: Ollama on 246, Thalamus on the LAN, or the tidy on 237),
+# so the role wires nothing. The model would be qwen3:8b on 246, which costs nothing.
+hippocampus_ollama_url: ""
+hippocampus_ollama_model: "qwen3:8b"
+
+# Recall's read-only caller (PET-1159). Blank until scripts/seed-hippocampus-vault.sh add-search has run;
+# the play then leaves the `search` caller out of HIPPOCAMPUS_TOKENS, and refuses a deploy that would
+# drop an installed one.
+hippocampus_token_search: ""
+
 # Path on the control node of the compiled binary. The hippocampus repo's deploy.yml sets it. Blank
 # means the binary is already on the host.
 hippocampus_binary_src: ""

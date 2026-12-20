@@ -42,6 +42,26 @@
     group: "{{ hippocampus_group }}"
     mode: "0750"
 
+# Never render the Recall caller away: a deploy that could not read token_search would switch off Recall's
+# read of the journal under a green check (the same rule lab-agent's tokens follow).
+- name: Look for an installed search caller
+  ansible.builtin.command: grep -q ',search:.' {{ (hippocampus_home ~ '/hippocampus.env') | quote }}
+  register: hippocampus_search_installed
+  changed_when: false
+  failed_when: hippocampus_search_installed.rc > 1
+  check_mode: false
+  no_log: true
+
+- name: Refuse a deploy that would drop the installed search caller
+  ansible.builtin.assert:
+    that:
+      - (hippocampus_token_search | length > 0) or hippocampus_search_installed.rc != 0
+    fail_msg: >-
+      hippocampus.env holds the search caller, but this deploy passed no hippocampus_token_search, so the
+      render would remove it and Recall would lose its read. Deploy with a workflow or script that reads
+      token_search from kv/services/hippocampus.
+    quiet: true
+
 # The tokens reach the file from Vault through extra vars. systemd reads an EnvironmentFile as root,
 # so the file stays root-only at 0600 and the service user cannot read it. The task never
 # logs them (iac/.claude/rules/ansible.md).

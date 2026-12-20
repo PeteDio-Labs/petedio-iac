@@ -40,6 +40,12 @@ read_secret() { # <var name> <kv path> <field>
 step "Reading secrets from Vault"
 read_secret hippocampus_token_claude "kv/services/hippocampus" token_claude
 read_secret hippocampus_token_tidy "kv/services/hippocampus" token_tidy
+# Optional: Recall's read-only caller. Absent until seed-hippocampus-vault.sh add-search has run.
+if vault kv get -field=token_search kv/services/hippocampus >/dev/null 2>&1; then
+  read_secret hippocampus_token_search "kv/services/hippocampus" token_search
+else
+  echo "  hippocampus_token_search: absent, so Recall's caller is not rendered"
+fi
 
 step "Running services/configure-hippocampus.yml"
 cd "$ANSIBLE_DIR"
