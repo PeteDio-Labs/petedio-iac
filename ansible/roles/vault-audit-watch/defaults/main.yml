@@ -111,6 +111,7 @@ vault_audit_watch_known_addresses: []
 # watch cannot read is ignored, so a typo pages. Remove the entry when the step is done.
 # The watch also reads the change feed (petedio-pm change_feed.py, PET-1098) for `change.closed` events. A
 # request made at or after its change's close pages, and so does every request when the feed cannot be read.
+# The feed runs every 10 minutes, so a close is seen up to 10 minutes late.
 #   - chg: CHG-0002
 #     pet: PET-1070
 #     addr: 192.168.50.4
