@@ -25,6 +25,7 @@ case "$1" in
       *Config.Image*)      cat "$T/image" ;;
       *State.Status*)      cat "$T/status" ;;
       *NetworkSettings*)   echo 172.17.0.9 ;;
+      *PortBindings*)      cat "$T/ports.json" ;;
       *json*)              cat "$T/cmd.json" ;;
       *range*)             cat "$T/cmd.lines" ;;
     esac ;;
@@ -57,7 +58,7 @@ line() { grep -n "$1" "$T/calls" | head -1 | cut -d: -f1; }
 
 # old <image> <status> <held-port> <token: yes|no>: the running connector as audit-cloudflared-112 found it.
 old() {
-  : > "$T/calls"; rm -rf "$T/etc" "$T/final_pub"
+  : > "$T/calls"; rm -rf "$T/etc" "$T/final_pub"; echo '{}' > "$T/ports.json"
   echo "$1" > "$T/image"; echo "$2" > "$T/status"; echo "$3" > "$T/held"
   if [ "$4" = yes ]; then
     printf '%s\n' tunnel --no-autoupdate --edge-ip-version 4 --protocol quic run --token SECRETTOKENVALUE > "$T/cmd.lines"
@@ -68,6 +69,7 @@ old() {
 }
 managed() { # a connector already on the managed configuration
   echo '["tunnel","--no-autoupdate","--metrics","0.0.0.0:20241","run"]' > "$T/cmd.json"
+  echo '{"20241/tcp":[{"HostIp":"192.168.50.112","HostPort":"20241"}]}' > "$T/ports.json"
   mkdir -p "$T/etc"; echo "TUNNEL_TOKEN=x" > "$envfile"
 }
 
@@ -118,6 +120,18 @@ grep -q '^docker start cloudflared$' "$T/calls" || fail "stopped connector not s
 # 7. same configuration but not ready after the start: exit non-zero.
 old "$img" exited none no; managed
 if READY_FINAL=0 run_script >/dev/null 2>&1; then fail "a connector with no ready connection exited zero"; fi
+
+# 7b. a changed metrics port or bind is not converged: the connector is replaced, not probed.
+old "$img" running none no; managed
+echo '["tunnel","--no-autoupdate","--metrics","0.0.0.0:9999","run"]' > "$T/cmd.json"
+out=$(run_script) || fail "changed metrics port did not converge"
+grep -q 'already converged' <<<"$out" && fail "a changed metrics port reported as converged"
+grep -q '^docker run' "$T/calls" || fail "changed metrics port left the old connector"
+old "$img" running none no; managed
+echo '{"20241/tcp":[{"HostIp":"192.168.50.99","HostPort":"20241"}]}' > "$T/ports.json"
+out=$(run_script) || fail "changed bind did not converge"
+grep -q 'already converged' <<<"$out" && fail "a changed bind reported as converged"
+grep -q '^docker run' "$T/calls" || fail "changed bind left the old connector"
 
 # 8. no token anywhere.
 old "$img" running none no

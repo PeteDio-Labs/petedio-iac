@@ -40,9 +40,9 @@ say() { echo "CONVERGE $*"; }
 wait_ready() {
   i=0
   while [ "$i" -lt "$tries" ]; do
-    if wget -qO- "http://$1:$port/ready" 2>/dev/null | grep -q '"status":200'; then
-      return 0
-    fi
+    # No pipe: this runs under a guest `sh` that may lack `pipefail`. A failed wget leaves body empty.
+    body=$(wget -q -O - "http://$1:$port/ready" 2>/dev/null) || body=
+    case $body in *'"status":200'*) return 0 ;; esac
     i=$((i + 1))
     sleep "$nap"
   done
@@ -52,9 +52,18 @@ wait_ready() {
 cur_image=$(docker inspect --format '{{.Config.Image}}' "$name")
 cur_cmd=$(docker inspect --format '{{json .Config.Cmd}}' "$name")
 cur_state=$(docker inspect --format '{{.State.Status}}' "$name")
+cur_ports=$(docker inspect --format '{{json .HostConfig.PortBindings}}' "$name")
 
-if [ "$cur_image" = "$image" ] && [ -s "$envfile" ] &&
-  ! echo "$cur_cmd" | grep -q '"--token"' && echo "$cur_cmd" | grep -q '"--metrics"'; then
+# The managed configuration: no --token, the requested --metrics address, and the requested
+# published binding. A changed port or bind is not converged, so it replaces the connector.
+managed=no
+if [ "$cur_image" = "$image" ] && [ -s "$envfile" ]; then
+  case $cur_cmd in *'"--token"'*) ;; *'"--metrics","0.0.0.0:'"$port"'"'*)
+    case $cur_ports in *'"HostIp":"'"$bind"'","HostPort":"'"$port"'"'*) managed=yes ;; esac ;;
+  esac
+fi
+
+if [ "$managed" = yes ]; then
   if [ "$cur_state" != running ]; then
     docker start "$name" >/dev/null
     say "started $name, it was $cur_state"
@@ -69,8 +78,10 @@ fi
 
 # Value that follows a flag in the old command line. Empty when the flag is absent.
 flag_value() {
-  docker inspect --format '{{range .Config.Cmd}}{{println .}}{{end}}' "$name" |
-    awk -v f="$1" 'p { print; exit } $0 == f { p = 1 }'
+  cmd_lines=$(docker inspect --format '{{range .Config.Cmd}}{{println .}}{{end}}' "$name")
+  awk -v f="$1" 'p { print; exit } $0 == f { p = 1 }' <<EOF
+$cmd_lines
+EOF
 }
 
 if [ ! -s "$envfile" ]; then
