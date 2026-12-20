@@ -1004,6 +1004,11 @@ def teardown(a):
     for rel in edits:
         print("  %s edit %s" % ("would" if a.dry_run else "did", rel))
     print("examined: module %s (VMID %d), pool.tf, the features map; removed %d route block(s)" % (mod, vmid, removed_routes))
+    if cd:
+        print("REVOKE THE DEPLOY IDENTITY. Removing the declarations does not remove the Vault objects: the guard refuses a delete,")
+        print("      so the repository can still mint deploy-%s tokens and read its secrets until an operator deletes them (Pedro, Mac step):" % a.name)
+        print("      scripts/apply-vault-config.sh, then prove each is gone: `vault read auth/jwt-github/role/deploy-%s`, `vault read ssh-client-signer/roles/deploy-%s`" % (a.name, a.name))
+        print("      and `vault policy read deploy-%s` must each answer no value. Also delete kv/services/%s if the service had one." % (a.name, a.name))
     print("Next: the merge plans a DESTROY of LXC %d. The destroy gate holds it for a tap, and a Proxmox backup is the only copy of the data." % vmid)
     print("      In the vault, mark Hosts/%d-*.md `status: destroyed` with a dated banner, and keep docs/runbooks/%s.md as history." % (vmid, a.name))
     return 0
@@ -1046,6 +1051,17 @@ def run(a):
         for word in ("ssh-ca-%s-%d" % (a.name, a.vmid), "configure-%s" % a.name, "deploy-%s" % a.name):
             if len(word) >= 32:
                 raise Refusal("%r is %d characters. lab-action masks 32 or more in its log, which fails the run. Pick a shorter service name (at most %d characters)." % (word, len(word), 31 - len("ssh-ca--") - len(str(a.vmid))))
+        tfroot = os.path.join(os.path.abspath(a.root), "environments", "homelab")
+        addrs = ('"deploy_%s"' % a.name.replace("-", "_"), '"deploy-%s"' % a.name)
+        for d, _, fs in os.walk(tfroot):
+            for fn in sorted(fs):
+                if not fn.endswith(".tf"):
+                    continue
+                with open(os.path.join(d, fn), encoding="utf-8") as fh:
+                    body = fh.read()
+                for tok in addrs:
+                    if tok in body and re.search(r'resource\s+"vault_(policy|jwt_auth_backend_role|ssh_secret_backend_role)"\s+%s|(role_)?name\s*=\s*%s' % (re.escape(tok), re.escape(tok)), body):
+                        raise Refusal("%s already declares %s, so a deploy-%s identity would collide in the shared Vault root. Pick another service name." % (os.path.relpath(os.path.join(d, fn), tfroot), tok, a.name))
         if a.pet is None:
             print("WARNING: --cd without --pet. The PR and the runbook name no work item.", file=sys.stderr)
     a.secret = list(dict.fromkeys(a.secret))

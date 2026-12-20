@@ -65,6 +65,12 @@ runbook as history. The merge then plans a destroy of the container. The destroy
 plan for a tap, and the Proxmox backup is the only copy of the data. In the vault, mark the host note
 `status: destroyed` with a dated banner.
 
+A `--cd` service also leaves its Vault objects behind. Removing the declarations deletes nothing, because the
+protected apply guard refuses a delete. Until an operator runs `scripts/apply-vault-config.sh` (a Mac step for
+Pedro), the app repository can still mint `deploy-<name>` tokens and read its secrets. Prove each is gone:
+`vault read auth/jwt-github/role/deploy-<name>`, `vault read ssh-client-signer/roles/deploy-<name>` and
+`vault policy read deploy-<name>` must each find nothing. The teardown output prints the same steps.
+
 ## Spin-up and spin-down without a Mac step
 
 Spin-up and spin-down need no Mac step only when CI can create and remove containers and set their
