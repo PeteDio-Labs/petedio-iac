@@ -66,8 +66,8 @@ plan for a tap, and the Proxmox backup is the only copy of the data. In the vaul
 `status: destroyed` with a dated banner.
 
 A `--cd` service also leaves its Vault objects behind. Removing the declarations deletes nothing, because the
-protected apply guard refuses a delete. Until an operator runs `scripts/apply-vault-config.sh` (a Mac step for
-Pedro), the app repository can still mint `deploy-<name>` tokens and read its secrets. Prove each is gone:
+protected apply guard refuses a delete. Until an operator runs `scripts/apply-vault-config.sh --allow-destroy` (a Mac step for
+Pedro, with a typed confirmation), the app repository can still mint `deploy-<name>` tokens and read its secrets. Prove each is gone:
 `vault read auth/jwt-github/role/deploy-<name>`, `vault read ssh-client-signer/roles/deploy-<name>` and
 `vault policy read deploy-<name>` must each find nothing. The teardown output prints the same steps.
 

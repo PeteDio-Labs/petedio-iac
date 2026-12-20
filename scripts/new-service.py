@@ -256,6 +256,10 @@ variable "@@MOD@@_repo" {
 resource "vault_policy" "deploy_@@MOD@@" {
   name = "deploy-@@NAME@@"
 
+  # The provider defaults an omitted allow_overwrite to true and plans it unknown on a create, which the
+  # protected apply guard refuses: a create must never overwrite a live policy of the same name.
+  allow_overwrite = false
+
   policy = <<-EOT
 @@KV_BLOCKS@@    path "${vault_mount.ssh_client_signer.path}/sign/${vault_ssh_secret_backend_role.deploy_@@MOD@@.name}" {
       capabilities = ["update"]
@@ -292,6 +296,14 @@ resource "vault_ssh_secret_backend_role" "deploy_@@MOD@@" {
   allowed_users           = "deploy-@@NAME@@"
   default_user            = "deploy-@@NAME@@"
   allow_user_key_ids      = false
+
+  # The provider plans these four as unknown on a create, which the protected apply guard refuses.
+  # Each is set to a value the guard reads: the default signer, the 30 second backdate, and the two
+  # fields that only OTP and dynamic roles use, left unset (false and 0 read as unset).
+  algorithm_signer         = "default"
+  not_before_duration      = "30"
+  allowed_domains_template = false
+  port                     = 0
 
   allowed_extensions = ""
   default_extensions = {}
@@ -1007,7 +1019,7 @@ def teardown(a):
     if cd:
         print("REVOKE THE DEPLOY IDENTITY. Removing the declarations does not remove the Vault objects: the guard refuses a delete,")
         print("      so the repository can still mint deploy-%s tokens and read its secrets until an operator deletes them (Pedro, Mac step):" % a.name)
-        print("      scripts/apply-vault-config.sh, then prove each is gone: `vault read auth/jwt-github/role/deploy-%s`, `vault read ssh-client-signer/roles/deploy-%s`" % (a.name, a.name))
+        print("      scripts/apply-vault-config.sh --allow-destroy (it asks for a typed confirmation), then prove each is gone: `vault read auth/jwt-github/role/deploy-%s`, `vault read ssh-client-signer/roles/deploy-%s`" % (a.name, a.name))
         print("      and `vault policy read deploy-%s` must each answer no value. Also delete kv/services/%s if the service had one." % (a.name, a.name))
     print("Next: the merge plans a DESTROY of LXC %d. The destroy gate holds it for a tap, and a Proxmox backup is the only copy of the data." % vmid)
     print("      In the vault, mark Hosts/%d-*.md `status: destroyed` with a dated banner, and keep docs/runbooks/%s.md as history." % (vmid, a.name))
