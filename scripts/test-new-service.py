@@ -18,6 +18,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.abspath(os.path.join(HERE, ".."))
 SCRIPT = os.path.join(HERE, "new-service.py")
 COPY = ["environments/homelab", "ansible/inventory", "ansible/roles/lxc-features", "secrets"]
+COPY_FILES = ["scripts/lab-playbooks.txt", "scripts/vault-config-guard.py"]
 fails = []
 checks = 0
 
@@ -35,6 +36,9 @@ def fresh():
     for rel in COPY:
         shutil.copytree(os.path.join(REPO, rel), os.path.join(root, rel),
                         ignore=shutil.ignore_patterns(".terraform", "*.tfstate*"))
+    for rel in COPY_FILES:
+        os.makedirs(os.path.dirname(os.path.join(root, rel)), exist_ok=True)
+        shutil.copy(os.path.join(REPO, rel), os.path.join(root, rel))
     return root
 
 
@@ -198,6 +202,63 @@ check(rc == 0 and now.get("secrets/register.yml") == base["secrets/register.yml"
 check("scripts/deploy-sec-svc.sh" not in now, "teardown removes the deploy script")
 shutil.rmtree(root)
 
+print("case: --cd adds the deploy identity, the SSH CA play and its allowlist entry; teardown restores every file")
+root = fresh()
+base = snapshot(root)
+v = free_vmid(root)
+CDSECRET = "k" + "v/services/cd-svc"
+rc, out, err = run(root, "cd-svc", "--vmid", str(v), "--cd", "--pet", "PET-9999", "--secret", CDSECRET)
+check(rc == 0, "scaffold with --cd exits 0 (%s)" % err.strip()[:120])
+after = snapshot(root)
+added = sorted(set(after) - set(base))
+for rel in ("ansible/playbooks/access/ssh-ca-cd-svc-%d.yml" % v, "environments/homelab/vault-config/deploy-cd-svc.tf",
+            "ansible/inventory/host_vars/cd-svc-%d.yml" % v):
+    check(rel in added, "adds " + rel)
+check("@@" not in "".join(after[f] for f in added), "no placeholder is left in any new file")
+play = after["ansible/playbooks/access/ssh-ca-cd-svc-%d.yml" % v]
+check("guest_vmid: %d" % v in play and "[pedro, deploy-cd-svc]" in play and "hippocampus" not in play, "the SSH CA play names this service and no other")
+check(max(len(w) for w in re.findall(r"[A-Za-z0-9_-]+", "ssh-ca-cd-svc-%d" % v)) < 32, "the play's name stays under the log masker's 32 characters")
+vtf = after["environments/homelab/vault-config/deploy-cd-svc.tf"]
+check('role_name         = "deploy-cd-svc"' in vtf and 'name     = "deploy-cd-svc"' in vtf and 'k' + 'v/data/services/cd-svc' in vtf, "the Vault identity is named deploy-<name> and reads the secret")
+check('default     = "PeteDio-Labs/cd-svc"' in vtf and "workflow_ref = " in vtf, "the JWT role pins the app repo and deploy.yml")
+check(after["scripts/lab-playbooks.txt"].rstrip().endswith("access/ssh-ca-cd-svc-%d.yml" % v), "the allowlist ends with the SSH CA play")
+g = after["scripts/vault-config-guard.py"]
+check('"deploy-cd-svc": {"services/cd-svc"},' in g and '"deploy-cd-svc": {"PeteDio-Labs/cd-svc"},' in g and '    "deploy-cd-svc",' in g, "the guard gains KV_READS, ROLE_PINS and SSH_SIGNERS_OWN rows")
+check('"%d": { nesting: "0" }' % v in after["ansible/roles/lxc-features/defaults/main.yml"], "the VMID is declared with nesting 0, so the node-wide features run still passes and no restart is needed")
+check("ProtectSystem" not in after["ansible/roles/cd-svc/templates/unit.service.j2"] and "cd_svc_binary_src" in after["ansible/roles/cd-svc/tasks/main.yml"], "the unit drops the nesting-only sandbox and the role places the binary")
+import json
+rb = after["docs/runbooks/cd-svc.md"]
+blob = rb[rb.index("```json") + 7:rb.index("```", rb.index("```json") + 7)]
+check(json.loads(blob)["service"] == "cd-svc" and json.loads(blob)["secrets"][0]["path"] == "services/cd-svc", "the runbook carries the deploy.json the app repo needs")
+check("restart the container" not in after["docs/runbooks/cd-svc.md"].lower() and "lab-write" in after["docs/runbooks/cd-svc.md"], "the runbook has taps and a seed, no host step")
+chk = subprocess.run([sys.executable, "-I", os.path.join(root, "scripts/vault-config-guard.py"), "--help"], capture_output=True, text=True)
+check("SyntaxError" not in chk.stderr, "the edited guard still imports")
+try:
+    import yaml
+    for rel in ("ansible/playbooks/access/ssh-ca-cd-svc-%d.yml" % v, "ansible/inventory/host_vars/cd-svc-%d.yml" % v):
+        yaml.safe_load(after[rel])
+    check(True, "the new YAML files parse")
+except ImportError:
+    print("  skip YAML parse: PyYAML not installed")
+# The generated identity must match the one that passed the protected apply, field for field. The real file
+# is the reference: a provider field it sets and the template omits is a plan the guard refuses.
+ref = open(os.path.join(REPO, "environments/homelab/vault-config/hippocampus-cd.tf"), encoding="utf-8").read()
+for field in ("allow_overwrite = false", 'algorithm_signer         = "default"', 'not_before_duration      = "30"',
+              "allowed_domains_template = false"):
+    check(field in ref and field in vtf, "the generated Vault identity sets `%s` as the reference does" % field)
+rc, _, err = run(root, "long-service-name-here-x", "--vmid", str(free_vmid(root)), "--cd")
+check(rc == 1 and "masks 32" in err, "a name whose SSH CA play reaches 32 characters is refused")
+rc, _, err = run(root, "ok-svc", "--vmid", str(free_vmid(root)), "--cd", "--secret", "k" + "v/iac/minio")
+check(rc == 1 and "KV_GRANT" in err, "a --cd secret outside kv/services and kv/db is refused")
+rc, _, err = run(root, "terraform-plan", "--vmid", str(free_vmid(root)), "--cd")
+check(rc == 1 and "collide" in err, "a --cd name whose deploy-<name> identity Terraform already declares is refused")
+rc, _, err = run(root, "ok-svc", "--vmid", str(free_vmid(root)), "--cd-repo", "someone/else")
+check(rc == 1 and "PeteDio-Labs" in err, "a --cd-repo outside the org is refused")
+rc, out, err = run(root, "cd-svc", "--teardown")
+now = snapshot(root)
+check(rc == 0 and "REVOKE THE DEPLOY IDENTITY" in out and not [f for f in base if now.get(f) != base[f]] and set(now) - set(base) == {"docs/runbooks/cd-svc.md"}, "teardown restores every file byte for byte (%s)" % err.strip()[:100])
+shutil.rmtree(root)
+
 print("case: pve02 uses its own datastore and template")
 root = fresh()
 rc, _, _ = run(root, "second-svc", "--vmid", str(free_vmid(root)), "--node", "pve02")
@@ -205,6 +266,6 @@ tf = snapshot(root).get("environments/homelab/second_svc.tf", "")
 check(rc == 0 and 'datastore_id     = "local-lvm"' in tf and "13.1-2" in tf, "pve02 gets local-lvm and 13.1-2")
 shutil.rmtree(root)
 
-print("examined: %d checks across 4 cases; %d failed" % (checks, len(fails)))
+print("examined: %d checks across 5 cases; %d failed" % (checks, len(fails)))
 if checks == 0 or fails:
     sys.exit(1)
