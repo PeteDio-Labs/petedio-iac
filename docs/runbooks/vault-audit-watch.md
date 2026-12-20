@@ -23,7 +23,7 @@ anyone on that host can edit it, and the file device on 223 stays as the record 
 |---|---|
 | `privileged-write` | A write to a policy, an auth role, a mount, an audit device or a token-create path, by a caller with no row for it in `vault_audit_watch_allowed`. |
 | `root-token` | A root token made requests. One line per address, with a count. |
-| `root-change` | Root that carries a declared change ID, from the declared address and inside its window. Recorded in Loki with the change ID, never paged. It stops counting once the change feed shows that change closed, and when the feed cannot be read (PET-1098). |
+| `root-change` | Root that carries a declared change ID, from the declared address and inside its window. Recorded in Loki with the change ID, never paged. It stops counting once the change feed shows that change closed, and when the feed cannot be read (PET-1098). The watch keeps every close it learns in its state file, so Loki's retention does not reopen a change. It also remembers each request it let through for a day and pages it if a close dated before the request arrives later, because the feed lags a close by up to 10 minutes. |
 | `unknown-address` | A request came from an address that `vault_audit_watch_known_addresses` does not list. Off while the list is empty. |
 | `admin-apply` | The protected apply wrote a policy, a role, an audit device or a quota. Expected after a `vault-admin` tap: compare it with the plan job's list ([vault-protected-apply.md](vault-protected-apply.md)). With no tap, treat it as a `privileged-write`. |
 | `silence` | No audit line reached Loki for an hour. The device, the journal or the shipper stopped. |

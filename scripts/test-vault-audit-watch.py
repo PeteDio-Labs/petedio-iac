@@ -843,7 +843,7 @@ check("an unreadable feed honours no declared change, says so, and root pages",
       code == 1 and [f["rule"] for f in findings] == ["root-token"] and "change feed could not be read" in summary, (findings, summary))
 _feed["fail"] = False
 code, summary, _, _, _, _ = go([line("read", "kv" + "/data/x", "", ("root",), addr="192.168.50.250", meta=_tag)])
-check("the summary says how many closed changes it read", "change feed: 0 closed change(s) read" in summary, summary)
+check("the summary says how many closed changes it knows", "change feed: 0 closed change(s) known" in summary, summary)
 RULES["root_changes"] = []
 code, summary, _, _, _, _ = go([line("read", "kv" + "/data/x", "", ("default",))])
 check("with no declared change the feed is not read and the summary does not mention it", "change feed" not in summary, summary)
@@ -851,6 +851,35 @@ _feed["fail"] = True
 code, summary, _, _, _, _ = go([line("read", "kv" + "/data/x", "", ("default",))])
 check("an unreadable feed does not matter when nothing is declared", code == 0 and "change feed" not in summary, summary)
 _feed["fail"] = False
+# PET-1098 review: a close the watch learned is kept in state, so Loki forgetting it changes nothing.
+RULES["root_changes"] = [_decl]
+_feed["closed"] = {"CHG-0002": _t0 - 100}
+_, _, _, _st, _, _ = go([line("read", "kv" + "/data/x", "", ("default",))])
+check("a learned close is kept in the state", _st.get("closed") == {"CHG-0002": _t0 - 100}, _st.get("closed"))
+_feed["closed"] = {}
+code, _, findings, _, _, _ = go([line("read", "kv" + "/data/x", "", ("root",), addr="192.168.50.250", meta=_tag)], state=_st)
+check("root under a change closed earlier still pages after the feed forgets the close", code == 1 and [f["rule"] for f in findings] == ["root-token"], findings)
+# PET-1098 review: a request let through before the close arrived is judged again when it does.
+_feed["closed"] = {}
+code, _, findings, _, _, _ = go([line("read", "kv" + "/data/x", "", ("root",), addr="192.168.50.250", meta=_tag)])
+_, _, _, _st1, _, _ = go([line("read", "kv" + "/data/x", "", ("root",), addr="192.168.50.250", meta=_tag)])
+check("a request let through is remembered in the state", len(_st1.get("exempt") or []) == 1 and _st1["exempt"][0]["chg"] == "CHG-0002", _st1.get("exempt"))
+_ts = _st1["exempt"][0]["ts"]
+_feed["closed"] = {"CHG-0002": _ts - 5}
+code, summary, findings, _st2, posts, _ = go([], state=_st1, now=1_800_000_000.0 + 60)
+check("the close arriving later makes the earlier request page, once", code == 1 and [f["rule"] for f in findings] == ["root-token"] and len(posts) == 1
+      and "now judged after a close" in summary and not _st2.get("exempt"), (findings, summary))
+code, _, findings, _, posts, _ = go([], state=_st2, now=1_800_000_000.0 + 120)
+check("and it does not page a second time", code == 0 and not findings and not posts, findings)
+_feed["closed"] = {"CHG-0002": _ts + 500}
+code, _, findings, _st3, _, _ = go([], state=_st1, now=1_800_000_000.0 + 60)
+check("a close after the request leaves it let through", code == 0 and not findings and len(_st3.get("exempt") or []) == 1, (findings, _st3.get("exempt")))
+_feed["closed"] = {}
+_old_exempt = dict(_st1, exempt=[dict(_st1["exempt"][0], ts=_ts - 2 * 86400)])
+_feed["closed"] = {"CHG-0002": 0}
+code, _, findings, _st4, _, _ = go([], state=_old_exempt, now=1_800_000_000.0 + 60)
+check("a request older than a day is dropped, not judged again", not findings and not _st4.get("exempt"), (findings, _st4.get("exempt")))
+check("a bad closed or exempt field in the state marks it lost", w.sound({"closed": {"CHG-0002": "x"}}) == {"state_lost": True} and w.sound({"exempt": [1]}) == {"state_lost": True})
 def _feed_read(lines):
     return lambda q, a, b: iter([(i + 1, l) for i, l in enumerate(lines)])
 _good = '{"kind":"change.closed","change_id":"CHG-0002","at":"2026-12-19T01:00:00Z"}'
@@ -882,4 +911,4 @@ else:
     RULES["root_changes"] = _old
 
 print("vault-audit-watch tests: ran %d checks, %d failed" % (ran, len(failures)))
-sys.exit(1 if failures or ran < 155 else 0)
+sys.exit(1 if failures or ran < 165 else 0)
