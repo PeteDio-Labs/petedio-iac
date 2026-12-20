@@ -31,6 +31,8 @@ mk badtest 0 "Completed: read failure" 0
 mk realloc 0 "Completed without error" 8
 mk shortonly 0 "Completed without error" 0
 sed -i 's/Extended offline/Short offline   /' "$T/shortonly/smart-long2-result.txt"
+mk lost197 0 "Completed without error" 0
+sed -i 's/^after_197=0/after_197=NA/' "$T/lost197/baseline.txt"
 mk allna 0 "Completed without error" 0
 sed -i 's/=0$/=NA/' "$T/allna/baseline.txt"
 mkdir -p "$T/empty"
@@ -40,6 +42,7 @@ expect 1 "bad blocks fail"            report "$D/badblk"
 expect 1 "failed long test fails"     report "$D/badtest"
 expect 1 "reallocated sectors fail"   report "$D/realloc"
 expect 1 "short test in place of extended fails" report "$D/shortonly"
+expect 1 "a counter that disappears fails" report "$D/lost197"
 expect 1 "every attribute NA fails"   report "$D/allna"
 expect 1 "missing logs fail"          report "$D/empty"
 expect 1 "one bad of two fails"       report "$D/good" "$D/badblk"

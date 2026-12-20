@@ -109,7 +109,7 @@ production runs untouched. Quorum goes from 2 of 3 to 3 of 4.
 
    ```bash
    ansible-playbook -i inventory/ -i planned/pve-media.yml \
-     playbooks/configure-mesh-usb-bridge.yml -e mesh_bridge_hosts=pve_media
+     playbooks/proxmox/configure-mesh-usb-bridge.yml -e mesh_bridge_hosts=pve_media
    # on pve-media, once you are ready to bring it up
    ifreload -a
    ```

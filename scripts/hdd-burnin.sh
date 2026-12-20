@@ -198,7 +198,11 @@ verdict_one(){
       b="$(sed -n "s/^before_$a=//p" "$log/baseline.txt")"
       af="$(sed -n "s/^after_$a=//p" "$log/baseline.txt")"
       [ -n "$af" ] || { fails+=("no after value for attribute $a"); continue; }
-      [ "$af" = NA ] && continue
+      if [ "$af" = NA ]; then
+        # A counter that read a number before the run and none after is lost evidence, not a pass.
+        [ -z "$b" ] || [ "$b" = NA ] || fails+=("attribute $a read $b before the run and is unavailable after it")
+        continue
+      fi
       readable=$((readable+1))
       case "$a" in 5|197|198) [ "$af" = 0 ] || fails+=("attribute $a is $af, expected 0") ;; esac
       [ "$b" = NA ] || [ "$af" -le "$b" ] || fails+=("attribute $a rose from $b to $af")
