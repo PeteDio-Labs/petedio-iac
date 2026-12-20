@@ -112,6 +112,7 @@ KV_READS = {
     "deploy-backup-store": {"services/backup-health"},
     "deploy-uptime-kuma": {"services/uptime-kuma", "services/pete-bot", "services/backup-health"},
     "deploy-tracker": {"services/tracker-app"},
+    "deploy-hippocampus": {"services/hippocampus"},
     "deploy-mcp-portal-sync": {"services/mcp-portal-sync"},
     "deploy-mcp-portal-sync-reflex": {"services/mcp-portal-sync"},
     "deploy-aws-plan": {"services/aws-ci/dashboard-plan", "services/aws-ci/portfolio-plan", "services/aws-ci/authentik-plan"},
@@ -125,6 +126,8 @@ ORG = "PeteDio-Labs"
 ALLOWED_REPOS = {"PeteDio-Labs/petedio-iac"}
 ROLE_PINS = {
     "deploy-tracker": {"PeteDio-Labs/petedio-pm"},
+    # Claude's home deploys from its own repository (PET-1152).
+    "deploy-hippocampus": {"PeteDio-Labs/hippocampus"},
     "deploy-media-plan": {"PeteDio-Labs/petedio-media-iac"},
     # pete-bot's own workflow syncs the MCP portal after each deploy, with no cross-repository token.
     "deploy-mcp-portal-sync-reflex": {"PeteDio-Labs/reflex"},
@@ -133,7 +136,7 @@ ROLE_PINS = {
 # an SSH role of that name may already exist and open a host.
 SSH_SIGNERS_OWN = {
     "deploy-plane", "deploy-minio-data", "deploy-metrics", "deploy-lab-watchdog", "deploy-codex-248",
-    "deploy-backup-store", "deploy-staging-249", "deploy-uptime-kuma",
+    "deploy-backup-store", "deploy-staging-249", "deploy-uptime-kuma", "deploy-hippocampus",
 }
 AUDIENCES = ["https://github.com/PeteDio-Labs"]
 # Claims that say who mints a role. An update may not change them: re-pointing a role at another
@@ -544,6 +547,8 @@ PROTECTED_GRANTS = {
 # a reviewer reads a new row.
 ATTACH_GRANTS = {
     "lab-window": {"ssh-client-signer/sign/lab-runner": {"update"}},
+    # Claude's home deploy signs one certificate, for the principal that opens LXC 253 only (PET-1152).
+    "deploy-hippocampus": {"ssh-client-signer/sign/deploy-hippocampus": {"update"}},
 }
 # Who may gain such a policy: these JWT roles, each by name, with its exact claims. A name alone is
 # not enough, because the guard judges a policy by its name and would otherwise hand root signing to
@@ -559,6 +564,14 @@ ATTACH_ROLES = {
     "lab-window": [
         ("lab-window", dict(_LAB_WINDOW_CLAIMS, event_name="schedule")),
         ("lab-window-dispatch", dict(_LAB_WINDOW_CLAIMS, event_name="workflow_dispatch")),
+    ],
+    "deploy-hippocampus": [
+        ("deploy-hippocampus", {
+            "repository": "PeteDio-Labs/hippocampus",
+            "ref": "refs/heads/main",
+            "workflow_ref": "PeteDio-Labs/hippocampus/.github/workflows/deploy.yml@refs/heads/main",
+            "event_name": "push,workflow_dispatch",
+        }),
     ],
 }
 GITHUB_OWNERS = ("PeteDio-Labs", "petedillo")

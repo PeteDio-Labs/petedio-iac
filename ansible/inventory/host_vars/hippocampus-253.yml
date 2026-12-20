@@ -1,0 +1,4 @@
+---
+# hippocampus-253: the certificate principal the hippocampus repo deploy signs (PET-1152). access/configure-ssh-ca.yml keeps it
+# in root's principals file, as the bootstrap play access/configure-ssh-ca-hippocampus-253.yml writes it.
+ssh_ca_root_extra_principals: [deploy-hippocampus]

@@ -9,7 +9,7 @@
 # `pct exec 253`. It writes the same three files roles/ssh-ca writes, with the same content, so a
 # later run of access/configure-ssh-ca.yml (ssh_ca_targets=hippocampus-253) finds nothing to change except
 # what host_vars/hippocampus-253.yml adds. After this play, the Claude-home deploy job signs a
-# `hippocampus-deploy` certificate and connects to the guest directly.
+# `deploy-hippocampus` certificate and connects to the guest directly.
 #
 # WHAT IT CHANGES on hippocampus-253: /etc/ssh/trusted-user-ca-keys.pem, /etc/ssh/auth_principals/root
 # and /etc/ssh/sshd_config.d/10-ssh-ca.conf, then a reload of sshd. It never edits
@@ -24,7 +24,7 @@
   become: false
   vars:
     guest_vmid: 253
-    guest_root_principals: [pedro, hippocampus-deploy]
+    guest_root_principals: [pedro, deploy-hippocampus]
     ca_file: /etc/ssh/trusted-user-ca-keys.pem
     principals_dir: /etc/ssh/auth_principals
     dropin: /etc/ssh/sshd_config.d/10-ssh-ca.conf

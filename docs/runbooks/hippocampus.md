@@ -18,9 +18,9 @@ Hippocampus holds Claude's append-only journal and its notes, and a nightly tidy
 2. Trust the CA: dispatch `lab-action.yml` with `playbook_check`, then `playbook_apply`, on
    `access/configure-ssh-ca-hippocampus-253.yml`. The apply waits for the `lab-write` tap. The container needs no
    features and no restart: the unit uses no mount-namespace sandboxing.
-3. Apply `vault-config` through the protected apply, for `hippocampus-cd.tf` (JWT role, policy, SSH signing role).
+3. Apply `vault-config` through the protected apply, for `deploy-hippocampus.tf` (JWT role, policy, SSH signing role).
 4. Pedro runs `scripts/seed-hippocampus-vault.sh create`. It mints both tokens in one check-and-set write.
-5. The hippocampus repo's `deploy.yml` builds the binary on the runner, signs a `hippocampus-deploy` certificate and runs
+5. The hippocampus repo's `deploy.yml` builds the binary on the runner, signs a `deploy-hippocampus` certificate and runs
    `services/configure-hippocampus.yml`. It needs no tap and no Mac. Run it a second time and read `changed=0`.
    `scripts/deploy-hippocampus.sh` stays as the by-hand fallback.
 
