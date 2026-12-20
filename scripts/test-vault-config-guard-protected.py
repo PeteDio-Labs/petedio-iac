@@ -522,6 +522,12 @@ for why, opts in (("a path outside the log directory", {"file_path": "/etc/cron.
 check("a second address under a live audit device's path is refused",
       no([audit(), rc("vault_audit.old", "vault_audit", ["no-op"], {"type": "file", "path": "syslog", "options": {}}, {"type": "file", "path": "syslog", "options": {}})]))
 
+# The provider plans allow_overwrite as unknown on a policy create. That alone must not refuse the policy; a true value must.
+AO = lambda after, unk: rc("vault_policy.ao", "vault_policy", ["create"], dict({"name": "ci-cache", "policy": P(("kv/data/iac/minio", ["read"]))}, **after), None, unk)
+check("a new policy whose allow_overwrite is unknown until apply passes", ok(AO({}, {"allow_overwrite": True})))
+check("a new policy with allow_overwrite set true is refused", no(AO({"allow_overwrite": True}, {})))
+check("a new policy with another unknown attribute is still refused", no(AO({}, {"allow_overwrite": True, "namespace": True})))
+
 # Claude's home deploy (PET-1152): the three real resources of vault-config/hippocampus-cd.tf, applied together.
 HC_POL = P(("kv/data/services/hippocampus", ["read"]), ("ssh-client-signer/sign/deploy-hippocampus", ["update"]))
 HC_JWT = dict(JWT, role_name="deploy-hippocampus", token_policies=["deploy-hippocampus"], token_ttl=900, token_max_ttl=900,
