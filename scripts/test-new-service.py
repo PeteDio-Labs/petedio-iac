@@ -224,7 +224,7 @@ check('default     = "PeteDio-Labs/cd-svc"' in vtf and "workflow_ref = " in vtf,
 check(after["scripts/lab-playbooks.txt"].rstrip().endswith("access/ssh-ca-cd-svc-%d.yml" % v), "the allowlist ends with the SSH CA play")
 g = after["scripts/vault-config-guard.py"]
 check('"deploy-cd-svc": {"services/cd-svc"},' in g and '"deploy-cd-svc": {"PeteDio-Labs/cd-svc"},' in g and '    "deploy-cd-svc",' in g, "the guard gains KV_READS, ROLE_PINS and SSH_SIGNERS_OWN rows")
-check(after["ansible/roles/lxc-features/defaults/main.yml"] == base["ansible/roles/lxc-features/defaults/main.yml"], "no features entry, so no restart step")
+check('"%d": { nesting: "0" }' % v in after["ansible/roles/lxc-features/defaults/main.yml"], "the VMID is declared with nesting 0, so the node-wide features run still passes and no restart is needed")
 check("ProtectSystem" not in after["ansible/roles/cd-svc/templates/unit.service.j2"] and "cd_svc_binary_src" in after["ansible/roles/cd-svc/tasks/main.yml"], "the unit drops the nesting-only sandbox and the role places the binary")
 import json
 rb = after["docs/runbooks/cd-svc.md"]

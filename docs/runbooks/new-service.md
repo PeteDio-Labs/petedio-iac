@@ -35,7 +35,7 @@ had to learn, so the first deploy needs two taps and one seed, and no host sessi
 | `scripts/vault-config-guard.py` | The `KV_READS`, `ROLE_PINS` and `SSH_SIGNERS_OWN` rows for `deploy-<name>` (edit), so the protected apply accepts the role |
 | `ansible/inventory/host_vars/<name>-<vmid>.yml` | The principal, so a later `access/configure-ssh-ca.yml` run keeps it |
 
-With `--cd` the scaffold writes no `lxc-features` entry, drops the sandbox lines that need `nesting=1`
+With `--cd` the scaffold declares `nesting: "0"` in `lxc-features` (the role fails a node on an undeclared container), drops the sandbox lines that need `nesting=1`
 from the unit, and makes root own the binary. That removes the features run and the container
 restart. The role copies the binary when the deploy workflow passes `<name>_binary_src`.
 

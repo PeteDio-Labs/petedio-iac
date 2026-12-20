@@ -817,8 +817,11 @@ def edit_pool(text, mod):
                              r"pool_lxc_members\s*=", "pool.tf")
 
 
-def edit_features(text, vmid, name, desc):
-    new = '  "%d": { nesting: "1" }                # %s-%d: %s; scaffolded, Debian 13' % (vmid, name, vmid, desc)
+def edit_features(text, vmid, name, desc, nesting="1"):
+    # roles/lxc-features fails the whole node on an undeclared container, so a service with no features
+    # declares nesting 0, as hippocampus-253 does (PET-1152).
+    why = "scaffolded, Debian 13" if nesting == "1" else "scaffolded with no features: its unit uses no mount-namespace sandboxing"
+    new = '  "%d": { nesting: "%s" }                # %s-%d: %s; %s' % (vmid, nesting, name, vmid, desc, why)
     return insert_after_last(text, r'^  "\d+":\s*\{', new, r"^lxc_features_declared:", "lxc-features")
 
 
@@ -884,7 +887,7 @@ def main(argv):
     ap.add_argument("--secret", action="append", default=[], metavar="KV_PATH",
                     help="a Vault path the service reads, such as kv/services/<name>; repeat for each. Adds a secrets/register.yml entry and scripts/deploy-<name>.sh")
     ap.add_argument("--cd", action="store_true",
-                    help="the service deploys from its own repo's CI: adds the SSH CA play and its allowlist entry, the deploy-<name> Vault identity with its guard rows, and drops the features step")
+                    help="the service deploys from its own repo's CI: adds the SSH CA play and its allowlist entry, the deploy-<name> Vault identity with its guard rows, and drops the features step and the restart")
     ap.add_argument("--cd-repo", default=None, metavar="OWNER/REPO",
                     help="the app repo that deploys the service (default: PeteDio-Labs/<name>); implies --cd")
     ap.add_argument("--route", help="public host under pdlab.dev; adds an Access route behind Authentik")
@@ -926,10 +929,9 @@ def teardown(a):
     feat_new, n = re.subn(r'^  "%d":[^\n]*\n' % vmid, "", feat, flags=re.M)
     cd_play = "ssh-ca-%s-%d.yml" % (a.name, vmid)
     cd = os.path.exists(os.path.join(root, "ansible/playbooks/access", cd_play))
-    if n != (0 if cd else 1):
-        raise Refusal("the features map names %d %d times, not %d. Tear down by hand." % (vmid, n, 0 if cd else 1))
-    if n:
-        edits["ansible/roles/lxc-features/defaults/main.yml"] = feat_new
+    if n != 1:
+        raise Refusal("the features map names %d %d times, not once. Tear down by hand." % (vmid, n))
+    edits["ansible/roles/lxc-features/defaults/main.yml"] = feat_new
     if cd:
         al = read(root, "scripts/lab-playbooks.txt")
         al_new, n1 = re.subn(r"^# LXC %d trusts the Vault SSH CA so [^\n]*\naccess/%s\n" % (vmid, re.escape(cd_play)), "", al, flags=re.M)
@@ -1046,6 +1048,7 @@ def run(a):
                 raise Refusal("%r is %d characters. lab-action masks 32 or more in its log, which fails the run. Pick a shorter service name (at most %d characters)." % (word, len(word), 31 - len("ssh-ca--") - len(str(a.vmid))))
         if a.pet is None:
             print("WARNING: --cd without --pet. The PR and the runbook name no work item.", file=sys.stderr)
+    a.secret = list(dict.fromkeys(a.secret))
     flags = a.health_flag or ["ok"]
     for f in flags:
         if not FLAG_RE.match(f):
@@ -1160,9 +1163,8 @@ def run(a):
 
     pool = read(root, "environments/homelab/pool.tf")
     edits["environments/homelab/pool.tf"] = edit_pool(pool, mod)
-    if not cd:
-        feat = read(root, "ansible/roles/lxc-features/defaults/main.yml")
-        edits["ansible/roles/lxc-features/defaults/main.yml"] = edit_features(feat, a.vmid, a.name, a.description)
+    feat = read(root, "ansible/roles/lxc-features/defaults/main.yml")
+    edits["ansible/roles/lxc-features/defaults/main.yml"] = edit_features(feat, a.vmid, a.name, a.description, "0" if cd else "1")
     if a.route:
         routes = read(root, "environments/homelab/cloudflare-routes.tf")
         edits["environments/homelab/cloudflare-routes.tf"] = edit_routes(routes, a.route, a.vmid, a.port, a.description, pet_ref)
