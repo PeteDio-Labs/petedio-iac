@@ -42,15 +42,16 @@
     group: "{{ hippocampus_group }}"
     mode: "0750"
 
-# The tokens reach the file from Vault through extra vars. The file holds them at 0600 and the
-# task never logs them (iac/.claude/rules/ansible.md).
+# The tokens reach the file from Vault through extra vars. systemd reads an EnvironmentFile as root,
+# so the file stays root-only at 0600 and the service user cannot read it. The task never
+# logs them (iac/.claude/rules/ansible.md).
 - name: Render the environment file
   ansible.builtin.template:
     src: hippocampus.env.j2
     dest: "{{ hippocampus_home }}/hippocampus.env"
     owner: root
-    group: "{{ hippocampus_group }}"
-    mode: "0640"
+    group: root
+    mode: "0600"
   no_log: true
   notify: Restart hippocampus
 

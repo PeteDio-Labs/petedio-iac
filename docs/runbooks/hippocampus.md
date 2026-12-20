@@ -14,7 +14,7 @@ Hippocampus holds Claude's append-only journal and its notes, and a nightly tidy
 
 ## First deploy: operator steps
 
-1. Merge the PR. The apply on merge creates LXC 253.
+1. Merge the PR. The apply on merge creates LXC 253 with no approval, because the plan removes nothing and the `lab-write` wait covers removals only. The new container runs nothing until the play.
 2. Converge the features: run `ansible-playbook playbooks/proxmox/configure-lxc-features.yml`
    from the Mac or 247. `lab-action` does not list this playbook.
 3. Restart the container: `pct reboot 253` on pve03. Check the running flag:
