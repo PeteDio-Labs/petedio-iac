@@ -1,0 +1,21 @@
+---
+# hippocampus role defaults. Scaffolded by scripts/new-service.py.
+hippocampus_user: hippocampus
+hippocampus_group: hippocampus
+hippocampus_home: /opt/hippocampus
+hippocampus_port: 8530
+
+# The unit starts this command. The scaffold names a binary that does not exist yet, so the
+# service fails to start and the health check fails: a green run needs the real command.
+hippocampus_exec_start: /opt/hippocampus/hippocampus
+
+# The health route and every flag it must return true. A route that returns 200 with
+# {"ok":true,"db":false} must fail the play, so list each dependency's flag (PET-590).
+hippocampus_health_path: /health
+hippocampus_health_flags:
+  - "journal"
+  - "notes"
+
+# Thalamus, the model gateway the nightly tidy asks. It listens on 127.0.0.1 on 237, so a blank
+# value keeps the tidy off until Thalamus has a LAN listener and a caller token for this host.
+hippocampus_thalamus_url: ""

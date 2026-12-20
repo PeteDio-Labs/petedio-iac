@@ -1,0 +1,22 @@
+# Managed by Ansible (roles/hippocampus).
+[Unit]
+Description=hippocampus
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User={{ hippocampus_user }}
+Group={{ hippocampus_group }}
+WorkingDirectory={{ hippocampus_home }}
+EnvironmentFile={{ hippocampus_home }}/hippocampus.env
+ExecStart={{ hippocampus_exec_start }}
+Restart=on-failure
+RestartSec=5
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+ReadWritePaths={{ hippocampus_home }}/data
+
+[Install]
+WantedBy=multi-user.target

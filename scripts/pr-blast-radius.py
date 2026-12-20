@@ -393,7 +393,14 @@ def classify(paths, live_apply, unfiltered, tf_comment_only):
 
 
 def sh(cmd: list[str], cwd: str | None = None) -> str:
-    return subprocess.run(cmd, cwd=cwd, check=True, capture_output=True, text=True).stdout
+    try:
+        return subprocess.run(cmd, cwd=cwd, check=True, capture_output=True, text=True).stdout
+    except subprocess.CalledProcessError as exc:
+        # A bare CalledProcessError names the command and drops the reason, so a red check
+        # reads as a mystery. Print the command's own stderr before the traceback.
+        print(f"pr-blast-radius: {' '.join(cmd)} exited {exc.returncode}: {(exc.stderr or '').strip()[:600]}",
+              file=sys.stderr)
+        raise
 
 
 def fetch_workflows(repo: str, ref: str) -> str:

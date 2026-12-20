@@ -144,6 +144,7 @@ lxc_features_declared:
   # roles/lxc-passthrough. lxc-oob-244.sh set nesting=1 by hand until MED-14.
   "244": { nesting: "1" }                # plex-remote — remote-only Plex
   "106": { nesting: "1", keyctl: "1" }   # registry (zot) — docker.pdlab.dev
+  "253": { nesting: "1" }                # hippocampus-253: Claude's home: journal, notes and nightly tidy; scaffolded, Debian 13
 
 # The play converges config and refuses to call that success while a container is
 # still RUNNING without the features. Set true only for a run whose whole point is

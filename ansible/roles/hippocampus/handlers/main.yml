@@ -1,0 +1,6 @@
+---
+- name: Restart hippocampus
+  ansible.builtin.systemd:
+    name: hippocampus
+    state: restarted
+    daemon_reload: true
