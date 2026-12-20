@@ -2,9 +2,19 @@
   "uid": "lab-overview",
   "title": "Lab overview",
   "schemaVersion": 39,
-  "version": 1,
+  "version": 2,
   "refresh": "1m",
   "time": { "from": "now-24h", "to": "now" },
+  "annotations": { "list": [
+    { "name": "Changes", "enable": true, "iconColor": "#ff4b3e",
+      "datasource": { "type": "loki", "uid": "loki" },
+      "expr": "{job=\"events\", source=\"change-feed\", kind=\"change.pr_merged\"} | json",
+      "titleFormat": "{{change_id}} {{repo}}#{{pr}}", "textFormat": "{{title}}", "tagKeys": "change_id,repo" },
+    { "name": "Change opened and closed", "enable": true, "iconColor": "#ff94c8",
+      "datasource": { "type": "loki", "uid": "loki" },
+      "expr": "{job=\"events\", source=\"change-feed\", kind=~\"change.opened|change.closed\"} | json",
+      "titleFormat": "{{change_id}} {{kind}}", "textFormat": "{{title}}", "tagKeys": "change_id" }
+  ] },
   "panels": [
     { "id": 1, "type": "stat", "title": "Exporters up", "gridPos": { "h": 4, "w": 6, "x": 0, "y": 0 },
       "datasource": { "type": "prometheus", "uid": "prometheus" },

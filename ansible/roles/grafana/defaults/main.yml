@@ -11,3 +11,7 @@ grafana_port: 3000
 grafana_prometheus_url: "http://127.0.0.1:9090"
 grafana_admin_password_file: /etc/grafana/admin-password
 grafana_loki_url: "http://127.0.0.1:3100"
+
+# The Lab overview dashboard marks changes (PET-1095). Two Loki annotation queries read the change
+# feed, {job="events", source="change-feed"}: merged PRs, and changes opened or closed. A marker
+# sits at the time the feed pushed the event, which is within 10 minutes of the merge once the feed runs.

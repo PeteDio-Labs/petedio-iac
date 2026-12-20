@@ -620,22 +620,66 @@ def root_changes(rules):
     return out
 
 
-def declared_change(r, changes):
+CLOSED_QUERY = '{job="events", source="change-feed", kind="change.closed"}'
+CLOSED_LOOKBACK = 30 * 86400  # how far one run reads. What it learns is kept in state, so Loki's retention does not matter
+CLOSED_KEEP = 500  # closed changes kept in state
+EXEMPT_KEEP_S = 24 * 3600  # how long a request that was let through is judged again when a close arrives
+EXEMPT_MAX = 500
+
+
+def closed_changes(read, now):
+    """The change IDs the change feed says are closed, as {chg: earliest close time in seconds}. Raises when Loki fails.
+
+    The feed is petedio-pm's registry, pushed to Loki by its change-feed job (PET-1094). It can only
+    take trust away here: a root change is already declared in rules.json from a reviewed pull request,
+    and a closed change cannot take new work (docs/changes.md). A forged "closed" line makes root page,
+    which is the safe way to be wrong. A forged "opened" line is not read at all.
+    """
+    out = {}
+    for _, line in read(CLOSED_QUERY, int((now - CLOSED_LOOKBACK) * 1e9), int(now * 1e9)):
+        try:
+            d = json.loads(line)
+            chg, at = d["change_id"], calendar.timegm(time.strptime(d["at"], "%Y-%m-%dT%H:%M:%SZ"))
+        except (KeyError, TypeError, ValueError):
+            continue
+        if isinstance(chg, str) and CHG_ID.match(chg) and d.get("kind") == "change.closed":
+            out[chg] = min(at, out.get(chg, at))
+    return out
+
+
+def keep_closed(closed, needed):
+    """The closes to keep in state: every one a declared change or a tracked request refers to, then the
+    newest others up to CLOSED_KEEP. A cut by age alone could drop the close of a change still declared."""
+    need = set(needed)
+    kept = {k: v for k, v in closed.items() if k in need}
+    for k, v in sorted(closed.items(), key=lambda kv: kv[1], reverse=True):
+        if len(kept) >= max(CLOSED_KEEP, len(need)):
+            break
+        kept.setdefault(k, v)
+    return kept
+
+
+def declared_change(r, changes, closed=None):
     """The (chg, pet) of the declared change this root request belongs to, else None.
+
+    `closed` is the feed's closed changes. A request at or after its change's close does not match.
+    None means the feed could not be read, and then no declared change is honoured: root pages.
 
     The token must carry the change ID and the PET key in its metadata, come from the declared
     address, and be seen inside the window. A root token with no metadata never matches.
     """
     at = r.get("ts")
-    if not isinstance(at, (int, float)):
+    if not isinstance(at, (int, float)) or closed is None:
         return None
     for chg, pet, addr, lo, hi in changes:
+        if chg in closed and at >= closed[chg]:
+            continue
         if r.get("chg") == chg and r.get("pet") == pet and r["addr"] == addr and lo <= at <= hi:
             return chg, pet
     return None
 
 
-def evaluate(requests, rules):
+def evaluate(requests, rules, closed=None, exempt_out=None):
     """Return (findings, privileged_count). A finding is a dict with rule, caller, op, path, addr."""
     findings, privileged = [], 0
     known = set(rules.get("known_addresses") or [])
@@ -653,8 +697,11 @@ def evaluate(requests, rules):
             # Root that carries a declared change ID, from the declared address and inside its
             # window, is recorded with that ID and not paged. Every other root request is a
             # root-token finding, whatever else is declared.
-            hit = declared_change(r, changes)
+            hit = declared_change(r, changes, closed)
             findings.append(dict(base, rule="root-change", chg=hit[0], pet=hit[1]) if hit else dict(base, rule="root-token"))
+            if hit and exempt_out is not None:
+                # Remember the request that was let through, so a close that arrives later can judge it again.
+                exempt_out.append({"chg": hit[0], "addr": r["addr"], "ts": r["ts"]})
         if known and r["addr"] and r["addr"] not in known:
             findings.append(dict(base, rule="unknown-address"))
         if r["error"]:
@@ -778,7 +825,12 @@ def sound(state):
     seen = state.get("seen") if isinstance(state, dict) else None
     ok = (isinstance(state, dict)
           and all(state.get(k) is None or num(state[k]) for k in ("cursor_ns", "last_line", "read_failures"))
-          and (seen is None or (isinstance(seen, dict) and all(num(v) for v in seen.values()))))
+          and (seen is None or (isinstance(seen, dict) and all(num(v) for v in seen.values())))
+          and (state.get("closed") is None or (isinstance(state["closed"], dict) and len(state["closed"]) <= 10 * CLOSED_KEEP
+                                              and all(isinstance(k, str) and num(v) for k, v in state["closed"].items())))
+          and (state.get("exempt") is None or (isinstance(state["exempt"], list) and len(state["exempt"]) <= 10 * EXEMPT_MAX
+                                              and all(isinstance(e, dict) and isinstance(e.get("chg"), str) and isinstance(e.get("addr"), str)
+                                                      and num(e.get("ts")) for e in state["exempt"]))))
     return state if ok else {"state_lost": True}
 
 
@@ -806,6 +858,19 @@ def run(rules, state, now, mode, read=loki_range, post_fn=post, event_fn=push_ev
     lines, fresh, unparsed, requests, seen = 0, 0, 0, [], {}
     cut_judged, short, not_audit, audit_fresh = 0, 0, 0, 0
     declared = root_changes(rules)
+    # Read the closed changes every run and keep what is learned in state, so Loki's retention does not
+    # decide whether a closed change stays closed. An unreadable feed honours no declared change (closed=None).
+    known = {k: v for k, v in (state.get("closed") or {}).items() if CHG_ID.match(k)}
+    closed, feed_note, feed_closed = dict(known), "", dict(known)
+    try:
+        for chg, at in closed_changes(read, now).items():
+            feed_closed[chg] = min(at, feed_closed.get(chg, at))
+        closed = dict(feed_closed)
+    except Exception as err:  # noqa: BLE001 - an unread feed must not look like an open change
+        if declared:
+            closed, feed_note = None, "; the change feed could not be read (%s), so no declared root change was honoured" % str(err)[:80]
+        else:
+            closed = dict(known)
     twins = set()  # cut lines already judged in this run: a cut request entry and its response read the same
     findings = []
     reached = end_ns
@@ -838,7 +903,7 @@ def run(rules, state, now, mode, read=loki_range, post_fn=post, event_fn=push_ev
             # The twin key carries the root-change decision too, so a forged twin that is tagged and
             # inside a window cannot make the watch drop a raw root twin that is not (PET-1060).
             twin = (r["id"], r["op"], r["path"], r["addr"], r["name"], r["role"], r["role_name"], tuple(r["policies"]), r["error"],
-                    r.get("chg", ""), r.get("pet", ""), declared_change(r, declared) if "root" in r["policies"] else None)
+                    r.get("chg", ""), r.get("pet", ""), declared_change(r, declared, closed) if "root" in r["policies"] else None)
             if twin in twins:
                 return
             twins.add(twin)
@@ -910,7 +975,35 @@ def run(rules, state, now, mode, read=loki_range, post_fn=post, event_fn=push_ev
             new["read_paged"] = post_fn("**Vault audit watch** cannot read Loki, so Vault writes are unwatched.\n" + summary[:1500])
         return 2, summary, [{"rule": "unreadable", "path": str(err)[:160]}], new
 
-    found, privileged = evaluate(requests, rules)
+    exempt_new = []
+    found, privileged = evaluate(requests, rules, closed, exempt_new)
+    # A request let through in an earlier run is judged again when its change has since closed: the feed
+    # lags a close by up to ten minutes. Requests at or after the close page like any raw root request.
+    exempt_keep, late = {}, 0
+
+    def remember(e):
+        # One entry per change and address, holding the latest request time: a close that falls before any
+        # earlier request also falls before the latest one, so the latest decides. That bounds the list by the
+        # declared changes and addresses.
+        k = (e["chg"], e["addr"])
+        exempt_keep[k] = dict(e, ts=max(e["ts"], exempt_keep[k]["ts"])) if k in exempt_keep else dict(e)
+
+    for e in [e for e in (state.get("exempt") or []) if isinstance(e, dict) and now - e["ts"] < EXEMPT_KEEP_S]:
+        if closed is not None and e["chg"] in closed and e["ts"] >= closed[e["chg"]]:
+            found.append({"rule": "root-token", "caller": "root", "op": "read", "path": "any path", "addr": e["addr"]})
+            late += 1
+        else:
+            remember(e)
+    for e in exempt_new:
+        if now - e["ts"] < EXEMPT_KEEP_S:
+            remember(e)
+    exempt_keep = sorted(exempt_keep.values(), key=lambda e: e["ts"])
+    exempt_overflow = max(0, len(exempt_keep) - EXEMPT_MAX)
+    if exempt_overflow:
+        # Fail closed: a let-through request the watch can no longer track would never be judged again.
+        exempt_keep = exempt_keep[exempt_overflow:]
+        findings.append({"rule": "overflow", "path": "%d let-through root request group(s) are NOT tracked for a later close; "
+                                                     "read the audit lines in Grafana" % exempt_overflow})
     findings += collapse(found)
     if state.get("state_lost"):
         findings.append({"rule": "overflow", "path": "the watch's state file was unreadable, so it started again from the last "
@@ -940,9 +1033,12 @@ def run(rules, state, now, mode, read=loki_range, post_fn=post, event_fn=push_ev
                % (lines, time.strftime("%H:%M:%S", time.gmtime((cursor if first_run else max(0, cursor - overlap_ns)) / 1e9)),
                   time.strftime("%H:%M:%S", time.gmtime(reached / 1e9)), fresh, unparsed, cut_judged, not_audit, len(requests),
                   privileged, len(findings), mode))
+    summary += feed_note if feed_note else ("; change feed: %d closed change(s) known" % len(closed) if declared else "")
+    summary += "; %d request(s) let through earlier now judged after a close" % late if late else ""
     keep_from = reached - overlap_ns
     kept = {k: ts for k, ts in list(old.items()) + list(seen.items()) if ts >= keep_from}
-    new = {"cursor_ns": reached, "last_line": last_line, "silent": silent, "read_failures": 0, "seen": kept, "overlap_blind": overlap_blind}
+    new = {"cursor_ns": reached, "last_line": last_line, "silent": silent, "read_failures": 0, "seen": kept, "overlap_blind": overlap_blind,
+           "closed": keep_closed(feed_closed, [c[0] for c in declared] + [e["chg"] for e in exempt_keep]), "exempt": exempt_keep}
     if not commit:
         return (1 if findings else 0), summary, findings, state
     # The watch's own notices go first, so a burst of findings cannot push them past the cut.

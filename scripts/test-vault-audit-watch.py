@@ -784,6 +784,15 @@ _t0 = int(_now - w.LAG - w.FIRST_WINDOW)
 def _iso(t): return time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(t))
 _decl = {"chg": "CHG-0002", "pet": "PET-1070", "addr": "192.168.50.250", "from": _iso(_t0 - 60), "until": _iso(_t0 + 3600)}
 _tag = {"chg": "CHG-0002", "pet": "PET-1070"}
+# PET-1098: the change feed says which changes are closed. The run reads it through w.closed_changes;
+# these tests stub that, and test the real function below with a fake Loki.
+_real_closed = w.closed_changes
+_feed = {"closed": {}, "fail": False}
+def _fake_closed(read, now):
+    if _feed["fail"]:
+        raise RuntimeError("loki down")
+    return dict(_feed["closed"])
+w.closed_changes = _fake_closed
 _old = RULES.get("root_changes")
 RULES["root_changes"] = [_decl]
 code, _, findings, _, posts, events = go([line("read", "kv" + "/data/x", "", ("root",), addr="192.168.50.250", meta=_tag)])
@@ -817,6 +826,88 @@ else:
     RULES["root_changes"] = _old
 check("the default declares no root change", D["vault_audit_watch_root_changes"] == [])
 
+# PET-1098: a declared change the feed shows closed, or a feed that cannot be read, does not stand.
+RULES["root_changes"] = [_decl]
+_feed["closed"] = {"CHG-0002": _t0 - 100}
+code, _, findings, _, posts, _ = go([line("read", "kv" + "/data/x", "", ("root",), addr="192.168.50.250", meta=_tag)])
+check("root under a change that closed before the request pages", code == 1 and [f["rule"] for f in findings] == ["root-token"], findings)
+_feed["closed"] = {"CHG-0002": _t0 + 3000}
+code, _, findings, _, posts, _ = go([line("read", "kv" + "/data/x", "", ("root",), addr="192.168.50.250", meta=_tag)])
+check("root before the change closed is still recorded, not paged", code == 0 and [f["rule"] for f in findings] == ["root-change"], findings)
+_feed["closed"] = {"CHG-0009": _t0 - 100}
+code, _, findings, _, posts, _ = go([line("read", "kv" + "/data/x", "", ("root",), addr="192.168.50.250", meta=_tag)])
+check("another change closing changes nothing", code == 0 and [f["rule"] for f in findings] == ["root-change"], findings)
+_feed["closed"], _feed["fail"] = {}, True
+code, summary, findings, _, posts, _ = go([line("read", "kv" + "/data/x", "", ("root",), addr="192.168.50.250", meta=_tag)])
+check("an unreadable feed honours no declared change, says so, and root pages",
+      code == 1 and [f["rule"] for f in findings] == ["root-token"] and "change feed could not be read" in summary, (findings, summary))
+_feed["fail"] = False
+code, summary, _, _, _, _ = go([line("read", "kv" + "/data/x", "", ("root",), addr="192.168.50.250", meta=_tag)])
+check("the summary says how many closed changes it knows", "change feed: 0 closed change(s) known" in summary, summary)
+RULES["root_changes"] = []
+code, summary, _, _, _, _ = go([line("read", "kv" + "/data/x", "", ("default",))])
+check("with no declared change the feed is not read and the summary does not mention it", "change feed" not in summary, summary)
+_feed["fail"] = True
+code, summary, _, _, _, _ = go([line("read", "kv" + "/data/x", "", ("default",))])
+check("an unreadable feed does not matter when nothing is declared", code == 0 and "change feed" not in summary, summary)
+_feed["fail"] = False
+# PET-1098 review: a close the watch learned is kept in state, so Loki forgetting it changes nothing.
+RULES["root_changes"] = [_decl]
+_feed["closed"] = {"CHG-0002": _t0 - 100}
+_, _, _, _st, _, _ = go([line("read", "kv" + "/data/x", "", ("default",))])
+check("a learned close is kept in the state", _st.get("closed") == {"CHG-0002": _t0 - 100}, _st.get("closed"))
+_feed["closed"] = {}
+code, _, findings, _, _, _ = go([line("read", "kv" + "/data/x", "", ("root",), addr="192.168.50.250", meta=_tag)], state=_st)
+check("root under a change closed earlier still pages after the feed forgets the close", code == 1 and [f["rule"] for f in findings] == ["root-token"], findings)
+# PET-1098 review: a request let through before the close arrived is judged again when it does.
+_feed["closed"] = {}
+code, _, findings, _, _, _ = go([line("read", "kv" + "/data/x", "", ("root",), addr="192.168.50.250", meta=_tag)])
+_, _, _, _st1, _, _ = go([line("read", "kv" + "/data/x", "", ("root",), addr="192.168.50.250", meta=_tag)])
+check("a request let through is remembered in the state", len(_st1.get("exempt") or []) == 1 and _st1["exempt"][0]["chg"] == "CHG-0002", _st1.get("exempt"))
+_ts = _st1["exempt"][0]["ts"]
+_feed["closed"] = {"CHG-0002": _ts - 5}
+code, summary, findings, _st2, posts, _ = go([], state=_st1, now=1_800_000_000.0 + 60)
+check("the close arriving later makes the earlier request page, once", code == 1 and [f["rule"] for f in findings] == ["root-token"] and len(posts) == 1
+      and "now judged after a close" in summary and not _st2.get("exempt"), (findings, summary))
+code, _, findings, _, posts, _ = go([], state=_st2, now=1_800_000_000.0 + 120)
+check("and it does not page a second time", code == 0 and not findings and not posts, findings)
+_feed["closed"] = {"CHG-0002": _ts + 500}
+code, _, findings, _st3, _, _ = go([], state=_st1, now=1_800_000_000.0 + 60)
+check("a close after the request leaves it let through", code == 0 and not findings and len(_st3.get("exempt") or []) == 1, (findings, _st3.get("exempt")))
+_feed["closed"] = {}
+_old_exempt = dict(_st1, exempt=[dict(_st1["exempt"][0], ts=_ts - 2 * 86400)])
+_feed["closed"] = {"CHG-0002": 0}
+code, _, findings, _st4, _, _ = go([], state=_old_exempt, now=1_800_000_000.0 + 60)
+check("a request older than a day is dropped, not judged again", not findings and not _st4.get("exempt"), (findings, _st4.get("exempt")))
+check("a bad closed or exempt field in the state marks it lost", w.sound({"closed": {"CHG-0002": "x"}}) == {"state_lost": True} and w.sound({"exempt": [1]}) == {"state_lost": True})
+# PET-1098 review: the cut on closes never drops one a declared change refers to; exemptions are one per change and address, and overflow fails closed.
+_cache = w.keep_closed({"CHG-0002": 10, "CHG-0003": 20, "CHG-0004": 30}, ["CHG-0002"])
+w.CLOSED_KEEP = 1
+_cut = w.keep_closed({"CHG-0002": 10, "CHG-0003": 20, "CHG-0004": 30}, ["CHG-0002"])
+w.CLOSED_KEEP = 500
+check("keep_closed keeps a referenced close past the limit and fills the rest by age", _cut == {"CHG-0002": 10} and len(_cache) == 3, (_cut, _cache))
+w.CLOSED_KEEP = 2
+_cut = w.keep_closed({"CHG-0002": 10, "CHG-0003": 20, "CHG-0004": 30}, ["CHG-0002"])
+w.CLOSED_KEEP = 500
+check("keep_closed fills up to the limit with the newest others", _cut == {"CHG-0002": 10, "CHG-0004": 30}, _cut)
+_feed["closed"] = {}
+_, _, _, _stm, _, _ = go([line("read", "kv" + "/data/x", "", ("root",), addr="192.168.50.250", meta=_tag), line("read", "kv" + "/data/y", "", ("root",), addr="192.168.50.250", meta=_tag)])
+check("two let-through requests for one change and address are one entry", len(_stm.get("exempt") or []) == 1, _stm.get("exempt"))
+w.EXEMPT_MAX = 0
+code, summary, findings, _stn, posts, _ = go([line("read", "kv" + "/data/x", "", ("root",), addr="192.168.50.250", meta=_tag)])
+w.EXEMPT_MAX = 500
+check("more exemptions than the limit page as an overflow", code == 1 and "overflow" in [f["rule"] for f in findings] and len(posts) == 1, (findings, summary))
+def _feed_read(lines):
+    return lambda q, a, b: iter([(i + 1, l) for i, l in enumerate(lines)])
+_good = '{"kind":"change.closed","change_id":"CHG-0002","at":"2026-12-19T01:00:00Z"}'
+_later = '{"kind":"change.closed","change_id":"CHG-0002","at":"2026-12-19T09:00:00Z"}'
+_junk = ["not json", "{}", '{"kind":"change.closed","change_id":"CHG-2","at":"2026-12-19T01:00:00Z"}', '{"kind":"change.opened","change_id":"CHG-0007","at":"2026-12-19T01:00:00Z"}',
+         '{"kind":"change.closed","change_id":"CHG-0008","at":"yesterday"}']
+_got = _real_closed(_feed_read([_later, _good] + _junk), 1_800_000_000)
+check("the feed parser keeps the earliest close of a change and skips malformed or non-close lines", _got == {"CHG-0002": 1_797_642_000}, _got)
+check("the feed parser asks for the closed kind of the change feed only", 'kind="change.closed"' in w.CLOSED_QUERY and 'source="change-feed"' in w.CLOSED_QUERY)
+w.closed_changes = _real_closed
+
 
 # PET-1060 review: a forged tagged twin must not hide a raw root cut line that shares its request ID.
 _old = RULES.get("root_changes")
@@ -837,4 +928,4 @@ else:
     RULES["root_changes"] = _old
 
 print("vault-audit-watch tests: ran %d checks, %d failed" % (ran, len(failures)))
-sys.exit(1 if failures or ran < 145 else 0)
+sys.exit(1 if failures or ran < 165 else 0)
