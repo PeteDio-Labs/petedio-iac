@@ -125,8 +125,15 @@ if ! docker run -d --name "$name" --restart unless-stopped --env-file "$envfile"
   docker rm -f "$name" >/dev/null 2>&1 || true
   docker rename "$prev" "$name"
   docker start "$name" >/dev/null
-  docker rm -f "$new" >/dev/null 2>&1 || true
-  say "ERROR the final connector did not become ready on $bind:$port; restored the old connector"
+  # `docker start` does not wait for the edge connection. Keep the candidate, the only connector
+  # confirmed ready, until the restored one answers /ready on its own address.
+  restored_ip=$(docker inspect --format '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}' "$name")
+  if [ -n "$restored_ip" ] && wait_ready "$restored_ip"; then
+    docker rm -f "$new" >/dev/null 2>&1 || true
+    say "ERROR the final connector did not become ready on $bind:$port; restored the old connector"
+  else
+    say "ERROR the final connector did not become ready and the restored connector is not ready; $new left running"
+  fi
   exit 1
 fi
 docker rm -f "$new" >/dev/null

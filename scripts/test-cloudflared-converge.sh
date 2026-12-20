@@ -7,7 +7,7 @@
 #   - the candidate runs, is ready, and only then does the old connector stop,
 #   - an upgrade works while the old connector holds the stable port,
 #   - a candidate that never gets ready leaves the old connector running,
-#   - a final connector that never gets ready restores the old one,
+#   - a final connector that never gets ready restores the old one, and the candidate stays until the restore is ready,
 #   - a converged and ready host changes nothing, and a stopped or unready one is not reported as converged,
 #   - a missing token fails.
 set -euo pipefail
@@ -24,7 +24,7 @@ case "$1" in
     case "$3" in
       *Config.Image*)      cat "$T/image" ;;
       *State.Status*)      cat "$T/status" ;;
-      *NetworkSettings*)   echo 172.17.0.9 ;;
+      *NetworkSettings*)   case "$4" in *-new) echo 172.17.0.9 ;; *) echo 172.17.0.8 ;; esac ;;
       *PortBindings*)      cat "$T/ports.json" ;;
       *json*)              cat "$T/cmd.json" ;;
       *range*)             cat "$T/cmd.lines" ;;
@@ -43,6 +43,7 @@ cat > "$tmp/bin/wget" <<'D'  # lint-ok: a stub that downloads nothing
 #!/bin/sh
 case "$*" in
   *172.17.0.9*) [ "${READY_CAND:-1}" = 1 ] || exit 1 ;;
+  *172.17.0.8*) [ "${READY_RESTORED:-1}" = 1 ] || exit 1 ;;
   *)            [ "${READY_FINAL:-1}" = 1 ] || exit 1 ;;
 esac
 echo '{"status":200,"readyConnections":4}'
@@ -103,6 +104,12 @@ old "$img" running none yes
 if READY_FINAL=0 run_script >/dev/null 2>&1; then fail "not-ready final exited zero"; fi
 grep -q '^docker rename cloudflared-prev cloudflared$' "$T/calls" || fail "old connector not restored"
 grep -q '^docker start cloudflared$' "$T/calls" || fail "old connector not restarted"
+sed -n '/^docker start cloudflared$/,$p' "$T/calls" | grep -q '^docker rm -f cloudflared-new$' || fail "candidate not removed after a verified restore"
+
+# 4b. the restored connector never reconnects: the candidate must keep running.
+old "$img" running none yes
+if READY_FINAL=0 READY_RESTORED=0 run_script >/dev/null 2>&1; then fail "unverified restore exited zero"; fi
+sed -n '/^docker start cloudflared$/,$p' "$T/calls" | grep -q '^docker rm -f cloudflared-new$' && fail "candidate removed while the restored connector was not ready"
 
 # 5. converged, running and ready: change nothing.
 old "$img" running none no; managed
