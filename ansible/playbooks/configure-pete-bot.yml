@@ -824,6 +824,25 @@
               the journal tools. Deploy with scripts/deploy-pete-bot.sh, which reads
               kv/services/hippocampus.
 
+        # Same rule for the Hippocampus tidy token (CHG-0005): never render it away.
+        - name: Look for an installed Hippocampus tidy token
+          ansible.builtin.command: grep -q '^LAB_HIPPOCAMPUS_TIDY_TOKEN=.' {{ lab_agent_env_file | quote }}
+          register: lab_agent_hippocampus_tidy_installed
+          changed_when: false
+          failed_when: lab_agent_hippocampus_tidy_installed.rc > 1
+          check_mode: false
+          no_log: true
+          when: lab_agent_env_stat.stat.exists
+
+        - name: Refuse a deploy that would drop the installed Hippocampus tidy token
+          ansible.builtin.assert:
+            that:
+              - (lab_agent_hippocampus_tidy_token | default('') | length > 0) or (lab_agent_hippocampus_tidy_installed.rc | default(1)) != 0
+            fail_msg: >-
+              lab-agent's env file holds LAB_HIPPOCAMPUS_TIDY_TOKEN, but this deploy passed no
+              lab_agent_hippocampus_tidy_token, so the render would remove it and the nightly tidy would stop.
+              Deploy with scripts/deploy-pete-bot.sh, which reads kv/services/hippocampus.
+
         # Same rule for the Codex review bearer: never render it away. A deploy that could not read
         # codex_review_bearer_token (a Vault hiccup, or a deploy path that omits it) would switch off
         # both Codex review tools under a green check.
