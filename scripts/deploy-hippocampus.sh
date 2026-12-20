@@ -18,11 +18,8 @@ ANSIBLE_DIR="$REPO_ROOT/ansible"
 export VAULT_ADDR="${VAULT_ADDR:-https://192.168.50.223:8200}"
 export VAULT_CACERT="${VAULT_CACERT:-$REPO_ROOT/environments/homelab/vault-ca.crt}"
 
-step() { printf '
-[1;36m== %s ==[0m
-' "$*"; }
-die() { printf '[1;31mABORT: %s[0m
-' "$*" >&2; exit 1; }
+step() { printf '\n\033[1;36m== %s ==\033[0m\n' "$*"; }
+die() { printf '\033[1;31mABORT: %s\033[0m\n' "$*" >&2; exit 1; }
 
 for t in vault jq ansible-playbook; do command -v "$t" >/dev/null || die "$t not in PATH"; done
 vault token lookup >/dev/null 2>&1 || die "no usable Vault token. Log in with 'vault login' or set VAULT_TOKEN, then run again."

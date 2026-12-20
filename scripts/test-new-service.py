@@ -183,6 +183,8 @@ check("path: " + SECRET in reg and reg.startswith(base["secrets/register.yml"].r
 sh = os.path.join(root, "scripts", "deploy-sec-svc.sh")
 check(os.path.isfile(sh) and os.access(sh, os.X_OK), "deploy script exists and is executable")
 check(subprocess.run(["bash", "-n", sh]).returncode == 0, "deploy script parses under bash -n")
+# A raw ESC byte makes `gh pr diff` refuse the PR, which failed the blast-radius check on #953.
+check(b"\x1b" not in open(sh, "rb").read(), "deploy script holds no raw escape byte")
 try:
     import yaml
     check(yaml.safe_load(reg)["secrets"][-1]["path"] == SECRET, "register still parses as YAML")
