@@ -150,6 +150,7 @@ LAB_SEARCH_TOKEN="$(field token 2>/dev/null || true)"
 # Optional (PET-1158): Hippocampus's `claude` bearer for the lab MCP journal tools. Absent leaves them off.
 SNAPSHOT="$(read_optional kv/services/hippocampus)"
 LAB_HIPPOCAMPUS_TOKEN="$(field token_claude 2>/dev/null || true)"
+LAB_HIPPOCAMPUS_TIDY_TOKEN="$(field token_tidy 2>/dev/null || true)"
 # Optional (PET-869): the media assistant's tracerr caller token and Bazarr key. Absent leaves it off.
 SNAPSHOT="$(read_optional kv/services/lab-agent-media)"
 LAB_MTRACE_TOKEN="$(field mtrace_token 2>/dev/null || true)"
@@ -290,7 +291,7 @@ PB_DESK_APP_PEM="$PB_DESK_APP_PEM" PB_PLANE_API_KEY="$PB_PLANE_API_KEY" LAB_BIN=
 LAB_ASK="$LAB_ASK" LAB_VAULT_TOKEN="$LAB_VAULT_TOKEN" \
 LAB_GH_APP_ID="$LAB_GH_APP_ID" LAB_GH_INSTALL_ID="$LAB_GH_INSTALL_ID" LAB_GH_APP_PEM="$LAB_GH_APP_PEM" \
 LAB_PVE_ID="$LAB_PVE_ID" LAB_PVE_SECRET="$LAB_PVE_SECRET" LAB_PVE_ENDPOINT="$LAB_PVE_ENDPOINT" \
-LAB_PVE_CA="$LAB_PVE_CA" LAB_PLANE_TOKEN="$LAB_PLANE_TOKEN" LAB_SEARCH_TOKEN="$LAB_SEARCH_TOKEN" LAB_HIPPOCAMPUS_TOKEN="$LAB_HIPPOCAMPUS_TOKEN" \
+LAB_PVE_CA="$LAB_PVE_CA" LAB_PLANE_TOKEN="$LAB_PLANE_TOKEN" LAB_SEARCH_TOKEN="$LAB_SEARCH_TOKEN" LAB_HIPPOCAMPUS_TOKEN="$LAB_HIPPOCAMPUS_TOKEN" LAB_HIPPOCAMPUS_TIDY_TOKEN="$LAB_HIPPOCAMPUS_TIDY_TOKEN" \
 LAB_MTRACE_TOKEN="$LAB_MTRACE_TOKEN" LAB_BAZARR_KEY="$LAB_BAZARR_KEY" \
 PB_CODEX_REVIEW_BEARER="$PB_CODEX_REVIEW_BEARER" \
 LLM_TOKEN="$LLM_TOKEN" LLM_BIN="$LLM_BIN" LLM_VAULT_ROLE_ID="$LLM_VAULT_ROLE_ID" LLM_VAULT_SECRET_ID="$LLM_VAULT_SECRET_ID" \
@@ -326,6 +327,7 @@ json.dump({
     "lab_agent_plane_token":         os.environ.get("LAB_PLANE_TOKEN", ""),
     "lab_agent_search_token":        os.environ.get("LAB_SEARCH_TOKEN", ""),
     "lab_agent_hippocampus_token": os.environ.get("LAB_HIPPOCAMPUS_TOKEN", ""),
+    "lab_agent_hippocampus_tidy_token": os.environ.get("LAB_HIPPOCAMPUS_TIDY_TOKEN", ""),
     "lab_agent_mtrace_token":        os.environ.get("LAB_MTRACE_TOKEN", ""),
     "lab_agent_bazarr_key":          os.environ.get("LAB_BAZARR_KEY", ""),
     "llm_gateway_ask_token":         os.environ.get("LLM_TOKEN", ""),
