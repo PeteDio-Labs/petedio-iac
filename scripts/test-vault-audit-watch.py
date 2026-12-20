@@ -784,6 +784,15 @@ _t0 = int(_now - w.LAG - w.FIRST_WINDOW)
 def _iso(t): return time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(t))
 _decl = {"chg": "CHG-0002", "pet": "PET-1070", "addr": "192.168.50.250", "from": _iso(_t0 - 60), "until": _iso(_t0 + 3600)}
 _tag = {"chg": "CHG-0002", "pet": "PET-1070"}
+# PET-1098: the change feed says which changes are closed. The run reads it through w.closed_changes;
+# these tests stub that, and test the real function below with a fake Loki.
+_real_closed = w.closed_changes
+_feed = {"closed": {}, "fail": False}
+def _fake_closed(read, now):
+    if _feed["fail"]:
+        raise RuntimeError("loki down")
+    return dict(_feed["closed"])
+w.closed_changes = _fake_closed
 _old = RULES.get("root_changes")
 RULES["root_changes"] = [_decl]
 code, _, findings, _, posts, events = go([line("read", "kv" + "/data/x", "", ("root",), addr="192.168.50.250", meta=_tag)])
@@ -817,6 +826,42 @@ else:
     RULES["root_changes"] = _old
 check("the default declares no root change", D["vault_audit_watch_root_changes"] == [])
 
+# PET-1098: a declared change the feed shows closed, or a feed that cannot be read, does not stand.
+RULES["root_changes"] = [_decl]
+_feed["closed"] = {"CHG-0002": _t0 - 100}
+code, _, findings, _, posts, _ = go([line("read", "kv" + "/data/x", "", ("root",), addr="192.168.50.250", meta=_tag)])
+check("root under a change that closed before the request pages", code == 1 and [f["rule"] for f in findings] == ["root-token"], findings)
+_feed["closed"] = {"CHG-0002": _t0 + 3000}
+code, _, findings, _, posts, _ = go([line("read", "kv" + "/data/x", "", ("root",), addr="192.168.50.250", meta=_tag)])
+check("root before the change closed is still recorded, not paged", code == 0 and [f["rule"] for f in findings] == ["root-change"], findings)
+_feed["closed"] = {"CHG-0009": _t0 - 100}
+code, _, findings, _, posts, _ = go([line("read", "kv" + "/data/x", "", ("root",), addr="192.168.50.250", meta=_tag)])
+check("another change closing changes nothing", code == 0 and [f["rule"] for f in findings] == ["root-change"], findings)
+_feed["closed"], _feed["fail"] = {}, True
+code, summary, findings, _, posts, _ = go([line("read", "kv" + "/data/x", "", ("root",), addr="192.168.50.250", meta=_tag)])
+check("an unreadable feed honours no declared change, says so, and root pages",
+      code == 1 and [f["rule"] for f in findings] == ["root-token"] and "change feed could not be read" in summary, (findings, summary))
+_feed["fail"] = False
+code, summary, _, _, _, _ = go([line("read", "kv" + "/data/x", "", ("root",), addr="192.168.50.250", meta=_tag)])
+check("the summary says how many closed changes it read", "change feed: 0 closed change(s) read" in summary, summary)
+RULES["root_changes"] = []
+code, summary, _, _, _, _ = go([line("read", "kv" + "/data/x", "", ("default",))])
+check("with no declared change the feed is not read and the summary does not mention it", "change feed" not in summary, summary)
+_feed["fail"] = True
+code, summary, _, _, _, _ = go([line("read", "kv" + "/data/x", "", ("default",))])
+check("an unreadable feed does not matter when nothing is declared", code == 0 and "change feed" not in summary, summary)
+_feed["fail"] = False
+def _feed_read(lines):
+    return lambda q, a, b: iter([(i + 1, l) for i, l in enumerate(lines)])
+_good = '{"kind":"change.closed","change_id":"CHG-0002","at":"2026-12-19T01:00:00Z"}'
+_later = '{"kind":"change.closed","change_id":"CHG-0002","at":"2026-12-19T09:00:00Z"}'
+_junk = ["not json", "{}", '{"kind":"change.closed","change_id":"CHG-2","at":"2026-12-19T01:00:00Z"}', '{"kind":"change.opened","change_id":"CHG-0007","at":"2026-12-19T01:00:00Z"}',
+         '{"kind":"change.closed","change_id":"CHG-0008","at":"yesterday"}']
+_got = _real_closed(_feed_read([_later, _good] + _junk), 1_800_000_000)
+check("the feed parser keeps the earliest close of a change and skips malformed or non-close lines", _got == {"CHG-0002": 1_797_642_000}, _got)
+check("the feed parser asks for the closed kind of the change feed only", 'kind="change.closed"' in w.CLOSED_QUERY and 'source="change-feed"' in w.CLOSED_QUERY)
+w.closed_changes = _real_closed
+
 
 # PET-1060 review: a forged tagged twin must not hide a raw root cut line that shares its request ID.
 _old = RULES.get("root_changes")
@@ -837,4 +882,4 @@ else:
     RULES["root_changes"] = _old
 
 print("vault-audit-watch tests: ran %d checks, %d failed" % (ran, len(failures)))
-sys.exit(1 if failures or ran < 145 else 0)
+sys.exit(1 if failures or ran < 155 else 0)

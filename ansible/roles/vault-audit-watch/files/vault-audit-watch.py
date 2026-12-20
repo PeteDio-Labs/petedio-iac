@@ -620,22 +620,51 @@ def root_changes(rules):
     return out
 
 
-def declared_change(r, changes):
+CLOSED_QUERY = '{job="events", source="change-feed", kind="change.closed"}'
+CLOSED_LOOKBACK = 30 * 86400  # a declared change is at most four hours long, so a close this old cannot matter
+
+
+def closed_changes(read, now):
+    """The change IDs the change feed says are closed, as {chg: earliest close time in seconds}. Raises when Loki fails.
+
+    The feed is petedio-pm's registry, pushed to Loki by its change-feed job (PET-1094). It can only
+    take trust away here: a root change is already declared in rules.json from a reviewed pull request,
+    and a closed change cannot take new work (docs/changes.md). A forged "closed" line makes root page,
+    which is the safe way to be wrong. A forged "opened" line is not read at all.
+    """
+    out = {}
+    for _, line in read(CLOSED_QUERY, int((now - CLOSED_LOOKBACK) * 1e9), int(now * 1e9)):
+        try:
+            d = json.loads(line)
+            chg, at = d["change_id"], calendar.timegm(time.strptime(d["at"], "%Y-%m-%dT%H:%M:%SZ"))
+        except (KeyError, TypeError, ValueError):
+            continue
+        if isinstance(chg, str) and CHG_ID.match(chg) and d.get("kind") == "change.closed":
+            out[chg] = min(at, out.get(chg, at))
+    return out
+
+
+def declared_change(r, changes, closed=None):
     """The (chg, pet) of the declared change this root request belongs to, else None.
+
+    `closed` is the feed's closed changes. A request at or after its change's close does not match.
+    None means the feed could not be read, and then no declared change is honoured: root pages.
 
     The token must carry the change ID and the PET key in its metadata, come from the declared
     address, and be seen inside the window. A root token with no metadata never matches.
     """
     at = r.get("ts")
-    if not isinstance(at, (int, float)):
+    if not isinstance(at, (int, float)) or closed is None:
         return None
     for chg, pet, addr, lo, hi in changes:
+        if chg in closed and at >= closed[chg]:
+            continue
         if r.get("chg") == chg and r.get("pet") == pet and r["addr"] == addr and lo <= at <= hi:
             return chg, pet
     return None
 
 
-def evaluate(requests, rules):
+def evaluate(requests, rules, closed=None):
     """Return (findings, privileged_count). A finding is a dict with rule, caller, op, path, addr."""
     findings, privileged = [], 0
     known = set(rules.get("known_addresses") or [])
@@ -653,7 +682,7 @@ def evaluate(requests, rules):
             # Root that carries a declared change ID, from the declared address and inside its
             # window, is recorded with that ID and not paged. Every other root request is a
             # root-token finding, whatever else is declared.
-            hit = declared_change(r, changes)
+            hit = declared_change(r, changes, closed)
             findings.append(dict(base, rule="root-change", chg=hit[0], pet=hit[1]) if hit else dict(base, rule="root-token"))
         if known and r["addr"] and r["addr"] not in known:
             findings.append(dict(base, rule="unknown-address"))
@@ -806,6 +835,13 @@ def run(rules, state, now, mode, read=loki_range, post_fn=post, event_fn=push_ev
     lines, fresh, unparsed, requests, seen = 0, 0, 0, [], {}
     cut_judged, short, not_audit, audit_fresh = 0, 0, 0, 0
     declared = root_changes(rules)
+    # Read the closed changes only when a root change is declared. An unreadable feed honours none (closed=None).
+    closed, feed_note = {}, ""
+    if declared:
+        try:
+            closed = closed_changes(read, now)
+        except Exception as err:  # noqa: BLE001 - an unread feed must not look like an open change
+            closed, feed_note = None, "; the change feed could not be read (%s), so no declared root change was honoured" % str(err)[:80]
     twins = set()  # cut lines already judged in this run: a cut request entry and its response read the same
     findings = []
     reached = end_ns
@@ -838,7 +874,7 @@ def run(rules, state, now, mode, read=loki_range, post_fn=post, event_fn=push_ev
             # The twin key carries the root-change decision too, so a forged twin that is tagged and
             # inside a window cannot make the watch drop a raw root twin that is not (PET-1060).
             twin = (r["id"], r["op"], r["path"], r["addr"], r["name"], r["role"], r["role_name"], tuple(r["policies"]), r["error"],
-                    r.get("chg", ""), r.get("pet", ""), declared_change(r, declared) if "root" in r["policies"] else None)
+                    r.get("chg", ""), r.get("pet", ""), declared_change(r, declared, closed) if "root" in r["policies"] else None)
             if twin in twins:
                 return
             twins.add(twin)
@@ -910,7 +946,7 @@ def run(rules, state, now, mode, read=loki_range, post_fn=post, event_fn=push_ev
             new["read_paged"] = post_fn("**Vault audit watch** cannot read Loki, so Vault writes are unwatched.\n" + summary[:1500])
         return 2, summary, [{"rule": "unreadable", "path": str(err)[:160]}], new
 
-    found, privileged = evaluate(requests, rules)
+    found, privileged = evaluate(requests, rules, closed)
     findings += collapse(found)
     if state.get("state_lost"):
         findings.append({"rule": "overflow", "path": "the watch's state file was unreadable, so it started again from the last "
@@ -940,6 +976,7 @@ def run(rules, state, now, mode, read=loki_range, post_fn=post, event_fn=push_ev
                % (lines, time.strftime("%H:%M:%S", time.gmtime((cursor if first_run else max(0, cursor - overlap_ns)) / 1e9)),
                   time.strftime("%H:%M:%S", time.gmtime(reached / 1e9)), fresh, unparsed, cut_judged, not_audit, len(requests),
                   privileged, len(findings), mode))
+    summary += feed_note if feed_note else ("; change feed: %d closed change(s) read" % len(closed) if declared else "")
     keep_from = reached - overlap_ns
     kept = {k: ts for k, ts in list(old.items()) + list(seen.items()) if ts >= keep_from}
     new = {"cursor_ns": reached, "last_line": last_line, "silent": silent, "read_failures": 0, "seen": kept, "overlap_blind": overlap_blind}
