@@ -36,12 +36,14 @@ prev="$name-prev"
 
 say() { echo "CONVERGE $*"; }
 
-# Wait until http://<host>:<port>/ready answers 200. Returns 1 when it never does.
+# Wait until http://<host>:<port>/ready answers 200. The port is the second argument, else the requested one.
+# Returns 1 when it never does.
 wait_ready() {
+  rport=${2:-$port}
   i=0
   while [ "$i" -lt "$tries" ]; do
     # No pipe: this runs under a guest `sh` that may lack `pipefail`. A failed wget leaves body empty.
-    body=$(wget -q -O - "http://$1:$port/ready" 2>/dev/null) || body=
+    body=$(wget -q -O - "http://$1:$rport/ready" 2>/dev/null) || body=
     case $body in *'"status":200'*) return 0 ;; esac
     i=$((i + 1))
     sleep "$nap"
@@ -104,29 +106,44 @@ set -- tunnel --no-autoupdate --metrics "0.0.0.0:$port"
 [ -z "$proto" ] || set -- "$@" --protocol "$proto"
 set -- "$@" run
 
-# Candidate: no published port, probed by its bridge address. A candidate retained by an earlier failed
-# run may be the only ready connector, so it is never removed before another connector is ready:
-#   - same image and ready: reuse it;
-#   - not ready: nothing to protect, replace it;
-#   - ready on another image: start the new one beside it as <name>-up and remove the old candidate after.
-cand=$new
-if docker inspect --format '{{.Config.Image}}' "$new" >/dev/null 2>&1; then
-  keep_ip=$(docker inspect --format '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}' "$new")
-  keep_image=$(docker inspect --format '{{.Config.Image}}' "$new")
-  if [ -n "$keep_ip" ] && wait_ready "$keep_ip"; then
-    if [ "$keep_image" = "$image" ]; then
-      reuse=yes
-    else
-      cand="$name-up"
-      docker rm -f "$cand" >/dev/null 2>&1 || true
-    fi
+# Candidate: no published port, probed by its bridge address. An earlier failed run can retain a candidate
+# (<name>-new or <name>-up) that is the only ready connector, so none is removed before another is ready.
+# Each retained candidate is probed on the metrics port in its own command, not the requested one.
+#   - a ready one on the requested image and port is reused;
+#   - one that is not ready serves nothing and is replaced;
+#   - a ready one on another image or port stays until the fresh candidate is ready.
+up="$name-up"
+reuse=""
+ready_list=""
+for c in "$new" "$up"; do
+  docker inspect --format '{{.Config.Image}}' "$c" >/dev/null 2>&1 || continue
+  c_ip=$(docker inspect --format '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}' "$c")
+  c_image=$(docker inspect --format '{{.Config.Image}}' "$c")
+  c_cmd=$(docker inspect --format '{{range .Config.Cmd}}{{println .}}{{end}}' "$c")
+  c_port=$(awk 'p { n = split($0, a, ":"); print a[n]; exit } $0 == "--metrics" { p = 1 }' <<EOF
+$c_cmd
+EOF
+)
+  if [ -n "$c_ip" ] && [ -n "$c_port" ] && wait_ready "$c_ip" "$c_port"; then
+    ready_list="$ready_list $c"
+    [ -n "$reuse" ] || { [ "$c_image" = "$image" ] && [ "$c_port" = "$port" ] && reuse=$c; }
   else
-    docker rm -f "$new" >/dev/null 2>&1 || true
+    docker rm -f "$c" >/dev/null 2>&1 || true
   fi
-fi
-if [ "${reuse:-no}" = yes ]; then
-  say "reusing the retained ready candidate $new image=$image"
+done
+cand=""
+if [ -n "$reuse" ]; then
+  cand=$reuse
+  say "reusing the retained ready candidate $cand image=$image"
 else
+  for c in "$new" "$up"; do
+    case " $ready_list " in *" $c "*) ;; *) cand=$c; break ;; esac
+  done
+  if [ -z "$cand" ]; then
+    # Both names hold a ready connector: replace one, and the other keeps the tunnel up.
+    cand=$up
+    docker rm -f "$cand" >/dev/null 2>&1 || true
+  fi
   docker run -d --name "$cand" --restart unless-stopped --env-file "$envfile" "$image" "$@" >/dev/null
   say "started $cand image=$image edge=${edge:-default} protocol=${proto:-default}"
 fi
@@ -137,8 +154,10 @@ if [ -z "$cand_ip" ] || ! wait_ready "$cand_ip"; then
   exit 1
 fi
 say "$cand ready"
-# The new candidate is ready, so a retained one on another image is no longer needed.
-[ "$cand" = "$new" ] || docker rm -f "$new" >/dev/null 2>&1 || true
+# The candidate is ready, so every other retained candidate is obsolete.
+for c in "$new" "$up"; do
+  [ "$c" = "$cand" ] || docker rm -f "$c" >/dev/null 2>&1 || true
+done
 
 # Hand over: the candidate carries the tunnel while the final connector takes the stable port.
 docker stop "$name" >/dev/null
