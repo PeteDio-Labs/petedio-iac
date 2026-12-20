@@ -18,6 +18,7 @@
 #   scripts/lab-probe.sh ollama_ps        # models loaded in Ollama on CT 246: name, size, VRAM share, expiry
 #   scripts/lab-probe.sh schedule         # tracerr's scheduled search (MED-12): is it on, and what did its runs read and search
 #   scripts/lab-probe.sh health [service=pete-bot|lab-agent|llm-gateway]   # GET /health on 237; all three when none is named
+#   scripts/lab-probe.sh hippocampus   # GET /health on LXC 253 from 237 (CHG-0005): ok, journal and notes must all be true
 #   scripts/lab-probe.sh gateway [hours=1..72]   # llm-gateway on 237: unit state and its llm_call audit lines by caller, provider, result and error text (PET-964)
 #
 # WHAT RUNS. Each probe is a fixed command. The caller supplies values, never commands: every value
@@ -610,6 +611,29 @@ case "$PROBE" in
     echo "probe health: read ${#TARGETS[@]} service(s) on 237, $BAD not HTTP 200"
     [ "$BAD" = 0 ] || exit 1 ;;
 
+  hippocampus)
+    # Claude's home box on LXC 253 (CHG-0005, PET-1152): an independent read of its /health from 237 over the LAN,
+    # so the deploy play's own check is not the only proof. The address and port are fixed; the caller supplies nothing.
+    only
+    OUT="$(ssh -o ConnectTimeout=8 -o BatchMode=yes "$NODE" "pct exec 237 -- bash -s" <<'REMOTE'
+set -u
+exec 3<>/dev/tcp/192.168.50.253/8530 || { echo "HTTP none"; exit 4; }
+printf "GET /health HTTP/1.0\r\nHost: 192.168.50.253\r\nConnection: close\r\n\r\n" >&3
+RESP=$(timeout 20 cat <&3)
+CODE=$(printf "%s" "$RESP" | head -1 | cut -d" " -f2)
+printf "%s\n" "${RESP##*$'\r\n\r\n'}"
+echo "HTTP $CODE"
+REMOTE
+)" || OUT="HTTP none"
+    CODE="$(printf '%s\n' "$OUT" | sed -n 's/^HTTP //p' | tail -1)"
+    BODY="$(printf '%s\n' "$OUT" | grep -v '^HTTP ' | cut -c1-300)"
+    echo "--- hippocampus /health: HTTP ${CODE:-none}"
+    echo "$BODY"
+    FLAGS=0
+    for f in ok journal notes; do [[ "$BODY" =~ \"$f\"[[:space:]]*:[[:space:]]*true ]] && FLAGS=$((FLAGS+1)); done
+    echo "probe hippocampus: read 1 service on 253 from 237, HTTP ${CODE:-none}, $FLAGS of 3 flags true (ok, journal, notes)"
+    [ "${CODE:-}" = 200 ] && [ "$FLAGS" = 3 ] || exit 1 ;;
+
   gateway)
     only hours
     HRS="${KV[hours]:-24}"
@@ -665,5 +689,5 @@ case "$PROBE" in
     echo "probe schedule: env on=$ON, $RUNS run record(s) shown"
     [ "$ON" = 1 ] || exit 1 ;;
 
-  *) die "'$PROBE' is not a probe (journal, mtrace, media_ask, guests, health, backup_jobs, vzdump_log, node_tasks, ollama_ps, prometheus, guest_unit, schedule, gateway, vault_audit, loki_hosts, loki_top)" ;;
+  *) die "'$PROBE' is not a probe (journal, mtrace, media_ask, guests, health, backup_jobs, vzdump_log, node_tasks, ollama_ps, prometheus, guest_unit, schedule, gateway, vault_audit, loki_hosts, loki_top, hippocampus)" ;;
 esac
