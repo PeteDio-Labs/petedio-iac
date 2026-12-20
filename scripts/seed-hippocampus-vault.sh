@@ -6,6 +6,7 @@
 #
 #   seed-hippocampus-vault.sh create    mint token_claude and token_tidy; refuses if either exists
 #   seed-hippocampus-vault.sh rotate    replace both
+#   seed-hippocampus-vault.sh add-search  add token_search (Recall's read-only caller, PET-1159); touches no other field
 #
 # No value reaches argv, stdout or stderr. Tokens go from openssl to Vault through a pipe, and
 # the script prints field names and the secret version. Then run scripts/deploy-hippocampus.sh.
@@ -21,9 +22,9 @@ KEYCHAIN_ITEM="${VAULT_TOKEN_KEYCHAIN_ITEM:-vault-root-token}"
 SECRET_PATH="kv/services/hippocampus"
 
 die() { printf 'ERROR: %s\n' "$*" >&2; exit 1; }
-[ $# -eq 1 ] || die "usage: $(basename "$0") create|rotate"
+[ $# -eq 1 ] || die "usage: $(basename "$0") create|rotate|add-search"
 ACTION="$1"
-case "$ACTION" in create|rotate) ;; *) die "usage: $(basename "$0") create|rotate" ;; esac
+case "$ACTION" in create|rotate|add-search) ;; *) die "usage: $(basename "$0") create|rotate|add-search" ;; esac
 
 for t in vault jq openssl; do command -v "$t" >/dev/null || die "$t not in PATH."; done
 if [ -z "${VAULT_TOKEN:-}" ]; then
@@ -41,6 +42,19 @@ if ! EXISTING="$(vault kv get -format=json "$SECRET_PATH" 2>"$ERRF")"; then
 fi
 has_data() { printf '%s' "$EXISTING" | jq -e '.data.data' >/dev/null 2>&1; }
 
+if [ "$ACTION" = "add-search" ]; then
+  has_data || die "$SECRET_PATH does not exist. Run create first."
+  printf '%s' "$EXISTING" | jq -e '.data.data.token_search' >/dev/null 2>&1 && die "token_search already exists. Rotate by hand if needed."
+  VERSION="$(printf '%s' "$EXISTING" | jq -r '.data.metadata.version')"
+  # kv patch changes only this field, with check-and-set on the version just read.
+  T3="$(openssl rand -hex 32 | tr -d '\n')"; export T3
+  RESULT="$(jq -n '{token_search: env.T3}' | vault kv patch -format=json "-cas=$VERSION" "$SECRET_PATH" -)"
+  unset T3
+  echo "version: $(printf '%s' "$RESULT" | jq -r '.data.version')"
+  vault kv get -format=json "$SECRET_PATH" | jq -r '.data.data | to_entries[] | "  \(.key): \(.value|length) characters"'
+  echo "Next: scripts/deploy-hippocampus.sh, then the petedio-search seed (it copies token_search)."
+  exit 0
+fi
 if has_data; then
   [ "$ACTION" = "rotate" ] || die "$SECRET_PATH already exists. Use rotate to replace the tokens."
   VERSION="$(printf '%s' "$EXISTING" | jq -r '.data.metadata.version')"
