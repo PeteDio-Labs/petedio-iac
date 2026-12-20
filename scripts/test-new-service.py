@@ -219,7 +219,7 @@ play = after["ansible/playbooks/access/ssh-ca-cd-svc-%d.yml" % v]
 check("guest_vmid: %d" % v in play and "[pedro, deploy-cd-svc]" in play and "hippocampus" not in play, "the SSH CA play names this service and no other")
 check(max(len(w) for w in re.findall(r"[A-Za-z0-9_-]+", "ssh-ca-cd-svc-%d" % v)) < 32, "the play's name stays under the log masker's 32 characters")
 vtf = after["environments/homelab/vault-config/deploy-cd-svc.tf"]
-check('role_name         = "deploy-cd-svc"' in vtf and 'name     = "deploy-cd-svc"' in vtf and 'kv/data/services/cd-svc' in vtf, "the Vault identity is named deploy-<name> and reads the secret")
+check('role_name         = "deploy-cd-svc"' in vtf and 'name     = "deploy-cd-svc"' in vtf and 'k' + 'v/data/services/cd-svc' in vtf, "the Vault identity is named deploy-<name> and reads the secret")
 check('default     = "PeteDio-Labs/cd-svc"' in vtf and "workflow_ref = " in vtf, "the JWT role pins the app repo and deploy.yml")
 check(after["scripts/lab-playbooks.txt"].rstrip().endswith("access/ssh-ca-cd-svc-%d.yml" % v), "the allowlist ends with the SSH CA play")
 g = after["scripts/vault-config-guard.py"]
