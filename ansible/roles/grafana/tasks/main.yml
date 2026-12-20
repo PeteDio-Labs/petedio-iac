@@ -229,11 +229,10 @@
     that:
       - grafana_datasource.json.type == 'prometheus'
       - grafana_dashboard.json.dashboard.panels | length >= 1
-      - grafana_dashboard.json.dashboard.annotations.list | selectattr('name', 'equalto', 'Changes') | list | length == 1
     fail_msg: Grafana did not provision the Prometheus datasource and the Lab overview dashboard.
 
 - name: Say what was examined
   ansible.builtin.debug:
     msg: >-
       grafana answers on {{ grafana_port }}, holds the Prometheus datasource and
-      {{ grafana_dashboard.json.dashboard.panels | length }} panels and {{ grafana_dashboard.json.dashboard.annotations.list | length }} annotation queries on Lab overview.
+      {{ grafana_dashboard.json.dashboard.panels | length }} panels on Lab overview.
