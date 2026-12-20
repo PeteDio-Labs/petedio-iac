@@ -59,4 +59,4 @@ villain/ultron.yml
 # reboot. The reboot is a Host step, because runner-232 is a guest of pve03. The second run installs the driver.
 proxmox/configure-pve03-gpu.yml
 # LXC 253 trusts the Vault SSH CA so the hippocampus repo deploy can log in (PET-1152). Installs sshd, writes the CA and one principal.
-access/configure-ssh-ca-hippocampus-253.yml
+access/ssh-ca-hippocampus-253.yml

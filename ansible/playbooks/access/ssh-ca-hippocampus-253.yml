@@ -1,8 +1,9 @@
 ---
-# access/configure-ssh-ca-hippocampus-253.yml — make hippocampus-253 trust the Vault SSH CA, through its node. (PET-1152)
+# access/ssh-ca-hippocampus-253.yml — make hippocampus-253 trust the Vault SSH CA, through its node. (PET-1152)
 #
-#   scripts/lab-action.sh playbook_apply access/configure-ssh-ca-hippocampus-253.yml   (lab-action.yml, lab-write tap)
+#   scripts/lab-action.sh playbook_apply access/ssh-ca-hippocampus-253.yml   (lab-action.yml, lab-write tap)
 #
+# The file name stays under 32 characters: lab-action.sh masks any longer word in its log and then misses its summary line.
 # WHY NOT roles/ssh-ca. That role connects to the guest over SSH, and hippocampus-253 trusts no CA
 # yet, so only the shared kv/iac/lxc-ssh key opens it. This play reaches the guest the way the
 # lab-runner certificate already reaches pve03: it logs in to the node as root and runs
