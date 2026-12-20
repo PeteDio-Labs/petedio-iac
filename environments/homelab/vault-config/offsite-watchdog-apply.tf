@@ -18,6 +18,10 @@
 resource "vault_policy" "deploy_offsite_watchdog" {
   name = "deploy-offsite-watchdog"
 
+  # The provider defaults an omitted allow_overwrite to true and plans it unknown on a create, which the
+  # protected apply guard refuses: a create must never overwrite a live policy of the same name.
+  allow_overwrite = false
+
   policy = <<-EOT
     path "kv/data/services/aws-watchdog" {
       capabilities = ["read"]
