@@ -44,9 +44,18 @@
     # The Debian 13 template may ship without a daemon. apt-get install is idempotent, and it
     # enables ssh.service. The output is read for the count only.
     - name: Install openssh-server in the guest
-      ansible.builtin.command: >-
-        pct exec {{ guest_vmid }} -- sh -c
-        'dpkg -s openssh-server >/dev/null 2>&1 && echo present || (apt-get update -q >/dev/null && DEBIAN_FRONTEND=noninteractive apt-get install -y -q openssh-server >/dev/null && echo installed)'
+      ansible.builtin.command:
+        argv:
+          - pct
+          - exec
+          - "{{ guest_vmid }}"
+          - --
+          - sh
+          - -c
+          - >-
+            dpkg -s openssh-server >/dev/null 2>&1 && echo present ||
+            (apt-get update -q >/dev/null &&
+            DEBIAN_FRONTEND=noninteractive apt-get install -y -q openssh-server >/dev/null && echo installed)
       register: sshd_install
       changed_when: sshd_install.stdout | trim == 'installed'
 
