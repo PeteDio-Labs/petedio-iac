@@ -39,7 +39,7 @@ case "$1" in
 esac
 exit 0
 D
-cat > "$tmp/bin/wget" <<'D'
+cat > "$tmp/bin/wget" <<'D'  # lint-ok: a stub that downloads nothing
 #!/bin/sh
 case "$*" in
   *172.17.0.9*) [ "${READY_CAND:-1}" = 1 ] || exit 1 ;;
@@ -47,7 +47,7 @@ case "$*" in
 esac
 echo '{"status":200,"readyConnections":4}'
 D
-chmod +x "$tmp/bin/docker" "$tmp/bin/wget"
+chmod +x "$tmp/bin/docker" "$tmp/bin/wget"  # lint-ok: marks the stub executable, downloads nothing
 export T="$tmp" PATH="$tmp/bin:$PATH" READY_SLEEP=0 READY_TRIES=2
 envfile="$tmp/etc/tunnel.env"
 img=cloudflare/cloudflared:2026.10.4
