@@ -290,6 +290,23 @@ rc, lines, st3 = m.evaluate(RULES, st2, query_fn=boom, post_fn=fake_post, mode="
                             backup_fn=lambda ts: False, event_fn=lambda *a: True)
 check("the store-down page goes out after the window", len(posts) == 1 and "answers no query" in posts[0], str(posts))
 
+# disk-fills-soon shape (PET-955). No PromQL engine runs here, so these cases pin the three choices that
+# quiet the rule, not its evaluation: a 24 h fit (a backup restart swing is a small part of it), a share-of-disk
+# guard in place of an absolute 20 GiB floor, and 12 runs. The alert's behaviour on real data is judged live.
+import re
+import yaml
+with open(os.path.join(ROOT, "ansible", "roles", "metric-alerts", "defaults", "main.yml")) as fh:
+    shipped = yaml.safe_load(fh)["metric_alerts_rules"]
+fills = [r for r in shipped if r["name"] == "disk-fills-soon"]
+check("disk-fills-soon is shipped once", len(fills) == 1, str(len(fills)))
+if fills:
+    r = fills[0]
+    e = r["expr"]
+    check("disk-fills-soon fits a 24 hour window", "[24h]" in e and "[6h]" not in e, e)
+    check("disk-fills-soon guards on a share of the disk, not 20 GiB",
+          re.search(r"node_filesystem_size_bytes", e) is not None and "20 * 1024" not in e and "< 0.25" in e, e)
+    check("disk-fills-soon needs 12 runs", r["for_runs"] == 12, str(r["for_runs"]))
+
 server.shutdown()
 
 print("\n%d failure(s)" % len(failures))
