@@ -5,7 +5,7 @@
 # from kv/services/hippocampus, signs a 30-minute SSH certificate for the deploy-hippocampus principal
 # and runs services/configure-hippocampus.yml against LXC 253. workflow_ref pins deploy.yml, the only
 # workflow in that repo that mints this role. Only 253 lists the principal in root's principals file
-# (access/configure-ssh-ca-hippocampus-253.yml), so the certificate opens that one host.
+# (access/ssh-ca-hippocampus-253.yml), so the certificate opens that one host.
 
 variable "hippocampus_repo" {
   description = "owner/repo whose CD mints the deploy-hippocampus JWT role (PET-1152)."
