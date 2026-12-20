@@ -1075,12 +1075,7 @@ def examine_protected(plan):
             if has_unknown(unknown.get("policy")) or has_unknown(unknown.get("name")):
                 why.append("the policy or its name is unknown until apply")
             else:
-                # The provider plans allow_overwrite as unknown on a create, and the first real runs
-                # (50533830194, 50575899380) refused every new policy for it. Unknown with nothing set in
-                # configuration is the provider's own default. A true value is still refused, and a name
-                # that a live policy already holds is judged as an upsert (name dedupe above).
-                why += unread_problems({k: v for k, v in after.items() if k != "allow_overwrite" or after.get(k)},
-                                       {"id", "name", "policy"}, {k: v for k, v in (unknown or {}).items() if k != "allow_overwrite"})
+                why += unread_problems(after, {"id", "name", "policy"}, unknown)
                 why += name_problems("policy name", [str(name or "")])
                 why += protected_policy_problems(after.get("policy"), name)
                 if name in ATTACH_GRANTS:
