@@ -27,7 +27,7 @@ The nightly backup ends by 03:15, and Plex's weekly backup holds Sunday 04:00, s
 |---|---|
 | A chosen guest has no archive under 30 hours | The node refuses to patch. One message. |
 | A dispatched run starts more than 20 minutes after its slot | It patches nothing, fails red and sends one message: its Kuma mute would be closing. |
-| A schedule run starts more than 20 minutes after its slot | It patches nothing and says nothing. GitHub starts schedule runs hours late as a rule, and Reflex's dispatch is the on-time start. A missed slot shows up as Reflex's miss message and as the Tuesday watch. |
+| A schedule run starts more than 20 minutes after its slot | It patches nothing and says nothing. GitHub starts schedule runs hours late as a rule, and Reflex's dispatch is the on-time start. Reflex's miss message covers a dispatch that failed while Reflex ran with a token. If Reflex is down or has no token, or GitHub accepts a dispatch that then waits more than 180 minutes for a runner, the first alert is the Tuesday watch. |
 | The patch step passes 28 minutes | It stops, because the runner certificate lasts 30 minutes. One message. |
 | A running guest on no line of `scripts/lab-window-batches.txt` | The play fails before any patch. Add the guest to the file. |
 | A chosen guest does not report, or one apt failure | `lab-window.py verify` fails and names the guest. One message. |

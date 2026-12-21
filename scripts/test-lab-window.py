@@ -66,6 +66,8 @@ def refuses(fn, *a):
 print("== plan: each schedule entry names one UTC hour, so the twin of a slot plans none")
 A8, A9, P9, P10, X8, X9 = "30 8 * * 6", "30 9 * * 6", "0 9 * * 6", "0 10 * * 6", "30 8 * * 1", "30 9 * * 1"
 # Winter (EST, UTC-5): 09:30 UTC is 04:30 ET. Summer (EDT, UTC-4): 08:30 UTC is 04:30 ET.
+check(lw.plan(utc("2026-12-14T03:00:00Z"), "30 9 * * 6")[0] == "none", "a Saturday entry that starts early on Monday patches nothing")
+check(lw.plan(utc("2026-12-14T09:31:00Z"), "30 9 * * 6")[0] == "none", "a Saturday entry that starts on Monday patches nothing")
 check(lw.plan(utc("2026-12-12T09:31:00Z"), A9)[0] == "apps", "winter Saturday: the 09:30 UTC entry is apps")
 check(lw.plan(utc("2026-12-12T08:31:00Z"), A8)[0] == "none", "winter Saturday: the 08:30 UTC twin is none (03:30 EST, the backup hour)")
 check(lw.plan(utc("2026-07-11T08:31:00Z"), A8)[0] == "apps", "summer Saturday: the 08:30 UTC entry is apps")
@@ -211,13 +213,14 @@ check(refuses(lw.verify, "apps", rows, log_for("apps").replace("Chosen: [", "Cho
 print("== the alert: exactly one message, no token")
 TOKEN = "tok-" + "x" * 40
 got = []
+OUTCOME = ["posted"]
 
 
 class H(http.server.BaseHTTPRequestHandler):
     def do_POST(self):
         n = int(self.headers.get("Content-Length", 0))
         got.append((self.headers.get("Authorization"), json.loads(self.rfile.read(n))))
-        self.send_response(200); self.end_headers(); self.wfile.write(b"{}")
+        self.send_response(200); self.end_headers(); self.wfile.write(json.dumps({"outcome": OUTCOME[0]}).encode())
 
     def log_message(self, *a):
         pass
@@ -247,6 +250,16 @@ env3 = dict(env, NOTIFY_URL="http://127.0.0.1:1/v1/post")
 p = subprocess.run([str(ROOT / "scripts/lab-window-notify.sh"), "apps", "failed", "u", str(logf)],
                    capture_output=True, text=True, env=env3)
 check(p.returncode != 0, "an unreachable endpoint fails the step, so a lost alert is red")
+
+OUTCOME[0] = "repeat"
+p = subprocess.run([str(ROOT / "scripts/lab-window-notify.sh"), "apps", "failed", "u", str(logf)],
+                   capture_output=True, text=True, env=env)
+check(p.returncode == 0 and "held as a repeat" in p.stdout, "a repeat is reported as held, not as sent")
+OUTCOME[0] = "recorded"
+p = subprocess.run([str(ROOT / "scripts/lab-window-notify.sh"), "apps", "failed", "u", str(logf)],
+                   capture_output=True, text=True, env=env)
+check(p.returncode != 0, "a recorded post sent no message, so the step fails red")
+OUTCOME[0] = "posted"
 
 # ---------------------------------------------------------------- watch
 print("== the watch: a missed window")
