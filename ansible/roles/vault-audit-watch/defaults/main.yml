@@ -98,6 +98,19 @@ vault_audit_watch_allowed:
 vault_audit_watch_announce:
   - "role:vault-protected-apply"
 
+# The quiet tier (PET-1099). A finding in this tier is still written to Loki and still reaches the
+# hub, as a digest post: no DM. Everything else pages. Pedro's rule is Discord only when it needs him,
+# and a receipt for a change he tapped does not. A watch that DMs on routine traffic gets muted.
+# `admin-apply` is the receipt for a protected apply he approved; the post lists what it wrote.
+vault_audit_watch_digest_rules:
+  - admin-apply
+# Root from these addresses, with no change ID, is a digest post and not a DM. Any other address
+# still pages. 192.168.50.4 is the Mac, where Pedro's own host steps run. A root request there that
+# nobody expects is still in Loki and the digest; scripts/mint-root-change-token.sh remains the
+# way to make a Mac step carry a change ID.
+vault_audit_watch_quiet_root_addresses:
+  - 192.168.50.4
+
 # Addresses Vault may hear from. A request from any other address is a finding. Empty turns the
 # rule off. Fill it from the first day of observe findings, not from a guess.
 vault_audit_watch_known_addresses: []

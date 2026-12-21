@@ -784,12 +784,12 @@ def push_events(findings, ts, env="lab", opener=urllib.request.urlopen):
     return True
 
 
-def post(text):
+def post(text, severity="page"):
     """Post one DM through curl, which reads the channel URL and the bot token from a config file.
     With a hub config present the post goes to the hub as a page, keyed by what the findings say."""
     if os.path.exists(HUB_CURL):
         body = json.dumps({"from": "vault-audit-watch@" + socket.gethostname(), "message": text[:MAX_DM],
-                           "severity": "page", "key": HUB_KEY["key"]})
+                           "severity": severity, "key": HUB_KEY["key"]})
         # -f makes a refused token or a down hub a non-zero exit, so the window stays unread and repeats.
         cmd = ["curl", "-sS", "-f", "-m", "10", "-o", "/dev/null", "-K", HUB_CURL,
                "-H", "Content-Type: application/json", "-d", body]
@@ -797,6 +797,22 @@ def post(text):
     cmd = ["curl", "-sS", "-f", "-m", "10", "-o", "/dev/null", "-K", DISCORD_CURL,
            "-H", "Content-Type: application/json", "-d", json.dumps({"content": text})]
     return subprocess.run(cmd, check=False).returncode == 0
+
+
+def post_digest(text):
+    """The quiet tier: the hub records the post and folds it into the digest, with no DM. Without a
+    hub config there is no digest, so the post falls back to a DM rather than vanish."""
+    return post(text, "digest")
+
+
+def quiet(f, rules):
+    """True when a finding belongs in the digest and not in a DM (PET-1099).
+
+    Both tiers are opt-in lists in rules.json, so a rules file without them pages everything, as before.
+    A digest finding is still written to Loki as an event, and the hub keeps the digest post."""
+    if f["rule"] in (rules.get("digest_rules") or []):
+        return True
+    return f["rule"] == "root-token" and f.get("addr") in (rules.get("quiet_root_addresses") or [])
 
 
 def dm_text(findings, summary):
@@ -838,7 +854,7 @@ def line_key(ts, line):
     return hashlib.sha256(("%d %s" % (ts, line)).encode("utf-8", "surrogatepass")).hexdigest()[:20]
 
 
-def run(rules, state, now, mode, read=loki_range, post_fn=post, event_fn=push_events, commit=True):
+def run(rules, state, now, mode, read=loki_range, post_fn=post, event_fn=push_events, commit=True, digest_fn=None):
     """One pass. Returns (exit_code, summary, findings, new_state).
 
     A run reads forward from the cursor to LAG behind now, then looks back one silence limit
@@ -1054,12 +1070,17 @@ def run(rules, state, now, mode, read=loki_range, post_fn=post, event_fn=push_ev
     # A root-change finding is recorded in Loki above, with its change ID, and stays out of the page
     # and the exit code.
     loud = [f for f in findings if f["rule"] != "root-change"]
-    if loud and mode == "page":
+    soft = [f for f in loud if quiet(f, rules)]
+    loud = [f for f in loud if not quiet(f, rules)]
+    if mode == "page":
         note = "" if delivered else "; the findings could NOT be written to Loki, so read journalctl -u vault-audit-watch on metrics-240"
-        HUB_KEY["key"] = "vault-audit-watch:" + hashlib.sha256("\n".join(sorted(
-            "%s|%s|%s|%s|%s" % (f.get("rule"), f.get("caller", ""), f.get("op", ""), f.get("path", ""), f.get("addr", ""))
-            for f in loud)).encode()).hexdigest()[:16]
-        delivered = post_fn(dm_text(loud, summary + note)) and delivered
+        for group, send, tier in ((loud, post_fn, "page"), (soft, digest_fn or post_fn, "digest")):
+            if not group:
+                continue
+            HUB_KEY["key"] = "vault-audit-watch:" + tier + ":" + hashlib.sha256("\n".join(sorted(
+                "%s|%s|%s|%s|%s" % (f.get("rule"), f.get("caller", ""), f.get("op", ""), f.get("path", ""), f.get("addr", ""))
+                for f in group)).encode()).hexdigest()[:16]
+            delivered = send(dm_text(group, summary + note)) and delivered
     if findings and not delivered:
         # Keep the cursor and the seen set, so the same lines are judged and reported again.
         # Pin the cursor on a first run too, or the first window would slide past these lines.
@@ -1082,7 +1103,7 @@ def main(argv):
     if state is None or not isinstance(state, dict):
         # No file is a first run. A file that does not parse is a gap somebody should hear about.
         state = {"state_lost": True} if os.path.exists(STATE) else {}
-    code, summary, findings, new = run(rules, state, time.time(), rules.get("mode") or "observe", commit=not check)
+    code, summary, findings, new = run(rules, state, time.time(), rules.get("mode") or "observe", commit=not check, digest_fn=post_digest)
     for f in findings:
         print("FINDING " + text_of(f))
     print(summary)
