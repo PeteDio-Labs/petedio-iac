@@ -58,6 +58,23 @@ mark_stopped() { mkdir -p "$(dirname "$STOPPED")" && date +%s > "$STOPPED"; }
 now=$(state)
 MARKERS=/var/lib/staging-power
 
+# wake_sites [NAME...] — tell each named site, or every site when none is named, it is on, so one that shows its placeholder forgets its
+# live build and the next sync rebuilds it. A box that was just started needs a few seconds before
+# `pct exec` answers, so this retries for WAKE_WAIT_S seconds. A failure exits non-zero, with the
+# clock markers already written, so a repeat run finishes the job.
+WAKE_WAIT_S=60
+wake_sites() {
+  waited=0
+  until pct exec "$VMID" -- /usr/local/sbin/staging-site list >/dev/null 2>&1; do
+    if [ "$waited" -ge "$WAKE_WAIT_S" ]; then
+      echo "staging-power: $NAME did not answer for $WAKE_WAIT_S s, so its sites were not switched on." >&2; exit 7
+    fi
+    sleep 2; waited=$((waited + 2))
+  done
+  [ "$#" -gt 0 ] || set -- $(pct exec "$VMID" -- /usr/local/sbin/staging-site list)
+  for n in "$@"; do pct exec "$VMID" -- /usr/local/sbin/staging-site on "$n"; done
+}
+
 case "$cmd" in
   status) ;;
   sites)
@@ -83,6 +100,7 @@ case "$cmd" in
   site-on)
     if [ "$now" != running ]; then pct start "$VMID"; rm -f "$STOPPED"; fi
     mkdir -p "$MARKERS" && date +%s > "$MARKERS/site-$site"
+    wake_sites "$site"
     echo "$NAME: site $site on"; exit 0 ;;
   site-off)
     [ "$now" = running ] || { echo "staging-power: $NAME is not running, so $site cannot be set to its placeholder." >&2; exit 4; }
@@ -122,7 +140,8 @@ case "$cmd" in
   start)
     if [ "$now" != running ]; then pct start "$VMID"; fi
     rm -f "$STOPPED"
-    mkdir -p "$MARKERS" && date +%s > "$MARKERS/manual-start" ;;
+    mkdir -p "$MARKERS" && date +%s > "$MARKERS/manual-start"
+    wake_sites ;;
   stop) if [ "$now" = running ]; then pct shutdown "$VMID" --timeout 90; mark_stopped; fi; rm -f "$MARKERS/manual-start" ;;
   # reap is the box's own timer (staging-reap.timer, every 2 minutes). It stops a running box when no
   # site's clock has time left, so the box never waits for a GitHub schedule run to stop it. A site's

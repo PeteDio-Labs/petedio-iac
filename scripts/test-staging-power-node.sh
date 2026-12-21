@@ -6,7 +6,7 @@ here=$(cd "$(dirname "$0")/.." && pwd)
 tmp=$(mktemp -d); trap 'rm -rf "$tmp"' EXIT
 mkdir "$tmp/bin"
 # Rewrite the record path into the temp dir; everything else runs as shipped.
-sed -e "s#/var/lib/staging-power#$tmp/state#g" -e "s#^LOCK_WAIT_S=60#LOCK_WAIT_S=1#" "$here/ansible/playbooks/files/staging-power-node.sh" > "$tmp/node.sh"
+sed -e "s#/var/lib/staging-power#$tmp/state#g" -e "s#^LOCK_WAIT_S=60#LOCK_WAIT_S=1#" -e "s#^WAKE_WAIT_S=60#WAKE_WAIT_S=0#" "$here/ansible/playbooks/files/staging-power-node.sh" > "$tmp/node.sh"
 cat > "$tmp/bin/pct" <<'F'
 #!/bin/sh
 case "$1" in
@@ -24,6 +24,7 @@ case "$1" in
   list) [ ! -e "$FAKE/listfail" ] || exit 1; printf 'portfolio\ndashboard\n' ;;
   shown) cat "$FAKE/links/$2" 2>/dev/null || echo idle ;;
   off) mkdir -p "$FAKE/links"; echo idle > "$FAKE/links/$2" ;;
+  on) mkdir -p "$FAKE/links"; echo "$2" >> "$FAKE/onlog" ;;
 esac
 F
 chmod +x "$tmp/staging-site"
@@ -181,5 +182,17 @@ check "stop removes the box clock" "$([ -e "$tmp/state/manual-start" ] && echo k
 echo running > "$tmp/pctstate"; run start >/dev/null; run teardown >/dev/null
 check "teardown removes the box clock" "$([ -e "$tmp/state/manual-start" ] && echo kept || echo gone)" gone
 
-echo "examined 43 cells"
+# site-on and start tell the box's sites they are on, so an idle site forgets its live build.
+rm -f "$tmp/onlog"; echo running > "$tmp/pctstate"
+run "site-on portfolio" >/dev/null
+check "site-on tells the site it is on" "$(cat "$tmp/onlog")" portfolio
+rm -f "$tmp/onlog"; echo stopped > "$tmp/pctstate"
+run start >/dev/null
+check "start tells every site it is on" "$(tr '\n' ' ' < "$tmp/onlog")" "portfolio dashboard "
+rm -f "$tmp/onlog"; : > "$tmp/listfail"
+if run "site-on portfolio" >/dev/null 2>&1; then r=ok; else r=$?; fi
+check "site-on exits 7 when the box never answers" "$r" 7
+rm -f "$tmp/listfail"
+
+echo "examined 46 cells"
 exit $fail
