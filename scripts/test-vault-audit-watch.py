@@ -508,7 +508,7 @@ got = w.evaluate([w.parse(line("update", p, padm)) for p in ("sys/policies/acl/ 
                                                              "sys/policies/acl/a%20b", "auth/jwt-github/role/x\ty")], RULES_A)[0]
 check("a privileged write to a name with a space or any character outside a plain name is a finding, because Vault trims the name",
       [f["rule"] for f in got] == ["privileged-write"] * 4, got)
-# The quiet tier (PET-1099): digest rules and quiet root addresses go to the digest, everything else pages.
+# The quiet tier (PET-1027): digest rules and quiet root addresses go to the digest, everything else pages.
 def tier(lines, rules):
     pages, digests = [], []
     w.run(rules, {}, 1_800_000_000.0, "page", read=reader(lines), post_fn=lambda t: pages.append(t) or True,

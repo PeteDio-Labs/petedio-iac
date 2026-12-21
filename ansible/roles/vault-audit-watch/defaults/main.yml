@@ -98,12 +98,13 @@ vault_audit_watch_allowed:
 vault_audit_watch_announce:
   - "role:vault-protected-apply"
 
-# The quiet tier (PET-1099). A finding in this tier is still written to Loki and still reaches the
+# The quiet tier (PET-1027). A finding in this tier is still written to Loki and still reaches the
 # hub, as a digest post: no DM. Everything else pages. Pedro's rule is Discord only when it needs him,
 # and a receipt for a change he tapped does not. A watch that DMs on routine traffic gets muted.
-# `admin-apply` is the receipt for a protected apply he approved; the post lists what it wrote.
-vault_audit_watch_digest_rules:
-  - admin-apply
+# `admin-apply` stays out: the tapped token can write outside the approved plan, and this DM is the
+# independent receipt Pedro compares with the plan (docs/runbooks/vault-protected-apply.md). Add a
+# rule here only once a trusted comparison can tell a planned write from an unplanned one.
+vault_audit_watch_digest_rules: []
 # Root from these addresses, with no change ID, is a digest post and not a DM. Empty: all root pages.
 # 192.168.50.4 is pete-pi-1 (the witness and runner), not the Mac, and its root use is unexplained,
 # so it stays out of this list until the pi1 investigation names its caller.

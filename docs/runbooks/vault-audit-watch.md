@@ -30,7 +30,7 @@ anyone on that host can edit it, and the file device on 223 stays as the record 
 | `overflow` | More than 50,000 lines in one window. The watch judges what it read and resumes there on the next run. |
 | `unparsed` | Lines looked like audit entries and did not parse as audit JSON, so nobody checked them. The shipper's redaction can break a line. So can a cut line that arrives without its other part. |
 
-## Who gets a DM (PET-1099)
+## Who gets a DM (PET-1027)
 
 A DM is for a finding that needs you. A finding in the quiet tier goes to Loki and to the hub as a
 `digest` post, which the hub records with no DM. Claude reads it through `lab_catch_up` and
@@ -38,7 +38,8 @@ A DM is for a finding that needs you. A finding in the quiet tier goes to Loki a
 
 | Finding | Tier |
 |---|---|
-| `admin-apply` (`vault_audit_watch_digest_rules`) | digest: the receipt for a protected apply you tapped |
+| A rule in `vault_audit_watch_digest_rules` (empty) | digest |
+| `admin-apply` | DM: it is the receipt you compare with the plan, and the tapped token can write outside the plan |
 | `root-token` from an address in `vault_audit_watch_quiet_root_addresses` (empty) | digest |
 | `root-token` from any other address, including 192.168.50.4 (pete-pi-1, unexplained) | DM |
 | `privileged-write`, `unknown-address`, `silence`, `overflow`, `unparsed`, a read failure | DM |

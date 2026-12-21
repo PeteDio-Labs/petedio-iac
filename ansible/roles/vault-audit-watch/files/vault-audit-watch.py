@@ -806,7 +806,7 @@ def post_digest(text):
 
 
 def quiet(f, rules):
-    """True when a finding belongs in the digest and not in a DM (PET-1099).
+    """True when a finding belongs in the digest and not in a DM (PET-1027).
 
     Both tiers are opt-in lists in rules.json, so a rules file without them pages everything, as before.
     A digest finding is still written to Loki as an event, and the hub keeps the digest post."""
