@@ -110,7 +110,10 @@
 - name: Flush handlers so the units exist before they are enabled
   ansible.builtin.meta: flush_handlers
 
+# Check mode skips this: the unit files above are only simulated there, so systemd has no
+# automata-hunt@ timer to find (playbook_check 50917405394 failed on it).
 - name: Enable one nightly timer per card
+  when: not ansible_check_mode
   ansible.builtin.systemd_service:
     name: "automata-hunt@{{ item.name }}.timer"
     enabled: true

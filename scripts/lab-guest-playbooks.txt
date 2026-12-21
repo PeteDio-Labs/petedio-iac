@@ -18,3 +18,4 @@ ollama/ollama-models.yml ollama
 observability/configure-log-shipping.yml media_dash
 ollama/configure-automata-hunt-246.yml ollama
 services/configure-warehouse.yml warehouse
+ollama/configure-gpu-metrics-246.yml ollama

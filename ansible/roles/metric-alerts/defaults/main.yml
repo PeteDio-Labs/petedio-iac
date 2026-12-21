@@ -242,6 +242,53 @@ metric_alerts_rules:
     summary: "Nothing reads code-ide-251's CPU, so ide-cpu-sustained reads green over an empty series"
     expr: 'absent(node_cpu_seconds_total{instance="192.168.50.251:9100",mode="idle"})'
     for_runs: 3
+  # Thalamus, the model gateway (PET-1083, CHG-0002). roles/prometheus scrapes it on 237:9091. The laptop (PETE-AI)
+  # lane is not in lane-down: a laptop that is off is a quiet state, because the 246 lanes serve.
+  # gateway-down reads the scrape; the unread rule stops that and the rules below from reading green over nothing.
+  - name: thalamus-down
+    severity: page
+    summary: "The Thalamus gateway on 237 does not answer its metrics scrape, so model calls may be failing"
+    expr: 'up{job="thalamus"} == 0'
+    for_runs: 2
+  - name: thalamus-unread
+    severity: page
+    summary: "Nothing reads Thalamus's metrics, so its lane and spend rules read green over an empty series"
+    expr: 'absent(thalamus_up{job="thalamus"})'
+    for_runs: 3
+  - name: thalamus-no-lane-up
+    severity: page
+    summary: "No Ollama lane answers, so Qwen calls fail until one returns. Read thalamus_lane_up in Grafana"
+    expr: '(sum(thalamus_lane_up) or vector(0)) == 0 and on() thalamus_up{job="thalamus"} == 1'
+    for_runs: 2
+  - name: thalamus-lane-down
+    summary: "A card on ollama-246 does not answer /api/version (lane label). The other lanes serve, so this is a digest line"
+    expr: 'thalamus_lane_up{lane!="laptop"} == 0'
+    for_runs: 3
+  # The GPU pool sits in coding mode while a coder lease is open, which leaves the boost lane to the coder. Over an
+  # hour means a lease that never closes or a mode forced and forgotten, and Qwen then runs on the floor lanes only.
+  # PET-1076. roles/nvidia-gpu-metrics writes the series on ollama-246 every 30 seconds, and only a good read
+  # moves nvidia_smi_last_ok_timestamp_seconds. Deploy it before these rules, or gpu-metrics-unread fires at once.
+  - name: gpu-metrics-stale
+    summary: "The GPU metrics on ollama-246 have not had a good read in 10 minutes, so temperature and VRAM panels show old numbers"
+    expr: 'time() - nvidia_smi_last_ok_timestamp_seconds > 600'
+    for_runs: 2
+  - name: gpu-metrics-unread
+    summary: "Nothing reads the GPU metrics on ollama-246, so the stale and hot rules read green over an empty series"
+    expr: 'absent(nvidia_smi_last_ok_timestamp_seconds)'
+    for_runs: 3
+  - name: gpu-hot
+    summary: "A GPU on ollama-246 has been at 85 degrees or more for 15 minutes"
+    expr: 'nvidia_smi_temperature_gpu >= 85'
+    for_runs: 3
+  - name: thalamus-coding-stuck
+    summary: "The GPU pool has been in coding mode for over an hour. Check for a forced mode (POST /v1/mode auto hands it back)"
+    expr: 'thalamus_coding_mode == 1 and time() - thalamus_coding_mode_since_timestamp_seconds > 3600'
+    for_runs: 1
+  - name: thalamus-hosted-spend-80
+    severity: page
+    summary: "Hosted model spend is over 80 percent of the monthly cap. At the cap, hosted calls are refused"
+    expr: 'thalamus_hosted_cap_usd > 0 and thalamus_hosted_spend_usd / thalamus_hosted_cap_usd > 0.8'
+    for_runs: 1
   # Without this, a stopped exporter or an empty config reads green: no probe series, no offenders.
   # `up == 0` is the exporter failing to answer a scrape. `absent` is no probe series at all.
   - name: probes-unread

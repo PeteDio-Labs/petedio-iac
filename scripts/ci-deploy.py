@@ -356,7 +356,11 @@ def run_ansible(spec: dict, workdir: pathlib.Path) -> None:
     script = (
         "apt-get update -q >/dev/null && apt-get install -y -q openssh-client >/dev/null && "
         f"pip install -q 'ansible-core=={ANSIBLE_CORE}' && "
-        "ansible-galaxy collection install -r requirements.yml && "
+        # galaxy.ansible.com answered 502 twice in the first six deploys (PET-927): try three times.
+        "{ n=0; until ansible-galaxy collection install -r requirements.yml; do "
+        "n=$((n+1)); [ $n -ge 3 ] && { echo \"galaxy install failed after $n attempts\"; exit 1; }; "
+        "echo \"galaxy install attempt $n failed, retrying in $((n*10))s\"; sleep $((n*10)); done; "
+        "echo \"galaxy install: succeeded after $((n+1)) attempt(s)\"; } && "
         f"echo '--- targets ---' && ansible-playbook -i inventory/ {play} --list-hosts && echo '--- targets end ---' && "
         f"exec ansible-playbook -i inventory/ {play} -e @/ci/extra.json "
         f"-e ansible_user={spec.get('ssh_user', 'root')} -e ansible_ssh_private_key_file=/ci/key"

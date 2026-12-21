@@ -68,3 +68,5 @@ base/disable-printing.yml
 ollama/configure-automata-hunt-246.yml
 # The log warehouse host on LXC 254 (PET-1203): Kafka and ClickHouse, loopback only. It runs no check_mode: false task and places no credential.
 services/configure-warehouse.yml
+# GPU temperature, VRAM and power from CT 246 as node-exporter textfile metrics (PET-1076).
+ollama/configure-gpu-metrics-246.yml

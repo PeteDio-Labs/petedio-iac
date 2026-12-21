@@ -259,6 +259,10 @@
       laptop=http://192.168.50.182:11434|qwen3-gpu:14b"
     # The audit pushes straight to Loki, so shipping does not depend on Alloy's journal filter on 237.
     llm_gateway_loki_url: http://192.168.50.240:3100/loki/api/v1/push
+    # Prometheus metrics (PET-1079) on their own listener, so the API stays on loopback. It serves only /metrics:
+    # counts, caller names and lane names, no text and no credential. The metrics host (240) scrapes it.
+    llm_gateway_metrics_port: 9091
+    llm_gateway_metrics_bind: 192.168.50.237
     # The hosted Anthropic lanes (llm-gateway#5) switch on only when the deploy passes BOTH halves of the gateway's
     # Vault login. The gateway then reads the key from kv/services/anthropic itself, at run time.
     llm_gateway_vault_addr: https://192.168.50.223:8200
@@ -1124,6 +1128,18 @@
           retries: 10
           delay: 2
           until: llm_gateway_health.status is defined and llm_gateway_health.status == 200
+          when: not ansible_check_mode
+
+        # PET-1079. A gateway build without the listener ignores LLM_METRICS_PORT and serves nothing there, so ask for the
+        # metrics and require the lane series, not only a 200. Prometheus on 240 scrapes this port.
+        - name: Check that llm-gateway serves its metrics with a lane series
+          ansible.builtin.uri:
+            url: "http://{{ llm_gateway_metrics_bind }}:{{ llm_gateway_metrics_port }}/metrics"
+            return_content: true
+          register: llm_gateway_metrics
+          retries: 5
+          delay: 2
+          until: llm_gateway_metrics.status is defined and llm_gateway_metrics.status == 200 and 'thalamus_lane_up{' in llm_gateway_metrics.content
           when: not ansible_check_mode
 
     # The daily CVE check (PET-770) reads the file observability/collect-cve-inventory.yml writes. Switching it on
