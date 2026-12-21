@@ -329,7 +329,9 @@ def main(argv: list[str]) -> int:
             print(f"staging-power status: examined the node only. {state}")
             return 0
         if mode in ("start", "stop"):
-            if (mode == "start") == running:
+            # A forced start always runs, even on a running box: start-manual is idempotent, and a repeat
+            # finishes a start whose site wake failed before the box clock was written.
+            if mode == "stop" and not running:
                 print(f"staging-power {mode}: examined the node only. {state}. Nothing to do.")
                 return 0
             # A forced start has no site marker, so the node writes a box clock and wakes every site.
