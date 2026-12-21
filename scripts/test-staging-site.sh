@@ -22,7 +22,10 @@ check "on forgets the live build of an idle site" "$([ -e "$tmp/a/live-sha" ] &&
 sh "$tmp/staging-site" off other >/dev/null
 sh "$tmp/staging-site" on other >/dev/null
 check "on removes live-sha256 too" "$([ -e "$tmp/b/live-sha256" ] && echo kept || echo gone)" gone
+rm -f "$tmp/a/current"; printf abc > "$tmp/a/live-sha"
+sh "$tmp/staging-site" on portfolio >/dev/null
+check "on treats a missing current link as idle" "$([ -e "$tmp/a/live-sha" ] && echo kept || echo gone)" gone
 if sh "$tmp/staging-site" on nosuch >/dev/null 2>&1; then r=ran; else r=refused; fi
 check "an unknown site is refused" "$r" refused
-echo "examined 7 cells"
+echo "examined 8 cells"
 exit $fail

@@ -40,10 +40,11 @@ case "$cmd" in
     # portfolio, live-sha256 for the dashboard). A site on its placeholder keeps that record, so an
     # expired site stays idle while the box runs. Switching it on removes the record, so the next
     # sync publishes the build again.
-    if [ "$(readlink "$base/current")" = "$base/releases/placeholder" ]; then
+    # A missing or dangling current link also counts as idle, so the site can rebuild.
+    if [ "$(readlink "$base/current" || true)" != "$base/releases/placeholder" ] && [ -e "$base/current" ]; then
+      echo "staging-site: $name on, already serving"
+    else
       rm -f "$base/live-sha" "$base/live-sha256"
       echo "staging-site: $name on, live build forgotten"
-    else
-      echo "staging-site: $name on, already serving"
     fi ;;
 esac
