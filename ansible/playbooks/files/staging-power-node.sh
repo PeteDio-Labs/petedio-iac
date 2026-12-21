@@ -71,7 +71,11 @@ wake_sites() {
     fi
     sleep 2; waited=$((waited + 2))
   done
-  [ "$#" -gt 0 ] || set -- $(pct exec "$VMID" -- /usr/local/sbin/staging-site list)
+  if [ "$#" -eq 0 ]; then
+    all=$(pct exec "$VMID" -- /usr/local/sbin/staging-site list)
+    # shellcheck disable=SC2086 # site names hold no whitespace; staging-sites.json keeps them [a-z0-9-]
+    set -- $all
+  fi
   for n in "$@"; do pct exec "$VMID" -- /usr/local/sbin/staging-site on "$n"; done
 }
 
