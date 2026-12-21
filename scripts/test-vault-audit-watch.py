@@ -533,6 +533,31 @@ check("one run with both tiers sends one page and one digest", len(pg) == 1 and 
 pg, dg = tier([line("read", "kv/data/x", addr="192.168.50.4", **root)], RULES_A)
 check("rules with no quiet tier page as before", len(pg) == 1 and not dg, (pg, dg))
 check("the rules file carries the quiet tier", "digest_rules:" in open(os.path.join(ROLE, "tasks", "main.yml")).read())
+
+# Repeat window (PET-1027).
+def windowed(batches, rules, state=None):
+    pages, digests, st = [], [], dict(state or {})
+    for now, lines in batches:
+        _, _, _, st = w.run(rules, st, now, "page", read=reader(lines), post_fn=lambda t: pages.append(t) or True,
+                            event_fn=lambda f, t: True, digest_fn=lambda t: digests.append(t) or True)[:4]
+    return pages, digests, st
+
+
+RULES_W = dict(RULES_A, known_addresses=[], repeat_rules=["root-token"], repeat_window_seconds=14400)
+t0 = 1_800_000_000.0
+r4 = lambda a: line("read", "kv/data/x", addr=a, **root)  # noqa: E731
+pg, dg, st = windowed([(t0, [r4("192.168.50.4")]), (t0 + 1800, [r4("192.168.50.4")])], RULES_W)
+check("the same root finding pages once inside the window and goes to the digest the second time", len(pg) == 1 and len(dg) == 1, (pg, dg))
+pg, dg, st = windowed([(t0, [r4("192.168.50.4")]), (t0 + 1800, [r4("192.168.50.9")])], RULES_W)
+check("root from a new address pages at once", len(pg) == 2 and not dg, (pg, dg))
+pg, dg, st = windowed([(t0, [r4("192.168.50.4")]), (t0 + 15000, [r4("192.168.50.4")])], RULES_W)
+check("the same root finding pages again after the window", len(pg) == 2 and not dg, (pg, dg))
+pg, dg, st = windowed([(t0, [r4("192.168.50.4")]), (t0 + 1800, [line("update", "sys/auth/userpass", padm)])], RULES_W)
+check("a different finding type pages inside the window", len(pg) == 2, (pg, dg))
+pg, dg, st = windowed([(t0, [r4("192.168.50.4")]), (t0 + 1800, [r4("192.168.50.4")])], dict(RULES_W, repeat_window_seconds=0))
+check("a zero window pages every time", len(pg) == 2 and not dg, (pg, dg))
+check("the window state passes the state check", w.sound(st).get("paged") is not None or not st.get("paged"), st)
+check("the rules file carries the repeat window", "repeat_window_seconds:" in open(os.path.join(ROLE, "tasks", "main.yml")).read())
 check("the rules file carries the announce list", "announce:" in open(os.path.join(ROLE, "tasks", "main.yml")).read())
 
 

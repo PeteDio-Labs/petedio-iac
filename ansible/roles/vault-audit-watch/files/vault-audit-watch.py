@@ -61,6 +61,7 @@ DISCORD_CURL = os.environ.get("VAULT_AUDIT_WATCH_DISCORD", "/etc/metric-alerts/d
 # of the same key for six hours and can be read through the lab MCP. Without it the DM goes straight
 # to Discord, as before.
 HUB_CURL = os.environ.get("VAULT_AUDIT_WATCH_HUB", "/etc/metric-alerts/hub.curl")
+PAGED_MAX = 1000  # findings the repeat window remembers
 HUB_KEY = {"key": "vault-audit-watch"}  # set per run from the findings, so a new finding is a new key
 PAGE_SIZE = 2000
 MAX_LINES = 50000       # lines a run. More than that is its own finding.
@@ -815,6 +816,12 @@ def quiet(f, rules):
     return f["rule"] == "root-token" and f.get("addr") in (rules.get("quiet_root_addresses") or [])
 
 
+def finding_key(f):
+    """What makes two findings the same one for the repeat window: the rule, caller, operation, path and address."""
+    return hashlib.sha256(("%s|%s|%s|%s|%s" % (f.get("rule"), f.get("caller", ""), f.get("op", ""), f.get("path", ""),
+                                               f.get("addr", ""))).encode()).hexdigest()[:20]
+
+
 def dm_text(findings, summary):
     lines = ["**Vault audit watch**: %d finding%s" % (len(findings), "" if len(findings) == 1 else "s")]
     for f in findings:
@@ -844,6 +851,8 @@ def sound(state):
           and (seen is None or (isinstance(seen, dict) and all(num(v) for v in seen.values())))
           and (state.get("closed") is None or (isinstance(state["closed"], dict) and len(state["closed"]) <= 10 * CLOSED_KEEP
                                               and all(isinstance(k, str) and num(v) for k, v in state["closed"].items())))
+          and (state.get("paged") is None or (isinstance(state["paged"], dict) and len(state["paged"]) <= PAGED_MAX
+                                             and all(isinstance(k, str) and num(v) for k, v in state["paged"].items())))
           and (state.get("exempt") is None or (isinstance(state["exempt"], list) and len(state["exempt"]) <= 10 * EXEMPT_MAX
                                               and all(isinstance(e, dict) and isinstance(e.get("chg"), str) and isinstance(e.get("addr"), str)
                                                       and num(e.get("ts")) for e in state["exempt"]))))
@@ -1072,6 +1081,14 @@ def run(rules, state, now, mode, read=loki_range, post_fn=post, event_fn=push_ev
     loud = [f for f in findings if f["rule"] != "root-change"]
     soft = [f for f in loud if quiet(f, rules)]
     loud = [f for f in loud if not quiet(f, rules)]
+    # Repeat window: a finding in repeat_rules that already paged inside the window goes to the digest.
+    # A different address, caller, operation or path is a different finding and pages at once.
+    window = float(rules.get("repeat_window_seconds") or 0)
+    repeat = set(rules.get("repeat_rules") or [])
+    paged = {k: v for k, v in (state.get("paged") or {}).items() if now - v < window} if window and repeat else {}
+    held = [f for f in loud if f["rule"] in repeat and finding_key(f) in paged] if paged else []
+    loud = [f for f in loud if f not in held]
+    soft = soft + held
     if mode == "page":
         note = "" if delivered else "; the findings could NOT be written to Loki, so read journalctl -u vault-audit-watch on metrics-240"
         for group, send, tier in ((loud, post_fn, "page"), (soft, digest_fn or post_fn, "digest")):
@@ -1081,6 +1098,11 @@ def run(rules, state, now, mode, read=loki_range, post_fn=post, event_fn=push_ev
                 "%s|%s|%s|%s|%s" % (f.get("rule"), f.get("caller", ""), f.get("op", ""), f.get("path", ""), f.get("addr", ""))
                 for f in group)).encode()).hexdigest()[:16]
             delivered = send(dm_text(group, summary + note)) and delivered
+        if window and repeat and delivered:
+            for f in loud:
+                if f["rule"] in repeat:
+                    paged[finding_key(f)] = now
+        new["paged"] = dict(sorted(paged.items(), key=lambda kv: kv[1])[-PAGED_MAX:])
     if findings and not delivered:
         # Keep the cursor and the seen set, so the same lines are judged and reported again.
         # Pin the cursor on a first run too, or the first window would slide past these lines.

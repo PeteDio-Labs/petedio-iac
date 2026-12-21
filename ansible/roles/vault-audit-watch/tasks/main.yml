@@ -24,6 +24,8 @@
       allowed: "{{ vault_audit_watch_allowed }}"
       announce: "{{ vault_audit_watch_announce }}"
       known_addresses: "{{ vault_audit_watch_known_addresses }}"
+      repeat_rules: "{{ vault_audit_watch_repeat_rules }}"
+      repeat_window_seconds: "{{ vault_audit_watch_repeat_window_seconds | int }}"
       digest_rules: "{{ vault_audit_watch_digest_rules }}"
       quiet_root_addresses: "{{ vault_audit_watch_quiet_root_addresses }}"
       root_changes: "{{ vault_audit_watch_root_changes }}"

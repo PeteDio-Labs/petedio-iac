@@ -44,6 +44,11 @@ A DM is for a finding that needs you. A finding in the quiet tier goes to Loki a
 | `root-token` from any other address, including 192.168.50.4 (pete-pi-1, unexplained) | DM |
 | `privileged-write`, `unknown-address`, `silence`, `overflow`, `unparsed`, a read failure | DM |
 
+A `root-token` finding also has a repeat window (`vault_audit_watch_repeat_window_seconds`, four
+hours). The first DM for a rule, caller, operation, path and address pages. The same finding inside the
+window goes to the digest, and the next DM comes when the window ends. A different address pages at
+once. The watch keeps the window in its state file, so a state reset pages again.
+
 To make a root step quiet and attributable, mint its token with
 `scripts/mint-root-change-token.sh`, so the request carries a change ID.
 
