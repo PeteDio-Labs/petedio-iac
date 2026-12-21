@@ -8,7 +8,8 @@ lab_digest_qbit_url: "http://192.168.50.21:8080"
 lab_digest_kuma_db: "/opt/uptime-kuma/data/kuma.db"
 lab_digest_output: "/var/lib/lab-digest/digest.md"
 lab_digest_user: "pedro"
-lab_digest_on_calendar: "*-*-* 07:30:00"
+# 12:30 UTC is 07:30 Eastern in winter and 08:30 in summer (PET-989: the Pi runs UTC).
+lab_digest_on_calendar: "*-*-* 12:30:00 UTC"
 
 # ------------------------------------------------------------ serving it ----
 # The digest used to be written and never read. Serving it read-only on the LAN
