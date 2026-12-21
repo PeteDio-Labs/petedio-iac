@@ -89,7 +89,7 @@ routine = [line("update", "sys/policies/acl/deploy-metrics", apply), line("updat
 code, summary, findings, new, posts, events = go(routine)
 check("routine traffic raises nothing and posts nothing", code == 0 and not findings and not posts, findings)
 check("the summary says what was read", "read 6 lines" in summary and "3 privileged writes" in summary, summary)
-check("the cursor stops a minute behind now after a clean run", new["cursor_ns"] == int((1_800_000_000.0 - w.LAG) * 1e9))
+check("the cursor stops LAG seconds behind now after a clean run", new["cursor_ns"] == int((1_800_000_000.0 - w.LAG) * 1e9))
 
 for name, text in (
     ("the apply role writing a policy outside its names", line("update", "sys/policies/acl/breakglass", apply)),

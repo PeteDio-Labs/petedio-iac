@@ -120,8 +120,10 @@
     # The scheduled reports (PET-701). They read GitHub as the desk's App and Plane with
     # pete_bot_plane_api_key (scripts/seed-pete-bot-plane-key.sh). Without both, the reports
     # stay off, so a deploy before the seed changes nothing.
+    # `skills` left this list on 2026-12-21: the desk App got HTTP 404 listing its pull requests, which
+    # marked every audit INCOMPLETE. The skills live in petedio-workspace.
     pete_bot_reports_repos: "petedio-iac,petedio-workspace,petedio-vault,petedio-pm,reflex,\
-      petedio-media-control,petedio-media-iac,skills"
+      petedio-media-control,petedio-media-iac"
     # Written by observability/collect-cve-inventory.yml. The directory is root:pete-bot 0750, so the unit's
     # Group= reads it, and ProtectSystem=strict leaves it readable.
     pete_bot_cve_snapshot: /var/lib/cve-inventory/cve-inventory.json
@@ -263,7 +265,8 @@
     llm_gateway_vault_ca_file: /etc/llm-gateway/vault-ca.pem
     llm_gateway_vault_role_id_file: /etc/llm-gateway/vault-role-id
     llm_gateway_vault_secret_id_file: /etc/llm-gateway/vault-secret-id
-    llm_gateway_anthropic_monthly_cap_usd: 100
+    # Pedro set $50 a month on 2026-12-21 (CHG-0012). The gateway reads spend back from Loki at start, so a restart keeps it.
+    llm_gateway_anthropic_monthly_cap_usd: 50
     llm_gateway_anthropic_enabled: >-
       {{ (llm_gateway_ready | bool)
          and (llm_gateway_vault_role_id | default('') | trim | length > 0)

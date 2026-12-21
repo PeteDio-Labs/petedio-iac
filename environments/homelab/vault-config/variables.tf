@@ -58,6 +58,7 @@ variable "plane_repos" {
     "petedio-media-control"  = "1358823831" # migrated to the id form; new in PET-355
     "petedio-search"         = "1390098254" # PET-526
     "petedio-pm"             = "1418397634" # the Plane desk drain mints its key here
+    "callosum"               = "1418397634" # petedio-pm's new name: same repo id, so both names bind until the rename is read back
   }
 }
 

@@ -301,6 +301,8 @@ resource "vault_jwt_auth_backend_role" "tracker_ci" {
     sub = join(",", [
       "repo:PeteDio-Labs/petedio-pm:ref:refs/heads/main",
       "repo:PeteDio-Labs@${var.github_org_id}/petedio-pm@${var.github_repo_id_pm}:ref:refs/heads/main",
+      "repo:PeteDio-Labs/callosum:ref:refs/heads/main",
+      "repo:PeteDio-Labs@${var.github_org_id}/callosum@${var.github_repo_id_pm}:ref:refs/heads/main",
     ])
   }
   token_policies = [vault_policy.tracker_ci.name]

@@ -126,7 +126,7 @@ KV_READS = {
 ORG = "PeteDio-Labs"
 ALLOWED_REPOS = {"PeteDio-Labs/petedio-iac"}
 ROLE_PINS = {
-    "deploy-tracker": {"PeteDio-Labs/petedio-pm"},
+    "deploy-tracker": {"PeteDio-Labs/petedio-pm", "PeteDio-Labs/callosum"},  # both names while petedio-pm is renamed
     # Claude's home deploys from its own repository (PET-1152).
     "deploy-hippocampus": {"PeteDio-Labs/hippocampus"},
     "deploy-media-plan": {"PeteDio-Labs/petedio-media-iac"},
