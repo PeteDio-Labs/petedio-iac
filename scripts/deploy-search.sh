@@ -43,6 +43,8 @@ file -b "$SRC/dist/petedio-search" | grep -q '^ELF 64-bit.*x86-64' \
 ls -lh "$SRC/dist/petedio-search"
 
 step "Reading $SECRET_PATH and $APP_PATH"
+# The extra-vars file is JSON, which Ansible reads as YAML. Writing it needs only the standard
+# library: Homebrew's python3 ships without PyYAML.
 TMP="$(mktemp -d)"; trap 'rm -rf "$TMP"' EXIT
 umask 077
 vault kv get -format=json "$SECRET_PATH" >"$TMP/search.json"
@@ -58,7 +60,7 @@ fi
 # legacy token_<caller> field.
 "$REPO_ROOT/scripts/internal-callers.sh" search "$TMP/internal.json"
 python3 -c '
-import json, sys, yaml
+import json, sys
 d = json.load(open(sys.argv[2]))["data"]["data"]
 app = json.load(open(sys.argv[3]))["data"]["data"]
 missing = [f for f in ("app_id", "installation_id", "app_pem") if not app.get(f)]
@@ -70,7 +72,7 @@ if not callers:
     sys.exit("kv/services/search has no token_<name> field: run scripts/search-secrets.sh create claude.")
 if not d.get("plane_api_key"):
     print("  no plane_api_key: the service indexes the vault and the digest, and skips Plane.")
-yaml.safe_dump({
+json.dump({
     "search_github_app_id": app["app_id"],
     "search_github_app_installation_id": app["installation_id"],
     "search_github_app_pem": app["app_pem"],
@@ -79,12 +81,12 @@ yaml.safe_dump({
     "search_hippocampus_token": open(sys.argv[5]).read().strip(),
 }, open(sys.argv[1], "w"))
 print("  callers: " + ", ".join(sorted(callers)))
-' "$TMP/extra.yml" "$TMP/search.json" "$TMP/app.json" "$TMP/internal.json" "$TMP/hippocampus.token"
+' "$TMP/extra.json" "$TMP/search.json" "$TMP/app.json" "$TMP/internal.json" "$TMP/hippocampus.token"
 rm -f "$TMP/search.json" "$TMP/app.json" "$TMP/internal.json" "$TMP/hippocampus.token"
 
 step "Running configure-search.yml"
 cd "$REPO_ROOT/ansible"
 ansible-playbook playbooks/configure-search.yml \
   -e search_binary_src="$SRC/dist/petedio-search" \
-  -e "@$TMP/extra.yml" \
+  -e "@$TMP/extra.json" \
   "$@"
