@@ -52,7 +52,7 @@ if [ "$ACTION" = "add-search" ]; then
   unset T3
   echo "version: $(printf '%s' "$RESULT" | jq -r '.data.version')"
   vault kv get -format=json "$SECRET_PATH" | jq -r '.data.data | to_entries[] | "  \(.key): \(.value|length) characters"'
-  echo "Next: scripts/deploy-hippocampus.sh, then the petedio-search seed (it copies token_search)."
+  echo "Next: scripts/deploy-hippocampus.sh (installs the caller on 253), then scripts/deploy-search.sh (hands Recall the same token)."
   exit 0
 fi
 if has_data; then

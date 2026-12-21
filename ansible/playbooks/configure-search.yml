@@ -73,6 +73,11 @@
     # Controller path to the compiled binary. scripts/deploy-search.sh sets it.
     search_binary_src: "{{ lookup('env', 'HOME') }}/petedio/search/dist/petedio-search"
     search_plane_api_key: ""
+    # Claude's journal and notes on Hippocampus (CHG-0005, PET-1159). The token is the read-only `search` caller
+    # (kv/services/hippocampus field token_search); blank leaves the journal source skipped. The service refuses
+    # that caller the private `pedro` notes.
+    search_hippocampus_url: "http://192.168.50.253:8530"
+    search_hippocampus_token: ""
 
   pre_tasks:
     - name: Assert the bind is a real address
@@ -94,6 +99,7 @@
           - search_caller_tokens.keys() | reject('match', '^[a-z0-9-]+$') | list | length == 0
           - search_caller_tokens.values() | reject('match', '\\A[A-Za-z0-9_-]+\\Z') | list | length == 0
           - search_plane_api_key is match('\\A[A-Za-z0-9_-]*\\Z')
+          - search_hippocampus_token is match('\\A[A-Za-z0-9_-]*\\Z')
         fail_msg: >-
           Missing or malformed secret extra-vars. Run scripts/deploy-search.sh, which
           resolves them from Vault (kv/services/search and

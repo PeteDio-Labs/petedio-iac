@@ -47,6 +47,13 @@ TMP="$(mktemp -d)"; trap 'rm -rf "$TMP"' EXIT
 umask 077
 vault kv get -format=json "$SECRET_PATH" >"$TMP/search.json"
 vault kv get -format=json "$APP_PATH" >"$TMP/app.json"
+# Optional: the read-only `search` caller for Claude's journal (CHG-0005). Absent until seed-hippocampus-vault.sh add-search has run.
+if vault kv get -field=token_search kv/services/hippocampus >"$TMP/hippocampus.token" 2>/dev/null; then
+  echo "  hippocampus: token_search present, so the journal source is on"
+else
+  : >"$TMP/hippocampus.token"
+  echo "  hippocampus: no token_search, so the journal source stays off"
+fi
 # Callers the key manager minted (kv/callers/internal/search-<caller>, PET-978) win over a
 # legacy token_<caller> field.
 "$REPO_ROOT/scripts/internal-callers.sh" search "$TMP/internal.json"
@@ -69,10 +76,11 @@ yaml.safe_dump({
     "search_github_app_pem": app["app_pem"],
     "search_caller_tokens": callers,
     "search_plane_api_key": d.get("plane_api_key", ""),
+    "search_hippocampus_token": open(sys.argv[5]).read().strip(),
 }, open(sys.argv[1], "w"))
 print("  callers: " + ", ".join(sorted(callers)))
-' "$TMP/extra.yml" "$TMP/search.json" "$TMP/app.json" "$TMP/internal.json"
-rm -f "$TMP/search.json" "$TMP/app.json" "$TMP/internal.json"
+' "$TMP/extra.yml" "$TMP/search.json" "$TMP/app.json" "$TMP/internal.json" "$TMP/hippocampus.token"
+rm -f "$TMP/search.json" "$TMP/app.json" "$TMP/internal.json" "$TMP/hippocampus.token"
 
 step "Running configure-search.yml"
 cd "$REPO_ROOT/ansible"
