@@ -63,3 +63,5 @@ access/ssh-ca-hippocampus-253.yml
 ollama/ollama-models.yml
 # Ships each host's journal to Loki (PET-709, PET-1175 adds Pulse). An apply reaches the nodes and media_dash only (the group in lab-guest-playbooks.txt); each host proves its path with a canary warning.
 observability/configure-log-shipping.yml
+# Masks cups on pve03. Its one command task only reads and is marked.
+base/disable-printing.yml

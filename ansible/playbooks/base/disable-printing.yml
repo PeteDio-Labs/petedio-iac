@@ -1,0 +1,14 @@
+---
+# base/disable-printing.yml — mask the print stack on pve03.
+#
+#   ansible-playbook playbooks/base/disable-printing.yml --check
+#   ansible-playbook playbooks/base/disable-printing.yml
+#
+# cups.service on pve03 fails to start every 90 seconds and fills the log digest. The role masks
+# the units. Reverse it with `systemctl unmask cups.service cups.socket cups.path cups-browsed.service` on the node.
+
+- name: Mask the print stack on pve03
+  hosts: pve03
+  become: true
+  roles:
+    - no-printing

@@ -115,3 +115,34 @@
       {{ media_storage_pools | map(attribute='name') | join(', ') }} online.
       Verify setgid inheritance with:
       touch {{ media_storage_pools[1].mount }}/.gidtest && ls -lan {{ media_storage_pools[1].mount }}/.gidtest
+
+# The NFS role this one replaced left media-share-check on pve02. It tests that /mnt/media is an
+# NFS mount, which is false now that the pools are local, so it failed every five minutes and
+# logged 288 errors in a day. The unit has no job left.
+- name: Look for the leftover NFS health check
+  ansible.builtin.stat:
+    path: /etc/systemd/system/media-share-check.timer
+  register: media_storage_old_check
+
+- name: Stop and disable the leftover NFS health check
+  ansible.builtin.systemd_service:
+    name: media-share-check.timer
+    state: stopped
+    enabled: false
+  when: media_storage_old_check.stat.exists
+
+- name: Remove the leftover NFS health check files
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: absent
+  loop:
+    - /etc/systemd/system/media-share-check.timer
+    - /etc/systemd/system/media-share-check.service
+    - /usr/local/sbin/media-share-check.sh
+  notify: Reload systemd for zpool-autoclear
+
+- name: Clear the failed state of the leftover health check
+  ansible.builtin.command: systemctl reset-failed media-share-check.service
+  changed_when: false
+  failed_when: false
+  when: media_storage_old_check.stat.exists
