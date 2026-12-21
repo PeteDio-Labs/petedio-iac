@@ -104,6 +104,7 @@ eq(sp.newest_asset_time({"assets": [{"updated_at": "2026-11-14T10:00:00Z"}, {"up
 import contextlib, io
 words = []
 state = {"v": "staging-249: running"}
+sp.shutil.which = lambda tool: "/usr/bin/" + tool
 sp.node = lambda word, workdir: (words.append(word), state["v"])[1]
 def forced(mode):
     words.clear()
