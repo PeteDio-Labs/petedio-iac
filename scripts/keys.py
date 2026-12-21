@@ -146,6 +146,29 @@ def validate(data: dict) -> tuple[list[str], dict[str, dict]]:
     return problems, by_name
 
 
+# The consumer of an internal key: the service that holds the key and the workflow that redeploys it
+# (PET-997). Flat fields, so scripts/internal-names.py still reads the file with the standard library.
+# consumer_field names the number in the health JSON that holds the Vault version the service loaded.
+CONSUMER_FIELDS = ("consumer_repo", "consumer_workflow", "consumer_health_url", "consumer_field")
+CONSUMER_RE = {
+    "consumer_repo": re.compile(r"^[A-Za-z0-9][A-Za-z0-9-]{0,38}/[A-Za-z0-9._-]{1,100}$"),
+    "consumer_workflow": re.compile(r"^[a-z0-9][a-z0-9._-]{0,60}\.ya?ml$"),
+    "consumer_health_url": re.compile(r"^https?://[A-Za-z0-9.-]+(:\d{1,5})?(/[A-Za-z0-9._~/-]*)?$"),
+    "consumer_field": re.compile(r"^[a-z][a-z0-9_]{0,40}$"),
+}
+
+
+def consumer_problems(entry: dict) -> list[str]:
+    """All four consumer fields or none; each must match its pattern."""
+    have = [f for f in CONSUMER_FIELDS if f in entry]
+    if not have:
+        return []
+    out = [f"{f} is missing (a consumer needs all of {', '.join(CONSUMER_FIELDS)})" for f in CONSUMER_FIELDS if f not in entry]
+    out += [f"{f} {entry[f]!r} does not match {CONSUMER_RE[f].pattern}" for f in have
+            if not (isinstance(entry[f], str) and CONSUMER_RE[f].fullmatch(entry[f]))]
+    return out
+
+
 def validate_internals(data: dict, agent_names: set[str]) -> tuple[list[str], dict[str, dict]]:
     """Return (problems, internals by name). An internal key has an owner and no Cloudflare token."""
     problems: list[str] = []
@@ -159,9 +182,10 @@ def validate_internals(data: dict, agent_names: set[str]) -> tuple[list[str], di
             problems.append(f"internal {i!r}: must be a mapping")
             continue
         n, owner = i.get("name"), i.get("owner")
-        extra = set(i) - {"name", "owner", "note"}
+        extra = set(i) - {"name", "owner", "note"} - set(CONSUMER_FIELDS)
         if extra:
             problems.append(f"internal {n}: unknown field(s) {sorted(extra)}")
+        problems += [f"internal {n}: {p}" for p in consumer_problems(i)]
         if not isinstance(n, str) or not NAME_RE.fullmatch(n):
             problems.append(f"internal {n!r}: name must match {NAME_RE.pattern}")
             continue
@@ -437,8 +461,27 @@ def expiry_of_new(cf: "Cloudflare", t: dict, name: str) -> str:
 UNKNOWN_EXPIRY: list[str] = []
 
 
+# Internal keys minted in this run that name no consumer (PET-997). Nothing proves the service picked
+# the new value up, so the run stays red and says to redeploy by hand.
+NO_CONSUMER: list[str] = []
+
+
+def note_mint(name: str, entry: dict, version: int) -> None:
+    """Print the spec scripts/keys-verify.ts reads, or remember that the key has no consumer. No value."""
+    if all(f in entry for f in CONSUMER_FIELDS):
+        spec = {"name": name, "version": version, **{f[len("consumer_"):]: entry[f] for f in CONSUMER_FIELDS}}
+        print("verify-consumer " + json.dumps(spec, sort_keys=True))
+    else:
+        NO_CONSUMER.append(name)
+
+
 def finish(rc: int) -> int:
-    """Exit non-zero when a token was stored with no expiry, so the run shows red."""
+    """Exit non-zero when a token was stored with no expiry, or an internal key has no consumer to prove."""
+    if rc == 0 and NO_CONSUMER:
+        print(f"keys: FAILED: minted {len(NO_CONSUMER)} internal key(s) with no consumer in callers.yml "
+              f"({', '.join(NO_CONSUMER)}). Nothing proves the service loaded the new value: redeploy it by hand, "
+              "then add the consumer_* fields so the next run proves it.")
+        return 1
     if rc == 0 and UNKNOWN_EXPIRY:
         print(f"keys: FAILED: stored {len(UNKNOWN_EXPIRY)} tokens with no expiry ({', '.join(UNKNOWN_EXPIRY)}). "
               "Read the date in the Cloudflare dashboard and dispatch action=renew for each.")
@@ -485,7 +528,8 @@ def cmd_rotate_internal(name: str, expect: str) -> int:
     print(f"keys rotate: internal key {name} replaced, Vault version {version}, expires in "
           f"{INTERNAL_TTL.days} days. The old value stops working when the service redeploys with the new "
           f"one: redeploy {name}'s consumer now. Tell {internals[name]['owner']}.")
-    return 0
+    note_mint(name, internals[name], version)
+    return finish(0)
 
 
 # ------------------------------------------------------------------------------------- plan/sync
@@ -662,6 +706,7 @@ def cmd_sync(expect: str) -> int:
                 raise
             created += 1
             print(f"audit: create internal {name} owner {internals[name]['owner']} {_who()} Vault version {version}")
+            note_mint(name, internals[name], version)
         elif verb == "revoke-internal":
             vault.destroy(name, INTERNAL_PREFIX)
             revoked += 1
