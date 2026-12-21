@@ -6,7 +6,7 @@
 #   * datastore_id and target_node force REPLACEMENT if changed later. pve03 uses `local`.
 #   * `features` is not set here. API tokens cannot set it: roles/lxc-features does, then the
 #     operator restarts the container (docs/GOTCHAS.md).
-#   * The plan for a new module says "1 to add". Read it, and stop on any destroy.
+#   * The plan adds two resources: the container and its `proxmox_pool_membership.lxc["warehouse"]`. Stop on any destroy.
 
 module "warehouse" {
   source = "../../modules/proxmox-lxc"
