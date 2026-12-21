@@ -3,7 +3,7 @@
 #
 # The Vault SSH role fixes this script as the certificate's command (vault-config/staging-power.tf),
 # so the caller's own command arrives in SSH_ORIGINAL_COMMAND. Only these words pass: status,
-# clock, start, stop, teardown, reap, sites, and site-on, site-off and site-reset with one site name.
+# clock, start, start-manual, stop, teardown, reap, sites, and site-on, site-off and site-reset with one site name.
 # They act on container 249 and nothing else, and only while that container is still named
 # staging-249, so a reused VMID is never touched.
 #
@@ -19,14 +19,14 @@ cmd="${SSH_ORIGINAL_COMMAND:-}"
 
 site=""
 case "$cmd" in
-  status | clock | start | stop | teardown | reap | sites) ;;
+  status | clock | start | start-manual | stop | teardown | reap | sites) ;;
   "site-on "* | "site-off "* | "site-reset "*)
     site="${cmd#* }"
     cmd="${cmd%% *}"
     case "$site" in
       "" | *[!a-z0-9-]* | *" "*) echo "staging-power: refused site name '$site'." >&2; exit 2 ;;
     esac ;;
-  *) echo "staging-power: refused '$cmd'. Only status, clock, start, stop, teardown, reap, sites, site-on, site-off and site-reset are allowed." >&2; exit 2 ;;
+  *) echo "staging-power: refused '$cmd'. Only status, clock, start, start-manual, stop, teardown, reap, sites, site-on, site-off and site-reset are allowed." >&2; exit 2 ;;
 esac
 
 if ! pct config "$VMID" 2>/dev/null | grep -qx "hostname: $NAME"; then
@@ -103,8 +103,10 @@ case "$cmd" in
   # a stopped box that no later run would start.
   site-on)
     if [ "$now" != running ]; then pct start "$VMID"; rm -f "$STOPPED"; fi
-    mkdir -p "$MARKERS" && date +%s > "$MARKERS/site-$site"
+    # The site forgets its old build before its clock starts. A failed wake exits 7 with no new
+    # marker, so the next automatic run still sees a site that needs switching on.
     wake_sites "$site"
+    mkdir -p "$MARKERS" && date +%s > "$MARKERS/site-$site"
     echo "$NAME: site $site on"; exit 0 ;;
   site-off)
     [ "$now" = running ] || { echo "staging-power: $NAME is not running, so $site cannot be set to its placeholder." >&2; exit 4; }
@@ -138,14 +140,17 @@ case "$cmd" in
     fi
     echo "$NAME: $now $epoch"
     exit 0 ;;
-  # start writes a box-wide clock, manual-start, which reap counts like a site clock. A forced start
-  # has no site marker, so without it reap stops the box once the start grace ends. A site-on later
-  # writes its own marker, and stop and teardown remove this one.
-  start)
+  # start only starts the box. staging-power.py's automatic mode uses it, then switches on the sites
+  # it chose with site-on, so a site it left idle keeps its placeholder.
+  start) if [ "$now" != running ]; then pct start "$VMID"; fi; rm -f "$STOPPED" ;;
+  # start-manual is a forced start (staging-power.py start). It has no site marker to lean on, so it
+  # writes a box-wide clock, manual-start, which reap counts like a site clock, and it switches every
+  # site on. stop and teardown remove the clock.
+  start-manual)
     if [ "$now" != running ]; then pct start "$VMID"; fi
     rm -f "$STOPPED"
-    mkdir -p "$MARKERS" && date +%s > "$MARKERS/manual-start"
-    wake_sites ;;
+    wake_sites
+    mkdir -p "$MARKERS" && date +%s > "$MARKERS/manual-start" ;;
   stop) if [ "$now" = running ]; then pct shutdown "$VMID" --timeout 90; mark_stopped; fi; rm -f "$MARKERS/manual-start" ;;
   # reap is the box's own timer (staging-reap.timer, every 2 minutes). It stops a running box when no
   # site's clock has time left, so the box never waits for a GitHub schedule run to stop it. A site's

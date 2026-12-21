@@ -170,8 +170,8 @@ rm -f "$tmp/listfail"
 
 # A forced start keeps the box through reap: it writes a clock that reap counts.
 echo stopped > "$tmp/pctstate"; rm -f "$tmp/state"/site-* "$tmp/state/manual-start"
-run start >/dev/null
-check "start writes a box clock" "$([ -s "$tmp/state/manual-start" ] && echo yes)" yes
+run start-manual >/dev/null
+check "start-manual writes a box clock" "$([ -s "$tmp/state/manual-start" ] && echo yes)" yes
 ago 3600 > "$tmp/ts"
 out=$(run reap)
 check "reap keeps a manually started box" "$(cat "$tmp/pctstate")" running
@@ -179,7 +179,7 @@ case "$out" in *"1 of 1 site clock(s) have time left"*) r=ok ;; *) r="$out" ;; e
 check "and counts the box clock" "$r" ok
 run stop >/dev/null
 check "stop removes the box clock" "$([ -e "$tmp/state/manual-start" ] && echo kept || echo gone)" gone
-echo running > "$tmp/pctstate"; run start >/dev/null; run teardown >/dev/null
+echo running > "$tmp/pctstate"; run start-manual >/dev/null; run teardown >/dev/null
 check "teardown removes the box clock" "$([ -e "$tmp/state/manual-start" ] && echo kept || echo gone)" gone
 
 # site-on and start tell the box's sites they are on, so an idle site forgets its live build.
@@ -187,12 +187,20 @@ rm -f "$tmp/onlog"; echo running > "$tmp/pctstate"
 run "site-on portfolio" >/dev/null
 check "site-on tells the site it is on" "$(cat "$tmp/onlog")" portfolio
 rm -f "$tmp/onlog"; echo stopped > "$tmp/pctstate"
-run start >/dev/null
-check "start tells every site it is on" "$(tr '\n' ' ' < "$tmp/onlog")" "portfolio dashboard "
+run start-manual >/dev/null
+check "start-manual tells every site it is on" "$(tr '\n' ' ' < "$tmp/onlog")" "portfolio dashboard "
+# A cold automatic start with one fresh site and one expired site: start, then site-on for the fresh one.
+rm -f "$tmp/onlog" "$tmp/state/manual-start"; echo stopped > "$tmp/pctstate"
+run start >/dev/null; run "site-on portfolio" >/dev/null
+check "an automatic start wakes only the chosen site" "$(tr '\n' ' ' < "$tmp/onlog")" "portfolio "
+check "and writes no box clock" "$([ -e "$tmp/state/manual-start" ] && echo kept || echo gone)" gone
 rm -f "$tmp/onlog"; : > "$tmp/listfail"
 if run "site-on portfolio" >/dev/null 2>&1; then r=ok; else r=$?; fi
 check "site-on exits 7 when the box never answers" "$r" 7
+rm -f "$tmp/state/site-portfolio"
+: > "$tmp/listfail"; run "site-on portfolio" >/dev/null 2>&1 || true
+check "a failed wake leaves no new clock, so the next automatic run retries" "$([ -e "$tmp/state/site-portfolio" ] && echo kept || echo gone)" gone
 rm -f "$tmp/listfail"
 
-echo "examined 46 cells"
+echo "examined 49 cells"
 exit $fail

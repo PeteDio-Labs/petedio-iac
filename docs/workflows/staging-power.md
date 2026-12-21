@@ -20,6 +20,7 @@ Source: `.github/workflows/staging-power.yml`
 
 - A site's clock has time left while its marker is under 24 hours old. A missing or unreadable marker counts as no time.
 - A box started in the last 10 minutes is kept, because `staging-power` writes the marker just after it starts the box.
+- A forced `start` (`mode=start`) writes a box clock, `manual-start`, that `reap` counts like a site clock, and switches every site on. `auto` starts the box with no clock and switches on only the sites it chose.
 - A running box with no readable start time is kept and `reap` exits 5.
 - Each run prints how many clocks it examined. Read the journal with `journalctl -u staging-reap` on pve03.
 
