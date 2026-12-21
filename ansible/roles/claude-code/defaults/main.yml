@@ -9,9 +9,9 @@
 claude_user: claude
 claude_home: "/home/{{ claude_user }}"
 
-# Timezone for the session user — feeds ~/.claude/settings.json `env.TZ` so timestamps in
-# a session match the lab rather than UTC.
-claude_timezone: America/Chicago
+# Timezone for the session user: feeds ~/.claude/settings.json `env.TZ`. It matches the lab,
+# which runs UTC since PET-989.
+claude_timezone: Etc/UTC
 
 # --- The workspace ------------------------------------------------------------------
 # MIRRORS the petedio-workspace layout: a workspace root with the child repos cloned into

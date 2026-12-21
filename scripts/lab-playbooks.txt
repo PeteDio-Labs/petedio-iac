@@ -66,3 +66,5 @@ observability/configure-log-shipping.yml
 # Masks cups on pve03. Its one command task only reads and is marked.
 base/disable-printing.yml
 ollama/configure-automata-hunt-246.yml
+# GPU temperature, VRAM and power from CT 246 as node-exporter textfile metrics (PET-1076).
+ollama/configure-gpu-metrics-246.yml

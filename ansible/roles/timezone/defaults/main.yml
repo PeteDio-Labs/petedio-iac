@@ -14,7 +14,12 @@
 # Split timezones also make correlating logs across guests during an incident
 # needlessly hard, which is exactly when you can least afford it.
 
-timezone_name: America/New_York
+# DECIDED 2026-12-06 (Pedro, petedio-workspace#227, PET-989): every host and guest runs UTC.
+# Claude converts a time to Eastern when it reports to Pedro. This reverses the 2026-08-31
+# choice of America/New_York recorded above. The Plex Butler window moves with it:
+# 02:00-05:00 ET is 07:00-10:00 UTC, so set ButlerStartHour 7 and ButlerEndHour 10 on both
+# Plex servers.
+timezone_name: Etc/UTC
 
 # Guests are reached through the node rather than over SSH on purpose: they are
 # split across two repos' inventories and several are in neither, so iterating
