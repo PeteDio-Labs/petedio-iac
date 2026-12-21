@@ -60,3 +60,4 @@ villain/ultron.yml
 proxmox/configure-pve03-gpu.yml
 # LXC 253 trusts the Vault SSH CA so the hippocampus repo deploy can log in (PET-1152). Installs sshd, writes the CA and one principal.
 access/ssh-ca-hippocampus-253.yml
+ollama/ollama-models.yml

@@ -12,3 +12,5 @@
 # secret on the runner cannot run here, because the runner holds none.
 # authentik is left off: its static connection in inventory/hosts.yml already uses pct, and its plays target pve03.
 base/guest-reach.yml runner:runner_write:vault:postgres:plane:minio:ollama
+# Pulls and warms the Ollama models on ollama-246 (PET-1065). Reads and pulls; places no credential.
+ollama/ollama-models.yml ollama
