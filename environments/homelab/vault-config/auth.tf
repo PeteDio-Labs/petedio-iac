@@ -50,6 +50,20 @@ resource "vault_approle_auth_backend_role" "ansible_247" {
   token_bound_cidrs     = ["192.168.50.247/32"]
 }
 
+# The PET-771 collector on 237 signs `inventory-read` certificates and nothing else. The role is
+# bound to 237's /32 for both the secret_id and the token, like ansible-247. 237 holds no vault
+# CLI, so scripts/seed-collector-237-approle.sh proves the login with curl.
+resource "vault_approle_auth_backend_role" "ssh_collector_237" {
+  backend               = vault_auth_backend.approle.path
+  role_name             = "ssh-collector-237"
+  token_policies        = [vault_policy.ssh_sign_inventory_read.name]
+  token_ttl             = 600
+  token_max_ttl         = 1800
+  secret_id_ttl         = var.approle_secret_id_ttl
+  secret_id_bound_cidrs = ["192.168.50.237/32"]
+  token_bound_cidrs     = ["192.168.50.237/32"]
+}
+
 # Local Terraform role → terraform policy.
 resource "vault_approle_auth_backend_role" "terraform_local" {
   backend        = vault_auth_backend.approle.path
