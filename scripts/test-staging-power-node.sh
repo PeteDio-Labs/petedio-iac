@@ -192,7 +192,8 @@ check "start-manual tells every site it is on" "$(tr '\n' ' ' < "$tmp/onlog")" "
 rm -f "$tmp/onlog" "$tmp/state"/site-*; echo stopped > "$tmp/pctstate"
 run start >/dev/null; run "site-on portfolio" >/dev/null
 check "an automatic start wakes only the chosen site" "$(tr '\n' ' ' < "$tmp/onlog")" "portfolio "
-check "and writes a clock for that site alone" "$(ls "$tmp/state" | grep -c "^site-")" 1
+set -- "$tmp/state"/site-*
+check "and writes a clock for that site alone" "$#" 1
 rm -f "$tmp/onlog"; : > "$tmp/listfail"
 if run "site-on portfolio" >/dev/null 2>&1; then r=ok; else r=$?; fi
 check "site-on exits 7 when the box never answers" "$r" 7
