@@ -76,6 +76,12 @@ codex_review_gate_repos:
   - petedio-palworld-panel
   - petedio-search
   - petedio-pm
+  # PET-1212: the repos that renamed or joined after 2026-10-14. pete-bot is reflex now.
+  - reflex
+  - thalamus
+  - hippocampus
+  - toonish-ui
+  - pdlabs-portfolio
 
 # --- The reviewer's identities (PET-553) -------------------------------------------------
 # Codex reviews. Claude implements, and Pedro merges. Two identities let it do that, and
