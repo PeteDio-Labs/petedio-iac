@@ -50,7 +50,7 @@ export VAULT_CACERT="${VAULT_CACERT:-$REPO_ROOT/environments/homelab/vault-ca.cr
 step(){ printf '\n\033[1;36m== %s ==\033[0m\n' "$*"; }
 die(){ printf '\033[1;31mABORT: %s\033[0m\n' "$*" >&2; exit 1; }
 
-for t in vault curl jq; do command -v "$t" >/dev/null || die "$t not in PATH."; done
+for t in vault curl jq; do command -v "$t" >/dev/null || die "$t not in PATH."; done  # lint-ok: a tool-presence check, nothing is downloaded
 [ -n "$FILE" ] && [ -f "$FILE" ] || die "give the file that holds the token: $0 <file>"
 TMP="$(mktemp -d)"; trap 'rm -rf "$TMP"' EXIT
 tr -d '[:space:]' < "$FILE" > "$TMP/tok"
