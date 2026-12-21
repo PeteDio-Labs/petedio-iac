@@ -18,8 +18,9 @@ base_of() { awk -F'\t' -v n="$1" '$1 == n { print $2; exit }' "$LIST"; }
 
 case "$cmd" in
   list) cut -f1 "$LIST"; exit 0 ;;
-  shown | off) ;;
-  *) echo "staging-site: usage: list | shown NAME | off NAME" >&2; exit 2 ;;
+  shown) ;;
+  off) ;;
+  *) echo "staging-site: usage: list, shown NAME or off NAME" >&2; exit 2 ;;
 esac
 
 base=$(base_of "$name")
