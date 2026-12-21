@@ -243,6 +243,8 @@ class T(unittest.TestCase):
             return pol("".join(stanza(x, caps) for x in paths), name=name, action="update")
         self.assertEqual(cd(KV + "data/services/pete-bot", KV + "data/services/llm-gateway"), 0)
         self.assertEqual(cd("ssh-client-signer/sign/deploy-pete-bot", caps='"update"'), 0)
+        self.assertEqual(cd(KV + "data/services/synapse-bot"), 0)                            # the Synapse bot token (CHG-0014)
+        self.assertEqual(cd(KV + "data/services/synapse-bot", caps='"read","update"'), 1)  # read only
         self.assertEqual(cd("ssh-client-signer/sign/deploy-pete-bot", caps='"update","sudo"'), 1)
         self.assertEqual(cd(KV + "data/services/plane"), 1)                                  # another service's secret
         self.assertEqual(cd(KV + "data/services/pete-bot-new"), 1)                           # not in the set
