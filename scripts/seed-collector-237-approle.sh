@@ -89,7 +89,7 @@ export VAULT_TOKEN
 vault token lookup >/dev/null 2>&1 || die "Vault rejected the token, or $VAULT_ADDR is unreachable."
 
 step "Checking $HOST"
-as_host "command -v curl >/dev/null" || die "Cannot reach $HOST, or it has no curl."
+as_host "command -v curl 2>/dev/null" || die "Cannot reach $HOST, or it has no curl."
 
 step "Checking what 237 holds already"
 HAVE=0; OLD_ACCESSOR=""
