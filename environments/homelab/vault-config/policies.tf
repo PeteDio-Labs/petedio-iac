@@ -358,6 +358,13 @@ resource "vault_policy" "pete_bot_cd" {
       capabilities = ["read"]
     }
 
+    # The Synapse bot's token (CHG-0014, PET-1004): the Discord app that carries Claude's messages to
+    # Pedro. The hub reads it at deploy time to post through that bot. Optional: an absent path
+    # leaves the hub on Reflex's own bot. scripts/seed-synapse-bot-token.sh writes it.
+    path "kv/data/services/synapse-bot" {
+      capabilities = ["read"]
+    }
+
     # lab-agent shares 237 and this play (PET-670): its ask bearer, its Vault token and its
     # read-only Proxmox token.
     path "kv/data/services/lab-agent" {
