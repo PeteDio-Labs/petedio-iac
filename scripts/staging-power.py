@@ -24,7 +24,7 @@ placeholder page. The box runs while at least one site is served, and stops when
 
 THE NODE SIDE. The job signs a 30-minute SSH certificate for the `staging-power` principal. That
 role fixes the command to /usr/local/sbin/staging-power on pve03 (vault-config/staging-power.tf),
-which accepts only `status`, `clock`, `start`, `stop`, `teardown`, `sites`, `site-on`, `site-off` and
+which accepts only `status`, `clock`, `start`, `start-manual`, `stop`, `teardown`, `sites`, `site-on`, `site-off` and
 `site-reset`, and acts only on CT 249.
 
 THE LAST LINE SAYS WHAT WAS EXAMINED. A run that could not read GitHub or the node fails, and
@@ -187,7 +187,7 @@ def vault(method: str, path: str, body: dict | None = None) -> dict | None:
 def node(word: str, workdir: pathlib.Path) -> str:
     """Run one word on the node: status, clock, start, stop, teardown, sites, or site-on, site-off
     and site-reset with a site name. Returns the script's one-line answer."""
-    assert word.split(" ")[0] in ("status", "clock", "start", "stop", "teardown", "sites", "site-on", "site-off", "site-reset")
+    assert word.split(" ")[0] in ("status", "clock", "start", "start-manual", "stop", "teardown", "sites", "site-on", "site-off", "site-reset")
     key = workdir / "key"
     if not key.exists():
         subprocess.run(["ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-C", SSH_ROLE, "-f", str(key)], check=True)
@@ -329,10 +329,13 @@ def main(argv: list[str]) -> int:
             print(f"staging-power status: examined the node only. {state}")
             return 0
         if mode in ("start", "stop"):
-            if (mode == "start") == running:
+            # A forced start always runs, even on a running box: start-manual is idempotent, and a repeat
+            # finishes a start whose site wake failed before the box clock was written.
+            if mode == "stop" and not running:
                 print(f"staging-power {mode}: examined the node only. {state}. Nothing to do.")
                 return 0
-            after = node(mode, workdir)
+            # A forced start has no site marker, so the node writes a box clock and wakes every site.
+            after = node("start-manual" if mode == "start" else mode, workdir)
             print(f"staging-power {mode}: forced. before: {state}; after: {after}")
             return 0
 

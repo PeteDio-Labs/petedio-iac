@@ -3,7 +3,7 @@
 #
 # The Vault SSH role fixes this script as the certificate's command (vault-config/staging-power.tf),
 # so the caller's own command arrives in SSH_ORIGINAL_COMMAND. Only these words pass: status,
-# clock, start, stop, teardown, reap, sites, and site-on, site-off and site-reset with one site name.
+# clock, start, start-manual, stop, teardown, reap, sites, and site-on, site-off and site-reset with one site name.
 # They act on container 249 and nothing else, and only while that container is still named
 # staging-249, so a reused VMID is never touched.
 #
@@ -19,14 +19,14 @@ cmd="${SSH_ORIGINAL_COMMAND:-}"
 
 site=""
 case "$cmd" in
-  status | clock | start | stop | teardown | reap | sites) ;;
+  status | clock | start | start-manual | stop | teardown | reap | sites) ;;
   "site-on "* | "site-off "* | "site-reset "*)
     site="${cmd#* }"
     cmd="${cmd%% *}"
     case "$site" in
       "" | *[!a-z0-9-]* | *" "*) echo "staging-power: refused site name '$site'." >&2; exit 2 ;;
     esac ;;
-  *) echo "staging-power: refused '$cmd'. Only status, clock, start, stop, teardown, reap, sites, site-on, site-off and site-reset are allowed." >&2; exit 2 ;;
+  *) echo "staging-power: refused '$cmd'. Only status, clock, start, start-manual, stop, teardown, reap, sites, site-on, site-off and site-reset are allowed." >&2; exit 2 ;;
 esac
 
 if ! pct config "$VMID" 2>/dev/null | grep -qx "hostname: $NAME"; then
@@ -58,6 +58,29 @@ mark_stopped() { mkdir -p "$(dirname "$STOPPED")" && date +%s > "$STOPPED"; }
 now=$(state)
 MARKERS=/var/lib/staging-power
 
+# wake_sites [NAME...] — tell each named site, or every site when none is named, it is on, so one that shows its placeholder forgets its
+# live build and the next sync rebuilds it. A box that was just started needs a few seconds before
+# `pct exec` answers, so this retries for WAKE_WAIT_S seconds. A failure exits non-zero, with the
+# clock markers already written, so a repeat run finishes the job.
+WAKE_WAIT_S=60
+wake_sites() {
+  waited=0
+  until pct exec "$VMID" -- /usr/local/sbin/staging-site list >/dev/null 2>&1; do
+    if [ "$waited" -ge "$WAKE_WAIT_S" ]; then
+      echo "staging-power: $NAME did not answer for $WAKE_WAIT_S s, so its sites were not switched on." >&2; exit 7
+    fi
+    sleep 2; waited=$((waited + 2))
+  done
+  if [ "$#" -eq 0 ]; then
+    all=$(pct exec "$VMID" -- /usr/local/sbin/staging-site list)
+    # shellcheck disable=SC2086 # site names hold no whitespace; staging-sites.json keeps them [a-z0-9-]
+    set -- $all
+  fi
+  [ "$#" -gt 0 ] || { echo "staging-power: $NAME listed no sites, so none was switched on." >&2; exit 8; }
+  WOKEN="$*"
+  for n in "$@"; do pct exec "$VMID" -- /usr/local/sbin/staging-site on "$n"; done
+}
+
 case "$cmd" in
   status) ;;
   sites)
@@ -82,6 +105,9 @@ case "$cmd" in
   # a stopped box that no later run would start.
   site-on)
     if [ "$now" != running ]; then pct start "$VMID"; rm -f "$STOPPED"; fi
+    # The site forgets its old build before its clock starts. A failed wake exits 7 with no new
+    # marker, so the next automatic run still sees a site that needs switching on.
+    wake_sites "$site"
     mkdir -p "$MARKERS" && date +%s > "$MARKERS/site-$site"
     echo "$NAME: site $site on"; exit 0 ;;
   site-off)
@@ -116,7 +142,20 @@ case "$cmd" in
     fi
     echo "$NAME: $now $epoch"
     exit 0 ;;
+  # start only starts the box. staging-power.py's automatic mode uses it, then switches on the sites
+  # it chose with site-on, so a site it left idle keeps its placeholder.
   start) if [ "$now" != running ]; then pct start "$VMID"; fi; rm -f "$STOPPED" ;;
+  # start-manual is a forced start (staging-power.py start). It starts the box, switches every site on,
+  # then writes a clock marker for each, exactly as site-on does. The markers are what reap and the
+  # automatic mode read, so a manual start is kept for 24 hours and then expires like any other. A
+  # failed wake exits 7 before any marker is written, and a repeated forced start finishes the job.
+  start-manual)
+    if [ "$now" != running ]; then pct start "$VMID"; fi
+    rm -f "$STOPPED"
+    wake_sites
+    mkdir -p "$MARKERS"
+    # The clocks come from the list wake_sites read and checked, never from a second read.
+    for n in $WOKEN; do date +%s > "$MARKERS/site-$n"; done ;;
   stop) if [ "$now" = running ]; then pct shutdown "$VMID" --timeout 90; mark_stopped; fi ;;
   # reap is the box's own timer (staging-reap.timer, every 2 minutes). It stops a running box when no
   # site's clock has time left, so the box never waits for a GitHub schedule run to stop it. A site's

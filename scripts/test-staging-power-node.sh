@@ -6,7 +6,7 @@ here=$(cd "$(dirname "$0")/.." && pwd)
 tmp=$(mktemp -d); trap 'rm -rf "$tmp"' EXIT
 mkdir "$tmp/bin"
 # Rewrite the record path into the temp dir; everything else runs as shipped.
-sed -e "s#/var/lib/staging-power#$tmp/state#g" -e "s#^LOCK_WAIT_S=60#LOCK_WAIT_S=1#" "$here/ansible/playbooks/files/staging-power-node.sh" > "$tmp/node.sh"
+sed -e "s#/var/lib/staging-power#$tmp/state#g" -e "s#^LOCK_WAIT_S=60#LOCK_WAIT_S=1#" -e "s#^WAKE_WAIT_S=60#WAKE_WAIT_S=0#" "$here/ansible/playbooks/files/staging-power-node.sh" > "$tmp/node.sh"
 cat > "$tmp/bin/pct" <<'F'
 #!/bin/sh
 case "$1" in
@@ -21,9 +21,10 @@ F
 cat > "$tmp/staging-site" <<'F'
 #!/bin/sh
 case "$1" in
-  list) [ ! -e "$FAKE/listfail" ] || exit 1; printf 'portfolio\ndashboard\n' ;;
+  list) [ ! -e "$FAKE/listfail" ] || exit 1; [ ! -e "$FAKE/listempty" ] || exit 0; printf 'portfolio\ndashboard\n' ;;
   shown) cat "$FAKE/links/$2" 2>/dev/null || echo idle ;;
   off) mkdir -p "$FAKE/links"; echo idle > "$FAKE/links/$2" ;;
+  on) mkdir -p "$FAKE/links"; echo "$2" >> "$FAKE/onlog" ;;
 esac
 F
 chmod +x "$tmp/staging-site"
@@ -54,6 +55,7 @@ check "stopped with no record at all still reports a time" "$([ "$got" -gt 0 ] &
 
 run start >/dev/null
 check "start removes the record" "$([ -e "$tmp/state/stopped-249" ] && echo kept || echo gone)" gone
+rm -f "$tmp/state"/site-*  # the reap tests below start with no clock at all
 # Site words. The clock marker is a host file, so a stopped box still has it.
 echo running > "$tmp/pctstate"; mkdir -p "$tmp/links"; echo served > "$tmp/links/portfolio"
 out=$(run sites)
@@ -166,5 +168,47 @@ check "reap exits non-zero when the site list cannot be read" "$r" failed
 check "and the box keeps running" "$(cat "$tmp/pctstate")" running
 rm -f "$tmp/listfail"
 
-echo "examined 38 cells"
+# A forced start writes a clock marker for every site, so reap and the automatic mode both honor it.
+echo stopped > "$tmp/pctstate"; rm -f "$tmp/state"/site-*
+run start-manual >/dev/null
+out=$(run sites); case "$out" in *"dashboard="[1-9]*"portfolio="[1-9]*) r=ok ;; *) r="$out" ;; esac
+check "start-manual writes a clock for each site" "$r" ok
+ago 3600 > "$tmp/ts"
+out=$(run reap)
+check "reap keeps a manually started box" "$(cat "$tmp/pctstate")" running
+case "$out" in *"2 of 2 site clock(s) have time left"*) r=ok ;; *) r="$out" ;; esac
+check "and counts both clocks" "$r" ok
+run stop >/dev/null
+check "no box-wide clock file exists" "$([ -e "$tmp/state/manual-start" ] && echo kept || echo gone)" gone
+
+# A site list that comes back empty stops a forced start before any clock is written.
+echo stopped > "$tmp/pctstate"; rm -f "$tmp/state"/site-*; : > "$tmp/listempty"
+if run start-manual >/dev/null 2>&1; then r=ok; else r=$?; fi
+check "start-manual exits 8 on an empty site list" "$r" 8
+set -- "$tmp/state"/site-*
+check "and writes no clock" "$([ -e "$1" ] && echo kept || echo gone)" gone
+rm -f "$tmp/listempty"
+
+# site-on and start tell the box's sites they are on, so an idle site forgets its live build.
+rm -f "$tmp/onlog"; echo running > "$tmp/pctstate"
+run "site-on portfolio" >/dev/null
+check "site-on tells the site it is on" "$(cat "$tmp/onlog")" portfolio
+rm -f "$tmp/onlog"; echo stopped > "$tmp/pctstate"
+run start-manual >/dev/null
+check "start-manual tells every site it is on" "$(tr '\n' ' ' < "$tmp/onlog")" "portfolio dashboard "
+# A cold automatic start with one fresh site and one expired site: start, then site-on for the fresh one.
+rm -f "$tmp/onlog" "$tmp/state"/site-*; echo stopped > "$tmp/pctstate"
+run start >/dev/null; run "site-on portfolio" >/dev/null
+check "an automatic start wakes only the chosen site" "$(tr '\n' ' ' < "$tmp/onlog")" "portfolio "
+set -- "$tmp/state"/site-*
+check "and writes a clock for that site alone" "$#" 1
+rm -f "$tmp/onlog"; : > "$tmp/listfail"
+if run "site-on portfolio" >/dev/null 2>&1; then r=ok; else r=$?; fi
+check "site-on exits 7 when the box never answers" "$r" 7
+rm -f "$tmp/state/site-portfolio"
+: > "$tmp/listfail"; run "site-on portfolio" >/dev/null 2>&1 || true
+check "a failed wake leaves no new clock, so the next automatic run retries" "$([ -e "$tmp/state/site-portfolio" ] && echo kept || echo gone)" gone
+rm -f "$tmp/listfail"
+
+echo "examined 50 cells"
 exit $fail

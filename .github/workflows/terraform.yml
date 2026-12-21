@@ -162,6 +162,8 @@ jobs:
           scripts/test-lab-loki-top.sh
           scripts/test-lab-node-tasks.sh
           sh scripts/test-staging-power-node.sh
+          sh scripts/test-staging-site.sh
+          python3 scripts/test-staging-power.py
           scripts/test-portfolio-plan.sh
           scripts/test-seed-aws-portfolio-plan.sh
           python3 scripts/test-villain-guard.py

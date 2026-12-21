@@ -100,4 +100,22 @@ eq(sp.newest_asset_time({"assets": []}), None, "release with no asset")
 eq(sp.newest_asset_time({"assets": [{"updated_at": "2026-11-14T10:00:00Z"}, {"updated_at": "2026-11-14T11:00:00Z"}]}),
    dt.datetime(2026, 11, 14, 11, 0, tzinfo=dt.timezone.utc), "newest asset time")
 
+# Forced modes through main(): a repeat start reaches the node on a running box, and a stop does not.
+import contextlib, io
+words = []
+state = {"v": "staging-249: running"}
+sp.shutil.which = lambda tool: "/usr/bin/" + tool
+sp.node = lambda word, workdir: (words.append(word), state["v"])[1]
+def forced(mode):
+    words.clear()
+    with contextlib.redirect_stdout(io.StringIO()):
+        rc = sp.main(["staging-power.py", mode])
+    return rc, list(words)
+eq(forced("start"), (0, ["status", "start-manual"]), "a forced start on a running box still runs start-manual")
+state["v"] = "staging-249: stopped"
+eq(forced("start"), (0, ["status", "start-manual"]), "a forced start on a stopped box runs start-manual")
+eq(forced("stop"), (0, ["status"]), "a forced stop on a stopped box does nothing")
+state["v"] = "staging-249: running"
+eq(forced("stop"), (0, ["status", "stop"]), "a forced stop on a running box runs stop")
+
 print(f"staging-power: {checked} checks passed")
