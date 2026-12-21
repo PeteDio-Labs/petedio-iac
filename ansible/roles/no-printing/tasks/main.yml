@@ -9,7 +9,9 @@
   ansible.builtin.command: systemctl list-unit-files --no-legend {{ no_printing_units | join(' ') }}
   register: no_printing_found
   changed_when: false
-  failed_when: false
+  # rc 1 is systemctl's answer when no unit matches. Any other rc, or any stderr, is a failed read,
+  # and the play fails rather than treating it as "cups is absent".
+  failed_when: no_printing_found.rc not in [0, 1] or no_printing_found.stderr | length > 0
   check_mode: false  # lab-action: read-only
 
 - name: Stop, disable and mask each print unit that exists
