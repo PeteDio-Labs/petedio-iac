@@ -11,6 +11,8 @@ alloy_journal_loki_url: "http://192.168.50.240:3100/loki/api/v1/push"
 alloy_journal_always_units:
   - vault.service
   - pete-bot.service
+  # Pulse (lab-agent) on 237 logs lengths and ids, never a token or a query's text (reflex CLAUDE.md), so every line is safe to ship.
+  - lab-agent.service
   # The model gateway's audit lines (PET-964) are stdout at info priority, so they ship only from here.
   - llm-gateway.service
   - lab-watchdog.service

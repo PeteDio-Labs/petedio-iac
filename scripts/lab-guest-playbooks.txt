@@ -14,3 +14,5 @@
 base/guest-reach.yml runner:runner_write:vault:postgres:plane:minio:ollama
 # Pulls and warms the Ollama models on ollama-246 (PET-1065). Reads and pulls; places no credential.
 ollama/ollama-models.yml ollama
+# Alloy on 237 (PET-1175): Pulse's journal to Loki. The group holds media-dash-237 only.
+observability/configure-log-shipping.yml media_dash
