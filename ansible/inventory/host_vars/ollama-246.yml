@@ -53,7 +53,7 @@ ollama_coder_model: "qwen3:8b"   # resident on :11434 for lab-agent; verified 10
 ollama_embed_model: "qwen3-embedding:0.6b"   # embeddings on :11435
 # The 1660 SUPER's second job: a Qwen lane in the gateway's round robin (thalamus#8). qwen3:8b does not fit beside
 # the embedding model in 6 GB (read live 2026-12-21: :11435 held only the 1.2 GiB embedder), so this lane runs the 4B.
-ollama_lane_model: "qwen3:4b"   # resident on :11435
+ollama_lane_model: "qwen3:4b-instruct"   # resident on :11435; the plain qwen3:4b thinks and ignores think:false
 
 # GPU pins — CUDA_VISIBLE_DEVICES values. MUST be the stable per-card UUIDs (indices can
 # reorder across reboots). Unchanged from PET-132 — the hardware didn't move, only the
