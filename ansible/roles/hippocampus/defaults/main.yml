@@ -30,6 +30,11 @@ hippocampus_ollama_model: "qwen3:8b"
 # the play then leaves the `search` caller out of HIPPOCAMPUS_TOKENS, and refuses a deploy that would
 # drop an installed one.
 hippocampus_token_search: ""
+# CHG-0024: the merge desk (writes review records), Codex and Qwen Code (journal append under their own author).
+# Blank leaves the caller out, and the guard in tasks/main.yml refuses a deploy that would drop an installed one.
+hippocampus_token_desk: ""
+hippocampus_token_codex: ""
+hippocampus_token_qwen_code: ""
 
 # Path on the control node of the compiled binary. The hippocampus repo's deploy.yml sets it. Blank
 # means the binary is already on the host.
