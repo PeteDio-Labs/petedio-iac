@@ -21,7 +21,7 @@ F
 cat > "$tmp/staging-site" <<'F'
 #!/bin/sh
 case "$1" in
-  list) [ ! -e "$FAKE/listfail" ] || exit 1; printf 'portfolio\ndashboard\n' ;;
+  list) [ ! -e "$FAKE/listfail" ] || exit 1; [ ! -e "$FAKE/listempty" ] || exit 0; printf 'portfolio\ndashboard\n' ;;
   shown) cat "$FAKE/links/$2" 2>/dev/null || echo idle ;;
   off) mkdir -p "$FAKE/links"; echo idle > "$FAKE/links/$2" ;;
   on) mkdir -p "$FAKE/links"; echo "$2" >> "$FAKE/onlog" ;;
@@ -181,6 +181,14 @@ check "and counts both clocks" "$r" ok
 run stop >/dev/null
 check "no box-wide clock file exists" "$([ -e "$tmp/state/manual-start" ] && echo kept || echo gone)" gone
 
+# A site list that comes back empty stops a forced start before any clock is written.
+echo stopped > "$tmp/pctstate"; rm -f "$tmp/state"/site-*; : > "$tmp/listempty"
+if run start-manual >/dev/null 2>&1; then r=ok; else r=$?; fi
+check "start-manual exits 8 on an empty site list" "$r" 8
+set -- "$tmp/state"/site-*
+check "and writes no clock" "$([ -e "$1" ] && echo kept || echo gone)" gone
+rm -f "$tmp/listempty"
+
 # site-on and start tell the box's sites they are on, so an idle site forgets its live build.
 rm -f "$tmp/onlog"; echo running > "$tmp/pctstate"
 run "site-on portfolio" >/dev/null
@@ -202,5 +210,5 @@ rm -f "$tmp/state/site-portfolio"
 check "a failed wake leaves no new clock, so the next automatic run retries" "$([ -e "$tmp/state/site-portfolio" ] && echo kept || echo gone)" gone
 rm -f "$tmp/listfail"
 
-echo "examined 48 cells"
+echo "examined 50 cells"
 exit $fail

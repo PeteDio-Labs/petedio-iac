@@ -76,6 +76,8 @@ wake_sites() {
     # shellcheck disable=SC2086 # site names hold no whitespace; staging-sites.json keeps them [a-z0-9-]
     set -- $all
   fi
+  [ "$#" -gt 0 ] || { echo "staging-power: $NAME listed no sites, so none was switched on." >&2; exit 8; }
+  WOKEN="$*"
   for n in "$@"; do pct exec "$VMID" -- /usr/local/sbin/staging-site on "$n"; done
 }
 
@@ -152,7 +154,8 @@ case "$cmd" in
     rm -f "$STOPPED"
     wake_sites
     mkdir -p "$MARKERS"
-    for n in $(pct exec "$VMID" -- /usr/local/sbin/staging-site list); do date +%s > "$MARKERS/site-$n"; done ;;
+    # The clocks come from the list wake_sites read and checked, never from a second read.
+    for n in $WOKEN; do date +%s > "$MARKERS/site-$n"; done ;;
   stop) if [ "$now" = running ]; then pct shutdown "$VMID" --timeout 90; mark_stopped; fi ;;
   # reap is the box's own timer (staging-reap.timer, every 2 minutes). It stops a running box when no
   # site's clock has time left, so the box never waits for a GitHub schedule run to stop it. A site's
