@@ -200,9 +200,11 @@
     success_msg: "ClickHouse answered and {{ warehouse_kafka_topics | length }} topics exist"
   when: not ansible_check_mode
 
-# A check run cannot start the services, so it reads nothing above. Fail the reading of its result
-# instead of letting a green check stand for a health check that never ran.
+# A check run cannot start the services, so it reads nothing above. Print that, so a green check
+# does not stand for a health check that never ran.
 - name: Say that a check run did not examine health
   ansible.builtin.debug:
-    msg: "NOT EXAMINED: check mode skipped the ClickHouse ping, the Kafka topic list and the topic retention. Read the skipped count; only an apply proves health."
+    msg: >-
+      NOT EXAMINED: check mode skipped the ClickHouse ping, the Kafka topic list and the topic retention.
+      Read the skipped count; only an apply proves health.
   when: ansible_check_mode
