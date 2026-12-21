@@ -2,6 +2,7 @@
 # test-seed-pete-bot-windows-token.sh — runs the seed script against stub curl and vault commands.
 # It proves the script refuses a token that reaches more than petedio-iac, and accepts one repository.
 set -euo pipefail
+umask 077
 HERE="$(cd "$(dirname "$0")" && pwd)"
 T="$(mktemp -d)"; trap 'rm -rf "$T"' EXIT
 mkdir "$T/bin"
