@@ -42,3 +42,13 @@ resource "vault_jwt_auth_backend_role" "pedro_oidc" {
   token_ttl      = 3600
   token_max_ttl  = 14400
 }
+
+# Every sign-in on the oidc/ mount asks for the same TOTP code as the break-glass login (PET-1017).
+# A web UI test and a CLI test on Vault 2.0.1 on 2026-12-08 showed both enforce it, so Login MFA
+# does not skip on a UI OIDC sign-in. scripts/seed-oidc-totp-pedro.sh enrols Pedro's entity on
+# the method. The method has no secret in this file, so state holds none.
+resource "vault_identity_mfa_login_enforcement" "oidc_totp" {
+  name                  = "oidc-totp"
+  mfa_method_ids        = [vault_identity_mfa_totp.breakglass.method_id]
+  auth_method_accessors = [vault_auth_backend.oidc.accessor]
+}
