@@ -9,8 +9,9 @@
 #
 # WHAT THE TOKEN MAY DO. A fine-grained personal access token, resource owner PeteDio-Labs, ONE
 # repository (petedio-iac), and only Actions read and write plus the default metadata read. This
-# script asks GitHub what the token reaches before it writes, and refuses a token that reads
-# contents or reaches another repository.
+# script asks GitHub what the token reaches before it writes, and refuses a token that reaches another
+# (private) repository. It cannot prove Actions write, because the repository is public; the first
+# dispatch in the Reflex log does.
 #
 # WHAT THIS DOES NOT DO. It does not create the token. That is a browser step in GitHub's
 # settings. A pete-bot deploy (a push to main, or scripts/deploy-pete-bot.sh) delivers the value
@@ -64,12 +65,11 @@ gh_get() {  # <path>; prints the HTTP status
 
 step "Asking GitHub what the token reaches"
 CODE="$(gh_get "/repos/$REPO/actions/workflows/$WORKFLOW")" || die "cannot reach api.github.com."
-[ "$CODE" = 200 ] || die "the token cannot read $WORKFLOW in $REPO (HTTP $CODE). It needs Actions on that repository."
-echo "  reads the $WORKFLOW workflow in $REPO"
-CODE="$(gh_get "/repos/$REPO/contents/README.md")"
-case "$CODE" in 403|404) echo "  cannot read contents (HTTP $CODE)" ;; *) die "the token reads $REPO contents (HTTP $CODE). Remove the Contents permission." ;; esac
+[ "$CODE" = 200 ] || die "the token cannot read $WORKFLOW in $REPO (HTTP $CODE)."
+# petedio-iac is public, so this read proves nothing about Actions write. The first real dispatch does.
+echo "  reads the $WORKFLOW workflow in $REPO (public, so this does not prove Actions write)"
 CODE="$(gh_get "/repos/$OTHER_REPO/actions/workflows")"
-case "$CODE" in 403|404) echo "  does not reach $OTHER_REPO (HTTP $CODE)" ;; *) die "the token reaches $OTHER_REPO (HTTP $CODE). Limit it to one repository." ;; esac
+case "$CODE" in 403|404) echo "  does not reach the private $OTHER_REPO (HTTP $CODE)" ;; *) die "the token reaches $OTHER_REPO (HTTP $CODE). Limit it to one repository." ;; esac
 
 step "Vault"
 if [ -z "${VAULT_TOKEN:-}" ] && command -v security >/dev/null; then
