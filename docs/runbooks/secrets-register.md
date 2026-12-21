@@ -56,6 +56,11 @@ date unquoted (`date: 2026-12-31`); a quoted date, an unknown rule or a missing 
 `optional: true` lets a path be absent from Vault. `status: retired` waives the reader,
 the Vault metadata read and the absence check for a path kept for history.
 `kind: external` records a credential that is not a KV path, such as a Vault token.
+`kind: tracked` records a key the lab cannot mint: a Plane PAT, the Anthropic key, a GitHub App key
+or the Discord bot token. The entry holds metadata only. It needs `rotate_at` (the page or command
+where its owner rotates it, never `unrecorded`) and `expiry: {rule: date, date: YYYY-MM-DD}`, because
+the lab cannot read the expiry itself. The check fails an entry without both, and the nightly job
+warns on the same days as any dated entry (30, 14, 7 and 3 days, then daily) (`PET-981`).
 
 ## Run it by hand
 
