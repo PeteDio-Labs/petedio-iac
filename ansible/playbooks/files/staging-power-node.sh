@@ -143,15 +143,17 @@ case "$cmd" in
   # start only starts the box. staging-power.py's automatic mode uses it, then switches on the sites
   # it chose with site-on, so a site it left idle keeps its placeholder.
   start) if [ "$now" != running ]; then pct start "$VMID"; fi; rm -f "$STOPPED" ;;
-  # start-manual is a forced start (staging-power.py start). It has no site marker to lean on, so it
-  # writes a box-wide clock, manual-start, which reap counts like a site clock, and it switches every
-  # site on. stop and teardown remove the clock.
+  # start-manual is a forced start (staging-power.py start). It starts the box, switches every site on,
+  # then writes a clock marker for each, exactly as site-on does. The markers are what reap and the
+  # automatic mode read, so a manual start is kept for 24 hours and then expires like any other. A
+  # failed wake exits 7 before any marker is written, and a repeated forced start finishes the job.
   start-manual)
     if [ "$now" != running ]; then pct start "$VMID"; fi
     rm -f "$STOPPED"
     wake_sites
-    mkdir -p "$MARKERS" && date +%s > "$MARKERS/manual-start" ;;
-  stop) if [ "$now" = running ]; then pct shutdown "$VMID" --timeout 90; mark_stopped; fi; rm -f "$MARKERS/manual-start" ;;
+    mkdir -p "$MARKERS"
+    for n in $(pct exec "$VMID" -- /usr/local/sbin/staging-site list); do date +%s > "$MARKERS/site-$n"; done ;;
+  stop) if [ "$now" = running ]; then pct shutdown "$VMID" --timeout 90; mark_stopped; fi ;;
   # reap is the box's own timer (staging-reap.timer, every 2 minutes). It stops a running box when no
   # site's clock has time left, so the box never waits for a GitHub schedule run to stop it. A site's
   # clock has time left while its marker is under MAX_UP_S old, the same 24 hours staging-power.py
@@ -176,7 +178,7 @@ case "$cmd" in
       echo "$NAME: reap examined 0 site clock(s) and kept the box: it started $((t - started)) s ago, inside the $REAP_GRACE_S s grace"; exit 0
     fi
     total=0; live=0
-    for f in "$MARKERS"/site-* "$MARKERS/manual-start"; do
+    for f in "$MARKERS"/site-*; do
       [ -e "$f" ] || continue
       total=$((total + 1))
       m=$(cat "$f" 2>/dev/null || echo 0)
@@ -201,7 +203,7 @@ case "$cmd" in
   teardown)
     if [ "$now" = running ]; then
       pct exec "$VMID" -- /usr/local/sbin/staging-reset
-      rm -f "$MARKERS"/site-* "$MARKERS/manual-start"
+      rm -f "$MARKERS"/site-*
       pct shutdown "$VMID" --timeout 90
       mark_stopped
     fi ;;

@@ -55,7 +55,7 @@ check "stopped with no record at all still reports a time" "$([ "$got" -gt 0 ] &
 
 run start >/dev/null
 check "start removes the record" "$([ -e "$tmp/state/stopped-249" ] && echo kept || echo gone)" gone
-rm -f "$tmp/state/manual-start"  # the reap tests below start with no clock at all
+rm -f "$tmp/state"/site-*  # the reap tests below start with no clock at all
 # Site words. The clock marker is a host file, so a stopped box still has it.
 echo running > "$tmp/pctstate"; mkdir -p "$tmp/links"; echo served > "$tmp/links/portfolio"
 out=$(run sites)
@@ -168,19 +168,18 @@ check "reap exits non-zero when the site list cannot be read" "$r" failed
 check "and the box keeps running" "$(cat "$tmp/pctstate")" running
 rm -f "$tmp/listfail"
 
-# A forced start keeps the box through reap: it writes a clock that reap counts.
-echo stopped > "$tmp/pctstate"; rm -f "$tmp/state"/site-* "$tmp/state/manual-start"
+# A forced start writes a clock marker for every site, so reap and the automatic mode both honor it.
+echo stopped > "$tmp/pctstate"; rm -f "$tmp/state"/site-*
 run start-manual >/dev/null
-check "start-manual writes a box clock" "$([ -s "$tmp/state/manual-start" ] && echo yes)" yes
+out=$(run sites); case "$out" in *"dashboard="[1-9]*"portfolio="[1-9]*) r=ok ;; *) r="$out" ;; esac
+check "start-manual writes a clock for each site" "$r" ok
 ago 3600 > "$tmp/ts"
 out=$(run reap)
 check "reap keeps a manually started box" "$(cat "$tmp/pctstate")" running
-case "$out" in *"1 of 1 site clock(s) have time left"*) r=ok ;; *) r="$out" ;; esac
-check "and counts the box clock" "$r" ok
+case "$out" in *"2 of 2 site clock(s) have time left"*) r=ok ;; *) r="$out" ;; esac
+check "and counts both clocks" "$r" ok
 run stop >/dev/null
-check "stop removes the box clock" "$([ -e "$tmp/state/manual-start" ] && echo kept || echo gone)" gone
-echo running > "$tmp/pctstate"; run start-manual >/dev/null; run teardown >/dev/null
-check "teardown removes the box clock" "$([ -e "$tmp/state/manual-start" ] && echo kept || echo gone)" gone
+check "no box-wide clock file exists" "$([ -e "$tmp/state/manual-start" ] && echo kept || echo gone)" gone
 
 # site-on and start tell the box's sites they are on, so an idle site forgets its live build.
 rm -f "$tmp/onlog"; echo running > "$tmp/pctstate"
@@ -190,10 +189,10 @@ rm -f "$tmp/onlog"; echo stopped > "$tmp/pctstate"
 run start-manual >/dev/null
 check "start-manual tells every site it is on" "$(tr '\n' ' ' < "$tmp/onlog")" "portfolio dashboard "
 # A cold automatic start with one fresh site and one expired site: start, then site-on for the fresh one.
-rm -f "$tmp/onlog" "$tmp/state/manual-start"; echo stopped > "$tmp/pctstate"
+rm -f "$tmp/onlog" "$tmp/state"/site-*; echo stopped > "$tmp/pctstate"
 run start >/dev/null; run "site-on portfolio" >/dev/null
 check "an automatic start wakes only the chosen site" "$(tr '\n' ' ' < "$tmp/onlog")" "portfolio "
-check "and writes no box clock" "$([ -e "$tmp/state/manual-start" ] && echo kept || echo gone)" gone
+check "and writes a clock for that site alone" "$(ls "$tmp/state" | grep -c "^site-")" 1
 rm -f "$tmp/onlog"; : > "$tmp/listfail"
 if run "site-on portfolio" >/dev/null 2>&1; then r=ok; else r=$?; fi
 check "site-on exits 7 when the box never answers" "$r" 7
@@ -202,5 +201,5 @@ rm -f "$tmp/state/site-portfolio"
 check "a failed wake leaves no new clock, so the next automatic run retries" "$([ -e "$tmp/state/site-portfolio" ] && echo kept || echo gone)" gone
 rm -f "$tmp/listfail"
 
-echo "examined 49 cells"
+echo "examined 48 cells"
 exit $fail
