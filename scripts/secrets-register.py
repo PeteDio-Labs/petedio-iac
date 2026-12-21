@@ -184,6 +184,21 @@ def expiry_error(entry: dict) -> str | None:
     return f"unknown expiry rule {kind!r}"
 
 
+def tracked_error(entry: dict) -> str | None:
+    """A `kind: tracked` entry is a key the lab cannot mint (a Plane PAT, the Anthropic key, a
+    GitHub App key, the Discord bot token). The register holds only metadata for it, so the entry
+    must name where to rotate it and a real expiry date, or the nightly warning has nothing to count."""
+    where = entry.get("rotate_at")
+    if not (isinstance(where, str) and where.strip()):
+        return "a `tracked` entry needs `rotate_at`: the page or command where its owner rotates it"
+    if where.strip().lower().startswith("unrecorded"):
+        return "`rotate_at` of a `tracked` entry cannot be `unrecorded`"
+    rule = entry.get("expiry")
+    if not isinstance(rule, dict) or rule.get("rule") != "date":
+        return "a `tracked` entry needs `expiry: {rule: date, date: YYYY-MM-DD}`, because the lab cannot read the expiry itself"
+    return None
+
+
 def expiry_of(entry: dict, updated: dt.datetime | None,
               expires: dt.date | None = None) -> tuple[dt.date | None, str]:
     rule = entry.get("expiry") or {}
@@ -238,6 +253,10 @@ def check(entries: list[dict], refs: dict[str, set[str]], today: dt.date,
         bad = expiry_error(e) if "expiry" in e else None
         if bad:
             problems.append(f"{p}: {bad}")
+        if e.get("kind") == "tracked":
+            bad = tracked_error(e)
+            if bad:
+                problems.append(f"{p}: {bad}")
         for f in e.get("fields") or []:
             fname = f.get("name") if isinstance(f, dict) else None
             if not (isinstance(fname, str) and fname.strip()
@@ -530,6 +549,12 @@ def self_test() -> int:
     soon_due, soon_bad = dues([soon], refs, today, None), probs([soon], refs, today, None)
     good = check([later], refs, today, None)
     past = dues([at(-2)], refs, today, None)
+    tr = dict(at(40), kind="tracked", rotate_at="https://console.anthropic.com/settings/keys")
+    tr_ok = check([tr], refs, today, None)
+    tr_no_where = probs([{k: v for k, v in tr.items() if k != "rotate_at"}], refs, today, None)
+    tr_unrec = probs([dict(tr, rotate_at="unrecorded: no seed script names it")], refs, today, None)
+    tr_no_date = probs([dict(tr, expiry={"rule": "none"})], refs, today, None)
+    tr_due = dues([dict(tr, expiry={"rule": "date", "date": today + dt.timedelta(days=14)})], refs, today, None)
     orphan = probs([later], {**refs, "kv/services/other": {"scripts/y.sh"}}, today, None)
     # A quoted date, an unknown rule and an empty mapping must fail, not pass as "no expiry".
     quoted = probs([dict(base, expiry={"rule": "date", "date": "2027-01-01"})], refs, today, None)
@@ -667,6 +692,8 @@ def self_test() -> int:
           and good == ([], []) and len(past) == 1 and past[0]["left"] == -2
           and bool(badfield) and "pol (read)" in report and "field `k`" in report
           and any("no owner" in p for p in orphan)
+          and tr_ok == ([], []) and any("rotate_at" in p for p in tr_no_where) and any("unrecorded" in p for p in tr_unrec)
+          and any("expiry" in p for p in tr_no_date) and len(tr_due) == 1 and tr_due[0]["left"] == 14
           and quoted and unknown and empty and not retired and live_gone
           and len(md_soon) == 1 and md_soon[0]["left"] == 5 and any("expiry is unknown" in p for p in md_none)
           and any("wildcard" in p for p in wild)
@@ -675,6 +702,8 @@ def self_test() -> int:
           and len(long_alert) <= ALERT_MAX + 40 and "\n" not in long_alert
           and alert_line([], []).startswith("ALERT-NONE ")
           and retried and gave_up and waits[:2] == list(RETRY_WAITS[:2]))
+    print(f"self-test: tracked entry ok -> {tr_ok == ([], [])}; no rotate_at / unrecorded / no date refused -> "
+          f"{bool(tr_no_where and tr_unrec and tr_no_date)}; due in 14 days -> {[due_text(d) for d in tr_due]}")
     print(f"self-test: quoted date / unknown rule / empty expiry -> {bool(quoted and unknown and empty)}")
     print(f"self-test: metadata expiry in 5 days -> {[due_text(d) for d in md_soon]}; missing -> {md_none}")
     print(f"self-test: retired 404 passes -> {not retired}; live 404 fails -> {bool(live_gone)}")
