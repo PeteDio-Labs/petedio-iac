@@ -45,7 +45,6 @@ DEST="${COLLECTOR_CRED_DIR:-/etc/ssh-collector}"
 HOST_VAULT_ADDR="${COLLECTOR_HOST_VAULT_ADDR:-https://192.168.50.223:8200}"
 ROLE=ssh-collector-237
 POLICY=ssh-sign-inventory-read
-SIGN_PATH=ssh-client-signer/sign/inventory-read
 
 die()  { printf '\033[31mERROR\033[0m %s\n' "$*" >&2; exit 1; }
 step() { printf '\n\033[1m==> %s\033[0m\n' "$*"; }
