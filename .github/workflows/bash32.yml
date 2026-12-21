@@ -53,3 +53,4 @@ jobs:
           /bin/bash scripts/test-seed-vault-oidc.sh
           /bin/bash scripts/test-seed-authentik-api-token.sh
           /bin/bash scripts/test-upgrade-vault.sh
+          /bin/bash scripts/test-seed-synapse-bot-token.sh

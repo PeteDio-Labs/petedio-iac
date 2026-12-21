@@ -15,3 +15,5 @@ scripts/test-upgrade-vault.sh
 scripts/seed-offsite-backup.sh
 scripts/offsite-restore-test.sh
 scripts/seed-mcp-portal-sync.sh
+scripts/seed-synapse-bot-token.sh
+scripts/test-seed-synapse-bot-token.sh
