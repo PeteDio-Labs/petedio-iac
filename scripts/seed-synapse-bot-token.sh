@@ -26,6 +26,9 @@
 # Usage:
 #   pbpaste | ./scripts/seed-synapse-bot-token.sh [--rotate]
 set -euo pipefail
+# A trace would print the token: turn it off, and drop an inherited trace file descriptor.
+set +x
+unset BASH_XTRACEFD
 umask 077
 
 ROTATE=0
@@ -36,7 +39,7 @@ case "${1:-}" in
   *) printf 'unknown argument: %s\n' "$1" >&2; exit 2 ;;
 esac
 
-SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+SCRIPT_DIR="$(cd "${BASH_SOURCE[0]%/*}" && pwd)"
 REPO_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
 TARGET=kv/services/synapse-bot
 TARGET_FIELD=bot_token
@@ -85,9 +88,12 @@ step "Reading $TARGET"
 VERSION=0
 HAVE=""
 OUT=""
-if OUT="$(vault kv get -format=json "$TARGET" 2>&1)"; then
+ERR_FILE="$(mktemp)"
+trap 'rm -f "$ERR_FILE"' EXIT
+if OUT="$(vault kv get -format=json "$TARGET" 2>"$ERR_FILE")"; then
   DATA="$(printf '%s' "$OUT" | jq -r '.data.data // empty')"
-  [ -n "$DATA" ] || die "the current version of $TARGET is soft-deleted. Undelete or destroy it, then run this again."
+  DELETED="$(printf '%s' "$OUT" | jq -r '.data.metadata.deletion_time // ""')"
+  [ -n "$DATA" ] && [ -z "$DELETED" ] || die "the current version of $TARGET is soft-deleted. Undelete or destroy it, then run this again."
   VERSION="$(printf '%s' "$OUT" | jq -r '.data.metadata.version')"
   HAVE="$(printf '%s' "$OUT" | jq -r --arg f "$TARGET_FIELD" '.data.data[$f] // empty')"
   if [ -n "$HAVE" ]; then STATE="set (${#HAVE} characters)"; else STATE=absent; fi
@@ -105,6 +111,7 @@ if [ -n "$HAVE" ] && [ "$ROTATE" = 0 ]; then
     echo "  the stored token already matches. Nothing to do."
   else
     echo "  a different token is stored. Run with --rotate to replace it."
+    exit 3
   fi
   exit 0
 fi
@@ -114,14 +121,16 @@ fi
 
 step "Writing $TARGET"
 TMP="$(mktemp -d)"
-trap 'rm -rf "$TMP"' EXIT
+trap 'rm -rf "$TMP" "$ERR_FILE"' EXIT
 # The other fields of the record survive: read them, set one, write the lot with check-and-set.
 if [ "$VERSION" = 0 ]; then
   V="$VALUE" jq -n --arg f "$TARGET_FIELD" '{($f): env.V}' > "$TMP/data.json"
-  vault kv put -cas=0 "$TARGET" @"$TMP/data.json" >/dev/null
+  vault kv put -cas=0 "$TARGET" @"$TMP/data.json" >/dev/null 2>"$ERR_FILE" \
+    || die "the write was refused (another writer may have created $TARGET after the read). Run this again."
 else
   printf '%s' "$OUT" | V="$VALUE" jq --arg f "$TARGET_FIELD" '.data.data + {($f): env.V}' > "$TMP/data.json"
-  vault kv put -cas="$VERSION" "$TARGET" @"$TMP/data.json" >/dev/null
+  vault kv put -cas="$VERSION" "$TARGET" @"$TMP/data.json" >/dev/null 2>"$ERR_FILE" \
+    || die "the write was refused (another writer may have changed $TARGET after the read). Run this again."
 fi
 
 step "Reading it back"
@@ -129,9 +138,11 @@ GOT="$(vault kv get -field="$TARGET_FIELD" "$TARGET" 2>/dev/null || true)"
 [ "$GOT" = "$VALUE" ] || die "wrote $TARGET but the $TARGET_FIELD read back does not match."
 echo "  $TARGET_FIELD: stored (${#GOT} characters), matches what was read"
 if [ "$VERSION" != 0 ]; then
-  while IFS= read -r f; do
-    vault kv get -field="$f" "$TARGET" >/dev/null 2>&1 || die "field $f was lost in the write."
-  done < <(printf '%s' "$OUT" | jq -r '.data.data | keys[]')
+  NOW="$(vault kv get -format=json "$TARGET" 2>/dev/null)" || die "could not read $TARGET back."
+  # Every earlier field, other than the token, must hold the value it had.
+  printf '%s\n%s' "$OUT" "$NOW" | jq -es --arg f "$TARGET_FIELD" \
+    '(.[0].data.data | del(.[$f])) as $a | (.[1].data.data | del(.[$f])) as $b | $a == $b' >/dev/null \
+    || die "an earlier field was lost or changed in the write."
   echo "  every earlier field is still there"
 fi
 echo
