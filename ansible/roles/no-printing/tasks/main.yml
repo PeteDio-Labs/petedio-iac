@@ -5,7 +5,8 @@
 # trigger either, which is why all four units are masked rather than only the service.
 
 # Read-only: lists which of the units exist, so a node without cups does not fail the play.
-- name: Find which print units exist on the node
+# noqa: the systemd module has no call that lists unit files, so this reads them with systemctl.
+- name: Find which print units exist on the node  # noqa: command-instead-of-module
   ansible.builtin.command: systemctl list-unit-files --no-legend {{ no_printing_units | join(' ') }}
   register: no_printing_found
   changed_when: false
