@@ -1,0 +1,7 @@
+[Unit]
+Description=Write NVIDIA GPU metrics for node-exporter (roles/nvidia-gpu-metrics)
+
+[Service]
+Type=oneshot
+Environment=NVIDIA_GPU_METRICS_OUT={{ nvidia_gpu_metrics_textfile_dir }}/nvidia_smi.prom
+ExecStart=/usr/local/sbin/nvidia-gpu-metrics

@@ -48,6 +48,7 @@ prometheus_node_targets:
   - { host: minio-data-245, address: 192.168.50.245 }
   - { host: claude-247, address: 192.168.50.247 }
   - { host: ide-251, address: 192.168.50.251 }
+  - { host: ollama-246, address: 192.168.50.246 }   # the GPU guest; roles/nvidia-gpu-metrics writes its GPU series (PET-1076)
 
 # Extra scrape jobs: { job, targets: [host:port], scheme (optional) }. The play fails when any
 # extra target is down, so list a job only once its endpoint answers. Kuma's needs an API key and
@@ -55,6 +56,9 @@ prometheus_node_targets:
 # run configure-pete-bot.yml, or deploy pete-bot, before this play.
 prometheus_extra_jobs:
   - { job: pete-bot, targets: ["192.168.50.237:9090"] }
+  # Thalamus (PET-1079): calls, tokens, spend, queue depth and each Ollama lane's state. Its listener comes
+  # up with the gateway's env (llm_gateway_metrics_port in configure-pete-bot.yml), so run that play first.
+  - { job: thalamus, targets: ["192.168.50.237:9091"] }
 
 # Service probes (PET-958). prometheus-blackbox-exporter, from the same Debian repository, runs on
 # loopback and Prometheus asks it to probe each target below. Every series carries probe_from=lab, the
