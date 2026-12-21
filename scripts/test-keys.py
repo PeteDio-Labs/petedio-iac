@@ -147,14 +147,18 @@ class Fake:
         return 500, {"success": False}
 
 
-def callers(*agents: str, internals: tuple[str, ...] = ()) -> str:
+CONSUMER = ("    consumer_repo: PeteDio-Labs/thalamus\n    consumer_workflow: deploy.yml\n"
+            "    consumer_health_url: http://192.168.50.237:3000/health\n    consumer_field: ask_token_version\n")
+
+
+def callers(*agents: str, internals: tuple[str, ...] = (), consumer: str = "") -> str:
     body = "version: 1\npeople:\n  - name: pedro\n  - name: sonia\nagents:\n"
     for a in agents:
         body += f"  - name: {a}\n    owner: {'sonia' if a == 'batsy' else 'pedro'}\n"
     if internals:
         body += "internals:\n"
         for i in internals:
-            body += f"  - name: {i}\n    owner: pedro\n"
+            body += f"  - name: {i}\n    owner: pedro\n{consumer}"
     f = tempfile.NamedTemporaryFile("w", suffix=".yml", delete=False)
     f.write(body)
     f.close()
@@ -323,7 +327,9 @@ def main() -> int:
     fake, cf = Fake(), callers("muse", internals=("gw-shared",))
     os.environ["GITHUB_ACTOR"], os.environ["GITHUB_RUN_ID"] = "pedro-gh", "4242"
     rc, out = run(fake, cf, ["sync", "--expect", digest(fake, cf)])
-    assert rc == 0, out
+    # PET-997: the key is minted, but nothing proves a consumer loaded it, so the run is red.
+    assert rc == 1 and "no consumer in callers.yml (gw-shared)" in out and "verify-consumer" not in out, out
+    keys.NO_CONSUMER.clear()
     tok = fake.ivault["gw-shared"]["data"]["token"]
     assert len(tok) >= 40 and tok not in out, "sync printed the internal key"
     assert "create-internal" not in out and "audit: create internal gw-shared owner pedro actor pedro-gh run 4242" in out, out
@@ -344,10 +350,23 @@ def main() -> int:
 
     # 20. rotate replaces the value, audits it, prints nothing secret; renew and reissue are refused
     rc, out = run(fake, cf, ["rotate", "gw-shared", "--expect", digest(fake, cf, "gw-shared")])
-    assert rc == 0 and fake.ivault["gw-shared"]["version"] == 2, out
+    assert rc == 1 and fake.ivault["gw-shared"]["version"] == 2 and "no consumer" in out, out
+    keys.NO_CONSUMER.clear()
+    cfc = callers("muse", internals=("gw-shared",), consumer=CONSUMER)
+    rc, out = run(fake, cfc, ["rotate", "gw-shared", "--expect", digest(fake, cfc, "gw-shared")])
+    spec_line = [l for l in out.splitlines() if l.startswith("verify-consumer ")]
+    assert rc == 0 and len(spec_line) == 1 and fake.ivault["gw-shared"]["version"] == 3, out
+    spec = json.loads(spec_line[0].split(" ", 1)[1])
+    assert spec["version"] == 3 and spec["field"] == "ask_token_version" and spec["health_url"].endswith("/health"), spec
     new = fake.ivault["gw-shared"]["data"]["token"]
     assert new != tok and new not in out and tok not in out
     assert "audit: rotate internal gw-shared" in out, out
+    half = callers("muse", internals=("gw-shared",), consumer="    consumer_repo: PeteDio-Labs/thalamus\n")
+    rc, out = run(fake, half, ["check"])
+    assert rc == 1 and "consumer_workflow is missing" in out, out
+    badurl = callers("muse", internals=("gw-shared",), consumer=CONSUMER.replace("http://192.168.50.237:3000/health", "ftp://x"))
+    rc, out = run(fake, badurl, ["check"])
+    assert rc == 1 and "consumer_health_url" in out, out
     rc, out = run(fake, cf, ["plan", "--renew", "gw-shared"])
     assert rc == 1 and "only rotate applies" in out, out
     rc, out = run(fake, cf, ["reissue", "gw-shared", "--expect", "x"])

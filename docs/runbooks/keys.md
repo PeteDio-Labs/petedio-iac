@@ -111,6 +111,7 @@ An internal key is a random bearer for a LAN service. It has no Cloudflare token
 
 - **Mint:** add the entry, merge, then run `keys.yml` with `action=sync`. The plan lists `create-internal <name>`, and Pedro taps `lab-write`.
 - **Replace:** run `action=rotate name=<name>`. The old value stops working when the service redeploys with the new one, because a bearer has no overlap window.
+- **Prove the service loaded it** (PET-997): an internal entry in `secrets/callers.yml` may carry `consumer_repo`, `consumer_workflow`, `consumer_health_url` and `consumer_field`, all four or none. After a mint or rotate, `keys.py` prints the key's Vault version, and `scripts/keys-verify.ts` polls the health URL for up to 20 minutes until `consumer_field` equals that version. Run the consumer's deploy workflow in that time: the run does not start it, because that needs a token for another repository. A key with no consumer fails the run and says to redeploy by hand. A revoke has no check yet.
 - **Revoke:** delete the entry and run `action=sync`. Vault destroys the key.
 - **Audit:** each mint, rotation and revocation prints `audit: <verb> internal <name> ... actor <login> run <id>`. The line holds no value. Vault's own audit log records the write.
 - **Expiry:** the 90 days is a rotation deadline. Nothing rejects the key when it passes. `action=list` and the register's nightly check warn 21 days ahead. Renew and reissue apply to edge keys only.
