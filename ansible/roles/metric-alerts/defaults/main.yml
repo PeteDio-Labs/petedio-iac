@@ -264,6 +264,12 @@ metric_alerts_rules:
     summary: "A card on ollama-246 does not answer /api/version (lane label). The other lanes serve, so this is a digest line"
     expr: 'thalamus_lane_up{lane!="laptop"} == 0'
     for_runs: 3
+  # The GPU pool sits in coding mode while a coder lease is open, which leaves the boost lane to the coder. Over an
+  # hour means a lease that never closes or a mode forced and forgotten, and Qwen then runs on the floor lanes only.
+  - name: thalamus-coding-stuck
+    summary: "The GPU pool has been in coding mode for over an hour. Check for a forced mode (POST /v1/mode auto hands it back)"
+    expr: 'thalamus_coding_mode == 1 and time() - thalamus_coding_mode_since_timestamp_seconds > 3600'
+    for_runs: 1
   - name: thalamus-hosted-spend-80
     severity: page
     summary: "Hosted model spend is over 80 percent of the monthly cap. At the cap, hosted calls are refused"
