@@ -1,0 +1,8 @@
+---
+# Print units a Proxmox node has no use for. pve03 is a laptop installed from a desktop-style
+# Debian, so cups came with it. Nothing on a node prints.
+no_printing_units:
+  - cups.service
+  - cups.socket
+  - cups.path
+  - cups-browsed.service
