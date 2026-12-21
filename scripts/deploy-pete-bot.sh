@@ -116,6 +116,9 @@ PB_PLANE_API_KEY="$(field plane_api_key)"
 # Optional: the bearer for /v1/codex-review and lab-agent's Codex tools. scripts/seed-pete-bot-codex-review-token.sh
 # writes it. Absent leaves both off.
 PB_CODEX_REVIEW_BEARER="$(field codex_review_bearer_token)"
+# Optional (PET-1032): the token that starts the patch windows on time. scripts/seed-pete-bot-windows-token.sh
+# writes it. Absent leaves the dispatcher off, and the only start is a schedule run GitHub starts hours late.
+PB_WINDOWS_TOKEN="$(field windows_token)"
 unset SNAPSHOT
 
 # Optional (PET-670): lab-agent's two paths, read whole, like the one above. A path Vault
@@ -297,7 +300,7 @@ LAB_GH_APP_ID="$LAB_GH_APP_ID" LAB_GH_INSTALL_ID="$LAB_GH_INSTALL_ID" LAB_GH_APP
 LAB_PVE_ID="$LAB_PVE_ID" LAB_PVE_SECRET="$LAB_PVE_SECRET" LAB_PVE_ENDPOINT="$LAB_PVE_ENDPOINT" \
 LAB_PVE_CA="$LAB_PVE_CA" LAB_PLANE_TOKEN="$LAB_PLANE_TOKEN" LAB_SEARCH_TOKEN="$LAB_SEARCH_TOKEN" LAB_HIPPOCAMPUS_TOKEN="$LAB_HIPPOCAMPUS_TOKEN" LAB_HIPPOCAMPUS_TIDY_TOKEN="$LAB_HIPPOCAMPUS_TIDY_TOKEN" \
 LAB_MTRACE_TOKEN="$LAB_MTRACE_TOKEN" LAB_BAZARR_KEY="$LAB_BAZARR_KEY" \
-PB_CODEX_REVIEW_BEARER="$PB_CODEX_REVIEW_BEARER" \
+PB_CODEX_REVIEW_BEARER="$PB_CODEX_REVIEW_BEARER" PB_WINDOWS_TOKEN="$PB_WINDOWS_TOKEN" \
 LLM_TOKEN="$LLM_TOKEN" LLM_BIN="$LLM_BIN" LLM_VAULT_ROLE_ID="$LLM_VAULT_ROLE_ID" LLM_VAULT_SECRET_ID="$LLM_VAULT_SECRET_ID" \
 DOCTOR_TOKEN="$DOCTOR_TOKEN" DOCTOR_TRACERR_TOKEN="$DOCTOR_TRACERR_TOKEN" DOCTOR_BIN="$DOCTOR_BIN" \
 python3 -c '
@@ -310,6 +313,7 @@ json.dump({
     "pete_bot_alert_bearer":     os.environ["PB_BEARER"],
     "pete_bot_notify_bearer":    os.environ["PB_NOTIFY_BEARER"],
     "pete_bot_codex_review_bearer": os.environ.get("PB_CODEX_REVIEW_BEARER", ""),
+    "pete_bot_windows_token": os.environ.get("PB_WINDOWS_TOKEN", ""),
     "pete_bot_github_updates_token": os.environ.get("PB_UPDATES_TOKEN", ""),
     "pete_bot_lab_restart_app_id":          os.environ.get("PB_LAB_RESTART_APP_ID", ""),
     "pete_bot_lab_restart_installation_id": os.environ.get("PB_LAB_RESTART_INSTALLATION_ID", ""),
