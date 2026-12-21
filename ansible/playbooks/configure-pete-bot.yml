@@ -257,6 +257,16 @@
     llm_gateway_ollama_lanes: "3060ti=http://192.168.50.246:11434|qwen3:8b,\
       1660s=http://192.168.50.246:11435|qwen3:4b-instruct,\
       laptop=http://192.168.50.182:11434|qwen3-gpu:14b"
+    # Cortex (thalamus#14, PET-1082, CHG-0002): the GPU pool behind the `ollama` provider. When set, it replaces the
+    # round robin above and lane names are the ids here. `boost` lanes lead in normal mode. In coding mode the boost
+    # lane holds only the coder and every other request goes to a `floor` lane. A floor lane with models.short is required.
+    # The laptop's 8B serves long prompts (32K), and its 14B is an 8K copy. Empty keeps the round robin.
+    llm_gateway_cortex_lanes: >-
+      [{"id":"laptop","url":"http://192.168.50.182:11434","role":"boost","models":{"short":"qwen3-gpu:14b","long":"qwen3:8b","coder":"qwen2.5-coder:14b"}},
+      {"id":"3060ti","url":"http://192.168.50.246:11434","role":"floor","models":{"short":"qwen3:8b","long":"qwen3:8b"}},
+      {"id":"1660s","url":"http://192.168.50.246:11435","role":"floor","models":{"short":"qwen3:4b-instruct"}}]
+    # name=token for POST /v1/chat/completions, from kv/services/llm-gateway coder_token_qwen_code through the deploy. Empty leaves the coder route closed.
+    llm_gateway_coder_tokens: ""
     # The audit pushes straight to Loki, so shipping does not depend on Alloy's journal filter on 237.
     llm_gateway_loki_url: http://192.168.50.240:3100/loki/api/v1/push
     # The model doors (thalamus#16, PET-1075): /v1/embeddings, one lane on the GTX 1660 SUPER's :11435 server, which already
@@ -371,6 +381,7 @@
         that:
           - (llm_gateway_ask_token | default('') | trim | length > 0) == (llm_gateway_binary_src | default('') | length > 0)
           - not (llm_gateway_ready | bool) or llm_gateway_ask_token | length >= 32
+          - llm_gateway_coder_tokens | default('') | trim | length == 0 or llm_gateway_cortex_lanes | default('') | trim | length > 0
           - not (llm_gateway_ready | bool) or llm_gateway_ask_token not in
               [pete_bot_alert_bearer, pete_bot_notify_bearer, lab_agent_ask_token | default(''),
                media_doctor_token | default(''), lab_agent_mtrace_token | default(''),

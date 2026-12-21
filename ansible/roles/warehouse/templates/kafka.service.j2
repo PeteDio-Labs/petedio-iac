@@ -1,0 +1,17 @@
+[Unit]
+Description=Apache Kafka (KRaft, single node) for the log warehouse
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=kafka
+Group=kafka
+Environment=KAFKA_HEAP_OPTS=-Xms{{ warehouse_kafka_heap }} -Xmx{{ warehouse_kafka_heap }}
+ExecStart={{ warehouse_kafka_home }}/bin/kafka-server-start.sh {{ warehouse_kafka_home }}/config/server.properties
+Restart=on-failure
+RestartSec=5
+NoNewPrivileges=true
+LimitNOFILE=100000
+
+[Install]
+WantedBy=multi-user.target

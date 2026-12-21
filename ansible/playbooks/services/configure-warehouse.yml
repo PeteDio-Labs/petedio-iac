@@ -1,0 +1,17 @@
+---
+# services/configure-warehouse.yml: the log warehouse host on LXC 254 (PET-1203, CHG-0013).
+# ClickHouse and single-node Kafka (KRaft) are in roles/warehouse. Both listen on 127.0.0.1 only:
+# no credential exists yet for a network listener, and none is placed by hand.
+#
+# ORDER: terraform apply creates the container, then the features play converges nesting=1 and the
+# operator restarts it (a unit with sandbox lines needs it; this role writes none), then this play
+# runs through lab-action playbook_check and, after the lab-write tap, playbook_apply.
+#
+#   ansible-playbook playbooks/services/configure-warehouse.yml [--check --diff]
+
+- name: Configure the log warehouse (LXC 254)
+  hosts: warehouse
+  become: true
+
+  roles:
+    - warehouse
