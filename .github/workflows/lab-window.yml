@@ -7,7 +7,8 @@
 #   Tue 17:00 UTC the watch: a batch with no finished run in 8 days sends one message
 #
 # Reflex (pete-bot on 237) dispatches each slot on time. The cron below is the backup, because GitHub
-# can start a schedule run hours late. A run that starts after its Kuma window refuses and alerts.
+# can start a schedule run hours late. A late schedule run patches nothing and stays quiet; a late dispatch
+# (more than 20 minutes after its slot) refuses and alerts.
 #
 # GitHub cron is UTC, so each slot has two entries, one per UTC hour that can mean that ET time. Each
 # entry names one hour, so `plan` tells the firings apart however late a run starts. The entry in the

@@ -70,12 +70,17 @@ def plan(now, cron):
     firings of a slot apart however late GitHub starts a run. The run's nominal instant is the
     UTC date of `now` at the entry's hour and minute. It is a slot only when that instant is the
     slot's ET time, so the winter firing patches in winter and the summer firing in summer, and the
-    twin returns `none`."""
+    twin returns `none`. A run whose weekday differs from the entry's, or that starts before the
+    nominal instant, is not that entry's run, so it returns `none` too."""
     parts = cron.split()
     if len(parts) != 5 or not parts[0].isdigit() or not parts[1].isdigit():
         raise Refused(f"unsupported schedule entry {cron!r}: one minute and one hour only")
     nominal = now.astimezone(timezone.utc).replace(hour=int(parts[1]), minute=int(parts[0]), second=0, microsecond=0)
     local = nominal.astimezone(ET)
+    if parts[4].isdigit() and nominal.isoweekday() % 7 != int(parts[4]) % 7:
+        return "none", f"schedule '{cron}' names weekday {parts[4]}, but the run's date is {nominal:%a}, so it is a run for another day", False
+    if now < nominal:
+        return "none", f"schedule '{cron}' nominal {nominal:%a %H:%M} UTC is after the start, so this is not its run", False
     for wd, sh, sm, batch in SLOTS:
         if local.weekday() == wd and (local.hour, local.minute) == (sh, sm):
             late = (now - nominal).total_seconds() / 60.0
@@ -94,7 +99,7 @@ def plan_slot(now, slot):
     Reflex sends the dispatch at the slot because GitHub starts a schedule run hours late. The
     dispatch is due when `now` is no more than DISPATCH_EARLY_MIN before the slot's ET time and
     no more than DISPATCH_STALE_MIN after it. Inside that range a start later than MAX_LATE_MIN is
-    `late`, and the run refuses and alerts, as a late schedule run does. Outside it nothing is due,
+    `late`, and the run refuses and alerts. (A late schedule run plans `none` quietly in `main`.) Outside it nothing is due,
     so a stray dispatch signs nothing."""
     rows = [(wd, sh, sm) for wd, sh, sm, b in SLOTS if b == slot]
     if not rows:
@@ -205,6 +210,13 @@ def main(argv):
                 b, why, late = plan_slot(now, argv[argv.index("--slot") + 1])
             else:
                 b, why, late = plan(now, argv[argv.index("--cron") + 1])
+                if late:
+                    # GitHub starts a schedule run hours late as a rule, and Reflex's dispatch is the on-time
+                    # start. A late schedule run is the backup that came too late to matter, so it patches
+                    # nothing and says nothing. A missed slot is caught by Reflex's miss message and the
+                    # Tuesday watch. A late DISPATCH still refuses and alerts.
+                    b, late = "none", False
+                    why += "; too late to patch, so it does nothing quietly (the dispatch is the on-time start)"
             print(f"batch={b}")
             print(f"late={'true' if late else 'false'}")
             print(f"plan: {why}", file=sys.stderr)
