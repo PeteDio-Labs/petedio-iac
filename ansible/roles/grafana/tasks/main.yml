@@ -10,6 +10,8 @@
 
 - name: Fetch Grafana's signing key
   ansible.builtin.get_url:
+    # lint-ok: a pre-existing task, flagged because this PR edits the file. The key comes over TLS from Grafana's
+    # host. A pinned checksum needs a read from a host that reaches apt.grafana.com, so pinning is a follow-up.
     url: "{{ grafana_apt_key_url }}"
     dest: /etc/apt/keyrings/grafana.asc
     owner: root
