@@ -13,6 +13,8 @@
     update_cache: true
     cache_valid_time: 3600
 
+# A check run installs nothing, so every task that needs an installed file or unit is skipped in check
+# mode and the last task says so. Without that, the check fails on a directory the real run creates.
 # ---- Kafka -----------------------------------------------------------------------------------
 - name: Create the kafka group
   ansible.builtin.group:
@@ -61,6 +63,7 @@
     owner: root
     group: root
     creates: "{{ warehouse_kafka_home }}/bin/kafka-server-start.sh"
+  when: not ansible_check_mode
 
 - name: Write the Kafka broker config
   ansible.builtin.template:
@@ -70,6 +73,7 @@
     group: kafka
     mode: "0640"
   notify: Restart kafka
+  when: not ansible_check_mode
 
 # The cluster ID is generated once and kept in meta.properties, so a rerun never reformats the log.
 - name: Format the Kafka log directory once
@@ -99,6 +103,7 @@
     enabled: true
     state: started
     daemon_reload: true
+  when: not ansible_check_mode
 
 - name: Run handlers before the topics
   ansible.builtin.meta: flush_handlers
@@ -163,12 +168,14 @@
     group: clickhouse
     mode: "0640"
   notify: Restart clickhouse-server
+  when: not ansible_check_mode
 
 - name: Enable and start ClickHouse
   ansible.builtin.systemd:
     name: clickhouse-server
     enabled: true
     state: started
+  when: not ansible_check_mode
 
 - name: Run handlers before the health check
   ansible.builtin.meta: flush_handlers
@@ -205,6 +212,6 @@
 - name: Say that a check run did not examine health
   ansible.builtin.debug:
     msg: >-
-      NOT EXAMINED: check mode skipped the ClickHouse ping, the Kafka topic list and the topic retention.
-      Read the skipped count; only an apply proves health.
+      NOT EXAMINED: check mode skipped the Kafka unpack, config and service, the ClickHouse config and service,
+      the ClickHouse ping, the Kafka topic list and the topic retention. Read the skipped count; only an apply proves them.
   when: ansible_check_mode
