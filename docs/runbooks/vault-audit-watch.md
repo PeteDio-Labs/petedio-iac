@@ -39,11 +39,11 @@ A DM is for a finding that needs you. A finding in the quiet tier goes to Loki a
 | Finding | Tier |
 |---|---|
 | `admin-apply` (`vault_audit_watch_digest_rules`) | digest: the receipt for a protected apply you tapped |
-| `root-token` from an address in `vault_audit_watch_quiet_root_addresses` (the Mac) | digest |
-| `root-token` from any other address | DM |
+| `root-token` from an address in `vault_audit_watch_quiet_root_addresses` (empty) | digest |
+| `root-token` from any other address, including 192.168.50.4 (pete-pi-1, unexplained) | DM |
 | `privileged-write`, `unknown-address`, `silence`, `overflow`, `unparsed`, a read failure | DM |
 
-To make a Mac root step quiet and attributable, mint its token with
+To make a root step quiet and attributable, mint its token with
 `scripts/mint-root-change-token.sh`, so the request carries a change ID.
 
 A refused write is not a finding, because it changed nothing. A root token and an unlisted

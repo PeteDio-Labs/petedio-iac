@@ -104,12 +104,10 @@ vault_audit_watch_announce:
 # `admin-apply` is the receipt for a protected apply he approved; the post lists what it wrote.
 vault_audit_watch_digest_rules:
   - admin-apply
-# Root from these addresses, with no change ID, is a digest post and not a DM. Any other address
-# still pages. 192.168.50.4 is the Mac, where Pedro's own host steps run. A root request there that
-# nobody expects is still in Loki and the digest; scripts/mint-root-change-token.sh remains the
-# way to make a Mac step carry a change ID.
-vault_audit_watch_quiet_root_addresses:
-  - 192.168.50.4
+# Root from these addresses, with no change ID, is a digest post and not a DM. Empty: all root pages.
+# 192.168.50.4 is pete-pi-1 (the witness and runner), not the Mac, and its root use is unexplained,
+# so it stays out of this list until the pi1 investigation names its caller.
+vault_audit_watch_quiet_root_addresses: []
 
 # Addresses Vault may hear from. A request from any other address is a finding. Empty turns the
 # rule off. Fill it from the first day of observe findings, not from a guess.
