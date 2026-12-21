@@ -145,6 +145,9 @@ lxc_features_declared:
   # roles/lxc-passthrough. lxc-oob-244.sh set nesting=1 by hand until MED-14.
   "244": { nesting: "1" }                # plex-remote — remote-only Plex
   "106": { nesting: "1", keyctl: "1" }   # registry (zot) — docker.pdlab.dev
+  # `leave_as_is: true` is a decision, not a gap: the play sets no flag and reports no
+  # restart, and the container never counts as undeclared (PET-1059).
+  "250": { leave_as_is: true }           # runner-write-250 — gated vault-config apply runner (PET-993); has no features, must not gain nesting or a reboot
   "254": { nesting: "1" }                # warehouse-254: Log warehouse: ClickHouse, Kafka and Dagster, Debian 13
 
 # The play converges config and refuses to call that success while a container is
