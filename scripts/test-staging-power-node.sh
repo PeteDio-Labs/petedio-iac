@@ -54,6 +54,7 @@ check "stopped with no record at all still reports a time" "$([ "$got" -gt 0 ] &
 
 run start >/dev/null
 check "start removes the record" "$([ -e "$tmp/state/stopped-249" ] && echo kept || echo gone)" gone
+rm -f "$tmp/state/manual-start"  # the reap tests below start with no clock at all
 # Site words. The clock marker is a host file, so a stopped box still has it.
 echo running > "$tmp/pctstate"; mkdir -p "$tmp/links"; echo served > "$tmp/links/portfolio"
 out=$(run sites)
@@ -166,5 +167,19 @@ check "reap exits non-zero when the site list cannot be read" "$r" failed
 check "and the box keeps running" "$(cat "$tmp/pctstate")" running
 rm -f "$tmp/listfail"
 
-echo "examined 38 cells"
+# A forced start keeps the box through reap: it writes a clock that reap counts.
+echo stopped > "$tmp/pctstate"; rm -f "$tmp/state"/site-* "$tmp/state/manual-start"
+run start >/dev/null
+check "start writes a box clock" "$([ -s "$tmp/state/manual-start" ] && echo yes)" yes
+ago 3600 > "$tmp/ts"
+out=$(run reap)
+check "reap keeps a manually started box" "$(cat "$tmp/pctstate")" running
+case "$out" in *"1 of 1 site clock(s) have time left"*) r=ok ;; *) r="$out" ;; esac
+check "and counts the box clock" "$r" ok
+run stop >/dev/null
+check "stop removes the box clock" "$([ -e "$tmp/state/manual-start" ] && echo kept || echo gone)" gone
+echo running > "$tmp/pctstate"; run start >/dev/null; run teardown >/dev/null
+check "teardown removes the box clock" "$([ -e "$tmp/state/manual-start" ] && echo kept || echo gone)" gone
+
+echo "examined 43 cells"
 exit $fail

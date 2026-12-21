@@ -116,8 +116,14 @@ case "$cmd" in
     fi
     echo "$NAME: $now $epoch"
     exit 0 ;;
-  start) if [ "$now" != running ]; then pct start "$VMID"; fi; rm -f "$STOPPED" ;;
-  stop) if [ "$now" = running ]; then pct shutdown "$VMID" --timeout 90; mark_stopped; fi ;;
+  # start writes a box-wide clock, manual-start, which reap counts like a site clock. A forced start
+  # has no site marker, so without it reap stops the box once the start grace ends. A site-on later
+  # writes its own marker, and stop and teardown remove this one.
+  start)
+    if [ "$now" != running ]; then pct start "$VMID"; fi
+    rm -f "$STOPPED"
+    mkdir -p "$MARKERS" && date +%s > "$MARKERS/manual-start" ;;
+  stop) if [ "$now" = running ]; then pct shutdown "$VMID" --timeout 90; mark_stopped; fi; rm -f "$MARKERS/manual-start" ;;
   # reap is the box's own timer (staging-reap.timer, every 2 minutes). It stops a running box when no
   # site's clock has time left, so the box never waits for a GitHub schedule run to stop it. A site's
   # clock has time left while its marker is under MAX_UP_S old, the same 24 hours staging-power.py
@@ -142,7 +148,7 @@ case "$cmd" in
       echo "$NAME: reap examined 0 site clock(s) and kept the box: it started $((t - started)) s ago, inside the $REAP_GRACE_S s grace"; exit 0
     fi
     total=0; live=0
-    for f in "$MARKERS"/site-*; do
+    for f in "$MARKERS"/site-* "$MARKERS/manual-start"; do
       [ -e "$f" ] || continue
       total=$((total + 1))
       m=$(cat "$f" 2>/dev/null || echo 0)
@@ -167,7 +173,7 @@ case "$cmd" in
   teardown)
     if [ "$now" = running ]; then
       pct exec "$VMID" -- /usr/local/sbin/staging-reset
-      rm -f "$MARKERS"/site-*
+      rm -f "$MARKERS"/site-* "$MARKERS/manual-start"
       pct shutdown "$VMID" --timeout 90
       mark_stopped
     fi ;;
