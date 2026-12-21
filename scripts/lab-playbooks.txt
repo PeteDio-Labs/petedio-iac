@@ -61,3 +61,5 @@ proxmox/configure-pve03-gpu.yml
 # LXC 253 trusts the Vault SSH CA so the hippocampus repo deploy can log in (PET-1152). Installs sshd, writes the CA and one principal.
 access/ssh-ca-hippocampus-253.yml
 ollama/ollama-models.yml
+# Ships each host's journal to Loki (PET-709, PET-1175 adds Pulse). An apply reaches the nodes and media_dash only (the group in lab-guest-playbooks.txt); each host proves its path with a canary warning.
+observability/configure-log-shipping.yml
