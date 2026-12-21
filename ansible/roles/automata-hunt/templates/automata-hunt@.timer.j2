@@ -1,0 +1,11 @@
+# Managed by Ansible (roles/automata-hunt). Free time: nightly, America/New_York.
+[Unit]
+Description=Automata hunt on %i, nightly
+
+[Timer]
+OnCalendar=*-*-* {{ automata_hunt_start }}:00 America/New_York
+Persistent=false
+RandomizedDelaySec=0
+
+[Install]
+WantedBy=timers.target

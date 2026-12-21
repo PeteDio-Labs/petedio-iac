@@ -1,0 +1,39 @@
+---
+# automata-hunt: run the 2D cellular automata search on CT 246's two cards during free time
+# (PET-1190, CHG-0011). The code is Claude's free-time project; its source of truth is
+# `automata-hunt/` in petedio-workspace, and files/hunt/ is a copy (see files/SOURCE).
+automata_hunt_user: hunt
+automata_hunt_home: /opt/automata-hunt
+
+# Pinned so a rebuild installs the same wheels. cuda-toolkit[cudart,nvrtc] is the slice of
+# cupy's [ctk] extra the hunt uses: it needs no cuBLAS or cuFFT. 12.9.1 pins nvidia-cuda-runtime-cu12
+# 12.9.79 and nvidia-cuda-nvrtc-cu12 12.9.86 itself.
+automata_hunt_pip:
+  - numpy==2.2.6
+  - cupy-cuda12x==14.0.1
+  - "cuda-toolkit[cudart,nvrtc]==12.9.1"
+
+# One timer and one service per card. `uuid` pins the card the way the Ollama lanes do
+# (a CUDA index can reorder across reboots). `shard` is this card's slice of the rule space:
+# the three cards in the house use 0/3 and 1/3 here and 2/3 on the Pete-AI laptop.
+automata_hunt_cards:
+  - name: rtx3060ti
+    uuid: "{{ ollama_coder_gpu }}"
+    shard: "0/3"
+  - name: gtx1660s
+    uuid: "{{ ollama_gemma_gpu }}"
+    shard: "1/3"
+
+# Free time, in America/New_York: the run starts at the first time and stops after the
+# minutes. A run that overruns is stopped by systemd 10 minutes later.
+automata_hunt_start: "23:30"
+automata_hunt_minutes: 360
+
+# Yield rules the runner enforces before every batch. Qwen lanes live on these cards.
+automata_hunt_vram_mb: 800
+automata_hunt_min_free_mb: 900
+automata_hunt_busy_pct: 25
+automata_hunt_pause_file: /run/automata-hunt.pause
+# CuPy compiles kernels at run time and caches them here. The hunt's home is root-owned, so the
+# cache needs a directory the service user owns.
+automata_hunt_cache: "{{ automata_hunt_home }}/cache"

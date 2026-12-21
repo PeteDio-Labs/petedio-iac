@@ -1,0 +1,163 @@
+---
+# automata-hunt role. The hunt is a Python package that runs on cupy. Nothing here places a
+# credential: the service reads no secret and talks to no network service.
+
+- name: Install Python and the venv module
+  ansible.builtin.apt:
+    name:
+      - python3
+      - python3-venv
+      - python3-pip
+    state: present
+    update_cache: true
+    cache_valid_time: 3600
+
+- name: Create the hunt group
+  ansible.builtin.group:
+    name: "{{ automata_hunt_user }}"
+    system: true
+
+- name: Create the hunt user
+  ansible.builtin.user:
+    name: "{{ automata_hunt_user }}"
+    group: "{{ automata_hunt_user }}"
+    system: true
+    shell: /usr/sbin/nologin
+    home: "{{ automata_hunt_home }}"
+    create_home: false
+
+# Root owns the directory, the code and the venv, so a compromised service cannot replace its
+# own code. The service writes only to out/.
+- name: Create the hunt directory
+  ansible.builtin.file:
+    path: "{{ automata_hunt_home }}"
+    state: directory
+    owner: root
+    group: "{{ automata_hunt_user }}"
+    mode: "0755"
+
+- name: Create the output directory
+  ansible.builtin.file:
+    path: "{{ automata_hunt_home }}/out"
+    state: directory
+    owner: "{{ automata_hunt_user }}"
+    group: "{{ automata_hunt_user }}"
+    mode: "0750"
+
+- name: Place the hunt code
+  ansible.builtin.copy:
+    src: hunt/
+    dest: "{{ automata_hunt_home }}/hunt/"
+    owner: root
+    group: root
+    mode: "0644"
+    directory_mode: "0755"
+
+- name: Install the pinned Python packages
+  ansible.builtin.pip:
+    name: "{{ automata_hunt_pip }}"
+    virtualenv: "{{ automata_hunt_home }}/venv"
+    virtualenv_command: python3 -m venv
+
+- name: Create the kernel cache directory
+  ansible.builtin.file:
+    path: "{{ automata_hunt_cache }}"
+    state: directory
+    owner: "{{ automata_hunt_user }}"
+    group: "{{ automata_hunt_user }}"
+    mode: "0750"
+
+- name: Create the config directory
+  ansible.builtin.file:
+    path: /etc/automata-hunt
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: Render one environment file per card
+  ansible.builtin.template:
+    src: card.env.j2
+    dest: "/etc/automata-hunt/{{ item.name }}.env"
+    owner: root
+    group: root
+    mode: "0644"
+  loop: "{{ automata_hunt_cards }}"
+
+- name: Install the service template
+  ansible.builtin.template:
+    src: automata-hunt@.service.j2
+    dest: /etc/systemd/system/automata-hunt@.service
+    owner: root
+    group: root
+    mode: "0644"
+  notify: Reload systemd for automata-hunt
+
+- name: Install the timer template
+  ansible.builtin.template:
+    src: automata-hunt@.timer.j2
+    dest: /etc/systemd/system/automata-hunt@.timer
+    owner: root
+    group: root
+    mode: "0644"
+  notify: Reload systemd for automata-hunt
+
+- name: Flush handlers so the units exist before they are enabled
+  ansible.builtin.meta: flush_handlers
+
+- name: Enable one nightly timer per card
+  ansible.builtin.systemd_service:
+    name: "automata-hunt@{{ item.name }}.timer"
+    enabled: true
+    state: started
+  loop: "{{ automata_hunt_cards }}"
+
+# A green converge that never touched a card is this repo's recurring bug. Prove each card:
+# list the cards the container sees, then make cupy run a kernel on each one and read the answer.
+- name: List the cards the container sees
+  ansible.builtin.command: nvidia-smi -L
+  register: automata_hunt_smi
+  changed_when: false
+  check_mode: false  # lab-action: read-only
+
+- name: Assert every declared card is present
+  ansible.builtin.assert:
+    that:
+      - automata_hunt_smi.stdout is search(item.uuid | regex_escape)
+    fail_msg: "nvidia-smi -L does not list {{ item.name }} ({{ item.uuid }}): {{ automata_hunt_smi.stdout_lines }}"
+    quiet: true
+  loop: "{{ automata_hunt_cards }}"
+
+# Run as the service user with the service's cache, so a permission error in the cache shows here
+# and not on the first night. runuser, not become_user: the minimal LXC template has no sudo.
+- name: Run a cupy kernel on each card as the service user
+  ansible.builtin.command:
+    argv:
+      - runuser
+      - -u
+      - "{{ automata_hunt_user }}"
+      - --
+      - env
+      - "CUDA_VISIBLE_DEVICES={{ item.uuid }}"
+      - "CUPY_CACHE_DIR={{ automata_hunt_cache }}"
+      - "{{ automata_hunt_home }}/venv/bin/python"
+      - -c
+      - "import cupy; print(int(cupy.arange(4, dtype='uint8').sum()))"
+  register: automata_hunt_kernel
+  changed_when: false
+  failed_when: automata_hunt_kernel.rc != 0 or automata_hunt_kernel.stdout | trim != '6'
+  loop: "{{ automata_hunt_cards }}"
+  loop_control:
+    label: "{{ item.name }}"
+  when: not ansible_check_mode
+
+- name: Import the placed hunt code
+  ansible.builtin.command: >-
+    {{ automata_hunt_home }}/venv/bin/python -c
+    "import hunt.runner, hunt.score, hunt.gallery; print('import ok')"
+  args:
+    chdir: "{{ automata_hunt_home }}"
+  register: automata_hunt_import
+  changed_when: false
+  failed_when: "'import ok' not in automata_hunt_import.stdout"
+  when: not ansible_check_mode

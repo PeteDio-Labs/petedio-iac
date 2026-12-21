@@ -1,0 +1,15 @@
+---
+# ollama/configure-automata-hunt-246.yml: install the nightly automata hunt on CT 246 (PET-1190).
+#
+# It runs on both cards in free time and yields to Ollama: it pauses while a card is busy or has
+# under 900 MB free. Run it from ansible/ after configure-ollama-246.yml:
+#
+#   ansible-playbook playbooks/ollama/configure-automata-hunt-246.yml
+#
+# Off switch: touch /etc/automata-hunt/disabled, or systemctl disable --now automata-hunt@<card>.timer.
+
+- name: Install the automata hunt
+  hosts: "{{ ollama_target | default('ollama') }}"
+  become: true
+  roles:
+    - automata-hunt
