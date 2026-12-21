@@ -61,6 +61,7 @@ DISCORD_CURL = os.environ.get("VAULT_AUDIT_WATCH_DISCORD", "/etc/metric-alerts/d
 # of the same key for six hours and can be read through the lab MCP. Without it the DM goes straight
 # to Discord, as before.
 HUB_CURL = os.environ.get("VAULT_AUDIT_WATCH_HUB", "/etc/metric-alerts/hub.curl")
+PAGED_MAX = 1000  # findings the repeat window remembers
 HUB_KEY = {"key": "vault-audit-watch"}  # set per run from the findings, so a new finding is a new key
 PAGE_SIZE = 2000
 MAX_LINES = 50000       # lines a run. More than that is its own finding.
@@ -698,7 +699,10 @@ def evaluate(requests, rules, closed=None, exempt_out=None):
             # window, is recorded with that ID and not paged. Every other root request is a
             # root-token finding, whatever else is declared.
             hit = declared_change(r, changes, closed)
-            findings.append(dict(base, rule="root-change", chg=hit[0], pet=hit[1]) if hit else dict(base, rule="root-token"))
+            # A root write to a privileged path keeps its operation and path in the finding, so the repeat
+            # window cannot hide it behind an earlier root read from the same address.
+            priv = r["op"] in WRITES and not r["error"] and matches(r["path"], rules.get("privileged_paths") or [])
+            findings.append(dict(base, rule="root-change", chg=hit[0], pet=hit[1]) if hit else dict(base, rule="root-token", scope=("%s %s" % (r["op"], r["path"])) if priv else ""))
             if hit and exempt_out is not None:
                 # Remember the request that was let through, so a close that arrives later can judge it again.
                 exempt_out.append({"chg": hit[0], "addr": r["addr"], "ts": r["ts"]})
@@ -727,8 +731,10 @@ def evaluate(requests, rules, closed=None, exempt_out=None):
 
 def collapse(findings):
     """Group identical findings, so one Terraform apply reads as a few lines with counts."""
-    seen = {}
+    seen, scopes = {}, {}
     for f in findings:
+        if f.get("scope"):
+            scopes.setdefault((f["rule"], f["caller"], f["addr"]), set()).add(f["scope"])
         # A root session touches many paths. One line per address says it, and Loki has the rest.
         if f["rule"] == "root-change":
             key = (f["rule"], f["caller"], "requests " + f["chg"] + " " + f["pet"], "any path", f["addr"])
@@ -740,6 +746,11 @@ def collapse(findings):
     out = []
     for k, n in sorted(seen.items()):
         f = dict(rule=k[0], caller=k[1], op=k[2], path=k[3], addr=k[4], count=n)
+        if k[0] == "root-token" and scopes.get((k[0], k[1], k[4])):
+            # The root privileged writes in this session, kept for the repeat window and the event.
+            whole_scope = sorted(scopes[(k[0], k[1], k[4])])
+            f["scope"] = ";".join(whole_scope)[:EVENT_FIELD]  # display text, cut
+            f["scope_id"] = hashlib.sha256("\n".join(whole_scope).encode()).hexdigest()[:16]  # identity, from every write
         if k[0] == "root-change":
             f["change_id"], f["pet"] = k[2].split(" ")[1:3]  # the field the change log reads
         out.append(f)
@@ -750,7 +761,8 @@ def text_of(f):
     times = "" if f.get("count", 1) == 1 else " (%d times)" % f["count"]
     if f["rule"] in ("silence", "overflow", "unreadable", "unparsed"):
         return "%s: %s" % (f["rule"], f["path"])
-    return "%s: %s did %s on %s from %s%s" % (f["rule"], f["caller"], f["op"], f["path"], f["addr"] or "no address", times)
+    scope = " [privileged: %s]" % f["scope"] if f.get("scope") else ""
+    return "%s: %s did %s on %s from %s%s%s" % (f["rule"], f["caller"], f["op"], f["path"], f["addr"] or "no address", times, scope)
 
 
 def push_events(findings, ts, env="lab", opener=urllib.request.urlopen):
@@ -784,12 +796,12 @@ def push_events(findings, ts, env="lab", opener=urllib.request.urlopen):
     return True
 
 
-def post(text):
+def post(text, severity="page"):
     """Post one DM through curl, which reads the channel URL and the bot token from a config file.
     With a hub config present the post goes to the hub as a page, keyed by what the findings say."""
     if os.path.exists(HUB_CURL):
         body = json.dumps({"from": "vault-audit-watch@" + socket.gethostname(), "message": text[:MAX_DM],
-                           "severity": "page", "key": HUB_KEY["key"]})
+                           "severity": severity, "key": HUB_KEY["key"]})
         # -f makes a refused token or a down hub a non-zero exit, so the window stays unread and repeats.
         cmd = ["curl", "-sS", "-f", "-m", "10", "-o", "/dev/null", "-K", HUB_CURL,
                "-H", "Content-Type: application/json", "-d", body]
@@ -797,6 +809,28 @@ def post(text):
     cmd = ["curl", "-sS", "-f", "-m", "10", "-o", "/dev/null", "-K", DISCORD_CURL,
            "-H", "Content-Type: application/json", "-d", json.dumps({"content": text})]
     return subprocess.run(cmd, check=False).returncode == 0
+
+
+def post_digest(text):
+    """The quiet tier: the hub records the post and folds it into the digest, with no DM. Without a
+    hub config there is no digest, so the post falls back to a DM rather than vanish."""
+    return post(text, "digest")
+
+
+def quiet(f, rules):
+    """True when a finding belongs in the digest and not in a DM (PET-1027).
+
+    Both tiers are opt-in lists in rules.json, so a rules file without them pages everything, as before.
+    A digest finding is still written to Loki as an event, and the hub keeps the digest post."""
+    if f["rule"] in (rules.get("digest_rules") or []):
+        return True
+    return f["rule"] == "root-token" and f.get("addr") in (rules.get("quiet_root_addresses") or [])
+
+
+def finding_key(f):
+    """What makes two findings the same one for the repeat window: the rule, caller, operation, path and address."""
+    return hashlib.sha256(("%s|%s|%s|%s|%s|%s" % (f.get("rule"), f.get("caller", ""), f.get("op", ""), f.get("path", ""),
+                                                  f.get("addr", ""), f.get("scope_id", ""))).encode()).hexdigest()[:20]
 
 
 def dm_text(findings, summary):
@@ -828,6 +862,8 @@ def sound(state):
           and (seen is None or (isinstance(seen, dict) and all(num(v) for v in seen.values())))
           and (state.get("closed") is None or (isinstance(state["closed"], dict) and len(state["closed"]) <= 10 * CLOSED_KEEP
                                               and all(isinstance(k, str) and num(v) for k, v in state["closed"].items())))
+          and (state.get("paged") is None or (isinstance(state["paged"], dict) and len(state["paged"]) <= PAGED_MAX
+                                             and all(isinstance(k, str) and num(v) for k, v in state["paged"].items())))
           and (state.get("exempt") is None or (isinstance(state["exempt"], list) and len(state["exempt"]) <= 10 * EXEMPT_MAX
                                               and all(isinstance(e, dict) and isinstance(e.get("chg"), str) and isinstance(e.get("addr"), str)
                                                       and num(e.get("ts")) for e in state["exempt"]))))
@@ -838,7 +874,7 @@ def line_key(ts, line):
     return hashlib.sha256(("%d %s" % (ts, line)).encode("utf-8", "surrogatepass")).hexdigest()[:20]
 
 
-def run(rules, state, now, mode, read=loki_range, post_fn=post, event_fn=push_events, commit=True):
+def run(rules, state, now, mode, read=loki_range, post_fn=post, event_fn=push_events, commit=True, digest_fn=None):
     """One pass. Returns (exit_code, summary, findings, new_state).
 
     A run reads forward from the cursor to LAG behind now, then looks back one silence limit
@@ -1054,12 +1090,34 @@ def run(rules, state, now, mode, read=loki_range, post_fn=post, event_fn=push_ev
     # A root-change finding is recorded in Loki above, with its change ID, and stays out of the page
     # and the exit code.
     loud = [f for f in findings if f["rule"] != "root-change"]
-    if loud and mode == "page":
+    soft = [f for f in loud if quiet(f, rules)]
+    loud = [f for f in loud if not quiet(f, rules)]
+    # Repeat window: a finding in repeat_rules that already paged inside the window goes to the digest.
+    # A different address, caller, operation or path is a different finding and pages at once.
+    window = float(rules.get("repeat_window_seconds") or 0)
+    repeat = set(rules.get("repeat_rules") or [])
+    paged = {k: v for k, v in (state.get("paged") or {}).items() if now - v < window} if window and repeat else {}
+    held = [f for f in loud if f["rule"] in repeat and finding_key(f) in paged] if paged else []
+    loud = [f for f in loud if f not in held]
+    soft = soft + held
+    if mode == "page":
         note = "" if delivered else "; the findings could NOT be written to Loki, so read journalctl -u vault-audit-watch on metrics-240"
-        HUB_KEY["key"] = "vault-audit-watch:" + hashlib.sha256("\n".join(sorted(
-            "%s|%s|%s|%s|%s" % (f.get("rule"), f.get("caller", ""), f.get("op", ""), f.get("path", ""), f.get("addr", ""))
-            for f in loud)).encode()).hexdigest()[:16]
-        delivered = post_fn(dm_text(loud, summary + note)) and delivered
+        for group, send, tier in ((loud, post_fn, "page"), (soft, digest_fn or post_fn, "digest")):
+            if not group:
+                continue
+            HUB_KEY["key"] = "vault-audit-watch:" + tier + ":" + hashlib.sha256("\n".join(sorted(
+                "%s|%s|%s|%s|%s|%s" % (f.get("rule"), f.get("caller", ""), f.get("op", ""), f.get("path", ""), f.get("addr", ""), f.get("scope_id", ""))
+                for f in group)).encode()).hexdigest()[:16]
+            if tier == "page" and window and repeat:
+                # The hub drops a repeated key for six hours and answers 200, so a renewed page after the
+                # window needs a new key. One window number per page keeps a retry on the same key.
+                HUB_KEY["key"] += ":w%d" % int(now // window)
+            delivered = send(dm_text(group, summary + note)) and delivered
+        if window and repeat and delivered:
+            for f in loud:
+                if f["rule"] in repeat:
+                    paged[finding_key(f)] = now
+        new["paged"] = dict(sorted(paged.items(), key=lambda kv: kv[1])[-PAGED_MAX:])
     if findings and not delivered:
         # Keep the cursor and the seen set, so the same lines are judged and reported again.
         # Pin the cursor on a first run too, or the first window would slide past these lines.
@@ -1082,7 +1140,7 @@ def main(argv):
     if state is None or not isinstance(state, dict):
         # No file is a first run. A file that does not parse is a gap somebody should hear about.
         state = {"state_lost": True} if os.path.exists(STATE) else {}
-    code, summary, findings, new = run(rules, state, time.time(), rules.get("mode") or "observe", commit=not check)
+    code, summary, findings, new = run(rules, state, time.time(), rules.get("mode") or "observe", commit=not check, digest_fn=post_digest)
     for f in findings:
         print("FINDING " + text_of(f))
     print(summary)

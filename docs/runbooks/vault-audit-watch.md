@@ -30,6 +30,28 @@ anyone on that host can edit it, and the file device on 223 stays as the record 
 | `overflow` | More than 50,000 lines in one window. The watch judges what it read and resumes there on the next run. |
 | `unparsed` | Lines looked like audit entries and did not parse as audit JSON, so nobody checked them. The shipper's redaction can break a line. So can a cut line that arrives without its other part. |
 
+## Who gets a DM (PET-1027)
+
+A DM is for a finding that needs you. A finding in the quiet tier goes to Loki and to the hub as a
+`digest` post, which the hub records with no DM. Claude reads it through `lab_catch_up` and
+`lab_list_posts`. The tier is two lists in `defaults/main.yml`, and an empty list means everything pages.
+
+| Finding | Tier |
+|---|---|
+| A rule in `vault_audit_watch_digest_rules` (empty) | digest |
+| `admin-apply` | DM: it is the receipt you compare with the plan, and the tapped token can write outside the plan |
+| `root-token` from an address in `vault_audit_watch_quiet_root_addresses` (empty) | digest |
+| `root-token` from any other address, including 192.168.50.4 (pete-pi-1, unexplained) | DM |
+| `privileged-write`, `unknown-address`, `silence`, `overflow`, `unparsed`, a read failure | DM |
+
+A `root-token` finding also has a repeat window (`vault_audit_watch_repeat_window_seconds`, four
+hours). The first DM for a rule, caller, operation, path and address pages. The same finding inside the
+window goes to the digest, and the next DM comes when the window ends. A different address pages at
+once. The watch keeps the window in its state file, so a state reset pages again.
+
+To make a root step quiet and attributable, mint its token with
+`scripts/mint-root-change-token.sh`, so the request carries a change ID.
+
 A refused write is not a finding, because it changed nothing. A root token and an unlisted
 address are findings even when Vault refused the request.
 

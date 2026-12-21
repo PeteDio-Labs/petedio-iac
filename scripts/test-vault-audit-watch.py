@@ -508,6 +508,77 @@ got = w.evaluate([w.parse(line("update", p, padm)) for p in ("sys/policies/acl/ 
                                                              "sys/policies/acl/a%20b", "auth/jwt-github/role/x\ty")], RULES_A)[0]
 check("a privileged write to a name with a space or any character outside a plain name is a finding, because Vault trims the name",
       [f["rule"] for f in got] == ["privileged-write"] * 4, got)
+# The quiet tier (PET-1027): digest rules and quiet root addresses go to the digest, everything else pages.
+def tier(lines, rules):
+    pages, digests = [], []
+    w.run(rules, {}, 1_800_000_000.0, "page", read=reader(lines), post_fn=lambda t: pages.append(t) or True,
+          event_fn=lambda f, t: True, digest_fn=lambda t: digests.append(t) or True)
+    return pages, digests
+
+
+RULES_Q = dict(RULES_A, known_addresses=[], digest_rules=["admin-apply"], quiet_root_addresses=["192.168.50.4"])
+root = dict(policies=("root",))
+pg, dg = tier([line("update", "sys/policies/acl/terraform", padm)], RULES_Q)
+check("an admin-apply goes to the digest and sends no page", not pg and len(dg) == 1, (pg, dg))
+pg, dg = tier([line("read", "kv/data/x", addr="192.168.50.4", **root)], RULES_Q)
+check("root from a quiet address with no change ID goes to the digest", not pg and len(dg) == 1, (pg, dg))
+pg, dg = tier([line("read", "kv/data/x", addr="192.168.50.4", **root)], dict(RULES_Q, quiet_root_addresses=[]))
+check("root from 192.168.50.4 pages while the quiet list is empty", len(pg) == 1 and not dg, (pg, dg))
+pg, dg = tier([line("read", "kv/data/x", addr="192.168.50.99", **root)], RULES_Q)
+check("root from any other address still pages", len(pg) == 1 and not dg, (pg, dg))
+pg, dg = tier([line("update", "sys/auth/userpass", padm)], RULES_Q)
+check("a privileged write with no row still pages", len(pg) == 1 and not dg, (pg, dg))
+pg, dg = tier([line("update", "sys/policies/acl/terraform", padm), line("read", "kv/data/x", addr="192.168.50.99", **root)], RULES_Q)
+check("one run with both tiers sends one page and one digest", len(pg) == 1 and len(dg) == 1, (pg, dg))
+pg, dg = tier([line("read", "kv/data/x", addr="192.168.50.4", **root)], RULES_A)
+check("rules with no quiet tier page as before", len(pg) == 1 and not dg, (pg, dg))
+check("the rules file carries the quiet tier", "digest_rules:" in open(os.path.join(ROLE, "tasks", "main.yml")).read())
+
+# Repeat window (PET-1027).
+def windowed(batches, rules, state=None):
+    pages, digests, st = [], [], dict(state or {})
+    for now, lines in batches:
+        _, _, _, st = w.run(rules, st, now, "page", read=reader(lines), post_fn=lambda t: pages.append(t) or True,
+                            event_fn=lambda f, t: True, digest_fn=lambda t: digests.append(t) or True)[:4]
+    return pages, digests, st
+
+
+RULES_W = dict(RULES_A, known_addresses=[], repeat_rules=["root-token"], repeat_window_seconds=14400)
+t0 = 1_800_000_000.0
+r4 = lambda a: line("read", "kv/data/x", addr=a, **root)  # noqa: E731
+pg, dg, st = windowed([(t0, [r4("192.168.50.4")]), (t0 + 1800, [r4("192.168.50.4")])], RULES_W)
+check("the same root finding pages once inside the window and goes to the digest the second time", len(pg) == 1 and len(dg) == 1, (pg, dg))
+pg, dg, st = windowed([(t0, [r4("192.168.50.4")]), (t0 + 1800, [r4("192.168.50.9")])], RULES_W)
+check("root from a new address pages at once", len(pg) == 2 and not dg, (pg, dg))
+pg, dg, st = windowed([(t0, [r4("192.168.50.4")]), (t0 + 15000, [r4("192.168.50.4")])], RULES_W)
+check("the same root finding pages again after the window", len(pg) == 2 and not dg, (pg, dg))
+pg, dg, st = windowed([(t0, [r4("192.168.50.4")]), (t0 + 1800, [line("update", "sys/auth/userpass", padm)])], RULES_W)
+check("a different finding type pages inside the window", len(pg) == 2, (pg, dg))
+pg, dg, st = windowed([(t0, [r4("192.168.50.4")]), (t0 + 1800, [r4("192.168.50.4")])], dict(RULES_W, repeat_window_seconds=0))
+check("a zero window pages every time", len(pg) == 2 and not dg, (pg, dg))
+many = [line("update", "sys/policies/acl/p%03d-%s" % (i, "x" * 20), addr="192.168.50.4", **root) for i in range(30)]
+pg, dg, st = windowed([(t0, many), (t0 + 1800, many + [line("update", "sys/policies/acl/zzz", addr="192.168.50.4", **root)])], RULES_W)
+check("a root write added past the 400-character display cut pages inside the window", len(pg) == 2 and not dg, (len(pg), len(dg)))
+keys = []
+orig_post = w.post
+w.post = lambda text, severity="page": True
+for now in (t0, t0 + 14400 + 60):
+    w.run(RULES_W, {}, now, "page", read=reader([r4("192.168.50.4")]), post_fn=lambda t: keys.append(w.HUB_KEY["key"]) or True,
+          event_fn=lambda f, t: True, digest_fn=lambda t: True)
+w.post = orig_post
+check("a renewed page after the window carries a different hub key from the first", len(keys) == 2 and keys[0] != keys[1], keys)
+keys = []
+for now in (t0, t0 + 60):
+    w.run(RULES_W, {}, now, "page", read=reader([r4("192.168.50.4")]), post_fn=lambda t: keys.append(w.HUB_KEY["key"]) or True,
+          event_fn=lambda f, t: True, digest_fn=lambda t: True)
+check("a retry inside one window keeps the same hub key", len(keys) == 2 and keys[0] == keys[1], keys)
+pg, dg, st = windowed([(t0, [r4("192.168.50.4")]), (t0 + 1800, [line("update", "sys/policies/acl/x", addr="192.168.50.4", **root)])], RULES_W)
+check("a root privileged write pages inside the window after a root read from the same address", len(pg) == 2 and not dg, (pg, dg))
+pg, dg, st = windowed([(t0, [line("update", "sys/policies/acl/x", addr="192.168.50.4", **root)]),
+                       (t0 + 1800, [line("update", "sys/policies/acl/y", addr="192.168.50.4", **root)])], RULES_W)
+check("a root privileged write to a different path pages inside the window", len(pg) == 2 and not dg, (pg, dg))
+check("the window state passes the state check", w.sound(st).get("paged") is not None or not st.get("paged"), st)
+check("the rules file carries the repeat window", "repeat_window_seconds:" in open(os.path.join(ROLE, "tasks", "main.yml")).read())
 check("the rules file carries the announce list", "announce:" in open(os.path.join(ROLE, "tasks", "main.yml")).read())
 
 
