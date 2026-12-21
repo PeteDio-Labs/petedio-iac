@@ -12,7 +12,7 @@
     {
       "id": 1,
       "type": "stat",
-      "title": "Lane up",
+      "title": "Lane up (laptop off is quiet)",
       "gridPos": {
         "h": 5,
         "w": 8,
@@ -37,8 +37,8 @@
               "type": "value",
               "options": {
                 "0": {
-                  "text": "DOWN",
-                  "color": "red"
+                  "text": "OFF",
+                  "color": "orange"
                 },
                 "1": {
                   "text": "UP",
@@ -51,7 +51,7 @@
             "mode": "absolute",
             "steps": [
               {
-                "color": "red",
+                "color": "orange",
                 "value": null
               },
               {
@@ -70,7 +70,7 @@
     {
       "id": 2,
       "type": "gauge",
-      "title": "Hosted spend against the cap",
+      "title": "Hosted spend, share of the cap",
       "gridPos": {
         "h": 5,
         "w": 8,
@@ -83,16 +83,16 @@
       },
       "targets": [
         {
-          "expr": "thalamus_hosted_spend_usd",
+          "expr": "thalamus_hosted_spend_usd / thalamus_hosted_cap_usd",
           "legendFormat": "spent",
           "refId": "A"
         }
       ],
       "fieldConfig": {
         "defaults": {
-          "unit": "currencyUSD",
+          "unit": "percentunit",
           "min": 0,
-          "max": 50
+          "max": 1
         },
         "overrides": []
       }
