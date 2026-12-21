@@ -266,6 +266,20 @@ metric_alerts_rules:
     for_runs: 3
   # The GPU pool sits in coding mode while a coder lease is open, which leaves the boost lane to the coder. Over an
   # hour means a lease that never closes or a mode forced and forgotten, and Qwen then runs on the floor lanes only.
+  # PET-1076. roles/nvidia-gpu-metrics writes the series on ollama-246 every 30 seconds, and only a good read
+  # moves nvidia_smi_last_ok_timestamp_seconds. Deploy it before these rules, or gpu-metrics-unread fires at once.
+  - name: gpu-metrics-stale
+    summary: "The GPU metrics on ollama-246 have not had a good read in 10 minutes, so temperature and VRAM panels show old numbers"
+    expr: 'time() - nvidia_smi_last_ok_timestamp_seconds > 600'
+    for_runs: 2
+  - name: gpu-metrics-unread
+    summary: "Nothing reads the GPU metrics on ollama-246, so the stale and hot rules read green over an empty series"
+    expr: 'absent(nvidia_smi_last_ok_timestamp_seconds)'
+    for_runs: 3
+  - name: gpu-hot
+    summary: "A GPU on ollama-246 has been at 85 degrees or more for 15 minutes"
+    expr: 'nvidia_smi_temperature_gpu >= 85'
+    for_runs: 3
   - name: thalamus-coding-stuck
     summary: "The GPU pool has been in coding mode for over an hour. Check for a forced mode (POST /v1/mode auto hands it back)"
     expr: 'thalamus_coding_mode == 1 and time() - thalamus_coding_mode_since_timestamp_seconds > 3600'
