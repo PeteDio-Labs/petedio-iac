@@ -9,8 +9,8 @@
 #
 # WHAT THE TOKEN MAY DO. A fine-grained personal access token, resource owner PeteDio-Labs, ONE
 # repository (petedio-iac), and only Actions read and write plus the default metadata read. This
-# script asks GitHub what the token reaches before it writes, and refuses a token that reaches another
-# (private) repository. It cannot prove Actions write, because the repository is public; the first
+# script asks GitHub what the token reaches before it writes, and refuses a token whose repository list is not
+# exactly petedio-iac (GitHub lists a fine-grained token's repositories at /user/repos). It cannot prove Actions write, because the repository is public; the first
 # dispatch in the Reflex log does.
 #
 # WHAT THIS DOES NOT DO. It does not create the token. That is a browser step in GitHub's
@@ -41,7 +41,6 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
 DEST_PATH="kv/services/pete-bot"
 REPO="PeteDio-Labs/petedio-iac"
-OTHER_REPO="PeteDio-Labs/petedio-vault"
 WORKFLOW="lab-window.yml"
 VAULT_TOKEN_KEYCHAIN_ITEM="${VAULT_TOKEN_KEYCHAIN_ITEM:-vault-root-token}"
 export VAULT_ADDR="${VAULT_ADDR:-https://192.168.50.223:8200}"
@@ -68,8 +67,13 @@ CODE="$(gh_get "/repos/$REPO/actions/workflows/$WORKFLOW")" || die "cannot reach
 [ "$CODE" = 200 ] || die "the token cannot read $WORKFLOW in $REPO (HTTP $CODE)."
 # petedio-iac is public, so this read proves nothing about Actions write. The first real dispatch does.
 echo "  reads the $WORKFLOW workflow in $REPO (public, so this does not prove Actions write)"
-CODE="$(gh_get "/repos/$OTHER_REPO/actions/workflows")"
-case "$CODE" in 403|404) echo "  does not reach the private $OTHER_REPO (HTTP $CODE)" ;; *) die "the token reaches $OTHER_REPO (HTTP $CODE). Limit it to one repository." ;; esac
+# A fine-grained token lists exactly the repositories it was given. Require that list to be petedio-iac alone.
+printf 'Authorization: Bearer %s\n' "$(cat "$TMP/tok")" | curl -sS --max-time 20 -o "$TMP/repos.json" \
+  -H @- -H 'Accept: application/vnd.github+json' -H 'X-GitHub-Api-Version: 2022-11-28' \
+  "https://api.github.com/user/repos?per_page=100" || die "cannot list the repositories the token reaches."
+NAMES="$(jq -r 'if type=="array" then map(.full_name) | sort | join(" ") else "unreadable" end' "$TMP/repos.json" 2>/dev/null || echo unreadable)"
+[ "$NAMES" = "$REPO" ] || die "the token reaches '$NAMES', not only $REPO. Limit it to the one repository."
+echo "  reaches only $REPO"
 
 step "Vault"
 if [ -z "${VAULT_TOKEN:-}" ] && command -v security >/dev/null; then
