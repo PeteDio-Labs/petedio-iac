@@ -58,7 +58,7 @@ address are findings even when Vault refused the request.
 A caller is `role:<name>` only when the token's display name comes from that auth method. Token
 metadata alone does not count, because whoever creates a token can set it.
 
-Each run ends one minute behind the clock and reads the previous hour again (the silence limit),
+Each run ends three minutes behind the clock and reads the previous hour again (the silence limit),
 so a line the shipper delivers late is still judged once. A stall longer than that hour is a
 `silence` finding.
 
