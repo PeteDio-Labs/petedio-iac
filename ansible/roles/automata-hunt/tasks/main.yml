@@ -59,6 +59,14 @@
     virtualenv: "{{ automata_hunt_home }}/venv"
     virtualenv_command: python3 -m venv
 
+- name: Create the kernel cache directory
+  ansible.builtin.file:
+    path: "{{ automata_hunt_cache }}"
+    state: directory
+    owner: "{{ automata_hunt_user }}"
+    group: "{{ automata_hunt_user }}"
+    mode: "0750"
+
 - name: Create the config directory
   ansible.builtin.file:
     path: /etc/automata-hunt
@@ -120,12 +128,21 @@
     quiet: true
   loop: "{{ automata_hunt_cards }}"
 
-- name: Run a cupy kernel on each card
-  ansible.builtin.command: >-
-    {{ automata_hunt_home }}/venv/bin/python -c
-    "import cupy; print(int(cupy.arange(4, dtype='uint8').sum()))"
-  environment:
-    CUDA_VISIBLE_DEVICES: "{{ item.uuid }}"
+# Run as the service user with the service's cache, so a permission error in the cache shows here
+# and not on the first night. runuser, not become_user: the minimal LXC template has no sudo.
+- name: Run a cupy kernel on each card as the service user
+  ansible.builtin.command:
+    argv:
+      - runuser
+      - -u
+      - "{{ automata_hunt_user }}"
+      - --
+      - env
+      - "CUDA_VISIBLE_DEVICES={{ item.uuid }}"
+      - "CUPY_CACHE_DIR={{ automata_hunt_cache }}"
+      - "{{ automata_hunt_home }}/venv/bin/python"
+      - -c
+      - "import cupy; print(int(cupy.arange(4, dtype='uint8').sum()))"
   register: automata_hunt_kernel
   changed_when: false
   failed_when: automata_hunt_kernel.rc != 0 or automata_hunt_kernel.stdout | trim != '6'

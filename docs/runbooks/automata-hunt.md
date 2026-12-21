@@ -36,7 +36,7 @@ systemctl start automata-hunt@rtx3060ti                             # on CT 246,
 journalctl -u automata-hunt@rtx3060ti -n 40
 ```
 
-The converge proves each card: `nvidia-smi -L` must list its UUID, and a cupy kernel run with
+The converge proves each card: `nvidia-smi -L` must list its UUID, and a cupy kernel run as the `hunt` user with
 `CUDA_VISIBLE_DEVICES=<uuid>` must print `6`. A converge that cannot do that fails.
 
 ## Read the result

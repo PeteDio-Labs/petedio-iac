@@ -152,6 +152,7 @@ def main(argv=None):
     ap.add_argument("--pause-file", default=None, help="stop at the next batch while this file exists")
     ap.add_argument("--gpu-id", default=None, help="what nvidia-smi --id takes for this card: an index or a UUID "
                     "(default: --device). Use the UUID when CUDA_VISIBLE_DEVICES renumbers the card.")
+    ap.add_argument("--busy-pct", type=int, default=25, help="pause while the card is at least this busy")
     ap.add_argument("--min-free-mb", type=int, default=900, help="pause while the card has less free VRAM")
     ap.add_argument("--max-batches", type=int, default=0)
     a = ap.parse_args(argv)
@@ -173,7 +174,8 @@ def main(argv=None):
     def log(msg):
         print(f"[{time.strftime('%H:%M:%S')}] {msg}", flush=True)
 
-    y = Yielder(a.gpu_id or a.device, pause_file=a.pause_file, enabled=not a.no_yield, min_free_mb=a.min_free_mb)
+    y = Yielder(a.gpu_id or a.device, pause_file=a.pause_file, enabled=not a.no_yield, min_free_mb=a.min_free_mb,
+                busy_pct=a.busy_pct)
     log(f"hunt: backend {backend}, device {a.device}, shard {shard}/{n_shards}, seed {seed}, {len(seen)} rules already done")
     t_end = time.time() + a.minutes * 60
     n_rules = n_ships = batches = 0

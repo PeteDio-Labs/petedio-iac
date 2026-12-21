@@ -15,6 +15,7 @@ Nice=19
 ExecStart={{ automata_hunt_home }}/venv/bin/python -m hunt --out {{ automata_hunt_home }}/out/%i \
   --device 0 --gpu-id ${GPU_UUID} --shard ${SHARD} --minutes {{ automata_hunt_minutes }} \
   --vram-mb {{ automata_hunt_vram_mb }} --min-free-mb {{ automata_hunt_min_free_mb }} \
+  --busy-pct {{ automata_hunt_busy_pct }} \
   --pause-file {{ automata_hunt_pause_file }}
 # Print the digest to the journal when the run ends, so a read of the journal returns the night's best finds.
 ExecStopPost=-/bin/sh -c 'cat {{ automata_hunt_home }}/out/%i/digest-gpu0.json'

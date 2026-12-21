@@ -6,11 +6,12 @@ automata_hunt_user: hunt
 automata_hunt_home: /opt/automata-hunt
 
 # Pinned so a rebuild installs the same wheels. cuda-toolkit[cudart,nvrtc] is the slice of
-# cupy's [ctk] extra the hunt uses: it needs no cuBLAS or cuFFT.
+# cupy's [ctk] extra the hunt uses: it needs no cuBLAS or cuFFT. 12.9.1 pins nvidia-cuda-runtime-cu12
+# 12.9.79 and nvidia-cuda-nvrtc-cu12 12.9.86 itself.
 automata_hunt_pip:
   - numpy==2.2.6
   - cupy-cuda12x==14.0.1
-  - "cuda-toolkit[cudart,nvrtc]==12.*"
+  - "cuda-toolkit[cudart,nvrtc]==12.9.1"
 
 # One timer and one service per card. `uuid` pins the card the way the Ollama lanes do
 # (a CUDA index can reorder across reboots). `shard` is this card's slice of the rule space:
@@ -33,3 +34,6 @@ automata_hunt_vram_mb: 800
 automata_hunt_min_free_mb: 900
 automata_hunt_busy_pct: 25
 automata_hunt_pause_file: /run/automata-hunt.pause
+# CuPy compiles kernels at run time and caches them here. The hunt's home is root-owned, so the
+# cache needs a directory the service user owns.
+automata_hunt_cache: "{{ automata_hunt_home }}/cache"
