@@ -15,7 +15,7 @@
 #   scripts/lab-probe.sh vault_audit [hours=1..24]   # Vault audit lines in Loki on metrics-240: counts by caller, operation, path prefix and address, and the watch's findings
 #   scripts/lab-probe.sh loki_hosts [hours=1..24]   # which hosts and apps pushed lines to Loki on metrics-240 in the window, with line counts (PET-982)
 #   scripts/lab-probe.sh loki_top [hours=1..24] [host=<name>]   # where the log volume is: top host/unit/level series, or one host's most common line shapes
-#   scripts/lab-probe.sh ollama_ps        # models loaded in Ollama on CT 246: name, size, VRAM share, expiry
+#   scripts/lab-probe.sh ollama_ps [port=11435]  # models loaded in Ollama on CT 246 (default :11434): name, size, VRAM share, expiry
 #   scripts/lab-probe.sh schedule         # tracerr's scheduled search (MED-12): is it on, and what did its runs read and search
 #   scripts/lab-probe.sh health [service=pete-bot|lab-agent|llm-gateway]   # GET /health on 237; all three when none is named
 #   scripts/lab-probe.sh hippocampus   # GET /health on LXC 253 from 237 (CHG-0005): ok, journal and notes must all be true
@@ -187,14 +187,20 @@ print("probe node_tasks: read %d task(s) for guest %s on %s" % (len(tasks), sys.
   exit 0
 fi
 
-# ollama_ps asks Ollama on CT 246 which models it holds in memory (GET /api/ps) and prints, per model,
+# ollama_ps asks Ollama on CT 246 (port 11434, or port=11435 for the 1660 SUPER lane) which models it holds in memory (GET /api/ps) and prints, per model,
 # the name, total size, the share in VRAM and when it unloads. It reaches the LAN directly from the
 # runner, so it needs no 237 and no node. An empty list is a valid answer ("0 model(s) loaded"); an
 # unreachable server or a body that is not the expected JSON fails.
 if [ "$PROBE" = ollama_ps ]; then
-  [ -z "$ARGS" ] || die "ollama_ps takes no args"
-  J="$(curl -sS --fail -m 10 http://192.168.50.246:11434/api/ps 2>/dev/null)" \
-    || { echo "FAILED: Ollama on 192.168.50.246:11434 did not answer /api/ps, so no model was read." >&2; exit 1; }
+  # Optional port=11434|11435: 11435 is the GTX 1660 SUPER lane on the same CT. Any other value is refused.
+  OPORT=11434
+  case "$ARGS" in
+    "") ;;
+    port=11434|port=11435) OPORT="${ARGS#port=}" ;;
+    *) die "ollama_ps takes no args, or port=11434 or port=11435" ;;
+  esac
+  J="$(curl -sS --fail -m 10 "http://192.168.50.246:${OPORT}/api/ps" 2>/dev/null)" \
+    || { echo "FAILED: Ollama on 192.168.50.246:${OPORT} did not answer /api/ps, so no model was read." >&2; exit 1; }
   printf '%s' "$J" | python3 -c '
 import json, sys
 d = json.load(sys.stdin)
@@ -205,8 +211,8 @@ for x in m:
     size, vram = int(x.get("size", 0)), int(x.get("size_vram", 0))
     pct = "%d%%" % (100 * vram // size) if size else "?"
     print("model %s: size=%.1fGiB vram=%s expires=%s" % (str(x.get("name", "?"))[:80], size / 2**30, pct, str(x.get("expires_at", "?"))[:25]))
-print("probe ollama_ps: %d model(s) loaded on CT 246" % len(m))
-' || { echo "FAILED: /api/ps did not return the expected JSON." >&2; exit 1; }
+print("probe ollama_ps: %d model(s) loaded on CT 246 port " % len(m) + sys.argv[1])
+' "$OPORT" || { echo "FAILED: /api/ps did not return the expected JSON." >&2; exit 1; }
   exit 0
 fi
 
