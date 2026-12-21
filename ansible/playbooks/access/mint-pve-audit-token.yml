@@ -37,7 +37,8 @@
 # previous version. roles/claude-code/README.md, "The read-only Proxmox token", has the rest.
 #
 # Vault auth matches scripts/seed-claude-code-app.sh: $VAULT_TOKEN, else the macOS Keychain
-# item $VAULT_TOKEN_KEYCHAIN_ITEM (default vault-root-token), else a hidden prompt.
+# item $VAULT_TOKEN_KEYCHAIN_ITEM (default vault-root-token) when VAULT_ALLOW_KEYCHAIN_ROOT=1
+# (PET-1060), else a hidden prompt.
 
 - name: Authenticate to Vault and read the existing entry
   hosts: localhost
@@ -70,9 +71,10 @@
       ansible.builtin.set_fact:
         pve_vault_token: >-
           {{ lookup('ansible.builtin.env', 'VAULT_TOKEN')
-             or lookup('ansible.builtin.pipe',
-                       'security find-generic-password -s ' ~ (pve_vault_keychain_item | trim | quote)
-                       ~ ' -w 2>/dev/null || true') }}
+             or (lookup('ansible.builtin.pipe',
+                        'security find-generic-password -s ' ~ (pve_vault_keychain_item | trim | quote)
+                        ~ ' -w 2>/dev/null || true')
+                 if lookup('ansible.builtin.env', 'VAULT_ALLOW_KEYCHAIN_ROOT') == '1' else '') }}
       no_log: true
 
     - name: Ask for the Vault token when neither holds one
