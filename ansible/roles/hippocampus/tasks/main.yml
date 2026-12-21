@@ -62,6 +62,33 @@
       token_search from kv/services/hippocampus.
     quiet: true
 
+# The same rule for the three CHG-0024 callers: a deploy that could not read one must not drop it.
+- name: Look for installed desk, codex and qwen-code callers
+  ansible.builtin.command: grep -q {{ (',' ~ item.name ~ ':.') | quote }} {{ (hippocampus_home ~ '/hippocampus.env') | quote }}
+  register: hippocampus_caller_installed
+  changed_when: false
+  failed_when: hippocampus_caller_installed.rc > 1
+  check_mode: false
+  no_log: true
+  loop:
+    - { name: desk, token: "{{ hippocampus_token_desk }}" }
+    - { name: codex, token: "{{ hippocampus_token_codex }}" }
+    - { name: qwen-code, token: "{{ hippocampus_token_qwen_code }}" }
+  loop_control:
+    label: "{{ item.name }}"
+
+- name: Refuse a deploy that would drop an installed caller
+  ansible.builtin.assert:
+    that:
+      - (item.item.token | length > 0) or item.rc != 0
+    fail_msg: >-
+      hippocampus.env holds the {{ item.item.name }} caller, but this deploy passed no token for it, so the render
+      would remove it. Deploy with scripts/deploy-hippocampus.sh, which reads it from kv/services/hippocampus.
+    quiet: true
+  loop: "{{ hippocampus_caller_installed.results }}"
+  loop_control:
+    label: "{{ item.item.name }}"
+
 # The tokens reach the file from Vault through extra vars. systemd reads an EnvironmentFile as root,
 # so the file stays root-only at 0600 and the service user cannot read it. The task never
 # logs them (iac/.claude/rules/ansible.md).
