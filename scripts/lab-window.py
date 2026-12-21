@@ -205,6 +205,13 @@ def main(argv):
                 b, why, late = plan_slot(now, argv[argv.index("--slot") + 1])
             else:
                 b, why, late = plan(now, argv[argv.index("--cron") + 1])
+                if late:
+                    # GitHub starts a schedule run hours late as a rule, and Reflex's dispatch is the on-time
+                    # start. A late schedule run is the backup that came too late to matter, so it patches
+                    # nothing and says nothing. A missed slot is caught by Reflex's miss message and the
+                    # Tuesday watch. A late DISPATCH still refuses and alerts.
+                    b, late = "none", False
+                    why += "; too late to patch, so it does nothing quietly (the dispatch is the on-time start)"
             print(f"batch={b}")
             print(f"late={'true' if late else 'false'}")
             print(f"plan: {why}", file=sys.stderr)

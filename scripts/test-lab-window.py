@@ -89,6 +89,9 @@ for day, entries in (("2026-12-12", (A8, A9, P9, P10)), ("2026-07-11", (A8, A9, 
     names = [lw.plan(utc(f"{day}T11:00:00Z"), c)[0] for c in live]
     check(sorted(names) == (["apps", "platform"] if "plex" not in "".join(names) and len(entries) == 4 else ["plex"]),
           f"on {day} exactly one entry per slot is live: {names}")
+for cron_, at_, want_ in (("30 9 * * 6", "2026-12-12T15:05:00Z", "none"), ("30 9 * * 6", "2026-12-12T09:40:00Z", "apps")):
+    o_ = subprocess.run([sys.executable, str(ROOT / "scripts/lab-window.py"), "plan", "--cron", cron_, "--now", at_], capture_output=True, text=True)
+    check(f"batch={want_}" in o_.stdout and "late=false" in o_.stdout, f"a schedule run at {at_} plans {want_} and is never marked late: {o_.stdout!r}")
 check(refuses(lw.plan, utc("2026-12-12T09:30:00Z"), "30 8,9 * * 6"), "a two-hour entry is refused: it cannot tell the firings apart")
 check(refuses(lw.plan, utc("2026-12-12T09:30:00Z"), "*/5 * * * *"), "an unsupported schedule entry is refused")
 print("== plan --slot: Reflex dispatches at the slot, and the clock decides")
@@ -224,7 +227,7 @@ srv = http.server.HTTPServer(("127.0.0.1", 0), H)
 threading.Thread(target=srv.serve_forever, daemon=True).start()
 logf = Path(tempfile.mkdtemp()) / "window.log"
 logf.write_text("task\nGATE|stale|newest OK backup is 41.0h old, limit 30h, read 12 tasks\n")
-env = dict(os.environ, NOTIFY_URL=f"http://127.0.0.1:{srv.server_port}/v1/notify", NOTIFY_TOKEN=TOKEN)
+env = dict(os.environ, NOTIFY_URL=f"http://127.0.0.1:{srv.server_port}/v1/post", NOTIFY_TOKEN=TOKEN)
 p = subprocess.run([str(ROOT / "scripts/lab-window-notify.sh"), "platform", "failed", "https://example.test/run/1", str(logf)],
                    capture_output=True, text=True, env=env)
 check(p.returncode == 0 and len(got) == 1, f"one failure sends one message (sent {len(got)}, exit {p.returncode})")
@@ -232,12 +235,15 @@ body = got[0][1] if got else {}
 check(got and got[0][0] == f"Bearer {TOKEN}", "the bearer travels in the header")
 check("platform" in body.get("message", "") and "https://example.test/run/1" in body.get("message", "")
       and "GATE|stale" in body.get("message", ""), f"the message names the batch, the cause and the run: {body.get('message')}")
+check("<https://example.test/run/1>" in body.get("message", ""), "the run URL is in angle brackets, so Discord shows no preview card")
+check(body.get("severity") == "page" and body.get("key") == "lab-window-platform-failed", f"the hub gets severity page and a key per batch and status: {body}")
+check("/v1/post" in (ROOT / "scripts/lab-window-notify.sh").read_text(), "the default endpoint is the hub's /v1/post")
 check(TOKEN not in json.dumps(body) and TOKEN not in p.stdout + p.stderr, "the token appears in no body and no output")
 env2 = {k: v for k, v in env.items() if k != "NOTIFY_TOKEN"}
 p = subprocess.run([str(ROOT / "scripts/lab-window-notify.sh"), "apps", "failed", "u", str(logf)],
                    capture_output=True, text=True, env=env2)
 check(p.returncode != 0 and len(got) == 1, "no token: the step fails red and sends nothing")
-env3 = dict(env, NOTIFY_URL="http://127.0.0.1:1/v1/notify")
+env3 = dict(env, NOTIFY_URL="http://127.0.0.1:1/v1/post")
 p = subprocess.run([str(ROOT / "scripts/lab-window-notify.sh"), "apps", "failed", "u", str(logf)],
                    capture_output=True, text=True, env=env3)
 check(p.returncode != 0, "an unreachable endpoint fails the step, so a lost alert is red")
