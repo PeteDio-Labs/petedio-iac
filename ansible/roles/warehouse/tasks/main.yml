@@ -80,6 +80,7 @@
   args:
     executable: /bin/bash
     creates: "{{ warehouse_kafka_data }}/meta.properties"
+  become: true
   become_user: kafka
   when: not ansible_check_mode
 
