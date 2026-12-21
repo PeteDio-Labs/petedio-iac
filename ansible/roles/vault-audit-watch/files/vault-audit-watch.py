@@ -748,7 +748,9 @@ def collapse(findings):
         f = dict(rule=k[0], caller=k[1], op=k[2], path=k[3], addr=k[4], count=n)
         if k[0] == "root-token" and scopes.get((k[0], k[1], k[4])):
             # The root privileged writes in this session, kept for the repeat window and the event.
-            f["scope"] = ";".join(sorted(scopes[(k[0], k[1], k[4])]))[:EVENT_FIELD]
+            whole_scope = sorted(scopes[(k[0], k[1], k[4])])
+            f["scope"] = ";".join(whole_scope)[:EVENT_FIELD]  # display text, cut
+            f["scope_id"] = hashlib.sha256("\n".join(whole_scope).encode()).hexdigest()[:16]  # identity, from every write
         if k[0] == "root-change":
             f["change_id"], f["pet"] = k[2].split(" ")[1:3]  # the field the change log reads
         out.append(f)
@@ -828,7 +830,7 @@ def quiet(f, rules):
 def finding_key(f):
     """What makes two findings the same one for the repeat window: the rule, caller, operation, path and address."""
     return hashlib.sha256(("%s|%s|%s|%s|%s|%s" % (f.get("rule"), f.get("caller", ""), f.get("op", ""), f.get("path", ""),
-                                                  f.get("addr", ""), f.get("scope", ""))).encode()).hexdigest()[:20]
+                                                  f.get("addr", ""), f.get("scope_id", ""))).encode()).hexdigest()[:20]
 
 
 def dm_text(findings, summary):
@@ -1104,8 +1106,12 @@ def run(rules, state, now, mode, read=loki_range, post_fn=post, event_fn=push_ev
             if not group:
                 continue
             HUB_KEY["key"] = "vault-audit-watch:" + tier + ":" + hashlib.sha256("\n".join(sorted(
-                "%s|%s|%s|%s|%s|%s" % (f.get("rule"), f.get("caller", ""), f.get("op", ""), f.get("path", ""), f.get("addr", ""), f.get("scope", ""))
+                "%s|%s|%s|%s|%s|%s" % (f.get("rule"), f.get("caller", ""), f.get("op", ""), f.get("path", ""), f.get("addr", ""), f.get("scope_id", ""))
                 for f in group)).encode()).hexdigest()[:16]
+            if tier == "page" and window and repeat:
+                # The hub drops a repeated key for six hours and answers 200, so a renewed page after the
+                # window needs a new key. One window number per page keeps a retry on the same key.
+                HUB_KEY["key"] += ":w%d" % int(now // window)
             delivered = send(dm_text(group, summary + note)) and delivered
         if window and repeat and delivered:
             for f in loud:

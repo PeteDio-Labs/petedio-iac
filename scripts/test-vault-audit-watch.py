@@ -556,6 +556,22 @@ pg, dg, st = windowed([(t0, [r4("192.168.50.4")]), (t0 + 1800, [line("update", "
 check("a different finding type pages inside the window", len(pg) == 2, (pg, dg))
 pg, dg, st = windowed([(t0, [r4("192.168.50.4")]), (t0 + 1800, [r4("192.168.50.4")])], dict(RULES_W, repeat_window_seconds=0))
 check("a zero window pages every time", len(pg) == 2 and not dg, (pg, dg))
+many = [line("update", "sys/policies/acl/p%03d-%s" % (i, "x" * 20), addr="192.168.50.4", **root) for i in range(30)]
+pg, dg, st = windowed([(t0, many), (t0 + 1800, many + [line("update", "sys/policies/acl/zzz", addr="192.168.50.4", **root)])], RULES_W)
+check("a root write added past the 400-character display cut pages inside the window", len(pg) == 2 and not dg, (len(pg), len(dg)))
+keys = []
+orig_post = w.post
+w.post = lambda text, severity="page": True
+for now in (t0, t0 + 14400 + 60):
+    w.run(RULES_W, {}, now, "page", read=reader([r4("192.168.50.4")]), post_fn=lambda t: keys.append(w.HUB_KEY["key"]) or True,
+          event_fn=lambda f, t: True, digest_fn=lambda t: True)
+w.post = orig_post
+check("a renewed page after the window carries a different hub key from the first", len(keys) == 2 and keys[0] != keys[1], keys)
+keys = []
+for now in (t0, t0 + 60):
+    w.run(RULES_W, {}, now, "page", read=reader([r4("192.168.50.4")]), post_fn=lambda t: keys.append(w.HUB_KEY["key"]) or True,
+          event_fn=lambda f, t: True, digest_fn=lambda t: True)
+check("a retry inside one window keeps the same hub key", len(keys) == 2 and keys[0] == keys[1], keys)
 pg, dg, st = windowed([(t0, [r4("192.168.50.4")]), (t0 + 1800, [line("update", "sys/policies/acl/x", addr="192.168.50.4", **root)])], RULES_W)
 check("a root privileged write pages inside the window after a root read from the same address", len(pg) == 2 and not dg, (pg, dg))
 pg, dg, st = windowed([(t0, [line("update", "sys/policies/acl/x", addr="192.168.50.4", **root)]),
