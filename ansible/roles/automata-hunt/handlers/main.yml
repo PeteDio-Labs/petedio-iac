@@ -1,0 +1,4 @@
+---
+- name: Reload systemd for automata-hunt
+  ansible.builtin.systemd_service:
+    daemon_reload: true

@@ -65,3 +65,4 @@ ollama/ollama-models.yml
 observability/configure-log-shipping.yml
 # Masks cups on pve03. Its one command task only reads and is marked.
 base/disable-printing.yml
+ollama/configure-automata-hunt-246.yml

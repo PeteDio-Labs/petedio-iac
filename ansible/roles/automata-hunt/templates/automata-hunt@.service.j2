@@ -1,0 +1,26 @@
+# Managed by Ansible (roles/automata-hunt). One instance per card: automata-hunt@<card>.service.
+[Unit]
+Description=Automata hunt on %i
+ConditionPathExists=!/etc/automata-hunt/disabled
+After=network-online.target
+
+[Service]
+Type=simple
+User={{ automata_hunt_user }}
+Group={{ automata_hunt_user }}
+WorkingDirectory={{ automata_hunt_home }}
+EnvironmentFile=/etc/automata-hunt/%i.env
+# Low CPU priority. The runner itself yields the card to Ollama; see the runbook.
+Nice=19
+ExecStart={{ automata_hunt_home }}/venv/bin/python -m hunt --out {{ automata_hunt_home }}/out/%i \
+  --device 0 --gpu-id ${GPU_UUID} --shard ${SHARD} --minutes {{ automata_hunt_minutes }} \
+  --vram-mb {{ automata_hunt_vram_mb }} --min-free-mb {{ automata_hunt_min_free_mb }} \
+  --pause-file {{ automata_hunt_pause_file }}
+# Print the digest to the journal when the run ends, so a read of the journal returns the night's best finds.
+ExecStopPost=-/bin/sh -c 'cat {{ automata_hunt_home }}/out/%i/digest-gpu0.json'
+RuntimeMaxSec={{ (automata_hunt_minutes + 10) * 60 }}
+Restart=no
+NoNewPrivileges=true
+# No ProtectSystem or PrivateTmp: an unprivileged LXC needs nesting=1 for the mount namespace
+# they use, and converging that feature is a host step. Root owns the code and the venv, and
+# the service user writes only out/.
