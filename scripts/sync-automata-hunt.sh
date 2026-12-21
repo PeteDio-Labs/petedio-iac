@@ -25,8 +25,13 @@ rm -rf "$dest/hunt"
 mkdir -p "$dest/hunt"
 n=0
 for f in "$src_repo"/automata-hunt/hunt/*.py; do
+  [ -e "$f" ] || continue  # an unmatched glob stays literal
   cp "$f" "$dest/hunt/"
   n=$((n + 1))
 done
+if [ "$n" -eq 0 ]; then
+  echo "::error::sync-automata-hunt: copied 0 files from $src_repo/automata-hunt/hunt" >&2
+  exit 1
+fi
 printf 'petedio-workspace %s automata-hunt/hunt (%d files)\n' "$sha" "$n" > "$dest/SOURCE"
 echo "sync-automata-hunt: copied $n files from $sha into $dest"
