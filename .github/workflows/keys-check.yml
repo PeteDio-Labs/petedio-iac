@@ -41,6 +41,8 @@ jobs:
         run: python3 scripts/test-mcp-portal-sync.py
       - name: Drive the seed script's scope probes against fake answers
         run: bash scripts/test-seed-keys-probe.sh
+      - name: Drive the Hippocampus callers seed against a fake Vault
+        run: bash scripts/test-seed-hippocampus-callers.sh
       - name: Drive the Vault OIDC seed against a fake Vault
         run: bash scripts/test-seed-vault-oidc.sh
       - name: Drive the Authentik token seed against fake ssh, Vault and curl

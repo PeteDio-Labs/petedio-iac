@@ -7,6 +7,7 @@
 #   seed-hippocampus-vault.sh create    mint token_claude and token_tidy; refuses if either exists
 #   seed-hippocampus-vault.sh rotate    replace both
 #   seed-hippocampus-vault.sh add-search  add token_search (Recall's read-only caller, PET-1159); touches no other field
+#   seed-hippocampus-vault.sh add-callers add token_desk, token_codex and token_qwen_code (the review ledger, CHG-0024); touches no other field
 #
 # No value reaches argv, stdout or stderr. Tokens go from openssl to Vault through a pipe, and
 # the script prints field names and the secret version. Then run scripts/deploy-hippocampus.sh.
@@ -22,9 +23,9 @@ KEYCHAIN_ITEM="${VAULT_TOKEN_KEYCHAIN_ITEM:-vault-root-token}"
 SECRET_PATH="kv/services/hippocampus"
 
 die() { printf 'ERROR: %s\n' "$*" >&2; exit 1; }
-[ $# -eq 1 ] || die "usage: $(basename "$0") create|rotate|add-search"
+[ $# -eq 1 ] || die "usage: $(basename "$0") create|rotate|add-search|add-callers"
 ACTION="$1"
-case "$ACTION" in create|rotate|add-search) ;; *) die "usage: $(basename "$0") create|rotate|add-search" ;; esac
+case "$ACTION" in create|rotate|add-search|add-callers) ;; *) die "usage: $(basename "$0") create|rotate|add-search|add-callers" ;; esac
 
 for t in vault jq openssl; do command -v "$t" >/dev/null || die "$t not in PATH."; done
 if [ -z "${VAULT_TOKEN:-}" ]; then
@@ -57,6 +58,22 @@ if [ "$ACTION" = "add-search" ]; then
   echo "version: $(printf '%s' "$RESULT" | jq -r '.data.version')"
   vault kv get -format=json "$SECRET_PATH" | jq -r '.data.data | to_entries[] | "  \(.key): \(.value|length) characters"'
   echo "Next: scripts/deploy-hippocampus.sh (installs the caller on 253), then scripts/deploy-search.sh (hands Recall the same token)."
+  exit 0
+fi
+if [ "$ACTION" = "add-callers" ]; then
+  has_data || die "$SECRET_PATH does not exist. Run create first."
+  # All three or none: a partial set would leave one reviewer writing under another's name.
+  for f in token_desk token_codex token_qwen_code; do
+    printf '%s' "$EXISTING" | jq -e --arg f "$f" '.data.data[$f]' >/dev/null 2>&1 && die "$f already exists. Rotate by hand if needed."
+  done
+  VERSION="$(printf '%s' "$EXISTING" | jq -r '.data.metadata.version')"
+  T4="$(openssl rand -hex 32 | tr -d '\n')"; T5="$(openssl rand -hex 32 | tr -d '\n')"; T6="$(openssl rand -hex 32 | tr -d '\n')"
+  export T4 T5 T6
+  RESULT="$(jq -n '{token_desk: env.T4, token_codex: env.T5, token_qwen_code: env.T6}' | vault kv patch -format=json "-cas=$VERSION" "$SECRET_PATH" -)"
+  unset T4 T5 T6
+  echo "version: $(printf '%s' "$RESULT" | jq -r '.data.version')"
+  vault kv get -format=json "$SECRET_PATH" | jq -r '.data.data | to_entries[] | "  \(.key): \(.value|length) characters"'
+  echo "Next: scripts/deploy-hippocampus.sh (installs the callers on 253). Then reflex deploy.yml hands the desk its token (DESK_LEDGER_TOKEN)."
   exit 0
 fi
 if has_data; then
