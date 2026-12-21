@@ -55,6 +55,9 @@ prometheus_node_targets:
 # run configure-pete-bot.yml, or deploy pete-bot, before this play.
 prometheus_extra_jobs:
   - { job: pete-bot, targets: ["192.168.50.237:9090"] }
+  # Thalamus (PET-1079): calls, tokens, spend, queue depth and each Ollama lane's state. Its listener comes
+  # up with the gateway's env (llm_gateway_metrics_port in configure-pete-bot.yml), so run that play first.
+  - { job: thalamus, targets: ["192.168.50.237:9091"] }
 
 # Service probes (PET-958). prometheus-blackbox-exporter, from the same Debian repository, runs on
 # loopback and Prometheus asks it to probe each target below. Every series carries probe_from=lab, the

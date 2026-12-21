@@ -147,6 +147,11 @@ coverage = [r for r in shipped if r["name"] == "coverage"]
 check("the shipped coverage rule exists", len(coverage) == 1)
 check("the coverage rule falls back to vector(0) so an empty store fires",
       bool(coverage) and "or vector(0)" in coverage[0]["expr"], coverage[0]["expr"] if coverage else "")
+names = {r["name"]: r for r in shipped}
+check("the Thalamus rules ship", all(n in names for n in ("thalamus-down", "thalamus-unread", "thalamus-no-lane-up", "thalamus-lane-down", "thalamus-hosted-spend-80")))
+check("thalamus-no-lane-up reads an empty lane sum as zero, so no lane up fires", "or vector(0)" in names.get("thalamus-no-lane-up", {}).get("expr", ""))
+check("thalamus-lane-down leaves the laptop out, because an off laptop is a quiet state", 'lane!="laptop"' in names.get("thalamus-lane-down", {}).get("expr", ""))
+check("thalamus-unread watches for an absent series", names.get("thalamus-unread", {}).get("expr", "").startswith("absent("))
 bare = [r["name"] for r in shipped if "count(" in r["expr"] and "< " in r["expr"] and "vector(0)" not in r["expr"]]
 check("no count()-below-threshold rule lacks the empty-store fallback", bare == [], str(bare))
 posts.clear()
