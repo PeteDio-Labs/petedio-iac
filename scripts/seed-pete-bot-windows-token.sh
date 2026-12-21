@@ -70,7 +70,7 @@ echo "  reads the $WORKFLOW workflow in $REPO (public, so this does not prove Ac
 # A fine-grained token lists exactly the repositories it was given. Require that list to be petedio-iac alone.
 printf 'Authorization: Bearer %s\n' "$(cat "$TMP/tok")" | curl -sS --max-time 20 -o "$TMP/repos.json" \
   -H @- -H 'Accept: application/vnd.github+json' -H 'X-GitHub-Api-Version: 2022-11-28' \
-  "https://api.github.com/user/repos?per_page=100" || die "cannot list the repositories the token reaches."
+  "https://api.github.com/user/repos?per_page=100" || die "cannot list the repositories the token reaches."  # lint-ok: a JSON answer read by jq, not a download
 NAMES="$(jq -r 'if type=="array" then map(.full_name) | sort | join(" ") else "unreadable" end' "$TMP/repos.json" 2>/dev/null || echo unreadable)"
 [ "$NAMES" = "$REPO" ] || die "the token reaches '$NAMES', not only $REPO. Limit it to the one repository."
 echo "  reaches only $REPO"
