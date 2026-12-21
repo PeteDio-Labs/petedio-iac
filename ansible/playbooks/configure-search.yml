@@ -55,13 +55,13 @@
     # petedio-workspace-mirror App token as the vault, so the App's installation must include
     # every repository listed here, or the repo source fails each refresh and /freshz goes 503.
     # The installation covers petedio-iac, petedio-workspace and, since Pedro's word on 2026-12-20,
-    # petedio-pm (vault Systems/github-apps.md lists the 2026-09-30 read). petedio-pm is here so Recall
+    # callosum, once petedio-pm (vault Systems/github-apps.md lists the 2026-09-30 read). petedio-pm is here so Recall
     # indexes the change registry (PET-1097). Add pete-bot and docs only after they join the installation.
     # petedio-search's src/sources/repo.ts names the files it indexes per repository.
     search_repo_remotes:
       - "https://github.com/PeteDio-Labs/petedio-iac.git"
       - "https://github.com/PeteDio-Labs/petedio-workspace.git"
-      - "https://github.com/PeteDio-Labs/petedio-pm.git"
+      - "https://github.com/PeteDio-Labs/callosum.git"
     search_github_app_key_file: "{{ search_data }}/github-app.pem"
     search_plane_base_url: "http://192.168.50.235:8080"
     search_plane_workspace: petedio
