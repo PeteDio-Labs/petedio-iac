@@ -1,0 +1,54 @@
+---
+# See defaults/main.yml for why this exists.
+
+- name: Read the textfile directory
+  ansible.builtin.stat:
+    path: "{{ nvidia_gpu_metrics_textfile_dir }}"
+  register: nvidia_gpu_metrics_dir
+
+- name: Refuse a host with no textfile directory
+  ansible.builtin.assert:
+    that: nvidia_gpu_metrics_dir.stat.isdir | default(false)
+    fail_msg: >-
+      {{ nvidia_gpu_metrics_textfile_dir }} does not exist on this host, so node-exporter's textfile collector
+      reads nothing. Run observability/configure-node-exporter.yml first.
+    success_msg: "{{ nvidia_gpu_metrics_textfile_dir }} exists."
+
+- name: Install the writer
+  ansible.builtin.copy:
+    src: nvidia-gpu-metrics.sh
+    dest: /usr/local/sbin/nvidia-gpu-metrics
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: Install the units
+  ansible.builtin.template:
+    src: "nvidia-gpu-metrics.{{ item }}.j2"
+    dest: "/etc/systemd/system/nvidia-gpu-metrics.{{ item }}"
+    owner: root
+    group: root
+    mode: "0644"
+  loop: [service, timer]
+  notify: Reload systemd for nvidia-gpu-metrics
+
+- name: Apply the systemd reload before enabling the timer
+  ansible.builtin.meta: flush_handlers
+
+- name: Enable the timer
+  ansible.builtin.systemd:
+    name: nvidia-gpu-metrics.timer
+    enabled: true
+    state: started
+
+# One run now, so a failed read fails the deploy and the series exist before the first alert evaluation.
+- name: Run the writer once
+  ansible.builtin.command: /usr/local/sbin/nvidia-gpu-metrics
+  environment:
+    NVIDIA_GPU_METRICS_OUT: "{{ nvidia_gpu_metrics_textfile_dir }}/nvidia_smi.prom"
+  register: nvidia_gpu_metrics_first
+  changed_when: false
+
+- name: Report what the writer read
+  ansible.builtin.debug:
+    msg: "{{ nvidia_gpu_metrics_first.stdout_lines }}"

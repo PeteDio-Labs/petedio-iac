@@ -290,6 +290,22 @@ uptime_kuma_monitors:
     type: http
     url: "http://192.168.50.246:11434/api/version"
 
+  # The second Ollama on 246, on the GTX 1660 Super. It serves the 4B instruct lane and the embedder, and it is a
+  # separate process from the one above, so one can be down while the other answers (PET-1083).
+  - name: ollama-1660s
+    type: http
+    url: "http://192.168.50.246:11435/api/version"
+    description: "GTX 1660 Super Ollama on 246 (:11435). Thalamus lane 1660s."
+
+  # Thalamus on 237 serves metrics on its own port (PET-1083). thalamus_up is 1 whenever the gateway runs, so a
+  # DOWN here means the gateway or its listener is gone. Lane state lives in Prometheus, not here: the laptop
+  # (PETE-AI) lane is off at times and must not page, and no Kuma monitor can read "down is fine".
+  - name: thalamus
+    type: keyword
+    url: "http://192.168.50.237:9091/metrics"
+    keyword: "thalamus_up 1"
+    description: "Thalamus model gateway on 237. Liveness only; thalamus-* rules in metric-alerts watch lanes and spend."
+
   # -- the chat surface on 237 (PET-524) ---------------------------------------
   # /health is tracerr's unauthenticated liveness route. It says the process is up and
   # touches nothing in the media stack, so a stack fault never turns it red. 237's

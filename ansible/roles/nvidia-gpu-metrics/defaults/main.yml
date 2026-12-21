@@ -1,0 +1,13 @@
+---
+# nvidia-gpu-metrics (PET-1076, CHG-0002): temperature, VRAM and power for every NVIDIA card in a guest, as
+# node-exporter textfile metrics, so a 14B model that spills shows as VRAM at the ceiling.
+#
+# WHY A TEXTFILE AND NOT nvidia_gpu_exporter. That exporter is a binary from GitHub, and the cloud thread that
+# wrote this role could not read its release checksums, so the role would install an unpinned binary. nvidia-smi is
+# already in the guest (roles/nvidia-driver), and node-exporter's textfile collector is already scraped. The
+# series use the exporter's names (nvidia_smi_*), so a later swap changes this role and no dashboard.
+#
+# The laptop PETE-AI (RTX 5070 Ti) is a Windows host and is not covered here. It needs windows_exporter plus a
+# GPU source, and its host steps belong to Bella (Mac) or Otto (Pete-AI).
+nvidia_gpu_metrics_textfile_dir: /var/lib/prometheus/node-exporter
+nvidia_gpu_metrics_interval: 30s

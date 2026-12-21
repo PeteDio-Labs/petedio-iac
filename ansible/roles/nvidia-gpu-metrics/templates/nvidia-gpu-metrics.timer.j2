@@ -1,0 +1,10 @@
+[Unit]
+Description=Write NVIDIA GPU metrics every {{ nvidia_gpu_metrics_interval }}
+
+[Timer]
+OnBootSec=30s
+OnUnitActiveSec={{ nvidia_gpu_metrics_interval }}
+AccuracySec=5s
+
+[Install]
+WantedBy=timers.target
