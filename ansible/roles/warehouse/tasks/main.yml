@@ -119,6 +119,16 @@
   changed_when: "'Created topic' in warehouse_topic_create.stdout"
   when: not ansible_check_mode
 
+# --create sets retention only for a new topic, so apply it to an existing one too.
+- name: Set topic retention
+  ansible.builtin.command: >-
+    {{ warehouse_kafka_home }}/bin/kafka-configs.sh --bootstrap-server {{ warehouse_kafka_listen }}:{{ warehouse_kafka_port }}
+    --alter --entity-type topics --entity-name {{ item }}
+    --add-config retention.ms={{ warehouse_kafka_retention_hours * 3600000 }}
+  loop: "{{ warehouse_kafka_topics }}"
+  changed_when: false
+  when: not ansible_check_mode
+
 # ---- ClickHouse ------------------------------------------------------------------------------
 # The key is fetched from the vendor over TLS. Its fingerprint is not pinned: record that in the PR.
 - name: Install the ClickHouse apt key
@@ -188,3 +198,10 @@
     fail_msg: "ClickHouse said {{ warehouse_ch_ping.content | default('nothing') }}; topics read: {{ warehouse_topics.stdout_lines | default([]) }}"
     success_msg: "ClickHouse answered and {{ warehouse_kafka_topics | length }} topics exist"
   when: not ansible_check_mode
+
+# A check run cannot start the services, so it reads nothing above. Fail the reading of its result
+# instead of letting a green check stand for a health check that never ran.
+- name: Say that a check run did not examine health
+  ansible.builtin.debug:
+    msg: "NOT EXAMINED: check mode skipped the ClickHouse ping, the Kafka topic list and the topic retention. Read the skipped count; only an apply proves health."
+  when: ansible_check_mode

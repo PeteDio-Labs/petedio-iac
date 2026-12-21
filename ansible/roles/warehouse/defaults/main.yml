@@ -5,7 +5,7 @@ warehouse_java_package: openjdk-21-jre-headless
 # Kafka runs as one KRaft node. The checksum is the SHA-512 of the tarball from archive.apache.org.
 warehouse_kafka_version: "4.3.2"
 warehouse_kafka_scala: "2.13"
-warehouse_kafka_sha512: "c2063485f90312bba795052df3b49e8eea337adf97f1111b946c60771c2f7a088055d2ccc7221d72fe30bd6a3f7a58348f14e14240eaddfe60446ea1c033618b"
+warehouse_kafka_sha512: "c2063485f90312bba795052df3e49b8eea337adf97f1111b946c60771c7a2f088055d2ccc7221d72fe30bd6a3f7a58348f14e14240eaddfe60446ea1c033618b"
 warehouse_kafka_home: /opt/kafka
 warehouse_kafka_data: /var/lib/kafka
 warehouse_kafka_heap: "1g"
