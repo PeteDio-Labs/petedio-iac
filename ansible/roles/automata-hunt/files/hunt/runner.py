@@ -1,5 +1,6 @@
 """The nightly loop: sample rules, screen, hunt ships, append results, yield the GPU."""
 import argparse
+import hashlib
 import json
 import os
 import random
@@ -15,9 +16,17 @@ from . import catalogue, rules, score
 from .sim import step  # noqa: F401  (keeps the import surface obvious)
 
 
+MAX_DRAWS_PER_BATCH = 20_000
+
+
 def in_shard(rule_id, shard, n_shards):
-    """Shards split the rule space by rule id, so two cards never test the same rule."""
-    return int(rule_id, 16) % n_shards == shard
+    """Shards split the rule space by a hash of the rule id, so two cards never test the same rule.
+
+    The id itself is a bad key: no sampled rule births from an empty field, so bit 0 of every id is
+    0 and every id is even. A hash spreads rules evenly for any N.
+    """
+    h = int.from_bytes(hashlib.sha256(rule_id.encode()).digest()[:8], "big")
+    return h % n_shards == shard
 
 
 def parse_shard(text):
@@ -148,7 +157,7 @@ def main(argv=None):
     ap.add_argument("--k", type=int, default=32, help="seeds per rule")
     ap.add_argument("--no-yield", action="store_true", help="skip the GPU busy check (tests)")
     ap.add_argument("--vram-mb", type=int, default=1500, help="cap on the card memory this job holds")
-    ap.add_argument("--shard", default="0/1", help="I/N: this process tests rules whose id mod N is I")
+    ap.add_argument("--shard", default="0/1", help="I/N: this process tests the rules whose id hashes to I of N")
     ap.add_argument("--pause-file", default=None, help="stop at the next batch while this file exists")
     ap.add_argument("--gpu-id", default=None, help="what nvidia-smi --id takes for this card: an index or a UUID "
                     "(default: --device). Use the UUID when CUDA_VISIBLE_DEVICES renumbers the card.")
@@ -183,7 +192,12 @@ def main(argv=None):
         if not y.wait(log, t_end):
             break
         bits_list = []
+        draws = 0
         while len(bits_list) < a.batch:
+            draws += 1
+            if draws > MAX_DRAWS_PER_BATCH:
+                log(f"::error::hunt: drew {draws} rules and none more than {len(bits_list)} fit shard {shard}/{n_shards}")
+                return 2
             b = rules.sample(rng_py)
             rid = rules.rule_id(b)
             if rid not in seen and in_shard(rid, shard, n_shards):

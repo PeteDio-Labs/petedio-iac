@@ -12,7 +12,7 @@ the commit). `scripts/sync-automata-hunt.sh <workspace clone>` refreshes it. `PE
 | RTX 3060 Ti | `automata-hunt@rtx3060ti` | `0/3` | `ollama_coder_gpu` |
 | GTX 1660 SUPER | `automata-hunt@gtx1660s` | `1/3` | `ollama_gemma_gpu` |
 
-The Pete-AI laptop takes shard `2/3`. A shard keeps rules whose id mod 3 equals its index, so no two
+The Pete-AI laptop takes shard `2/3`. A shard keeps the rules whose id hashes to its index of 3, so no two
 cards test the same rule. Each timer starts at 23:30 America/New_York and the run lasts 360 minutes.
 
 ## How it yields
