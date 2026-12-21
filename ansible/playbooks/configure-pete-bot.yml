@@ -202,6 +202,9 @@
     # off or on. on sends a morning brief DM at 7 AM ET, only when a lab read shows something that needs Pedro
     # (pete-bot#224). A quiet morning sends nothing. To turn it off, set it to off and redeploy pete-bot.
     lab_agent_skill_brief: "on"
+    # off or on. on writes the overnight log digest note at 08:30 UTC (reflex#247, PET-1151, CHG-0004). Claude reviewed
+    # Qwen's reading of real Loki samples on 2026-12-21. To turn it off, set it to off and redeploy pete-bot.
+    lab_agent_log_digest: "on"
     # Guests the brief ignores when they are stopped, as a comma list of VMIDs. 249 is staging, which idles by design.
     lab_agent_brief_ignore_vmids: "249"
     lab_agent_mcp_peer: 192.168.50.112
