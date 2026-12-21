@@ -1,0 +1,11 @@
+---
+- name: Restart kafka
+  ansible.builtin.systemd:
+    name: kafka
+    state: restarted
+    daemon_reload: true
+
+- name: Restart clickhouse-server
+  ansible.builtin.systemd:
+    name: clickhouse-server
+    state: restarted

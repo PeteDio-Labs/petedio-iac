@@ -1,0 +1,210 @@
+---
+# warehouse role (PET-1203). Kafka (KRaft, one node) and ClickHouse on LXC 254. Both listen on
+# 127.0.0.1. The health check at the end fails unless ClickHouse answers and both topics exist.
+
+- name: Install packages
+  ansible.builtin.apt:
+    name:
+      - "{{ warehouse_java_package }}"
+      - ca-certificates
+      - curl
+      - gnupg
+    state: present
+    update_cache: true
+    cache_valid_time: 3600
+
+# ---- Kafka -----------------------------------------------------------------------------------
+- name: Create the kafka group
+  ansible.builtin.group:
+    name: kafka
+    system: true
+
+- name: Create the kafka user
+  ansible.builtin.user:
+    name: kafka
+    group: kafka
+    system: true
+    shell: /usr/sbin/nologin
+    home: "{{ warehouse_kafka_data }}"
+    create_home: false
+
+- name: Create the Kafka data directory
+  ansible.builtin.file:
+    path: "{{ warehouse_kafka_data }}"
+    state: directory
+    owner: kafka
+    group: kafka
+    mode: "0750"
+
+# Root owns the binaries and config, so a compromised broker cannot replace its own executable.
+- name: Download the Kafka tarball
+  ansible.builtin.get_url:
+    url: "https://archive.apache.org/dist/kafka/{{ warehouse_kafka_version }}/kafka_{{ warehouse_kafka_scala }}-{{ warehouse_kafka_version }}.tgz"
+    dest: "/var/tmp/kafka-{{ warehouse_kafka_version }}.tgz"
+    checksum: "sha512:{{ warehouse_kafka_sha512 }}"
+    mode: "0644"
+
+- name: Create the Kafka install directory
+  ansible.builtin.file:
+    path: "{{ warehouse_kafka_home }}"
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: Unpack Kafka
+  ansible.builtin.unarchive:
+    src: "/var/tmp/kafka-{{ warehouse_kafka_version }}.tgz"
+    dest: "{{ warehouse_kafka_home }}"
+    remote_src: true
+    extra_opts: ["--strip-components=1"]
+    owner: root
+    group: root
+    creates: "{{ warehouse_kafka_home }}/bin/kafka-server-start.sh"
+
+- name: Write the Kafka broker config
+  ansible.builtin.template:
+    src: server.properties.j2
+    dest: "{{ warehouse_kafka_home }}/config/server.properties"
+    owner: root
+    group: kafka
+    mode: "0640"
+  notify: Restart kafka
+
+# The cluster ID is generated once and kept in meta.properties, so a rerun never reformats the log.
+- name: Format the Kafka log directory once
+  ansible.builtin.shell: |
+    set -o pipefail
+    id=$({{ warehouse_kafka_home }}/bin/kafka-storage.sh random-uuid)
+    {{ warehouse_kafka_home }}/bin/kafka-storage.sh format --standalone -t "$id" -c {{ warehouse_kafka_home }}/config/server.properties
+  args:
+    executable: /bin/bash
+    creates: "{{ warehouse_kafka_data }}/meta.properties"
+  become: true
+  become_user: kafka
+  when: not ansible_check_mode
+
+- name: Write the Kafka unit
+  ansible.builtin.template:
+    src: kafka.service.j2
+    dest: /etc/systemd/system/kafka.service
+    owner: root
+    group: root
+    mode: "0644"
+  notify: Restart kafka
+
+- name: Enable and start Kafka
+  ansible.builtin.systemd:
+    name: kafka
+    enabled: true
+    state: started
+    daemon_reload: true
+
+- name: Run handlers before the topics
+  ansible.builtin.meta: flush_handlers
+
+- name: Wait for the Kafka port
+  ansible.builtin.wait_for:
+    host: "{{ warehouse_kafka_listen }}"
+    port: "{{ warehouse_kafka_port }}"
+    timeout: 60
+  when: not ansible_check_mode
+
+- name: Create the topics
+  ansible.builtin.command: >-
+    {{ warehouse_kafka_home }}/bin/kafka-topics.sh --bootstrap-server {{ warehouse_kafka_listen }}:{{ warehouse_kafka_port }}
+    --create --if-not-exists --topic {{ item }} --partitions 1 --replication-factor 1
+    --config retention.ms={{ warehouse_kafka_retention_hours * 3600000 }}
+  loop: "{{ warehouse_kafka_topics }}"
+  register: warehouse_topic_create
+  changed_when: "'Created topic' in warehouse_topic_create.stdout"
+  when: not ansible_check_mode
+
+# --create sets retention only for a new topic, so apply it to an existing one too.
+- name: Set topic retention
+  ansible.builtin.command: >-
+    {{ warehouse_kafka_home }}/bin/kafka-configs.sh --bootstrap-server {{ warehouse_kafka_listen }}:{{ warehouse_kafka_port }}
+    --alter --entity-type topics --entity-name {{ item }}
+    --add-config retention.ms={{ warehouse_kafka_retention_hours * 3600000 }}
+  loop: "{{ warehouse_kafka_topics }}"
+  changed_when: false
+  when: not ansible_check_mode
+
+# ---- ClickHouse ------------------------------------------------------------------------------
+# The key is fetched from the vendor over TLS. Its fingerprint is not pinned: record that in the PR.
+- name: Install the ClickHouse apt key
+  ansible.builtin.shell: |
+    set -o pipefail
+    curl -fsSL https://packages.clickhouse.com/rpm/lts/repodata/repomd.xml.key | gpg --dearmor -o /usr/share/keyrings/clickhouse-keyring.gpg
+  args:
+    executable: /bin/bash
+    creates: /usr/share/keyrings/clickhouse-keyring.gpg
+
+- name: Add the ClickHouse apt repository
+  ansible.builtin.apt_repository:
+    repo: "deb [signed-by=/usr/share/keyrings/clickhouse-keyring.gpg] https://packages.clickhouse.com/deb stable main"
+    filename: clickhouse
+    state: present
+
+- name: Install ClickHouse
+  ansible.builtin.apt:
+    name:
+      - clickhouse-server
+      - clickhouse-client
+    state: present
+    update_cache: true
+    cache_valid_time: 3600
+
+- name: Write the ClickHouse lab config
+  ansible.builtin.template:
+    src: clickhouse-lab.xml.j2
+    dest: /etc/clickhouse-server/config.d/lab.xml
+    owner: root
+    group: clickhouse
+    mode: "0640"
+  notify: Restart clickhouse-server
+
+- name: Enable and start ClickHouse
+  ansible.builtin.systemd:
+    name: clickhouse-server
+    enabled: true
+    state: started
+
+- name: Run handlers before the health check
+  ansible.builtin.meta: flush_handlers
+
+# ---- Health check: the last step, so it tests the files this play wrote ----------------------
+- name: Ask ClickHouse to answer
+  ansible.builtin.uri:
+    url: "http://127.0.0.1:{{ warehouse_clickhouse_http_port }}/ping"
+    return_content: true
+  register: warehouse_ch_ping
+  until: warehouse_ch_ping.status == 200
+  retries: 20
+  delay: 3
+  when: not ansible_check_mode
+
+- name: List the Kafka topics
+  ansible.builtin.command: >-
+    {{ warehouse_kafka_home }}/bin/kafka-topics.sh --bootstrap-server {{ warehouse_kafka_listen }}:{{ warehouse_kafka_port }} --list
+  register: warehouse_topics
+  changed_when: false
+  when: not ansible_check_mode
+
+- name: Require ClickHouse and every topic
+  ansible.builtin.assert:
+    that:
+      - "'Ok.' in warehouse_ch_ping.content"
+      - warehouse_kafka_topics | difference(warehouse_topics.stdout_lines) | length == 0
+    fail_msg: "ClickHouse said {{ warehouse_ch_ping.content | default('nothing') }}; topics read: {{ warehouse_topics.stdout_lines | default([]) }}"
+    success_msg: "ClickHouse answered and {{ warehouse_kafka_topics | length }} topics exist"
+  when: not ansible_check_mode
+
+# A check run cannot start the services, so it reads nothing above. Print that, so a green check
+# does not stand for a health check that never ran.
+- name: Say that a check run did not examine health
+  ansible.builtin.debug:
+    msg: >-
+      NOT EXAMINED: check mode skipped the ClickHouse ping, the Kafka topic list and the topic retention.
+      Read the skipped count; only an apply proves health.
+  when: ansible_check_mode
