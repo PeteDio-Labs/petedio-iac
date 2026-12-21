@@ -1,0 +1,14 @@
+---
+# ollama/configure-gpu-metrics-246.yml: GPU temperature, VRAM and power from CT 246 into node-exporter (PET-1076).
+#
+# Run from ansible/ after observability/configure-node-exporter.yml has put the exporter in the guest:
+#
+#   ansible-playbook playbooks/ollama/configure-gpu-metrics-246.yml
+#
+# Prometheus reads the series through the node job once ollama-246 is in prometheus_node_targets.
+
+- name: Write NVIDIA GPU metrics for node-exporter
+  hosts: "{{ ollama_target | default('ollama') }}"
+  become: true
+  roles:
+    - nvidia-gpu-metrics

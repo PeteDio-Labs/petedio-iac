@@ -1,0 +1,68 @@
+# Failover capstone
+
+This page records how each failover service picks a DNS provider, how to add one, and how to
+measure the switch. It covers `PET-938`, `PET-939`, `PET-937` and `PET-933` (`CHG-0018`).
+
+## Choose Route 53 or Cloudflare for a name
+
+Cloudflare keeps `pdlab.dev`. Route 53 holds only the delegated `failover.pdlab.dev` zone
+(`environments/dashboard/dns.tf`, delegation in `environments/homelab/cloudflare-failover.tf`).
+Use the table to place a new name.
+
+| If the service | Use | Why |
+|---|---|---|
+| Is reached through a Cloudflare tunnel and flips by moving a CNAME | Cloudflare | One record moves. Authentik does this with `authentik_side` in `environments/homelab/cloudflare-authentik-aws.tf`. |
+| Has an AWS front door (CloudFront) that must answer when the lab is off | Route 53 | A health check drives a PRIMARY alias, and CloudFront falls back to the lab through an origin group. The dashboard does this. |
+
+Route 53 carries no SECONDARY record. The lab has no inbound port, so the lab side is reached
+through the CloudFront origin group (`environments/dashboard/README.md`, "Lab fallback: where TLS
+ends").
+
+## Add a failover service
+
+To stand up a Route 53 PRIMARY record with a health check, call `modules/failover-record` from
+the service's AWS root:
+
+```hcl
+module "failover" {
+  source        = "../../modules/failover-record"
+  name          = "petedio-svc"
+  zone_id       = aws_route53_zone.failover.zone_id
+  hostname      = "svc.failover.pdlab.dev"
+  target_fqdn   = aws_cloudfront_distribution.site.domain_name
+  alias_name    = aws_cloudfront_distribution.site.domain_name
+  alias_zone_id = aws_cloudfront_distribution.site.hosted_zone_id
+  health_path   = "/api/health"
+}
+```
+
+The health path must answer 200 only when the service's dependencies work. The module's
+`worst_case_switch_seconds` output is the check interval times the failure threshold. A resolver
+that cached the answer adds the record's TTL.
+
+`environments/dashboard` declares the same resources by hand. It does not call the module, so
+moving it onto the module needs `moved` blocks and a reviewed plan. Do that in its own change.
+
+## One workflow and role per AWS root
+
+`aws-apply.yml` already runs one root per dispatch (`dashboard`, `portfolio` or `authentik`). Each
+root has its own plan and apply IAM user, and Vault releases the apply key only after the
+`lab-write` tap. The account's service control policy blocks an IAM OIDC provider (`PET-816`), so
+a job cannot assume a role, and a separate workflow file per role would add no isolation the
+per-root users do not already give. `docs/workflows/aws-apply.md` has the gates.
+
+## Measure the switch
+
+`scripts/failover-drill.ts` polls a URL while you take one side down. It reports the time from the
+first failed or changed answer to the first stable answer from the other side:
+
+```bash
+bun scripts/failover-drill.ts --url https://dash.failover.pdlab.dev/api/health \
+  --side-header x-served-by --expect-before lab --expect-after aws --duration 300
+```
+
+It exits 1 when it read no answers, never saw the before side, or never reached a stable after
+side. The health route must send a header that names the serving side. If it sends none, add one
+in the app before you drill. The drill does not cause the outage and does not write to the
+dashboard. Run it from a host that reaches the public name, and post the printed line on the PET
+item.

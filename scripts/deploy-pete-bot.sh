@@ -134,6 +134,10 @@ read_optional(){
     *) die "cannot read $1: $(printf '%s' "$err" | tr -s '\n' ' ' | cut -c1-200)" ;;
   esac
 }
+# Optional (CHG-0014): the Synapse bot's token, from its own path. scripts/seed-synapse-bot-token.sh writes it. Absent
+# leaves every hub page on Reflex's own bot. It must arrive here too: the play rewrites the env from its extra vars.
+SNAPSHOT="$(read_optional kv/services/synapse-bot)"
+PB_SYNAPSE_BOT_TOKEN="$(field bot_token 2>/dev/null || true)"
 SNAPSHOT="$(read_optional kv/services/lab-agent)"
 LAB_ASK="$(field ask_token 2>/dev/null || true)"
 LAB_VAULT_TOKEN="$(field vault_token 2>/dev/null || true)"
@@ -302,7 +306,7 @@ LAB_GH_APP_ID="$LAB_GH_APP_ID" LAB_GH_INSTALL_ID="$LAB_GH_INSTALL_ID" LAB_GH_APP
 LAB_PVE_ID="$LAB_PVE_ID" LAB_PVE_SECRET="$LAB_PVE_SECRET" LAB_PVE_ENDPOINT="$LAB_PVE_ENDPOINT" \
 LAB_PVE_CA="$LAB_PVE_CA" LAB_PLANE_TOKEN="$LAB_PLANE_TOKEN" LAB_SEARCH_TOKEN="$LAB_SEARCH_TOKEN" LAB_HIPPOCAMPUS_TOKEN="$LAB_HIPPOCAMPUS_TOKEN" LAB_HIPPOCAMPUS_TIDY_TOKEN="$LAB_HIPPOCAMPUS_TIDY_TOKEN" \
 LAB_MTRACE_TOKEN="$LAB_MTRACE_TOKEN" LAB_BAZARR_KEY="$LAB_BAZARR_KEY" \
-PB_CODEX_REVIEW_BEARER="$PB_CODEX_REVIEW_BEARER" PB_WINDOWS_TOKEN="$PB_WINDOWS_TOKEN" \
+PB_CODEX_REVIEW_BEARER="$PB_CODEX_REVIEW_BEARER" PB_WINDOWS_TOKEN="$PB_WINDOWS_TOKEN" PB_SYNAPSE_BOT_TOKEN="$PB_SYNAPSE_BOT_TOKEN" \
 LLM_CODER_TOKEN="$LLM_CODER_TOKEN" LLM_TOKEN="$LLM_TOKEN" LLM_BIN="$LLM_BIN" LLM_VAULT_ROLE_ID="$LLM_VAULT_ROLE_ID" LLM_VAULT_SECRET_ID="$LLM_VAULT_SECRET_ID" \
 DOCTOR_TOKEN="$DOCTOR_TOKEN" DOCTOR_TRACERR_TOKEN="$DOCTOR_TRACERR_TOKEN" DOCTOR_BIN="$DOCTOR_BIN" \
 python3 -c '
@@ -316,6 +320,7 @@ json.dump({
     "pete_bot_notify_bearer":    os.environ["PB_NOTIFY_BEARER"],
     "pete_bot_codex_review_bearer": os.environ.get("PB_CODEX_REVIEW_BEARER", ""),
     "pete_bot_windows_token": os.environ.get("PB_WINDOWS_TOKEN", ""),
+    "pete_bot_synapse_bot_token": os.environ.get("PB_SYNAPSE_BOT_TOKEN", ""),
     "pete_bot_github_updates_token": os.environ.get("PB_UPDATES_TOKEN", ""),
     "pete_bot_lab_restart_app_id":          os.environ.get("PB_LAB_RESTART_APP_ID", ""),
     "pete_bot_lab_restart_installation_id": os.environ.get("PB_LAB_RESTART_INSTALLATION_ID", ""),
