@@ -244,9 +244,10 @@
     llm_gateway_url: "http://127.0.0.1:{{ llm_gateway_port }}"
     llm_gateway_ollama_url: http://192.168.50.246:11434
     llm_gateway_ollama_model: qwen3:8b
-    # Round robin across the CT 246 cards (thalamus#8): name=url|model, comma-separated. The 3060 Ti serves the 8B and the
-    # 1660 SUPER the 4B, because the 8B does not fit beside the embedder in 6 GB. Empty runs the single lane above.
-    llm_gateway_ollama_lanes: "3060ti=http://192.168.50.246:11434|qwen3:8b,1660s=http://192.168.50.246:11435|qwen3:4b"
+    # Round robin across the lab's Ollama cards (thalamus#8): name=url|model, comma-separated. The 3060 Ti serves the 8B and the
+    # 1660 SUPER the 4B, because the 8B does not fit beside the embedder in 6 GB. The laptop PETE-AI (192.168.50.182, RTX 5070 Ti
+    # 12 GB, always on, Pedro 2026-12-20) serves qwen3-gpu:14b. Empty runs the single lane above.
+    llm_gateway_ollama_lanes: "3060ti=http://192.168.50.246:11434|qwen3:8b,1660s=http://192.168.50.246:11435|qwen3:4b,laptop=http://192.168.50.182:11434|qwen3-gpu:14b"
     # The audit pushes straight to Loki, so shipping does not depend on Alloy's journal filter on 237.
     llm_gateway_loki_url: http://192.168.50.240:3100/loki/api/v1/push
     # The hosted Anthropic lanes (llm-gateway#5) switch on only when the deploy passes BOTH halves of the gateway's
