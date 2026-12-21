@@ -70,7 +70,7 @@ run() {
   while [ "$1" != "--" ]; do envs+=("$1"); shift; done
   shift
   RUN_OUT="$(printf '%s\n' "$tok" | env PATH="$W/bin:$PATH" VAULT_TOKEN=fake FAKE_DIR="$W" FAKE_ARGS_LOG="$W/args.log" \
-    VAULT_ADDR=http://127.0.0.1:1 "${envs[@]}" "$BASH_UNDER_TEST" "$SCRIPT" "$@" 2>&1)"
+    VAULT_ADDR=http://127.0.0.1:1 ${envs[@]+"${envs[@]}"} "$BASH_UNDER_TEST" "$SCRIPT" "$@" 2>&1)"
   local got=$?
   if [ "$got" = "$want" ]; then ok "$name (exit $got)"; else bad "$name: wanted exit $want, got $got"; printf '%s\n' "$RUN_OUT" | head -5; fi
 }
