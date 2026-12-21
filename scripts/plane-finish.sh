@@ -14,8 +14,9 @@
 # Idempotent: safe to re-run. Re-running re-patches the same token, finds the existing
 # project, and overwrites the repo variables with the same values.
 #
-# Requires: vault, gh (authenticated), python3, curl, and the Mac keychain entry
-# `vault-root-token`. Tailscale must be up — Plane and Vault are tailnet-only.
+# Requires: vault, gh (authenticated), python3, curl, and a Vault token in $VAULT_TOKEN
+# (the Mac keychain entry `vault-root-token` is read only with VAULT_ALLOW_KEYCHAIN_ROOT=1,
+# PET-1060). Tailscale must be up — Plane and Vault are tailnet-only.
 
 set -uo pipefail
 
@@ -96,8 +97,11 @@ step "Store it in Vault (patch, never put)"
 export VAULT_ADDR="${VAULT_ADDR:-https://192.168.50.223:8200}"
 export VAULT_CACERT="${VAULT_CACERT:-$IAC/environments/homelab/vault-ca.crt}"
 [ -f "$VAULT_CACERT" ] || die "Vault CA cert not found at $VAULT_CACERT"
-VAULT_TOKEN="$(security find-generic-password -s vault-root-token -w 2>/dev/null)" \
-  || die "could not read vault-root-token from the keychain."
+if [ -z "${VAULT_TOKEN:-}" ]; then
+  [ "${VAULT_ALLOW_KEYCHAIN_ROOT:-}" = 1 ] || die "PET-1060: scripts no longer read the saved root token from the Keychain by default. Set VAULT_TOKEN to a tagged token from scripts/mint-root-change-token.sh, or set VAULT_ALLOW_KEYCHAIN_ROOT=1 for this run."
+  VAULT_TOKEN="$(security find-generic-password -s vault-root-token -w 2>/dev/null)" \
+    || die "could not read vault-root-token from the keychain."
+fi
 export VAULT_TOKEN
 
 vault status >/dev/null 2>&1 || die "Vault at $VAULT_ADDR is unreachable or sealed. Try: pet-secrets doctor"

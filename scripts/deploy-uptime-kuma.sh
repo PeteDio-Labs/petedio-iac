@@ -43,12 +43,17 @@ AN_TOKEN="$(printf '{"role_id":"%s","secret_id":"%s"}' "$RID" "$SID" \
   | vault write -field=token auth/approle/login - 2>/dev/null)" || die "AppRole login failed."
 
 # The AppRole reads the secret on every run. Only the first run, which seeds it,
-# needs the Keychain root token, because the AppRole cannot write kv/services/*.
+# needs a writer token: $VAULT_TOKEN, else the Keychain root token on opt-in (PET-1060),
+# because the AppRole cannot write kv/services/*.
 step "Vault: check whether the admin secret exists yet"
 if ! VAULT_TOKEN="$AN_TOKEN" vault kv get "$KUMA_PATH" >/dev/null 2>&1; then
   step "Vault: seeding $KUMA_PATH (first run)"
-  ROOT_TOKEN="$(security find-generic-password -s vault-root-token -a vault-223 -w 2>/dev/null)" \
-    || die "first run needs the Vault root token in the Keychain (service vault-root-token, account vault-223)."
+  ROOT_TOKEN="${VAULT_TOKEN:-}"
+  if [ -z "$ROOT_TOKEN" ]; then
+    [ "${VAULT_ALLOW_KEYCHAIN_ROOT:-}" = 1 ] || die "first run needs a token that can write $KUMA_PATH. PET-1060: scripts no longer read the saved root token from the Keychain by default. Set VAULT_TOKEN to a tagged token from scripts/mint-root-change-token.sh, or set VAULT_ALLOW_KEYCHAIN_ROOT=1 for this run."
+    ROOT_TOKEN="$(security find-generic-password -s vault-root-token -a vault-223 -w 2>/dev/null)" \
+      || die "first run needs the Vault root token in the Keychain (service vault-root-token, account vault-223)."
+  fi
   # 32 URL-safe chars. Generated here and never printed.
   NEW_PW="$(python3 -c 'import secrets;print(secrets.token_urlsafe(24))')"
   VAULT_TOKEN="$ROOT_TOKEN" vault kv put "$KUMA_PATH" \
