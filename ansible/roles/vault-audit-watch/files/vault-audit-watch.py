@@ -699,7 +699,10 @@ def evaluate(requests, rules, closed=None, exempt_out=None):
             # window, is recorded with that ID and not paged. Every other root request is a
             # root-token finding, whatever else is declared.
             hit = declared_change(r, changes, closed)
-            findings.append(dict(base, rule="root-change", chg=hit[0], pet=hit[1]) if hit else dict(base, rule="root-token"))
+            # A root write to a privileged path keeps its operation and path in the finding, so the repeat
+            # window cannot hide it behind an earlier root read from the same address.
+            priv = r["op"] in WRITES and not r["error"] and matches(r["path"], rules.get("privileged_paths") or [])
+            findings.append(dict(base, rule="root-change", chg=hit[0], pet=hit[1]) if hit else dict(base, rule="root-token", scope=("%s %s" % (r["op"], r["path"])) if priv else ""))
             if hit and exempt_out is not None:
                 # Remember the request that was let through, so a close that arrives later can judge it again.
                 exempt_out.append({"chg": hit[0], "addr": r["addr"], "ts": r["ts"]})
@@ -728,8 +731,10 @@ def evaluate(requests, rules, closed=None, exempt_out=None):
 
 def collapse(findings):
     """Group identical findings, so one Terraform apply reads as a few lines with counts."""
-    seen = {}
+    seen, scopes = {}, {}
     for f in findings:
+        if f.get("scope"):
+            scopes.setdefault((f["rule"], f["caller"], f["addr"]), set()).add(f["scope"])
         # A root session touches many paths. One line per address says it, and Loki has the rest.
         if f["rule"] == "root-change":
             key = (f["rule"], f["caller"], "requests " + f["chg"] + " " + f["pet"], "any path", f["addr"])
@@ -741,6 +746,9 @@ def collapse(findings):
     out = []
     for k, n in sorted(seen.items()):
         f = dict(rule=k[0], caller=k[1], op=k[2], path=k[3], addr=k[4], count=n)
+        if k[0] == "root-token" and scopes.get((k[0], k[1], k[4])):
+            # The root privileged writes in this session, kept for the repeat window and the event.
+            f["scope"] = ";".join(sorted(scopes[(k[0], k[1], k[4])]))[:EVENT_FIELD]
         if k[0] == "root-change":
             f["change_id"], f["pet"] = k[2].split(" ")[1:3]  # the field the change log reads
         out.append(f)
@@ -751,7 +759,8 @@ def text_of(f):
     times = "" if f.get("count", 1) == 1 else " (%d times)" % f["count"]
     if f["rule"] in ("silence", "overflow", "unreadable", "unparsed"):
         return "%s: %s" % (f["rule"], f["path"])
-    return "%s: %s did %s on %s from %s%s" % (f["rule"], f["caller"], f["op"], f["path"], f["addr"] or "no address", times)
+    scope = " [privileged: %s]" % f["scope"] if f.get("scope") else ""
+    return "%s: %s did %s on %s from %s%s%s" % (f["rule"], f["caller"], f["op"], f["path"], f["addr"] or "no address", times, scope)
 
 
 def push_events(findings, ts, env="lab", opener=urllib.request.urlopen):
@@ -818,8 +827,8 @@ def quiet(f, rules):
 
 def finding_key(f):
     """What makes two findings the same one for the repeat window: the rule, caller, operation, path and address."""
-    return hashlib.sha256(("%s|%s|%s|%s|%s" % (f.get("rule"), f.get("caller", ""), f.get("op", ""), f.get("path", ""),
-                                               f.get("addr", ""))).encode()).hexdigest()[:20]
+    return hashlib.sha256(("%s|%s|%s|%s|%s|%s" % (f.get("rule"), f.get("caller", ""), f.get("op", ""), f.get("path", ""),
+                                                  f.get("addr", ""), f.get("scope", ""))).encode()).hexdigest()[:20]
 
 
 def dm_text(findings, summary):
@@ -1095,7 +1104,7 @@ def run(rules, state, now, mode, read=loki_range, post_fn=post, event_fn=push_ev
             if not group:
                 continue
             HUB_KEY["key"] = "vault-audit-watch:" + tier + ":" + hashlib.sha256("\n".join(sorted(
-                "%s|%s|%s|%s|%s" % (f.get("rule"), f.get("caller", ""), f.get("op", ""), f.get("path", ""), f.get("addr", ""))
+                "%s|%s|%s|%s|%s|%s" % (f.get("rule"), f.get("caller", ""), f.get("op", ""), f.get("path", ""), f.get("addr", ""), f.get("scope", ""))
                 for f in group)).encode()).hexdigest()[:16]
             delivered = send(dm_text(group, summary + note)) and delivered
         if window and repeat and delivered:

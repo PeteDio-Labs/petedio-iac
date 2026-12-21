@@ -556,6 +556,11 @@ pg, dg, st = windowed([(t0, [r4("192.168.50.4")]), (t0 + 1800, [line("update", "
 check("a different finding type pages inside the window", len(pg) == 2, (pg, dg))
 pg, dg, st = windowed([(t0, [r4("192.168.50.4")]), (t0 + 1800, [r4("192.168.50.4")])], dict(RULES_W, repeat_window_seconds=0))
 check("a zero window pages every time", len(pg) == 2 and not dg, (pg, dg))
+pg, dg, st = windowed([(t0, [r4("192.168.50.4")]), (t0 + 1800, [line("update", "sys/policies/acl/x", addr="192.168.50.4", **root)])], RULES_W)
+check("a root privileged write pages inside the window after a root read from the same address", len(pg) == 2 and not dg, (pg, dg))
+pg, dg, st = windowed([(t0, [line("update", "sys/policies/acl/x", addr="192.168.50.4", **root)]),
+                       (t0 + 1800, [line("update", "sys/policies/acl/y", addr="192.168.50.4", **root)])], RULES_W)
+check("a root privileged write to a different path pages inside the window", len(pg) == 2 and not dg, (pg, dg))
 check("the window state passes the state check", w.sound(st).get("paged") is not None or not st.get("paged"), st)
 check("the rules file carries the repeat window", "repeat_window_seconds:" in open(os.path.join(ROLE, "tasks", "main.yml")).read())
 check("the rules file carries the announce list", "announce:" in open(os.path.join(ROLE, "tasks", "main.yml")).read())
