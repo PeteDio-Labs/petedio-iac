@@ -263,7 +263,8 @@
     llm_gateway_vault_ca_file: /etc/llm-gateway/vault-ca.pem
     llm_gateway_vault_role_id_file: /etc/llm-gateway/vault-role-id
     llm_gateway_vault_secret_id_file: /etc/llm-gateway/vault-secret-id
-    llm_gateway_anthropic_monthly_cap_usd: 100
+    # Pedro set $50 a month on 2026-12-21 (CHG-0012). The gateway reads spend back from Loki at start, so a restart keeps it.
+    llm_gateway_anthropic_monthly_cap_usd: 50
     llm_gateway_anthropic_enabled: >-
       {{ (llm_gateway_ready | bool)
          and (llm_gateway_vault_role_id | default('') | trim | length > 0)
