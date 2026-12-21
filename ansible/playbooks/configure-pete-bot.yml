@@ -259,6 +259,11 @@
       laptop=http://192.168.50.182:11434|qwen3-gpu:14b"
     # The audit pushes straight to Loki, so shipping does not depend on Alloy's journal filter on 237.
     llm_gateway_loki_url: http://192.168.50.240:3100/loki/api/v1/push
+    # The model doors (thalamus#16, PET-1075): /v1/embeddings, one lane on the GTX 1660 SUPER's :11435 server, which already
+    # holds qwen3-embedding:0.6b. They switch on only when the deploy passes llm_gateway_door_tokens (kv/services/llm-gateway
+    # door_tokens, `name=token,...`). Thalamus refuses to start with a lane and no token, so the lane renders only with the tokens.
+    llm_gateway_embed_lanes: "1660s=http://192.168.50.246:11435"
+    llm_gateway_embed_model: qwen3-embedding:0.6b
     # The hosted Anthropic lanes (llm-gateway#5) switch on only when the deploy passes BOTH halves of the gateway's
     # Vault login. The gateway then reads the key from kv/services/anthropic itself, at run time.
     llm_gateway_vault_addr: https://192.168.50.223:8200
@@ -370,6 +375,22 @@
           llm-gateway got a token without a binary, or a binary without a token, or a token under 32
           characters, or one that repeats another route's. Seed kv/services/llm-gateway with
           scripts/seed-llm-gateway.sh, then deploy again.
+
+    - name: Assert llm-gateway's door tokens are well formed, long and distinct
+      ansible.builtin.assert:
+        that:
+          - (llm_gateway_door_tokens | default('') | trim | length == 0) or (llm_gateway_ready | bool)
+          - (llm_gateway_door_tokens | default('') | trim | length == 0) or
+            (llm_gateway_door_tokens | trim | regex_search('^([a-z0-9][a-z0-9-]{0,39}=[A-Za-z0-9_.~+/-]{32,})(,[a-z0-9][a-z0-9-]{0,39}=[A-Za-z0-9_.~+/-]{32,})*$')) is not none
+          - (llm_gateway_door_tokens | default('') | trim | length == 0) or
+            (llm_gateway_door_tokens | trim | split(',') | map('regex_replace', '^[^=]*=', '') | list | unique | length) == (llm_gateway_door_tokens | trim | split(',') | length)
+          - (llm_gateway_door_tokens | default('') | trim | length == 0) or
+            (llm_gateway_door_tokens | trim | split(',') | map('regex_replace', '^[^=]*=', '') | list | intersect([llm_gateway_ask_token | default('')]) | length) == 0
+        fail_msg: >-
+          llm_gateway_door_tokens must be empty, or name=token pairs with tokens of 32 or more characters that
+          differ from each other and from the ask token, and the gateway must be installed. Seed it with
+          scripts/seed-llm-door-tokens.sh, then deploy again.
+      no_log: true
 
     # ⚠ HALF A LOGIN IS A SEED THAT STOPPED HALFWAY, AND IT WOULD SWITCH THE LANES OFF WITHOUT A WORD.
     - name: Assert llm-gateway's Vault login is whole or absent
