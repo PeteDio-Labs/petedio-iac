@@ -8,6 +8,7 @@
       - python3
       - python3-venv
       - python3-pip
+      - python3-packaging  # the pip module imports it on the target
     state: present
     update_cache: true
     cache_valid_time: 3600
@@ -53,7 +54,11 @@
     mode: "0644"
     directory_mode: "0755"
 
+# Check mode skips this: the apt task above is only simulated there, so a fresh host has no
+# python3-packaging or venv for the pip module to read (the first playbook_check failed on it).
+# The converge proves the install afterwards, through the cupy kernel probe on each card.
 - name: Install the pinned Python packages
+  when: not ansible_check_mode
   ansible.builtin.pip:
     name: "{{ automata_hunt_pip }}"
     virtualenv: "{{ automata_hunt_home }}/venv"
