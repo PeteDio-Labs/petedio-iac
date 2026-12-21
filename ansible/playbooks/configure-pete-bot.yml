@@ -384,12 +384,21 @@
       ansible.builtin.assert:
         that:
           - (llm_gateway_door_tokens | default('') | trim | length == 0) or (llm_gateway_ready | bool)
-          - (llm_gateway_door_tokens | default('') | trim | length == 0) or
-            (llm_gateway_door_tokens | trim | regex_search('^([a-z0-9][a-z0-9-]{0,39}=[A-Za-z0-9_.~+/-]{32,})(,[a-z0-9][a-z0-9-]{0,39}=[A-Za-z0-9_.~+/-]{32,})*$')) is not none
-          - (llm_gateway_door_tokens | default('') | trim | length == 0) or
-            (llm_gateway_door_tokens | trim | split(',') | map('regex_replace', '^[^=]*=', '') | list | unique | length) == (llm_gateway_door_tokens | trim | split(',') | length)
-          - (llm_gateway_door_tokens | default('') | trim | length == 0) or
-            (llm_gateway_door_tokens | trim | split(',') | map('regex_replace', '^[^=]*=', '') | list | intersect([llm_gateway_ask_token | default('')]) | length) == 0
+          - >-
+            (llm_gateway_door_tokens | default('') | trim | length == 0) or
+            (llm_gateway_door_tokens | trim | regex_search(
+            '^([a-z0-9][a-z0-9-]{0,39}=[A-Za-z0-9_.~+/-]{32,})'
+            '(,[a-z0-9][a-z0-9-]{0,39}=[A-Za-z0-9_.~+/-]{32,})*$')) is not none
+          - >-
+            (llm_gateway_door_tokens | default('') | trim | length == 0) or
+            (llm_gateway_door_tokens | trim | split(',')
+            | map('regex_replace', '^[^=]*=', '') | list | unique | length)
+            == (llm_gateway_door_tokens | trim | split(',') | length)
+          - >-
+            (llm_gateway_door_tokens | default('') | trim | length == 0) or
+            (llm_gateway_door_tokens | trim | split(',')
+            | map('regex_replace', '^[^=]*=', '') | list
+            | intersect([llm_gateway_ask_token | default('')]) | length) == 0
         fail_msg: >-
           llm_gateway_door_tokens must be empty, or name=token pairs with tokens of 32 or more characters that
           differ from each other and from the ask token, and the gateway must be installed. Seed it with
