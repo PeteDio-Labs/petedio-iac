@@ -5,6 +5,9 @@
 ---
 - name: Pull base models from Ollama registry
   ansible.builtin.command: "ollama pull {{ item }}"
+  # `pct exec` starts with a bare PATH, so the installer's /usr/local/bin/ollama is not found without this (run 50704087483).
+  environment:
+    PATH: "/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"
   loop: "{{ ollama_base_models }}"
   loop_control:
     label: "{{ item }}"
