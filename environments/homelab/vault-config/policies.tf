@@ -416,6 +416,13 @@ resource "vault_policy" "pete_bot_cd" {
       capabilities = ["read"]
     }
 
+    # The Qwen Code CLI's bearer for the gateway's coder route (thalamus#14, PET-1082). Its own path, so a laptop-side
+    # token can read it without reaching ask_token or the gateway's Vault login above. Optional: an absent path leaves
+    # the coder route closed. scripts/seed-llm-gateway-coder.sh writes it.
+    path "kv/data/services/llm-gateway-coder" {
+      capabilities = ["read"]
+    }
+
     # The same bearer as the key manager mints it (PET-986): keys.yml writes and rotates
     # kv/callers/internal/llm-gateway-shared, field token. deploy.yml reads this path first and keeps
     # kv/services/llm-gateway ask_token as the fallback. One exact name, read only: the guard's

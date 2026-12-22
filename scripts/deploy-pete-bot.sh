@@ -173,13 +173,15 @@ DOCTOR_TRACERR_TOKEN="$(field tracerr_token 2>/dev/null || true)"
 # Optional (PET-964): the model gateway's bearer. Absent leaves it uninstalled and lab-agent asking Ollama direct.
 SNAPSHOT="$(read_optional kv/services/llm-gateway)"
 LLM_TOKEN="$(field ask_token 2>/dev/null || true)"
-# Optional (PET-1082): the Qwen Code CLI's bearer for POST /v1/chat/completions. Absent leaves the coder route closed.
-LLM_CODER_TOKEN="$(field coder_token_qwen_code 2>/dev/null || true)"
 # Optional (llm-gateway#5): the gateway's Vault login. Both present turns its hosted Anthropic lanes on.
 # Optional (thalamus#16): per-caller bearers for the model doors, `name=token,...`. Absent leaves the doors off.
 LLM_DOOR_TOKENS="$(field door_tokens 2>/dev/null || true)"
 LLM_VAULT_ROLE_ID="$(field vault_role_id 2>/dev/null || true)"
 LLM_VAULT_SECRET_ID="$(field vault_secret_id 2>/dev/null || true)"
+# Optional (PET-1082): the Qwen Code CLI's bearer for POST /v1/chat/completions, on its own path so a laptop-side token reads it
+# without reaching ask_token. Absent leaves the coder route closed.
+SNAPSHOT="$(read_optional kv/services/llm-gateway-coder)"
+LLM_CODER_TOKEN="$(field token 2>/dev/null || true)"
 # The same bearer from the key manager (PET-986), which wins when it exists. pete-bot's deploy.yml reads the two
 # paths in this order too, so a Mac deploy and a CI deploy hand the play the same value.
 SNAPSHOT="$(read_optional kv/callers/internal/llm-gateway-shared)"

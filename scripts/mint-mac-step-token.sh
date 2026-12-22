@@ -11,7 +11,7 @@
 #   bash scripts/mint-mac-step-token.sh --check [step]     # read only: is the saved token exactly that step's policy, with a ttl
 #
 # Steps: code-ide -> policy mac-code-ide (read kv/coding-interview/deploy-key).
-#        gateway  -> policy mac-llm-gateway (read kv/services/llm-gateway, data and metadata).
+#        gateway  -> policy mac-llm-gateway-coder (read kv/services/llm-gateway-coder, data and metadata).
 # FAILS CLOSED. It exits non-zero unless the saved token looks up with exactly the one policy
 # (plus default) and a ttl, and it prints what it checked.
 set -uo pipefail
@@ -41,7 +41,7 @@ check() {
 if [ "${1:-}" = "--check" ]; then
   case "${2:-code-ide}" in
     code-ide) check mac-code-ide 28800 ;;
-    gateway) check mac-llm-gateway 28800 ;;
+    gateway) check mac-llm-gateway-coder 28800 ;;
     *) die "usage: $0 --check [code-ide|gateway]" ;;
   esac
   exit 0
@@ -50,7 +50,7 @@ fi
 step="${1:-}"; ttl="${2:-2h}"
 case "$step" in
   code-ide) policy="mac-code-ide" ;;
-  gateway) policy="mac-llm-gateway" ;;
+  gateway) policy="mac-llm-gateway-coder" ;;
   *) die "usage: $0 code-ide|gateway [ttl] | --check [code-ide|gateway]" ;;
 esac
 # ttl is Nh or Nm. Check the digits first, then convert to minutes and hold it to 480 (eight hours).

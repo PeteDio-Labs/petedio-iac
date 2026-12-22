@@ -1,12 +1,13 @@
 #!/usr/bin/env bash
 # seed-llm-gateway-coder.sh — mint the Qwen Code CLI's bearer for the llm-gateway's POST /v1/chat/completions
-# and store it in kv/services/llm-gateway as coder_token_qwen_code (PET-1082, CHG-0002).
+# and store it in kv/services/llm-gateway-coder as token (PET-1082, CHG-0002).
 #
 # WHY. Cortex (thalamus#14) serves an OpenAI-shaped coder route with its own per-caller bearer. Without this key
 # the deploy leaves LLM_CODER_TOKENS unset and the route refuses every request.
 #
-# WHY PATCH. The path also holds ask_token, vault_role_id and vault_secret_id, so this script only patches
-# coder_token_qwen_code and keeps the rest. Absent path: it stops, because seed-llm-gateway.sh must run first.
+# WHY ITS OWN PATH. kv/services/llm-gateway also holds ask_token and the gateway's Vault login. The coder bearer lives
+# apart, so the Mac and laptop side can read it through the mac-llm-gateway-coder policy without reaching those.
+# The path holds one field, so a first run writes it whole and a rotation puts a new value over it.
 #
 # WHY IT KEEPS A PRESENT KEY. A rerun reads first and keeps the stored token, so it never rotates one by accident.
 # --rotate replaces it.
@@ -30,8 +31,9 @@ done
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
-PATH_KV="kv/services/llm-gateway"
-KEY="coder_token_qwen_code"
+PATH_KV="kv/services/llm-gateway-coder"
+KEY="token"
+MAIN_KV="kv/services/llm-gateway"
 export VAULT_ADDR="${VAULT_ADDR:-https://192.168.50.223:8200}"
 export VAULT_CACERT="${VAULT_CACERT:-$REPO_ROOT/environments/homelab/vault-ca.crt}"
 
@@ -61,22 +63,22 @@ read_path(){
 }
 
 SNAPSHOT="$(read_path "$PATH_KV")"
-[ -n "$SNAPSHOT" ] || die "$PATH_KV is absent. Run scripts/seed-llm-gateway.sh first."
-CURRENT="$(field "$KEY")"
+CURRENT=""
+[ -z "$SNAPSHOT" ] || CURRENT="$(field "$KEY")"
 if [ -n "$CURRENT" ] && [ "$ROTATE" = "0" ]; then
   echo "  $KEY: present, ${#CURRENT} characters. Kept (--rotate replaces it)."
   exit 0
 fi
 
 # The token must differ from every other bearer on the path and from the ones the play compares.
-OTHERS="$(field ask_token)"
+OTHERS="$(SNAPSHOT="$(read_path "$MAIN_KV")" field ask_token)"
 for p in kv/services/pete-bot:alert_bearer_token kv/services/pete-bot:notify_bearer_token kv/services/lab-agent:ask_token; do
   s="$(read_path "${p%%:*}")"
   [ -z "$s" ] || OTHERS="$OTHERS $(SNAPSHOT="$s" field "${p##*:}")"
 done
 NEW="$(python3 -c 'import secrets; print(secrets.token_urlsafe(32))')"
 case " $OTHERS " in *" $NEW "*) die "the minted token repeats a stored one. Run this again." ;; esac
-printf '%s' "$NEW" | vault kv patch "$PATH_KV" "$KEY=-" >/dev/null || die "vault kv patch failed for $PATH_KV."
+printf '%s' "$NEW" | vault kv put "$PATH_KV" "$KEY=-" >/dev/null || die "vault kv put failed for $PATH_KV."
 
 # Read back what was written, and compare lengths only.
 BACK="$(SNAPSHOT="$(read_path "$PATH_KV")" field "$KEY")"
