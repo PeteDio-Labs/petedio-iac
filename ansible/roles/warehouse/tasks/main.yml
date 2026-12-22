@@ -145,11 +145,14 @@
     executable: /bin/bash
     creates: /usr/share/keyrings/clickhouse-keyring.gpg
 
+# A plain sources file needs no gpg binary, so it also works in check mode, where gnupg is not installed yet.
 - name: Add the ClickHouse apt repository
-  ansible.builtin.apt_repository:
-    repo: "deb [signed-by=/usr/share/keyrings/clickhouse-keyring.gpg] https://packages.clickhouse.com/deb stable main"
-    filename: clickhouse
-    state: present
+  ansible.builtin.copy:
+    dest: /etc/apt/sources.list.d/clickhouse.list
+    content: "deb [signed-by=/usr/share/keyrings/clickhouse-keyring.gpg] https://packages.clickhouse.com/deb stable main\n"
+    owner: root
+    group: root
+    mode: "0644"
 
 - name: Install ClickHouse
   ansible.builtin.apt:
@@ -159,6 +162,7 @@
     state: present
     update_cache: true
     cache_valid_time: 3600
+  when: not ansible_check_mode
 
 - name: Write the ClickHouse lab config
   ansible.builtin.template:
@@ -212,6 +216,6 @@
 - name: Say that a check run did not examine health
   ansible.builtin.debug:
     msg: >-
-      NOT EXAMINED: check mode skipped the Kafka unpack, config and service, the ClickHouse config and service,
+      NOT EXAMINED: check mode skipped the Kafka unpack, config and service, the ClickHouse install, config and service,
       the ClickHouse ping, the Kafka topic list and the topic retention. Read the skipped count; only an apply proves them.
   when: ansible_check_mode
