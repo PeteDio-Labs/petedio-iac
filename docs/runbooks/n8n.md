@@ -26,6 +26,13 @@ n8n: triggers the GPU proposal flow, on `n8n-224` (LXC 224, `192.168.50.224`, pv
 - The nightly guest backup on pve03 holds the data and the encryption key.
 - After the deploy, record the host in `vault/Hosts/hosts-inventory.md` and a host note.
 
-## Not built yet
+## Connect n8n to the proposal route
 
-n8n cannot run the proposal CLI on another host. The flow needs an HTTP route in Thalamus that n8n calls.
+n8n calls `POST http://192.168.50.237:3100/v1/proposals` with the body `{"goal": "..."}`. The route drafts and fact-checks a proposal, and files nothing.
+
+1. Run `scripts/seed-llm-proposal-token.sh` from the Mac.
+2. Deploy pete-bot, so the gateway reads the token.
+3. In n8n, add a Header Auth credential named `Authorization`. To copy its value, run `scripts/seed-llm-proposal-token.sh --copy`.
+4. In the HTTP Request node, set a timeout of 300 seconds.
+
+The route answers `429` while a run is in progress.

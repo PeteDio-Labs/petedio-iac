@@ -249,12 +249,14 @@
     llm_gateway_env_file: /etc/llm-gateway/llm-gateway.env
     llm_gateway_port: 3100
     # Hosts that may reach the gateway over the LAN: Recall on 246 calls /v1/embeddings (thalamus#16), and the laptop
-    # PETE-AI (static 192.168.50.182) sends Qwen Code CLI requests to /v1/chat/completions (PET-1082). Every route there
+    # PETE-AI (static 192.168.50.182) sends Qwen Code CLI requests to /v1/chat/completions (PET-1082). n8n-224 calls /v1/proposals. Every route there
     # still needs its own bearer. Empty keeps the bind on loopback. Otherwise the bind is every address and an nftables
     # table lets in only these sources, this host and loopback.
     llm_gateway_lan_sources:
       - 192.168.50.246
       - 192.168.50.182
+      # n8n-224 calls POST /v1/proposals (CHG-0031).
+      - 192.168.50.224
     llm_gateway_bind: "{{ '0.0.0.0' if (llm_gateway_lan_sources | length > 0) else '127.0.0.1' }}"
     llm_gateway_url: "http://127.0.0.1:{{ llm_gateway_port }}"
     llm_gateway_ollama_url: http://192.168.50.246:11434
@@ -283,6 +285,9 @@
     # name=token pairs for POST /v1/ask, /v1/chat, /v1/batch and /v1/mode (thalamus#11, PET-1080), from kv/services/llm-gateway
     # caller_tokens. Empty leaves the shared ask token as the only bearer.
     llm_gateway_caller_tokens: ""
+    # n8n=<token> for POST /v1/proposals (CHG-0031, PET-1272), from kv/services/llm-gateway proposal_tokens
+    # (scripts/seed-llm-proposal-token.sh). The route reads Recall with lab-agent's search token. Either one empty leaves it off.
+    llm_gateway_proposal_tokens: ""
     # The warehouse Kafka login for the call feed, from kv/services/llm-gateway warehouse_kafka_password
     # (scripts/seed-warehouse-kafka.sh). Empty leaves the feed off.
     llm_gateway_kafka_password: ""
@@ -434,6 +439,24 @@
           llm_gateway_door_tokens must be empty, or name=token pairs with tokens of 32 or more characters that
           differ from each other and from the ask token, and the gateway must be installed. Seed it with
           scripts/seed-llm-door-tokens.sh, then deploy again.
+      no_log: true
+
+    - name: Assert llm-gateway's proposal token is well formed and opens no other route
+      ansible.builtin.assert:
+        that:
+          - >-
+            (llm_gateway_proposal_tokens | default('') | trim | length == 0) or
+            (llm_gateway_proposal_tokens | trim | regex_search('^[a-z0-9][a-z0-9-]{0,39}=[A-Za-z0-9]{32,}$')) is not none
+          - >-
+            (llm_gateway_proposal_tokens | default('') | trim | length == 0) or
+            (llm_gateway_proposal_tokens | trim | regex_replace('^[^=]*=', '')) !=
+            (llm_gateway_ask_token | default(''))
+          - >-
+            (llm_gateway_proposal_tokens | default('') | trim | length == 0) or
+            (lab_agent_search_token | default('') | trim | length > 0)
+        fail_msg: >-
+          llm_gateway_proposal_tokens needs lab-agent's search token (kv/services/lab-agent-search). llm_gateway_proposal_tokens must be empty, or one name=token pair with a token of 32 or more characters
+          that differs from the ask token. Seed it with scripts/seed-llm-proposal-token.sh, then deploy again.
       no_log: true
 
     - name: Assert llm-gateway's caller tokens are well formed, long and distinct
