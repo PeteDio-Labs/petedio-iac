@@ -1,5 +1,5 @@
 ---
-# access/ssh-ca-medulla-254.yml: make medulla-254 trust the Vault SSH CA, through its node. (PET-1203)
+# access/ssh-ca-medulla-254.yml: make warehouse-254 trust the Vault SSH CA, through its node. (PET-1203)
 # Scaffolded by scripts/new-service.py from the play that bootstrapped Claude's home (PET-1152).
 #
 #   scripts/lab-action.sh playbook_apply access/ssh-ca-medulla-254.yml   (lab-action.yml, lab-write tap)
@@ -7,7 +7,7 @@
 # WHY NOT roles/ssh-ca. That role connects to the guest over SSH, and medulla-254 trusts no CA
 # yet, so only the shared kv/iac/lxc-ssh key opens it. This play reaches the guest the way the
 # lab-runner certificate already reaches pve03: it logs in to the node as root and runs
-# `pct exec 253`. It writes the same three files roles/ssh-ca writes, with the same content, so a
+# `pct exec 254`. It writes the same three files roles/ssh-ca writes, with the same content, so a
 # later run of access/configure-ssh-ca.yml (ssh_ca_targets=medulla-254) finds nothing to change except
 # what host_vars/warehouse-254.yml adds. After this play, the medulla deploy job signs a
 # `deploy-medulla` certificate and connects to the guest directly.
