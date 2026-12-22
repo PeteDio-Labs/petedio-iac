@@ -68,6 +68,26 @@ case "$ACTION" in
     if python3 -c 'import yaml' 2>/dev/null; then
       python3 "$REPO_ROOT/scripts/lab-playbook-guard.py" "$TARGET" || exit 2
     fi
+    # base/patch-guests.yml takes batch=apps|platform|plex (scripts/lab-window-batches.txt), the same batches the
+    # weekly window patches. A whole-fleet apply ran past the 28-minute job and was cancelled mid-pass (2026-12-22),
+    # so an apply of this playbook needs a batch. A check may still run on every guest. Any other playbook takes no argument.
+    if [ "$TARGET" = base/patch-guests.yml ]; then
+      if [ -n "$PROBE_ARGS" ]; then
+        [[ "$PROBE_ARGS" =~ ^batch=(apps|platform|plex|rest)$ ]] \
+          || { echo "REFUSED: base/patch-guests.yml takes batch=apps, platform, plex or rest." >&2; exit 2; }
+        WINDOW_VARS="$(python3 "$REPO_ROOT/scripts/lab-window.py" vmids "${BASH_REMATCH[1]}")" || exit 2
+        LAB_PATCH_ONLY="$(sed -n 's/^ONLY=//p' <<<"$WINDOW_VARS")"
+        LAB_PATCH_KNOWN="$(sed -n 's/^KNOWN=//p' <<<"$WINDOW_VARS")"
+        [ -n "$LAB_PATCH_ONLY" ] && [ -n "$LAB_PATCH_KNOWN" ] || { echo "REFUSED: batch '${BASH_REMATCH[1]}' resolved to no guests." >&2; exit 2; }
+        export LAB_PATCH_ONLY LAB_PATCH_KNOWN
+      elif [ "$ACTION" = playbook_apply ]; then
+        echo "REFUSED: an apply of base/patch-guests.yml needs batch=apps, platform, plex or rest; every guest at once does not fit the 28-minute job." >&2
+        exit 2
+      fi
+    elif [ -n "$PROBE_ARGS" ]; then
+      echo "REFUSED: $TARGET takes no argument." >&2
+      exit 2
+    fi
     CMD=("$REPO_ROOT/scripts/lab-playbook.sh" "${ACTION#playbook_}" "$TARGET")
     SUMMARY='^playbook (check|apply) ([a-z0-9-]+/)?[a-z0-9-]+\.yml: [0-9]+ of [0-9]+ hosts' ;;
   # The unattended weekly patch (PET window). Only .github/workflows/lab-window.yml may run it, with
