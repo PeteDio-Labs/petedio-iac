@@ -1,0 +1,24 @@
+---
+# medulla role defaults (PET-1203, CHG-0013). The log tap runs on the warehouse host, LXC 254.
+medulla_user: medulla
+medulla_group: medulla
+medulla_home: /opt/medulla
+medulla_port: 8531
+
+# The deploy workflow compiles this binary and passes its path in medulla_binary_src. Blank means it is already on the host.
+medulla_exec_start: /opt/medulla/medulla
+medulla_binary_src: ""
+
+# Where the tap reads and writes. Loki is on metrics-240. Kafka and ClickHouse listen on loopback on this host.
+# None of the three needs a credential today, so the env file holds no secret.
+medulla_loki_url: "http://192.168.50.240:3100"
+medulla_kafka_brokers: "127.0.0.1:9092"
+medulla_clickhouse_url: "http://127.0.0.1:8123"
+
+# The health route and every flag it must return true: Loki answers, Kafka answers, and lines are flowing.
+medulla_health_path: /health
+medulla_health_flags:
+  - "ok"
+  - "loki"
+  - "kafka"
+  - "flowing"

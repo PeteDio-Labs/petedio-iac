@@ -1,0 +1,6 @@
+---
+- name: Restart medulla
+  ansible.builtin.systemd:
+    name: medulla
+    state: restarted
+    daemon_reload: true

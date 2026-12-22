@@ -555,5 +555,19 @@ check("the hippocampus deploy role bound to another workflow file may not gain t
       no(HC(bound_claims=dict(HC_JWT["bound_claims"], workflow_ref="PeteDio-Labs/hippocampus/.github/workflows/other.yml@refs/heads/main"))))
 check("the hippocampus deploy role with no token_max_ttl is refused", no(HC(token_max_ttl=None)))
 
+# The log tap's deploy identity (PET-1203): a signing policy and no kv path.
+MD_POL = P(("ssh-client-signer/sign/deploy-medulla", ["update"]))
+MD_JWT = dict(JWT, role_name="deploy-medulla", token_policies=["deploy-medulla"], token_ttl=900, token_max_ttl=900,
+              bound_claims={"repository": "PeteDio-Labs/medulla", "ref": "refs/heads/main", "event_name": "push,workflow_dispatch",
+                            "workflow_ref": "PeteDio-Labs/medulla/.github/workflows/deploy.yml@refs/heads/main"})
+MD = lambda **kw: [ssh(name="deploy-medulla", allowed_users="deploy-medulla", default_user="deploy-medulla"),
+                   pol("deploy-medulla", MD_POL, actions=("create",)),
+                   rc("vault_jwt_auth_backend_role.md", "vault_jwt_auth_backend_role", ["create"], dict(MD_JWT, **kw), None)]
+check("the medulla deploy identity (ssh role, policy, jwt role) passes the protected apply", ok(MD()))
+check("the medulla deploy role bound to another repository is refused", no(MD(bound_claims=dict(MD_JWT["bound_claims"], repository="PeteDio-Labs/other"))))
+check("the medulla deploy role bound to another workflow file may not gain the signing policy",
+      no(MD(bound_claims=dict(MD_JWT["bound_claims"], workflow_ref="PeteDio-Labs/medulla/.github/workflows/other.yml@refs/heads/main"))))
+check("the medulla deploy role with no token_max_ttl is refused", no(MD(token_max_ttl=None)))
+
 print("protected guard tests: ran %d checks, %d failed" % (ran, len(failures)))
 sys.exit(1 if failures or ran < 315 else 0)

@@ -121,6 +121,7 @@ KV_READS = {
     "deploy-aws-plan": {"services/aws-ci/dashboard-plan", "services/aws-ci/portfolio-plan", "services/aws-ci/authentik-plan"},
     "deploy-offsite-watchdog": {"services/aws-watchdog", "services/aws-ci/offsite-watchdog-apply"},
     "deploy-aws-apply": {"services/aws-ci/dashboard-apply", "services/aws-ci/portfolio-apply", "services/aws-ci/authentik-apply"},
+    "deploy-medulla": {},
 }
 # A role attaches the policy of its own name and no other, so a role cannot collect policies.
 # A role outside this table binds petedio-iac only, by repository, ref and one workflow file.
@@ -134,12 +135,14 @@ ROLE_PINS = {
     "deploy-media-plan": {"PeteDio-Labs/petedio-media-iac"},
     # pete-bot's own workflow syncs the MCP portal after each deploy, with no cross-repository token.
     "deploy-mcp-portal-sync-reflex": {"PeteDio-Labs/reflex"},
+    "deploy-medulla": {"PeteDio-Labs/medulla"},
 }
 # The policies that may sign the SSH role of their own name. A name alone earns no signing grant:
 # an SSH role of that name may already exist and open a host.
 SSH_SIGNERS_OWN = {
     "deploy-plane", "deploy-minio-data", "deploy-metrics", "deploy-lab-watchdog", "deploy-codex-248",
     "deploy-backup-store", "deploy-staging-249", "deploy-uptime-kuma", "deploy-hippocampus",
+    "deploy-medulla",
 }
 AUDIENCES = ["https://github.com/PeteDio-Labs"]
 # Claims that say who mints a role. An update may not change them: re-pointing a role at another
@@ -554,6 +557,8 @@ ATTACH_GRANTS = {
     "lab-window": {"ssh-client-signer/sign/lab-runner": {"update"}},
     # Claude's home deploy signs one certificate, for the principal that opens LXC 253 only (PET-1152).
     "deploy-hippocampus": {"ssh-client-signer/sign/deploy-hippocampus": {"update"}},
+    # The log tap deploys from its own repository and signs one certificate, for the principal that opens LXC 254 (PET-1203).
+    "deploy-medulla": {"ssh-client-signer/sign/deploy-medulla": {"update"}},
 }
 # Who may gain such a policy: these JWT roles, each by name, with its exact claims. A name alone is
 # not enough, because the guard judges a policy by its name and would otherwise hand root signing to
@@ -575,6 +580,14 @@ ATTACH_ROLES = {
             "repository": "PeteDio-Labs/hippocampus",
             "ref": "refs/heads/main",
             "workflow_ref": "PeteDio-Labs/hippocampus/.github/workflows/deploy.yml@refs/heads/main",
+            "event_name": "push,workflow_dispatch",
+        }),
+    ],
+    "deploy-medulla": [
+        ("deploy-medulla", {
+            "repository": "PeteDio-Labs/medulla",
+            "ref": "refs/heads/main",
+            "workflow_ref": "PeteDio-Labs/medulla/.github/workflows/deploy.yml@refs/heads/main",
             "event_name": "push,workflow_dispatch",
         }),
     ],
