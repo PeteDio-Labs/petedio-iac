@@ -9,8 +9,8 @@
 # FAILS CLOSED. A missing or malformed change ID or PET key stops the job before any sign-in.
 # `solo` follows the registry's rule that a PET item on no open change needs no ID. The ledger
 # checks each ID against petedio-pm's registry and flags a mismatch, because this repo cannot read it. A
-# scheduled or push run passes `standing: true` with the change its workflow declares in
-# scripts/standing-changes.txt, and the stamp says `source=standing`, never `source=dispatch`.
+# scheduled or push run passes `source: standing` or `source: push` (PET-1266), so the stamp never
+# reads as a dispatch. Run this step before any step that echoes an input: it refuses a newline.
 #
 # The log is public, so the line carries IDs, names, numbers and times only.
 name: run-stamp
@@ -25,6 +25,10 @@ inputs:
   purpose:
     description: "What the run does, from fixed inputs only: the action and its target"
     required: true
+  request_id:
+    description: "Optional caller ID for the run title: 1 to 40 of a-z, 0-9 and -"
+    required: false
+    default: ""
   phase:
     description: "start (before the sign-in) or credential (after it, with VAULT_TOKEN set)"
     required: false
@@ -44,12 +48,16 @@ runs:
         PURPOSE: ${{ inputs.purpose }}
         PHASE: ${{ inputs.phase }}
         SOURCE: ${{ inputs.source }}
+        REQUEST_ID: ${{ inputs.request_id }}
         JOB: ${{ github.job }}
       run: |
         set -uo pipefail
         die() { echo "ABORT: $*"; exit 1; }
-        [[ "$CHG" =~ ^(CHG-[0-9]{4,}|solo)$ ]] || die "change_id must name a change, such as CHG-0001, or be solo for a PET item on no open change (got '${CHG:-empty}'). petedio-pm scripts/change.py lookup PET-n says which."
-        [[ "$PET" =~ ^PET-[0-9]+$ ]] || die "pet must be a PET key on that change, such as PET-1032 (got '${PET:-empty}')."
+        # Quote what a caller typed with %q, so a newline cannot forge a stamp line or a workflow command.
+        q() { printf '%q' "$1"; }
+        [[ "$CHG" =~ ^(CHG-[0-9]{4,}|solo)$ ]] || die "change_id must name a change, such as CHG-0001, or be solo for a PET item on no open change (got $(q "${CHG:-empty}")). petedio-pm scripts/change.py lookup PET-n says which."
+        [[ "$PET" =~ ^PET-[0-9]+$ ]] || die "pet must be a PET key on that change, such as PET-1032 (got $(q "${PET:-empty}"))."
+        [ -z "$REQUEST_ID" ] || [[ "$REQUEST_ID" =~ ^[a-z0-9-]{1,40}$ ]] || die "request_id must be 1 to 40 of a-z, 0-9 and - (got $(q "$REQUEST_ID"))"
         [[ "$PHASE" =~ ^(start|credential)$ ]] || die "phase must be start or credential"
         [[ "$SOURCE" =~ ^(dispatch|standing|push)$ ]] || die "source must be dispatch, standing or push"
         # Purpose comes from choice inputs and validated targets; keep it to a safe character set.
@@ -66,16 +74,16 @@ runs:
         print(",".join(p for p in d.get("policies",[]) if p!="default") or "none", d.get("ttl",0), m.get("run_id","none"))')
           [ "${ttl:-0}" -gt 0 ] 2>/dev/null || die "the Vault token reports no TTL"
         fi
-        python3 - "$CHG" "$PET" "$PURPOSE" "$PHASE" "$SOURCE" "$JOB" "$policies" "$ttl" "$meta_run" <<'PY'
+        python3 - "$CHG" "$PET" "$PURPOSE" "$PHASE" "$SOURCE" "$JOB" "$policies" "$ttl" "$meta_run" "$REQUEST_ID" <<'PY'
         import json, os, sys, datetime
-        chg, pet, purpose, phase, source, job, pol, ttl, meta_run = sys.argv[1:]
+        chg, pet, purpose, phase, source, job, pol, ttl, meta_run, req = sys.argv[1:]
         out = {
           "v": 1, "change_id": chg, "pet": pet, "purpose": purpose, "phase": phase, "source": source,
           "repo": os.environ["GITHUB_REPOSITORY"], "workflow": os.environ["GITHUB_WORKFLOW"], "job": job,
           "run_id": os.environ["GITHUB_RUN_ID"], "run_attempt": os.environ["GITHUB_RUN_ATTEMPT"],
           "actor": os.environ["GITHUB_ACTOR"], "triggering_actor": os.environ.get("GITHUB_TRIGGERING_ACTOR", ""),
           "event": os.environ["GITHUB_EVENT_NAME"], "sha": os.environ["GITHUB_SHA"],
-          "runner": os.environ.get("RUNNER_NAME", ""),
+          "runner": os.environ.get("RUNNER_NAME", ""), "request_id": req or None,
           "at": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
         }
         if phase == "credential":

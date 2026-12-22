@@ -33,8 +33,9 @@ name: lab-action
 
 # The run's title names the action, the target, the change and the PET item, so a caller that dispatched one
 # can find its own run among the others, and the run list shows what each tap was for. lab-action.sh validates
-# the action and target before they act; the run-stamp step refuses a run whose change or PET key is malformed.
-run-name: lab-action ${{ inputs.action }} ${{ inputs.target }} [${{ inputs.change_id }} ${{ inputs.pet }}]
+# the action and target before they act; the run-stamp step refuses a run whose change, PET key or request ID is
+# malformed. A caller that must find its own run (Reflex's restart card, PET-1069) passes request_id.
+run-name: lab-action ${{ inputs.action }} ${{ inputs.target }} [${{ inputs.change_id }} ${{ inputs.pet }}${{ inputs.request_id != '' && format(' {0}', inputs.request_id) || '' }}]
 
 on:
   workflow_dispatch:
@@ -72,6 +73,11 @@ on:
         description: "The PET item on that change this run answers, for example PET-1032. The run refuses to start without one."
         required: true
         type: string
+      request_id:
+        description: "Optional. A caller's own ID for this dispatch, so it can find the run by its title: 1 to 40 of a-z, 0-9 and -"
+        required: false
+        type: string
+        default: ""
 
 permissions:
   contents: read
@@ -95,6 +101,14 @@ jobs:
     steps:
       - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
 
+      - name: Stamp the run with its change
+        uses: ./.github/actions/run-stamp
+        with:
+          change_id: ${{ inputs.change_id }}
+          pet: ${{ inputs.pet }}
+          purpose: ${{ format('{0} {1}', inputs.action, inputs.target) }}
+          request_id: ${{ inputs.request_id }}
+
       - name: Say what this run does
         shell: bash
         env:
@@ -107,13 +121,6 @@ jobs:
           for t in ssh ssh-keygen curl python3; do
             command -v "$t" >/dev/null || { echo "ABORT: $t is not installed on this runner."; exit 1; }
           done
-
-      - name: Stamp the run with its change
-        uses: ./.github/actions/run-stamp
-        with:
-          change_id: ${{ inputs.change_id }}
-          pet: ${{ inputs.pet }}
-          purpose: ${{ format('{0} {1}', inputs.action, inputs.target) }}
 
       - name: Encode Vault CA
         id: vault_ca
@@ -183,6 +190,14 @@ jobs:
     steps:
       - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
 
+      - name: Stamp the run with its change
+        uses: ./.github/actions/run-stamp
+        with:
+          change_id: ${{ inputs.change_id }}
+          pet: ${{ inputs.pet }}
+          purpose: ${{ format('{0} {1}', inputs.action, inputs.target) }}
+          request_id: ${{ inputs.request_id }}
+
       - name: Say what this run does
         shell: bash
         env:
@@ -195,13 +210,6 @@ jobs:
           for t in ssh ssh-keygen curl python3; do
             command -v "$t" >/dev/null || { echo "ABORT: $t is not installed on this runner."; exit 1; }
           done
-
-      - name: Stamp the run with its change
-        uses: ./.github/actions/run-stamp
-        with:
-          change_id: ${{ inputs.change_id }}
-          pet: ${{ inputs.pet }}
-          purpose: ${{ format('{0} {1}', inputs.action, inputs.target) }}
 
       - name: Encode Vault CA
         id: vault_ca
