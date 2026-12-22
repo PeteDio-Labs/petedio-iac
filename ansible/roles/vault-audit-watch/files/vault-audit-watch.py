@@ -828,9 +828,19 @@ def quiet(f, rules):
 
 
 def finding_key(f):
-    """What makes two findings the same one for the repeat window: the rule, caller, operation, path and address."""
-    return hashlib.sha256(("%s|%s|%s|%s|%s|%s" % (f.get("rule"), f.get("caller", ""), f.get("op", ""), f.get("path", ""),
+    """What makes two findings the same one for the repeat window: the rule, caller, operation, path and address.
+
+    An `unparsed` finding names how many lines did not parse. Two lines and four lines are the same
+    problem, so the count stays out of its key."""
+    path = re.sub(r"\d+", "N", f.get("path", "")) if f.get("rule") == "unparsed" else f.get("path", "")
+    return hashlib.sha256(("%s|%s|%s|%s|%s|%s" % (f.get("rule"), f.get("caller", ""), f.get("op", ""), path,
                                                   f.get("addr", ""), f.get("scope_id", ""))).encode()).hexdigest()[:20]
+
+
+def repeats(f, repeat):
+    """True when the repeat window covers this finding. An entry is a rule name, or `rule:caller` to
+    cover one caller only, so `privileged-write:unreadable-line` leaves every other write paging."""
+    return f["rule"] in repeat or ("%s:%s" % (f["rule"], f.get("caller", ""))) in repeat
 
 
 def dm_text(findings, summary):
@@ -1097,7 +1107,7 @@ def run(rules, state, now, mode, read=loki_range, post_fn=post, event_fn=push_ev
     window = float(rules.get("repeat_window_seconds") or 0)
     repeat = set(rules.get("repeat_rules") or [])
     paged = {k: v for k, v in (state.get("paged") or {}).items() if now - v < window} if window and repeat else {}
-    held = [f for f in loud if f["rule"] in repeat and finding_key(f) in paged] if paged else []
+    held = [f for f in loud if repeats(f, repeat) and finding_key(f) in paged] if paged else []
     loud = [f for f in loud if f not in held]
     soft = soft + held
     if mode == "page":
@@ -1115,7 +1125,7 @@ def run(rules, state, now, mode, read=loki_range, post_fn=post, event_fn=push_ev
             delivered = send(dm_text(group, summary + note)) and delivered
         if window and repeat and delivered:
             for f in loud:
-                if f["rule"] in repeat:
+                if repeats(f, repeat):
                     paged[finding_key(f)] = now
         new["paged"] = dict(sorted(paged.items(), key=lambda kv: kv[1])[-PAGED_MAX:])
     if findings and not delivered:
