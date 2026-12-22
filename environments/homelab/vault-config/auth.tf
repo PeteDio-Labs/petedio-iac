@@ -83,6 +83,21 @@ resource "vault_approle_auth_backend_role" "terraform_local" {
 # JWT auth for GitHub Actions OIDC. Mounted at a non-default path (`jwt-github`)
 # so a future second JWT issuer can coexist. type=jwt validates the Actions OIDC
 # token against GitHub's discovery URL.
+# The run's claims from GitHub's signed token, copied into each token's metadata (CHG-0029, PET-1261). Every
+# Vault audit line and SSH sign a run makes then names run_id, so the run ledger can join a credential to
+# the change and the tap that started it. scripts/vault-config-guard.py accepts exactly this map. A claim a
+# run lacks, such as environment on a job with no environment, is left out of the metadata.
+locals {
+  github_run_claims = {
+    run_id       = "run_id"
+    run_attempt  = "run_attempt"
+    sha          = "sha"
+    event_name   = "event_name"
+    environment  = "environment"
+    workflow_ref = "workflow_ref"
+  }
+}
+
 resource "vault_jwt_auth_backend" "github" {
   path               = "jwt-github"
   type               = "jwt"
@@ -116,6 +131,7 @@ resource "vault_jwt_auth_backend_role" "github_actions" {
   role_name         = "github-actions"
   role_type         = "jwt"
   user_claim        = "actor"
+  claim_mappings    = local.github_run_claims
   bound_audiences   = [var.github_oidc_audience]
   bound_claims_type = "string"
   # ⚠ BOUND TO THE FILE AND THE EVENT, NOT ONLY THE BRANCH (PET-675). It bound only
@@ -145,6 +161,7 @@ resource "vault_jwt_auth_backend_role" "media_ci" {
   role_name         = "media-ci"
   role_type         = "jwt"
   user_claim        = "actor"
+  claim_mappings    = local.github_run_claims
   bound_audiences   = [var.github_oidc_audience]
   bound_claims_type = "string"
   bound_claims = {
@@ -171,6 +188,7 @@ resource "vault_jwt_auth_backend_role" "pete_bot_cd" {
   role_name         = "pete-bot-cd"
   role_type         = "jwt"
   user_claim        = "actor"
+  claim_mappings    = local.github_run_claims
   bound_audiences   = [var.github_oidc_audience]
   bound_claims_type = "string"
   # workflow_ref pins deploy.yml, the only workflow in pete-bot that mints this role, so
@@ -198,6 +216,7 @@ resource "vault_jwt_auth_backend_role" "media_updates" {
   role_name         = "media-updates"
   role_type         = "jwt"
   user_claim        = "actor"
+  claim_mappings    = local.github_run_claims
   bound_audiences   = [var.github_oidc_audience]
   bound_claims_type = "string"
   bound_claims = {
@@ -215,6 +234,7 @@ resource "vault_jwt_auth_backend_role" "media_dash_cd" {
   role_name         = "media-dash-cd"
   role_type         = "jwt"
   user_claim        = "actor"
+  claim_mappings    = local.github_run_claims
   bound_audiences   = [var.github_oidc_audience]
   bound_claims_type = "string"
   # workflow_ref pins deploy.yml, the only workflow in the media-control repo that mints this
@@ -238,6 +258,7 @@ resource "vault_jwt_auth_backend_role" "search_cd" {
   role_name         = "search-cd"
   role_type         = "jwt"
   user_claim        = "actor"
+  claim_mappings    = local.github_run_claims
   bound_audiences   = [var.github_oidc_audience]
   bound_claims_type = "string"
   bound_claims = {
@@ -279,6 +300,7 @@ resource "vault_jwt_auth_backend_role" "plane_ci" {
   role_name         = "plane-ci"
   role_type         = "jwt"
   user_claim        = "actor"
+  claim_mappings    = local.github_run_claims
   bound_audiences   = [var.github_oidc_audience]
   bound_claims_type = "string"
   # BOTH SUBJECT FORMS PER REPO — see the variable's comment and infra_reconcile's.
@@ -309,6 +331,7 @@ resource "vault_jwt_auth_backend_role" "tracker_ci" {
   role_name         = "deploy-tracker"
   role_type         = "jwt"
   user_claim        = "actor"
+  claim_mappings    = local.github_run_claims
   bound_audiences   = [var.github_oidc_audience]
   bound_claims_type = "string"
   bound_claims = {
@@ -337,6 +360,7 @@ resource "vault_jwt_auth_backend_role" "infra_reconcile" {
   role_name         = "infra-reconcile"
   role_type         = "jwt"
   user_claim        = "actor"
+  claim_mappings    = local.github_run_claims
   bound_audiences   = [var.github_oidc_audience]
   bound_claims_type = "string"
   # ⚠ BOTH SUBJECT FORMS, and that is not belt-and-braces.
@@ -386,6 +410,7 @@ resource "vault_jwt_auth_backend_role" "claude_247_deploy" {
   role_name         = "claude-247-deploy"
   role_type         = "jwt"
   user_claim        = "actor"
+  claim_mappings    = local.github_run_claims
   bound_audiences   = [var.github_oidc_audience]
   bound_claims_type = "string"
   bound_claims = {
@@ -412,6 +437,7 @@ resource "vault_jwt_auth_backend_role" "lab_action_read" {
   role_name         = "lab-action-read"
   role_type         = "jwt"
   user_claim        = "actor"
+  claim_mappings    = local.github_run_claims
   bound_audiences   = [var.github_oidc_audience]
   bound_claims_type = "string"
   bound_claims = {
@@ -445,6 +471,7 @@ resource "vault_jwt_auth_backend_role" "terraform_plan" {
   role_name         = "terraform-plan"
   role_type         = "jwt"
   user_claim        = "actor"
+  claim_mappings    = local.github_run_claims
   bound_audiences   = [var.github_oidc_audience]
   bound_claims_type = "string"
   bound_claims = {
@@ -471,6 +498,7 @@ resource "vault_jwt_auth_backend_role" "deploy_terraform_plan" {
   role_name         = "deploy-terraform-plan"
   role_type         = "jwt"
   user_claim        = "actor"
+  claim_mappings    = local.github_run_claims
   bound_audiences   = [var.github_oidc_audience]
   bound_claims_type = "string"
   bound_claims = {
@@ -496,6 +524,7 @@ resource "vault_jwt_auth_backend_role" "deploy_media_plan" {
   role_name         = "deploy-media-plan"
   role_type         = "jwt"
   user_claim        = "actor"
+  claim_mappings    = local.github_run_claims
   bound_audiences   = [var.github_oidc_audience]
   bound_claims_type = "string"
   bound_claims = {

@@ -288,7 +288,19 @@ def seconds(v):
 
 JWT_READ = {"id", "backend", "role_name", "role_type", "user_claim", "token_policies", "bound_claims",
             "bound_claims_type", "bound_audiences", "token_ttl", "token_max_ttl", "token_no_default_policy",
-            "token_type"}
+            "token_type", "claim_mappings"}
+# claim_mappings copies claims of GitHub's signed token into the Vault token's metadata, so every audit line and SSH
+# sign names the run that made it (CHG-0029, PET-1261). The guard accepts exactly this map, or none. A mapping writes
+# alias metadata, which a templated policy could read, so no other source claim or target key may appear.
+RUN_CLAIMS = {"run_id": "run_id", "run_attempt": "run_attempt", "sha": "sha", "event_name": "event_name",
+              "environment": "environment", "workflow_ref": "workflow_ref"}
+
+
+def claim_mapping_problems(after):
+    m = after.get("claim_mappings")
+    if unset(m) or m == RUN_CLAIMS:
+        return []
+    return [f"claim_mappings must be the run map {sorted(RUN_CLAIMS)} or unset, not {m!r}"]
 # allowed_user_key_config only narrows which keys a caller may present, so any value is safe.
 # port is read only to be ignored: Vault uses it for OTP and dynamic roles, and this guard requires key_type ca. The
 # provider cannot be made to plan it as known, because 0 is its own zero value for "not set" (run 50678516298).
@@ -316,7 +328,7 @@ def values(v):
 
 
 def role_problems(after, before=None, unknown=None):
-    p = unread_problems(after, JWT_READ, unknown)
+    p = unread_problems(after, JWT_READ, unknown) + claim_mapping_problems(after)
     name = str(after.get("role_name") or "")
     if not ROLE_NAME.match(name):
         p.append("role_name must be plane-ci, secrets-register or deploy-<name>")
@@ -426,7 +438,7 @@ def ssh_role_problems(after, unknown=None):
 # cannot judge it, and a hash of an unresolved value approves nothing.
 CHECKED = {
     "vault_policy": ("name", "policy"),
-    "vault_jwt_auth_backend_role": ("role_name", "backend", "role_type", "user_claim", "token_type", "token_policies", "bound_claims", "bound_claims_type", "bound_audiences", "token_ttl", "token_max_ttl"),
+    "vault_jwt_auth_backend_role": ("role_name", "backend", "role_type", "user_claim", "token_type", "token_policies", "bound_claims", "bound_claims_type", "bound_audiences", "token_ttl", "token_max_ttl", "claim_mappings"),
     "vault_ssh_secret_backend_role": ("name", "backend", "allowed_users", "default_user", "key_type", "allow_user_certificates",
                                       "default_critical_options", "allowed_critical_options", "allowed_extensions",
                                       "ttl", "max_ttl"),
@@ -876,7 +888,7 @@ def _nets(v):
 
 
 def protected_jwt_problems(after, before, unknown, create, texts):
-    p = unread_problems(after, JWT_P_READ, unknown)
+    p = unread_problems(after, JWT_P_READ, unknown) + claim_mapping_problems(after)
     for attr in JWT_P_READ - {"id"}:
         if has_unknown((unknown or {}).get(attr)):
             p.append(f"{attr} is unknown until apply, so the guard cannot read it")

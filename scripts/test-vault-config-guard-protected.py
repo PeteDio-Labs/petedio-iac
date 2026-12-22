@@ -569,5 +569,11 @@ check("the medulla deploy role bound to another workflow file may not gain the s
       no(MD(bound_claims=dict(MD_JWT["bound_claims"], workflow_ref="PeteDio-Labs/medulla/.github/workflows/other.yml@refs/heads/main"))))
 check("the medulla deploy role with no token_max_ttl is refused", no(MD(token_max_ttl=None)))
 
+# CHG-0029, PET-1261: the run map is the one claim_mappings value the protected gate accepts.
+RM = dict(g.RUN_CLAIMS)
+check("a role update that adds the run claim map passes the protected apply", ok([jwt(claim_mappings=RM), held("terraform")]))
+check("a claim map with another source claim is refused", no([jwt(claim_mappings=dict(RM, repository="repository")), held("terraform")]))
+check("a claim map that renames a target key is refused", no([jwt(claim_mappings=dict(RM, sha="policy")), held("terraform")]))
+
 print("protected guard tests: ran %d checks, %d failed" % (ran, len(failures)))
-sys.exit(1 if failures or ran < 315 else 0)
+sys.exit(1 if failures or ran < 318 else 0)
