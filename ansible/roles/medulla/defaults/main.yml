@@ -12,8 +12,9 @@ medulla_binary_src: ""
 # Where the tap reads and writes. Loki is on metrics-240. Kafka and ClickHouse listen on loopback on this host.
 # None of the three needs a credential today, so the env file holds no secret.
 medulla_loki_url: "http://192.168.50.240:3100"
-# The tap copies 5 minute rollups from this Prometheus to lab.metrics. The metrics health flag needs it set.
-medulla_prometheus_url: "http://192.168.50.240:9090"
+# The tap copies 5 minute rollups from this Prometheus to lab.metrics. Blank turns the feed off. It stays off
+# until metrics-240 admits this host on 9090 (prometheus_query_sources), which needs Pedro's word.
+medulla_prometheus_url: ""
 medulla_kafka_brokers: "127.0.0.1:9092"
 medulla_clickhouse_url: "http://127.0.0.1:8123"
 
@@ -26,4 +27,3 @@ medulla_health_flags:
   - "kafka"
   - "passing"
   - "flowing"
-  - "metrics"
