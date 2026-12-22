@@ -1,12 +1,17 @@
 # {{ ansible_managed }}
 # llm-gateway (repo PeteDio-Labs/thalamus, PET-964). Queues and audits every model call from lab-agent and pete-bot.
 #
-# It holds one bearer and no other secret. It listens on loopback, and the audit it writes
+# It holds one bearer and no other secret. It listens on loopback, or on every address behind llm-gateway-allow.nft, and the audit it writes
 # (`llm_call` JSON lines, no prompt or response text) goes to Loki by direct push, and to the journal.
 [Unit]
 Description=llm-gateway — model queue and call audit (PET-964)
-After=network-online.target
+After=network-online.target{% if llm_gateway_lan_sources | length > 0 %} llm-gateway-allow.service{% endif %}
+
 Wants=network-online.target
+{% if llm_gateway_lan_sources | length > 0 %}
+# The LAN allowlist loads first, and a failed load stops the gateway, so it never listens on every address unfiltered.
+Requires=llm-gateway-allow.service
+{% endif %}
 
 # In [Unit], not [Service], for the reason pete-bot.service gives: under [Service] systemd
 # ignores them and a crash loop never reaches the failed state.

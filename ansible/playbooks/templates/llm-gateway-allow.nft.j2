@@ -2,7 +2,7 @@
 # llm-gateway LAN allowlist. MANAGED BY ANSIBLE: edits here are overwritten.
 #
 # The gateway listens on every address so Recall on 246 can reach /v1/embeddings. This table lets in
-# loopback, this host and the listed sources, and resets every other connection to the port. It is its own
+# loopback and the listed sources, and resets every other connection to the port. It is its own
 # table, so nothing else on 237 changes. `delete table` makes the file idempotent, and
 # llm-gateway-allow.service loads it before llm-gateway.service.
 table inet llm_gateway_allow
@@ -12,7 +12,7 @@ table inet llm_gateway_allow {
   chain input {
     type filter hook input priority filter; policy accept;
     tcp dport {{ llm_gateway_port }} iif "lo" accept
-    tcp dport {{ llm_gateway_port }} ip saddr { {{ (['127.0.0.1', ansible_facts['default_ipv4']['address']] + llm_gateway_lan_sources) | join(', ') }} } accept
+    tcp dport {{ llm_gateway_port }} ip saddr { {{ (['127.0.0.1'] + llm_gateway_lan_sources) | join(', ') }} } accept
     tcp dport {{ llm_gateway_port }} reject with tcp reset
   }
 }
