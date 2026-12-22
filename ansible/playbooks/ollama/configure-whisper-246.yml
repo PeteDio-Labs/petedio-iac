@@ -1,0 +1,15 @@
+---
+# ollama/configure-whisper-246.yml: install the Whisper speech-to-text server on CT 246 (PET-1084).
+#
+# It runs on the CPU, behind the same LAN allowlist as the Ollama lanes. Run configure-ollama-246.yml
+# first, with ollama_allow_whisper true, so the allowlist already guards the port. Run from ansible/:
+#
+#   ansible-playbook playbooks/ollama/configure-whisper-246.yml
+#
+# Off switch: systemctl disable --now whisper.
+
+- name: Install the Whisper server
+  hosts: "{{ ollama_target | default('ollama') }}"
+  become: true
+  roles:
+    - whisper-service
