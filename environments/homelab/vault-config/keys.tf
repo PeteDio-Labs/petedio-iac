@@ -71,6 +71,7 @@ resource "vault_jwt_auth_backend_role" "keys_list" {
   role_name         = "keys-list"
   role_type         = "jwt"
   user_claim        = "actor"
+  claim_mappings    = local.github_run_claims
   bound_audiences   = [var.github_oidc_audience]
   bound_claims_type = "string"
   bound_claims = {
@@ -90,6 +91,7 @@ resource "vault_jwt_auth_backend_role" "keys_sync" {
   role_name         = "keys-sync"
   role_type         = "jwt"
   user_claim        = "actor"
+  claim_mappings    = local.github_run_claims
   bound_audiences   = [var.github_oidc_audience]
   bound_claims_type = "string"
   bound_claims = {
@@ -135,6 +137,7 @@ resource "vault_jwt_auth_backend_role" "keys_callers_watch" {
   role_name         = "keys-callers-watch"
   role_type         = "jwt"
   user_claim        = "actor"
+  claim_mappings    = local.github_run_claims
   bound_audiences   = [var.github_oidc_audience]
   bound_claims_type = "string"
   bound_claims = {

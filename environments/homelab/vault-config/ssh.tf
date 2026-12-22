@@ -308,6 +308,7 @@ resource "vault_jwt_auth_backend_role" "lab_window" {
   role_name         = "lab-window"
   role_type         = "jwt"
   user_claim        = "actor"
+  claim_mappings    = local.github_run_claims
   bound_audiences   = [var.github_oidc_audience]
   bound_claims_type = "string"
   bound_claims = {
@@ -330,6 +331,7 @@ resource "vault_jwt_auth_backend_role" "lab_window_dispatch" {
   role_name         = "lab-window-dispatch"
   role_type         = "jwt"
   user_claim        = "actor"
+  claim_mappings    = local.github_run_claims
   bound_audiences   = [var.github_oidc_audience]
   bound_claims_type = "string"
   bound_claims = {
@@ -360,6 +362,7 @@ resource "vault_jwt_auth_backend_role" "lab_window_watch" {
   role_name         = "lab-window-watch"
   role_type         = "jwt"
   user_claim        = "actor"
+  claim_mappings    = local.github_run_claims
   bound_audiences   = [var.github_oidc_audience]
   bound_claims_type = "string"
   bound_claims = {
