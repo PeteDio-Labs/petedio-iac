@@ -217,7 +217,7 @@ check(refuses(lw.verify, "apps", rows, log_for("apps").replace("Chosen: [", "Cho
 # ---------------------------------------------------------------- alert path
 print("== the rest batch is manual only")
 only_r, known_r = lw.vmids("rest", lw.read_batches())
-check(only_r.split(",") == ["237", "247", "248", "251", "252", "253", "254"], f"rest names the manual guests: {only_r}")
+check(only_r.split(",") == ["237", "247", "248", "251", "252", "253", "254", "224"], f"rest names the manual guests: {only_r}")
 check("210" in known_r.split(",") and "254" in known_r.split(","), "the known list holds the decoys and the newer guests, so the batch check passes")
 check(all(sl[3] != "rest" for sl in lw.SLOTS), "no window slot runs rest")
 check(refuses(lw.vmids, "skip", lw.read_batches()), "skip is not a batch")
