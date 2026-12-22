@@ -15,10 +15,12 @@ medulla_loki_url: "http://192.168.50.240:3100"
 medulla_kafka_brokers: "127.0.0.1:9092"
 medulla_clickhouse_url: "http://127.0.0.1:8123"
 
-# The health route and every flag it must return true: Loki answers, Kafka answers, and lines are flowing.
+# The health route and every flag it must return true: Loki answers, Kafka answers, the last pass had no error (passing),
+# and the tap wrote a line in the last 5 minutes (flowing).
 medulla_health_path: /health
 medulla_health_flags:
   - "ok"
   - "loki"
   - "kafka"
+  - "passing"
   - "flowing"
