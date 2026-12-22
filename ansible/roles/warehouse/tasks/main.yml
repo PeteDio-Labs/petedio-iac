@@ -155,6 +155,37 @@
   changed_when: false
   when: not ansible_check_mode
 
+# --add changes nothing when the ACL is there already.
+- name: Allow each LAN emitter to write its topic
+  ansible.builtin.command: >-
+    {{ warehouse_kafka_home }}/bin/kafka-acls.sh --bootstrap-server {{ warehouse_kafka_listen }}:{{ warehouse_kafka_port }}
+    --add --allow-principal User:{{ item.user }} --operation Write --operation Describe --topic {{ item.topic }}
+  loop: "{{ warehouse_kafka_emitters }}"
+  changed_when: false
+  when: not ansible_check_mode
+
+- name: Wait for the Kafka LAN listener
+  ansible.builtin.wait_for:
+    host: "{{ warehouse_kafka_lan_address }}"
+    port: "{{ warehouse_kafka_lan_port }}"
+    timeout: 60
+  when: not ansible_check_mode
+
+- name: List the Kafka ACLs
+  ansible.builtin.command: >-
+    {{ warehouse_kafka_home }}/bin/kafka-acls.sh --bootstrap-server {{ warehouse_kafka_listen }}:{{ warehouse_kafka_port }} --list
+  register: warehouse_kafka_acls
+  changed_when: false
+  when: not ansible_check_mode
+
+- name: Require an ACL for every LAN emitter
+  ansible.builtin.assert:
+    that:
+      - "'principal=User:' ~ item.user ~ ',' in warehouse_kafka_acls.stdout"
+    fail_msg: "no ACL names {{ item.user }}: {{ warehouse_kafka_acls.stdout }}"
+  loop: "{{ warehouse_kafka_emitters }}"
+  when: not ansible_check_mode
+
 # ---- ClickHouse ------------------------------------------------------------------------------
 # The key is fetched from the vendor over TLS. Its fingerprint is not pinned: record that in the PR.
 - name: Install the ClickHouse apt key

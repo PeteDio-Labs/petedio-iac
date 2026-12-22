@@ -2,11 +2,17 @@
 process.roles=broker,controller
 node.id=1
 controller.quorum.bootstrap.servers={{ warehouse_kafka_listen }}:9093
-listeners=PLAINTEXT://{{ warehouse_kafka_listen }}:{{ warehouse_kafka_port }},CONTROLLER://{{ warehouse_kafka_listen }}:9093
-advertised.listeners=PLAINTEXT://{{ warehouse_kafka_listen }}:{{ warehouse_kafka_port }}
+listeners=PLAINTEXT://{{ warehouse_kafka_listen }}:{{ warehouse_kafka_port }},CONTROLLER://{{ warehouse_kafka_listen }}:9093,LAN://{{ warehouse_kafka_lan_address }}:{{ warehouse_kafka_lan_port }}
+advertised.listeners=PLAINTEXT://{{ warehouse_kafka_listen }}:{{ warehouse_kafka_port }},LAN://{{ warehouse_kafka_lan_address }}:{{ warehouse_kafka_lan_port }}
 controller.listener.names=CONTROLLER
 inter.broker.listener.name=PLAINTEXT
-listener.security.protocol.map=CONTROLLER:PLAINTEXT,PLAINTEXT:PLAINTEXT
+listener.security.protocol.map=CONTROLLER:PLAINTEXT,PLAINTEXT:PLAINTEXT,LAN:SASL_PLAINTEXT
+listener.name.lan.sasl.enabled.mechanisms=SCRAM-SHA-512
+listener.name.lan.scram-sha-512.sasl.jaas.config=org.apache.kafka.common.security.scram.ScramLoginModule required;
+# Plain listeners bind loopback only, so their anonymous callers are this host's own processes. Every
+# LAN caller logs in and gets only its ACLs.
+authorizer.class.name=org.apache.kafka.metadata.authorizer.StandardAuthorizer
+super.users=User:ANONYMOUS
 log.dirs={{ warehouse_kafka_data }}
 num.partitions=1
 offsets.topic.replication.factor=1

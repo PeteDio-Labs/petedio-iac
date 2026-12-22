@@ -178,6 +178,8 @@ LLM_TOKEN="$(field ask_token 2>/dev/null || true)"
 LLM_DOOR_TOKENS="$(field door_tokens 2>/dev/null || true)"
 # Optional (thalamus#11, PET-1080): per-caller bearers for /v1/ask and the other service routes, `name=token,...`.
 LLM_CALLER_TOKENS="$(field caller_tokens 2>/dev/null || true)"
+# Optional (CHG-0013): the warehouse Kafka login for the call feed. Absent leaves the feed off.
+LLM_KAFKA_PASSWORD="$(field warehouse_kafka_password 2>/dev/null || true)"
 LLM_VAULT_ROLE_ID="$(field vault_role_id 2>/dev/null || true)"
 LLM_VAULT_SECRET_ID="$(field vault_secret_id 2>/dev/null || true)"
 # Optional (PET-1082): the Qwen Code CLI's bearer for POST /v1/chat/completions, on its own path so a laptop-side token reads it
@@ -316,7 +318,7 @@ LAB_PVE_ID="$LAB_PVE_ID" LAB_PVE_SECRET="$LAB_PVE_SECRET" LAB_PVE_ENDPOINT="$LAB
 LAB_PVE_CA="$LAB_PVE_CA" LAB_PLANE_TOKEN="$LAB_PLANE_TOKEN" LAB_SEARCH_TOKEN="$LAB_SEARCH_TOKEN" LAB_HIPPOCAMPUS_TOKEN="$LAB_HIPPOCAMPUS_TOKEN" LAB_HIPPOCAMPUS_TIDY_TOKEN="$LAB_HIPPOCAMPUS_TIDY_TOKEN" \
 LAB_MTRACE_TOKEN="$LAB_MTRACE_TOKEN" LAB_BAZARR_KEY="$LAB_BAZARR_KEY" \
 PB_CODEX_REVIEW_BEARER="$PB_CODEX_REVIEW_BEARER" PB_WINDOWS_TOKEN="$PB_WINDOWS_TOKEN" PB_SYNAPSE_BOT_TOKEN="$PB_SYNAPSE_BOT_TOKEN" \
-LAB_LLM_DOOR_TOKEN="$LAB_LLM_DOOR_TOKEN" LLM_CODER_TOKEN="$LLM_CODER_TOKEN" LLM_TOKEN="$LLM_TOKEN" LLM_DOOR_TOKENS="$LLM_DOOR_TOKENS" LLM_CALLER_TOKENS="$LLM_CALLER_TOKENS" LLM_BIN="$LLM_BIN" LLM_VAULT_ROLE_ID="$LLM_VAULT_ROLE_ID" LLM_VAULT_SECRET_ID="$LLM_VAULT_SECRET_ID" \
+LAB_LLM_DOOR_TOKEN="$LAB_LLM_DOOR_TOKEN" LLM_CODER_TOKEN="$LLM_CODER_TOKEN" LLM_TOKEN="$LLM_TOKEN" LLM_DOOR_TOKENS="$LLM_DOOR_TOKENS" LLM_CALLER_TOKENS="$LLM_CALLER_TOKENS" LLM_KAFKA_PASSWORD="$LLM_KAFKA_PASSWORD" LLM_BIN="$LLM_BIN" LLM_VAULT_ROLE_ID="$LLM_VAULT_ROLE_ID" LLM_VAULT_SECRET_ID="$LLM_VAULT_SECRET_ID" \
 DOCTOR_TOKEN="$DOCTOR_TOKEN" DOCTOR_TRACERR_TOKEN="$DOCTOR_TRACERR_TOKEN" DOCTOR_BIN="$DOCTOR_BIN" \
 python3 -c '
 import json, os
@@ -360,6 +362,7 @@ json.dump({
     "llm_gateway_door_tokens":       os.environ.get("LLM_DOOR_TOKENS", "") if os.environ.get("LLM_TOKEN") else "",
     "lab_agent_llm_door_token":      os.environ.get("LAB_LLM_DOOR_TOKEN", "") if os.environ.get("LLM_TOKEN") else "",
     "llm_gateway_caller_tokens":     os.environ.get("LLM_CALLER_TOKENS", "") if os.environ.get("LLM_TOKEN") else "",
+    "llm_gateway_kafka_password":   os.environ.get("LLM_KAFKA_PASSWORD", "") if os.environ.get("LLM_TOKEN") else "",
     "llm_gateway_vault_role_id":     os.environ.get("LLM_VAULT_ROLE_ID", ""),
     "llm_gateway_vault_secret_id":   os.environ.get("LLM_VAULT_SECRET_ID", ""),
     "media_doctor_token":            os.environ.get("DOCTOR_TOKEN", ""),
