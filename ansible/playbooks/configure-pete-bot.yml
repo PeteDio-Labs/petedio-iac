@@ -447,12 +447,18 @@
             (llm_gateway_caller_tokens | default('') | trim | length == 0) or
             (llm_gateway_caller_tokens | trim | split(',')
             | map('regex_replace', '^[^=]*=', '') | list
-            | intersect([llm_gateway_ask_token | default('')]) | length) == 0
+            | intersect([llm_gateway_ask_token | default('')]
+            + (llm_gateway_door_tokens | default('') | trim | split(',') | map('regex_replace', '^[^=]*=', '') | select | list)) | length) == 0
+          - >-
+            (llm_gateway_caller_tokens | default('') | trim | length == 0) or
+            (llm_gateway_caller_tokens | trim | split(',')
+            | map('regex_replace', '=.*$', '') | list | unique | length)
+            == (llm_gateway_caller_tokens | trim | split(',') | length)
         fail_msg: >-
           llm_gateway_caller_tokens must be empty, or name=token pairs with tokens of 32 or more characters that
           differ from each other and from the ask token, and the gateway must be installed. Seed it with
           scripts/seed-llm-caller-tokens.sh, then deploy again.
-      no_log: true
+      no_log: false  # the conditions name variables, never values, so a failure message can print
 
     # ⚠ HALF A LOGIN IS A SEED THAT STOPPED HALFWAY, AND IT WOULD SWITCH THE LANES OFF WITHOUT A WORD.
     - name: Assert llm-gateway's Vault login is whole or absent

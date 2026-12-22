@@ -60,9 +60,12 @@ vault kv get -field=ask_token "$GW_PATH" >/dev/null 2>&1 || die "$GW_PATH has no
 echo "  reachable; $GW_PATH exists"
 
 step "Merge the callers"
-EXISTING="$(vault kv get -field=caller_tokens "$GW_PATH" 2>/dev/null || true)"
+# Read the whole path once. Only a successful read that lacks the field means "no callers yet": a failed read stops
+# the script, because an empty value would make the patch below drop every caller already there.
+SNAP="$(vault kv get -format=json "$GW_PATH")" || die "Vault failed the read of $GW_PATH, so nothing was written."
+EXISTING="$(SNAP="$SNAP" python3 -c 'import json, os; print(json.loads(os.environ["SNAP"])["data"]["data"].get("caller_tokens", ""))')" || die "the read of $GW_PATH was not readable JSON, so nothing was written."
 # The merge runs in python with the values in the environment and on stdin, so no token reaches argv.
-TAKEN="$(vault kv get -field=door_tokens "$GW_PATH" 2>/dev/null || true)"
+TAKEN="$(SNAP="$SNAP" python3 -c 'import json, os; print(json.loads(os.environ["SNAP"])["data"]["data"].get("door_tokens", ""))')"
 ASK="$(vault kv get -field=ask_token "$GW_PATH")"
 NEW="$(TAKEN="$TAKEN" ASK="$ASK" EXISTING="$EXISTING" ROTATE="$ROTATE" CALLERS="${CALLERS[*]}" python3 -c '
 import os, secrets, string, sys
@@ -86,6 +89,6 @@ GOT="$(vault kv get -field=caller_tokens "$GW_PATH")" || die "the read-back of c
 vault kv get -field=ask_token "$GW_PATH" >/dev/null || die "ask_token is gone from $GW_PATH after the patch."
 echo "  caller_tokens: $(printf '%s' "$GOT" | tr ',' '\n' | wc -l | tr -d ' ') callers, read back; ask_token still present"
 
-unset NEW GOT EXISTING TAKEN ASK
+unset NEW GOT EXISTING TAKEN ASK SNAP
 echo
 echo "Next: deploy pete-bot so the gateway reads caller_tokens, then move each caller to its own token."
