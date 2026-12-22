@@ -625,7 +625,9 @@ def self_test() -> int:
     with open(REGISTER, encoding="utf-8") as fh:
         real = yaml.safe_load(fh)
     for e in real["secrets"]:
-        e["expiry"] = {"rule": "none"}
+        # A tracked entry must carry a date (tracked_error), so it gets one far enough out to never be due.
+        e["expiry"] = ({"rule": "date", "date": dt.date.today() + dt.timedelta(days=3650)}
+                       if e.get("kind") == "tracked" else {"rule": "none"})
         e.pop("superseded_by", None)
     soon_rule = {"rule": "date", "date": dt.date.today() + dt.timedelta(days=5)}
     for name, edits in (("none due", {}), ("two due", {0: soon_rule, 1: {"rule": "date", "date": dt.date.today() - dt.timedelta(days=2)}}),
