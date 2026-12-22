@@ -246,6 +246,11 @@
     llm_gateway_bin: /opt/llm-gateway/petedio-llm
     llm_gateway_env_file: /etc/llm-gateway/llm-gateway.env
     llm_gateway_port: 3100
+    # Hosts that may reach the gateway over the LAN: Recall on 246 calls /v1/embeddings (thalamus#16). Empty keeps the
+    # bind on loopback. Otherwise the bind is every address and an nftables table lets in only these sources, this host and loopback.
+    llm_gateway_lan_sources:
+      - 192.168.50.246
+    llm_gateway_bind: "{{ '0.0.0.0' if (llm_gateway_lan_sources | length > 0) else '127.0.0.1' }}"
     llm_gateway_url: "http://127.0.0.1:{{ llm_gateway_port }}"
     llm_gateway_ollama_url: http://192.168.50.246:11434
     llm_gateway_ollama_model: qwen3:8b
@@ -1131,6 +1136,62 @@
           when: not (llm_gateway_anthropic_enabled | bool)
           notify: Restart llm-gateway
 
+        - name: Install llm-gateway's LAN allowlist before it listens on the LAN
+          when: llm_gateway_lan_sources | length > 0
+          block:
+            - name: Install nftables
+              ansible.builtin.apt:
+                name: nftables
+                state: present
+                update_cache: true
+                cache_valid_time: 3600
+
+            - name: Install the allowlist ruleset
+              ansible.builtin.template:
+                src: llm-gateway-allow.nft.j2
+                dest: "{{ llm_gateway_env_file | dirname }}/allow.nft"
+                owner: root
+                group: root
+                mode: "0644"
+                validate: /usr/sbin/nft -c -f %s
+              notify: Reload llm-gateway allowlist
+
+            - name: Install the allowlist unit
+              ansible.builtin.template:
+                src: llm-gateway-allow.service.j2
+                dest: /etc/systemd/system/llm-gateway-allow.service
+                owner: root
+                group: root
+                mode: "0644"
+              notify: Reload llm-gateway allowlist
+
+            - name: Enable and start the allowlist
+              ansible.builtin.systemd_service:
+                name: llm-gateway-allow
+                enabled: true
+                state: started
+                daemon_reload: true
+
+            - name: Load the allowlist before the gateway rebinds
+              ansible.builtin.meta: flush_handlers
+
+            - name: Read the live allowlist
+              ansible.builtin.command:
+                cmd: nft list table inet llm_gateway_allow
+              register: llm_gateway_allow_live
+              changed_when: false
+              when: not ansible_check_mode
+
+            - name: Assert the allowlist rejects every other source
+              ansible.builtin.assert:
+                that:
+                  - (llm_gateway_port | string) in llm_gateway_allow_live.stdout
+                  - llm_gateway_lan_sources | select('in', llm_gateway_allow_live.stdout) | list | length == llm_gateway_lan_sources | length
+                  - "'reject' in llm_gateway_allow_live.stdout"
+                  - llm_gateway_allow_live.stdout.index('reject') > llm_gateway_allow_live.stdout.rindex('accept')
+                fail_msg: table inet llm_gateway_allow does not carry every source in {{ llm_gateway_lan_sources }} and a reject after the accepts.
+              when: not ansible_check_mode
+
         - name: Install llm-gateway's environment file
           ansible.builtin.template:
             src: llm-gateway.env.j2
@@ -1467,6 +1528,12 @@
     - name: Restart pete-bot
       ansible.builtin.systemd_service:
         name: pete-bot
+        state: restarted
+        daemon_reload: true
+
+    - name: Reload llm-gateway allowlist
+      ansible.builtin.systemd_service:
+        name: llm-gateway-allow
         state: restarted
         daemon_reload: true
 

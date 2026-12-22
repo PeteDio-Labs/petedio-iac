@@ -1,0 +1,13 @@
+# Loads the llm-gateway LAN allowlist. MANAGED BY ANSIBLE.
+# No ExecStop on purpose: stopping this unit must never open the gateway to the LAN.
+[Unit]
+Description=llm-gateway LAN allowlist (nftables)
+Before=llm-gateway.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/sbin/nft -f /etc/llm-gateway/allow.nft
+
+[Install]
+WantedBy=multi-user.target
