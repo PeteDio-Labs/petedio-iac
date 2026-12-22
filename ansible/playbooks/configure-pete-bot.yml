@@ -248,10 +248,13 @@
     llm_gateway_bin: /opt/llm-gateway/petedio-llm
     llm_gateway_env_file: /etc/llm-gateway/llm-gateway.env
     llm_gateway_port: 3100
-    # Hosts that may reach the gateway over the LAN: Recall on 246 calls /v1/embeddings (thalamus#16). Empty keeps the
-    # bind on loopback. Otherwise the bind is every address and an nftables table lets in only these sources, this host and loopback.
+    # Hosts that may reach the gateway over the LAN: Recall on 246 calls /v1/embeddings (thalamus#16), and the laptop
+    # PETE-AI (static 192.168.50.182) sends Qwen Code CLI requests to /v1/chat/completions (PET-1082). Every route there
+    # still needs its own bearer. Empty keeps the bind on loopback. Otherwise the bind is every address and an nftables
+    # table lets in only these sources, this host and loopback.
     llm_gateway_lan_sources:
       - 192.168.50.246
+      - 192.168.50.182
     llm_gateway_bind: "{{ '0.0.0.0' if (llm_gateway_lan_sources | length > 0) else '127.0.0.1' }}"
     llm_gateway_url: "http://127.0.0.1:{{ llm_gateway_port }}"
     llm_gateway_ollama_url: http://192.168.50.246:11434
