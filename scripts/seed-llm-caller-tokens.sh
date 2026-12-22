@@ -30,7 +30,7 @@ CALLERS=()
 for arg in "$@"; do
   case "$arg" in
     --rotate) ROTATE=1 ;;
-    -h|--help) sed -n '2,23p' "$0"; exit 0 ;;
+    -h|--help) sed -n '2,24p' "$0"; exit 0 ;;
     -*) printf 'unknown argument: %s\n' "$arg" >&2; exit 2 ;;
     *) CALLERS+=("$arg") ;;
   esac
