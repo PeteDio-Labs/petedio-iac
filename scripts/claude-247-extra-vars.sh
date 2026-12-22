@@ -5,13 +5,11 @@
 #   scripts/claude-247-extra-vars.sh <out.json>
 #
 # ⚠ EVERY INPUT COMES FROM THE ENVIRONMENT, NEVER FROM ARGV. `ps` on a shared machine reads
-# argv, and four of these are App private keys. The only argument is the output path.
+# argv, and three of these are App private keys. The only argument is the output path.
 #
 #   MIRROR_APP_ID MIRROR_INSTALL_ID MIRROR_APP_PEM     kv/services/claude-workspace-mirror
 #   VAULT_APP_ID VAULT_INSTALL_ID VAULT_APP_PEM        kv/services/claude-vault-push
 #   CODE_APP_ID CODE_INSTALL_ID CODE_APP_PEM           kv/services/claude-code-push
-#   OPS_APP_ID OPS_INSTALL_ID OPS_APP_PEM              kv/services/claude-ops-github
-#   PVE_TOKEN_ID PVE_TOKEN_SECRET PVE_ENDPOINT PVE_CA_PEM   kv/services/claude-247-pve
 #   NOTIFY_TOKEN                                       kv/services/pete-bot notify_bearer_token
 #
 # NOTIFY_TOKEN COMES FROM deploy-claude-247.sh ALONE (PET-584). The workflow's
@@ -27,13 +25,11 @@
 # So this script needs no Vault CLI and no AppRole. The checks live here so that both paths
 # refuse the same things with the same words. Keep them here; a copy in either caller drifts.
 #
-# ⚠ FOUR APPS, AND THEY MUST STAY FOUR. The mirror's is read-only on petedio-workspace, the
+# ⚠ THREE APPS, AND THEY MUST STAY THREE. The mirror's is read-only on petedio-workspace, the
 # vault's pushes to petedio-vault, the code-push App pushes to three code repositories and
-# opens PRs there, and claude-ops's (PET-531) holds contents, pull_requests and workflows
-# write across PeteDio-Labs for Pedro's Remote Control sessions only — never Muse. Mixing
-# any two of the four is outright dangerous: the vault's or code-push's or claude-ops's App in
-# the mirror's path hands a half-hourly ROOT timer a write credential, and claude-ops's App in
-# a `claude` path hands every session its workflows-write scope. The checks below refuse
+# opens PRs there. Mixing any two of the three is outright dangerous: the vault's or
+# code-push's App in the mirror's path hands a half-hourly ROOT timer a write credential. The
+# claude-ops App (PET-531) was a fourth, with workflows write, and is retired. The checks below refuse
 # every pairing by App id, because telling the safe mix-ups from the dangerous ones at a
 # glance is exactly the judgement an operator should not have to make at 03:00.
 #
@@ -58,8 +54,6 @@ OUT="$1"
 : "${MIRROR_APP_ID:=}" "${MIRROR_INSTALL_ID:=}" "${MIRROR_APP_PEM:=}"
 : "${VAULT_APP_ID:=}" "${VAULT_INSTALL_ID:=}" "${VAULT_APP_PEM:=}"
 : "${CODE_APP_ID:=}" "${CODE_INSTALL_ID:=}" "${CODE_APP_PEM:=}"
-: "${OPS_APP_ID:=}" "${OPS_INSTALL_ID:=}" "${OPS_APP_PEM:=}"
-: "${PVE_TOKEN_ID:=}" "${PVE_TOKEN_SECRET:=}" "${PVE_ENDPOINT:=}" "${PVE_CA_PEM:=}"
 : "${NOTIFY_TOKEN:=}"
 
 # ⚠ REFUSE TO LAND A CREDENTIAL WITH NOTHING TO CONSUME IT (PET-414). A script that lands a
@@ -251,144 +245,8 @@ if [ "$CODE_PRESENT" -eq 1 ]; then
     "$CODE_APP_ID" "$CODE_INSTALL_ID" "${#CODE_APP_PEM}"
 fi
 
-step "Resolving the claude-ops identity (PET-531)"
-# OPTIONAL, for the reason the vault and code-push blocks above give: 247 declares
-# claude_ops_enable permanently in host_vars once claude-ops exists, so this script stays
-# runnable against a host whose user is already provisioned and whose Vault path has not been
-# written yet. Three fields or none; some of them is a failed seed, not a state.
-#
-# ⚠ THIS APP IS FOR PEDRO'S REMOTE CONTROL SESSIONS ONLY, NEVER MUSE. It carries contents,
-# pull_requests AND workflows write across PeteDio-Labs — wider than any of the other three
-# Apps — because a Remote Control session run by Pedro may need to touch a workflow file. The
-# key lands 0400 claude-ops, in claude-ops's own home, unreadable by the `claude` session user.
-
-OPS_PRESENT=0
-OPS_FOUND=0
-for v in "$OPS_APP_ID" "$OPS_INSTALL_ID" "$OPS_APP_PEM"; do
-  [ -n "$v" ] && OPS_FOUND=$((OPS_FOUND + 1))
-done
-
-if [ "$OPS_FOUND" -eq 3 ]; then
-  OPS_PRESENT=1
-elif [ "$OPS_FOUND" -gt 0 ]; then
-  die "kv/services/claude-ops-github is half-written: $OPS_FOUND of app_id, installation_id, app_pem are set.
-
-  A partial path is what a failed seed leaves behind. Re-run ./scripts/seed-claude-ops-app.sh."
-else
-  warn "kv/services/claude-ops-github is empty, so the claude-ops App is NOT being landed.
-
-  Everything else in this run converges, and the play leaves claude-ops without GitHub access
-  until it is seeded. To fix it, run ./scripts/seed-claude-ops-app.sh and then this script
-  again."
-fi
-
-if [ "$OPS_PRESENT" -eq 1 ]; then
-  # Every pairing with the three other Apps, refused here because this block is the only one
-  # that holds all four ids.
-  if [ "$MIRROR_PRESENT" -eq 1 ]; then
-    [ "$OPS_APP_ID" != "$MIRROR_APP_ID" ] \
-      || die "kv/services/claude-ops-github and kv/services/claude-workspace-mirror name the SAME App (id $OPS_APP_ID).
-
-  claude-ops's App carries workflows:write, and the mirror's broker runs as root from a
-  half-hourly timer. Create two Apps and re-seed."
-  fi
-
-  if [ "$VAULT_PRESENT" -eq 1 ]; then
-    [ "$OPS_APP_ID" != "$VAULT_APP_ID" ] \
-      || die "kv/services/claude-ops-github and kv/services/claude-vault-push name the SAME App (id $OPS_APP_ID).
-
-  Every session as \`claude\` can read the vault-push key. Pointing it at claude-ops's wider,
-  workflows-write App would hand every one of those sessions claude-ops's scope. Create two
-  Apps and re-seed."
-  fi
-
-  if [ "$CODE_PRESENT" -eq 1 ]; then
-    [ "$OPS_APP_ID" != "$CODE_APP_ID" ] \
-      || die "kv/services/claude-ops-github and kv/services/claude-code-push name the SAME App (id $OPS_APP_ID).
-
-  The code-push App is readable by every session as \`claude\`. Pointing it at claude-ops's
-  wider, workflows-write App would hand every one of those sessions claude-ops's scope.
-  Create two Apps and re-seed."
-  fi
-
-  for f in ansible/roles/claude-code/tasks/claude-ops.yml \
-           ansible/roles/claude-code/templates/claude-ops-github-broker.j2 \
-           ansible/roles/claude-code/templates/claude-ops-gh.j2 \
-           ansible/roles/claude-code/templates/claude-ops-github.env.j2 \
-           ansible/roles/claude-code/templates/claude-remote-ops.service.j2; do
-    [ -f "$REPO_ROOT/$f" ] || die "$f is missing from this checkout.
-
-  This tree has the claude-ops CREDENTIALS but not the consumer. Landing the App key now would
-  put a private key on 247 with nothing that reads it. Merge the branch carrying
-  roles/claude-code's claude-ops tasks first, then re-run. See PET-531."
-  done
-
-  check_pem "$OPS_APP_PEM" "kv/services/claude-ops-github"
-  printf 'claude-ops: app %s, installation %s, pem %s bytes\n' \
-    "$OPS_APP_ID" "$OPS_INSTALL_ID" "${#OPS_APP_PEM}"
-fi
-
-step "Resolving the read-only Proxmox token (PET-510)"
-# OPTIONAL, for the reason the vault block above gives: 247 declares claude_pve_audit_enable
-# permanently in host_vars. Four fields or none; some of them is a failed mint, not a state.
-#
-# ⚠ THE SESSION USER CAN READ THIS TOKEN. What bounds it is Proxmox: PVEAuditor on / for the
-# user and for the token, with privilege separation, so it reads the cluster and changes
-# nothing. ansible/playbooks/access/mint-claude-247-pve.yml writes this entry, once, from the Mac.
-
-PVE_PRESENT=0
-PVE_FOUND=0
-for v in "$PVE_TOKEN_ID" "$PVE_TOKEN_SECRET" "$PVE_ENDPOINT" "$PVE_CA_PEM"; do
-  [ -n "$v" ] && PVE_FOUND=$((PVE_FOUND + 1))
-done
-
-if [ "$PVE_FOUND" -eq 4 ]; then
-  PVE_PRESENT=1
-elif [ "$PVE_FOUND" -gt 0 ]; then
-  die "kv/services/claude-247-pve is half-written: $PVE_FOUND of token_id, secret, endpoint, ca_pem are set.
-
-  The mint playbook writes all four in one request, so this entry was written some other way.
-  Remove the token on pve02 with 'pveum user token remove claude-247@pve audit', then run
-  ansible/playbooks/access/mint-claude-247-pve.yml again."
-else
-  warn "kv/services/claude-247-pve is empty, so the Proxmox token is NOT being landed.
-
-  Everything else in this run converges. To fix it, run
-  ansible/playbooks/access/mint-claude-247-pve.yml from the Mac, and then this script again."
-fi
-
-if [ "$PVE_PRESENT" -eq 1 ]; then
-  # The role grants PVEAuditor to this one token. Any other id in the entry is a token this
-  # script cannot vouch for, and it might hold more than PVEAuditor.
-  [ "$PVE_TOKEN_ID" = "claude-247@pve!audit" ] \
-    || die "kv/services/claude-247-pve names the token '$PVE_TOKEN_ID', not claude-247@pve!audit.
-
-  Only claude-247@pve!audit is bounded to PVEAuditor. Re-mint with
-  ansible/playbooks/access/mint-claude-247-pve.yml."
-
-  case "$PVE_ENDPOINT" in
-    https://*) ;;
-    *) die "endpoint in kv/services/claude-247-pve is '$PVE_ENDPOINT', not an https URL." ;;
-  esac
-
-  printf '%s' "$PVE_CA_PEM" | grep -q -- "-----BEGIN CERTIFICATE-----" \
-    || die "ca_pem in kv/services/claude-247-pve does not look like a PEM certificate."
-  printf '%s\n' "$PVE_CA_PEM" | openssl x509 -noout 2>/dev/null \
-    || die "ca_pem in kv/services/claude-247-pve does not parse as an X.509 certificate. Re-mint it."
-
-  for f in ansible/roles/claude-code/tasks/pve.yml \
-           ansible/roles/claude-code/templates/claude-pve-get.j2 \
-           ansible/roles/claude-code/templates/claude-pve-token.env.j2; do
-    [ -f "$REPO_ROOT/$f" ] || die "$f is missing from this checkout.
-
-  This tree has the Proxmox TOKEN but not the consumer. Landing it now would put a credential
-  in the session user's home with nothing that reads it. Merge the branch carrying
-  roles/claude-code's pve tasks first, then re-run. See PET-510."
-  done
-
-  printf 'pve: token %s, endpoint %s, secret %s bytes\n' \
-    "$PVE_TOKEN_ID" "$PVE_ENDPOINT" "${#PVE_TOKEN_SECRET}"
-fi
+# claude-ops and the read-only Proxmox token are retired (2026-12-22, PET-1227): their Vault paths
+# are deleted and the role removes what they installed. This script reads neither.
 
 step "Resolving the notify-pedro token (PET-584)"
 # OPTIONAL, and absent on every workflow run (see the header). It opens pete-bot's
@@ -423,7 +281,7 @@ umask 077
 # characters that are a valid private key and an invalid bare YAML scalar.
 #
 # Every value travels in the ENVIRONMENT, never in argv — `ps` on a shared machine reads
-# argv, and four of these are App private keys.
+# argv, and three of these are App private keys.
 #
 # The mirror's three keys are OMITTED, not blanked, when its Vault path is empty, and the
 # vault's and the code-push App's three the same way. The role decides whether this run carries each identity by
@@ -437,10 +295,6 @@ VAULT_PRESENT="$VAULT_PRESENT" VAULT_APP_ID="$VAULT_APP_ID" \
 VAULT_INSTALL_ID="$VAULT_INSTALL_ID" VAULT_APP_PEM="$VAULT_APP_PEM" \
 CODE_PRESENT="$CODE_PRESENT" CODE_APP_ID="$CODE_APP_ID" \
 CODE_INSTALL_ID="$CODE_INSTALL_ID" CODE_APP_PEM="$CODE_APP_PEM" \
-OPS_PRESENT="$OPS_PRESENT" OPS_APP_ID="$OPS_APP_ID" \
-OPS_INSTALL_ID="$OPS_INSTALL_ID" OPS_APP_PEM="$OPS_APP_PEM" \
-PVE_PRESENT="$PVE_PRESENT" PVE_TOKEN_ID="$PVE_TOKEN_ID" \
-PVE_TOKEN_SECRET="$PVE_TOKEN_SECRET" PVE_ENDPOINT="$PVE_ENDPOINT" PVE_CA_PEM="$PVE_CA_PEM" \
 NOTIFY_PRESENT="$NOTIFY_PRESENT" NOTIFY_TOKEN="$NOTIFY_TOKEN" \
 python3 -c '
 import json, os
@@ -462,19 +316,6 @@ if os.environ["CODE_PRESENT"] == "1":
         "claude_code_push_app_id": os.environ["CODE_APP_ID"],
         "claude_code_push_installation_id": os.environ["CODE_INSTALL_ID"],
         "claude_code_push_app_pem": os.environ["CODE_APP_PEM"],
-    })
-if os.environ["OPS_PRESENT"] == "1":
-    v.update({
-        "claude_ops_github_app_id": os.environ["OPS_APP_ID"],
-        "claude_ops_github_installation_id": os.environ["OPS_INSTALL_ID"],
-        "claude_ops_github_app_pem": os.environ["OPS_APP_PEM"],
-    })
-if os.environ["PVE_PRESENT"] == "1":
-    v.update({
-        "claude_pve_token_id": os.environ["PVE_TOKEN_ID"],
-        "claude_pve_token_secret": os.environ["PVE_TOKEN_SECRET"],
-        "claude_pve_endpoint": os.environ["PVE_ENDPOINT"],
-        "claude_pve_ca_pem": os.environ["PVE_CA_PEM"],
     })
 if os.environ["NOTIFY_PRESENT"] == "1":
     v["notify_pedro_token"] = os.environ["NOTIFY_TOKEN"]

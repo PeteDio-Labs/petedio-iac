@@ -68,7 +68,7 @@ Apply `vault-config` first, because the `search-deploy` role must exist before a
 - Roll out by group (`-e ssh_ca_targets=<group>`), after the canary passes.
 - `PET-770`: an AppRole for the collector on 237, bound to 237's `/32`, with the
   `ssh-sign-inventory-read` policy, and a seed script that Pedro runs.
-- Roles `claude-ops` (247, non-root), `ci-deploy` (runner, signed per job through OIDC) and
+- Roles `claude-ops` (247, non-root; the user was retired on 2026-12-22, PET-1227), `ci-deploy` (runner, signed per job through OIDC) and
   `node-admin` (root on the nodes, break-glass only).
 - When no consumer reads `kv/iac/lxc-ssh` for login, remove its key from `authorized_keys`.
   Keep one static break-glass key outside Vault for a sealed or lost Vault.
