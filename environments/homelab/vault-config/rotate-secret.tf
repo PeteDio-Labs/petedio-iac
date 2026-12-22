@@ -45,6 +45,7 @@ resource "vault_jwt_auth_backend_role" "rotate_secret_plan" {
   role_name         = "rotate-secret-plan"
   role_type         = "jwt"
   user_claim        = "actor"
+  claim_mappings    = local.github_run_claims
   bound_audiences   = [var.github_oidc_audience]
   bound_claims_type = "string"
   bound_claims = {
@@ -63,6 +64,7 @@ resource "vault_jwt_auth_backend_role" "rotate_secret" {
   role_name         = "rotate-secret"
   role_type         = "jwt"
   user_claim        = "actor"
+  claim_mappings    = local.github_run_claims
   bound_audiences   = [var.github_oidc_audience]
   bound_claims_type = "string"
   bound_claims = {

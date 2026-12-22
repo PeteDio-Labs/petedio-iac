@@ -67,6 +67,7 @@ resource "vault_jwt_auth_backend_role" "staging_power" {
   role_name         = "staging-power-${each.key}"
   role_type         = "jwt"
   user_claim        = "actor"
+  claim_mappings    = local.github_run_claims
   bound_audiences   = [var.github_oidc_audience]
   bound_claims_type = "string"
   bound_claims = {
