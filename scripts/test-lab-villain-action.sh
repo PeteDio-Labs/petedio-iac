@@ -96,5 +96,16 @@ check "a villain play gets the snapshot marker" "$(grep -cxF 'LAB_ACTION_VILLAIN
 OUT="$(run_pb check proxmox/configure-decoys.yml VILLAINS_SWITCH_SNAPSHOT=true)"
 check "a non-villain playbook never gets the switch" "$(grep -c 'VILLAINS_SWITCH_SNAPSHOT\|LAB_ACTION_VILLAIN' <<<"$OUT")" 0
 
+# base/patch-guests.yml by batch (PET-1184): an apply names a batch, a check may take none, and a bad value is refused before Vault.
+clean scripts/lab-action.sh playbook_apply base/patch-guests.yml >/dev/null 2>&1; check "an apply of patch-guests with no batch is refused" "$?" 2
+clean scripts/lab-action.sh playbook_apply base/patch-guests.yml "batch=vault" >/dev/null 2>&1; check "an unknown batch is refused" "$?" 2
+clean scripts/lab-action.sh playbook_apply base/patch-guests.yml "batch=apps;id" >/dev/null 2>&1; check "a batch with more than the name is refused" "$?" 2
+clean scripts/lab-action.sh playbook_check base/patch-guests.yml "x=1" >/dev/null 2>&1; check "a check with a bad argument is refused" "$?" 2
+clean scripts/lab-action.sh playbook_apply base/configure-timezone.yml "batch=apps" >/dev/null 2>&1; check "another playbook takes no argument" "$?" 2
+for b in apps platform plex; do
+  OUT="$(clean scripts/lab-action.sh playbook_apply base/patch-guests.yml "batch=$b" 2>&1)"; check "an apply of batch $b passes the checks and reaches the Vault check" "$(grep -c 'VAULT_ADDR is not set' <<<"$OUT")" 1
+done
+OUT="$(clean scripts/lab-action.sh playbook_check base/patch-guests.yml 2>&1)"; check "a check of every guest still runs" "$(grep -c 'VAULT_ADDR is not set' <<<"$OUT")" 1
+
 echo "test-lab-villain-action: $PASS passed, $FAIL failed"
 [ "$FAIL" -eq 0 ]
