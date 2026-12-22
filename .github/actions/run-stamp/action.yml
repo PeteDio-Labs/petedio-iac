@@ -1,0 +1,83 @@
+# run-stamp: refuse a lab run that does not name its change, and print one stamp line the ledger reads
+# (epic "Stamp every lab run with its change").
+#
+# WHY. Pedro asked on 2026-12-22 to know what each tap does, for which change and for how long. A run
+# that holds a lab credential prints `run-stamp {json}` at the start of each job that holds one, and
+# again after its Vault sign-in with what Vault reports for the token. The ledger joins those lines
+# with the run's timings and approvals from the GitHub API, so the stamp needs no write credential.
+#
+# FAILS CLOSED. A missing or malformed change ID or PET key stops the job before any sign-in.
+# `solo` follows the registry's rule that a PET item on no open change needs no ID. The ledger
+# checks each ID against petedio-pm's registry and flags a mismatch, because this repo cannot read it. A
+# scheduled or push run passes `standing: true` with the change its workflow declares in
+# scripts/standing-changes.txt, and the stamp says `source=standing`, never `source=dispatch`.
+#
+# The log is public, so the line carries IDs, names, numbers and times only.
+name: run-stamp
+description: Refuse a run with no change ID, and print the run's stamp for the ledger
+inputs:
+  change_id:
+    description: "CHG-NNNN from petedio-pm's registry, or solo when the PET item is on no open change"
+    required: true
+  pet:
+    description: "PET-N on that change"
+    required: true
+  purpose:
+    description: "What the run does, from fixed inputs only: the action and its target"
+    required: true
+  phase:
+    description: "start (before the sign-in) or credential (after it, with VAULT_TOKEN set)"
+    required: false
+    default: start
+  source:
+    description: "dispatch, standing or push"
+    required: false
+    default: dispatch
+runs:
+  using: composite
+  steps:
+    - name: Stamp the run
+      shell: bash
+      env:
+        CHG: ${{ inputs.change_id }}
+        PET: ${{ inputs.pet }}
+        PURPOSE: ${{ inputs.purpose }}
+        PHASE: ${{ inputs.phase }}
+        SOURCE: ${{ inputs.source }}
+        JOB: ${{ github.job }}
+      run: |
+        set -uo pipefail
+        die() { echo "ABORT: $*"; exit 1; }
+        [[ "$CHG" =~ ^(CHG-[0-9]{4,}|solo)$ ]] || die "change_id must name a change, such as CHG-0001, or be solo for a PET item on no open change (got '${CHG:-empty}'). petedio-pm scripts/change.py lookup PET-n says which."
+        [[ "$PET" =~ ^PET-[0-9]+$ ]] || die "pet must be a PET key on that change, such as PET-1032 (got '${PET:-empty}')."
+        [[ "$PHASE" =~ ^(start|credential)$ ]] || die "phase must be start or credential"
+        [[ "$SOURCE" =~ ^(dispatch|standing|push)$ ]] || die "source must be dispatch, standing or push"
+        # Purpose comes from choice inputs and validated targets; keep it to a safe character set.
+        [[ "$PURPOSE" =~ ^[A-Za-z0-9_.,:=/\ -]{1,120}$ ]] || die "purpose holds characters the stamp does not print"
+        policies="" ttl="" meta_run=""
+        if [ "$PHASE" = credential ]; then
+          [ -n "${VAULT_TOKEN:-}" ] || die "phase=credential needs the job's Vault token"
+          body="$(curl -sS --fail --max-time 10 --cacert "${VAULT_CACERT:?}" -H "X-Vault-Token: $VAULT_TOKEN" \
+            "${VAULT_ADDR:?}/v1/auth/token/lookup-self")" || die "Vault refused lookup-self, so the stamp cannot say what the run holds"
+          read -r policies ttl meta_run < <(printf '%s' "$body" | python3 -c '
+        import json,sys
+        d=json.load(sys.stdin)["data"]; m=d.get("meta") or {}
+        print(",".join(p for p in d.get("policies",[]) if p!="default") or "none", d.get("ttl",0), m.get("run_id","none"))')
+          [ "${ttl:-0}" -gt 0 ] 2>/dev/null || die "the Vault token reports no TTL"
+        fi
+        python3 - "$CHG" "$PET" "$PURPOSE" "$PHASE" "$SOURCE" "$JOB" "$policies" "$ttl" "$meta_run" <<'PY'
+        import json, os, sys, datetime
+        chg, pet, purpose, phase, source, job, pol, ttl, meta_run = sys.argv[1:]
+        out = {
+          "v": 1, "change_id": chg, "pet": pet, "purpose": purpose, "phase": phase, "source": source,
+          "repo": os.environ["GITHUB_REPOSITORY"], "workflow": os.environ["GITHUB_WORKFLOW"], "job": job,
+          "run_id": os.environ["GITHUB_RUN_ID"], "run_attempt": os.environ["GITHUB_RUN_ATTEMPT"],
+          "actor": os.environ["GITHUB_ACTOR"], "triggering_actor": os.environ.get("GITHUB_TRIGGERING_ACTOR", ""),
+          "event": os.environ["GITHUB_EVENT_NAME"], "sha": os.environ["GITHUB_SHA"],
+          "runner": os.environ.get("RUNNER_NAME", ""),
+          "at": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+        }
+        if phase == "credential":
+          out.update({"vault_policies": pol, "vault_ttl_s": int(ttl), "vault_meta_run_id": meta_run})
+        print("run-stamp " + json.dumps(out, separators=(",", ":")))
+        PY

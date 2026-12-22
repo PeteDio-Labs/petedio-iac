@@ -31,9 +31,10 @@
 # --diff to Ansible.
 name: lab-action
 
-# The run's title names the action and the target, so a caller that dispatched one can find its own run among
-# the others (Reflex's restart card does, PET-1069). Both values are validated by lab-action.sh before they act.
-run-name: lab-action ${{ inputs.action }} ${{ inputs.target }}${{ inputs.pet != '' && format(' ({0})', inputs.pet) || '' }}
+# The run's title names the action, the target, the change and the PET item, so a caller that dispatched one
+# can find its own run among the others, and the run list shows what each tap was for. lab-action.sh validates
+# the action and target before they act; the run-stamp step refuses a run whose change or PET key is malformed.
+run-name: lab-action ${{ inputs.action }} ${{ inputs.target }} [${{ inputs.change_id }} ${{ inputs.pet }}]
 
 on:
   workflow_dispatch:
@@ -63,11 +64,14 @@ on:
         required: false
         type: string
         default: ""
-      pet:
-        description: "The PET item this run answers, for example PET-861"
-        required: false
+      change_id:
+        description: "The change that holds the PET item, for example CHG-0001, or solo when the item is on no open change. The run refuses to start without one."
+        required: true
         type: string
-        default: ""
+      pet:
+        description: "The PET item on that change this run answers, for example PET-1032. The run refuses to start without one."
+        required: true
+        type: string
 
 permissions:
   contents: read
@@ -104,6 +108,13 @@ jobs:
             command -v "$t" >/dev/null || { echo "ABORT: $t is not installed on this runner."; exit 1; }
           done
 
+      - name: Stamp the run with its change
+        uses: ./.github/actions/run-stamp
+        with:
+          change_id: ${{ inputs.change_id }}
+          pet: ${{ inputs.pet }}
+          purpose: ${{ format('{0} {1}', inputs.action, inputs.target) }}
+
       - name: Encode Vault CA
         id: vault_ca
         working-directory: environments/homelab
@@ -120,6 +131,14 @@ jobs:
           jwtGithubAudience: https://github.com/PeteDio-Labs
           caCertificate: ${{ steps.vault_ca.outputs.b64 }}
           exportToken: true
+
+      - name: Stamp what the run holds
+        uses: ./.github/actions/run-stamp
+        with:
+          change_id: ${{ inputs.change_id }}
+          pet: ${{ inputs.pet }}
+          purpose: ${{ format('{0} {1}', inputs.action, inputs.target) }}
+          phase: credential
 
       - name: Run the action
         shell: bash
@@ -177,6 +196,13 @@ jobs:
             command -v "$t" >/dev/null || { echo "ABORT: $t is not installed on this runner."; exit 1; }
           done
 
+      - name: Stamp the run with its change
+        uses: ./.github/actions/run-stamp
+        with:
+          change_id: ${{ inputs.change_id }}
+          pet: ${{ inputs.pet }}
+          purpose: ${{ format('{0} {1}', inputs.action, inputs.target) }}
+
       - name: Encode Vault CA
         id: vault_ca
         working-directory: environments/homelab
@@ -193,6 +219,14 @@ jobs:
           jwtGithubAudience: https://github.com/PeteDio-Labs
           caCertificate: ${{ steps.vault_ca.outputs.b64 }}
           exportToken: true
+
+      - name: Stamp what the run holds
+        uses: ./.github/actions/run-stamp
+        with:
+          change_id: ${{ inputs.change_id }}
+          pet: ${{ inputs.pet }}
+          purpose: ${{ format('{0} {1}', inputs.action, inputs.target) }}
+          phase: credential
 
       - name: Run the action
         id: act
