@@ -57,7 +57,8 @@ runs:
         policies="" ttl="" meta_run=""
         if [ "$PHASE" = credential ]; then
           [ -n "${VAULT_TOKEN:-}" ] || die "phase=credential needs the job's Vault token"
-          body="$(curl -sS --fail --max-time 10 --cacert "${VAULT_CACERT:?}" -H "X-Vault-Token: $VAULT_TOKEN" \
+          # The token goes to curl on stdin (printf is a builtin), never in its arguments.
+          body="$(printf 'X-Vault-Token: %s\n' "$VAULT_TOKEN" | curl -sS --fail --max-time 10 --cacert "${VAULT_CACERT:?}" -H @- \
             "${VAULT_ADDR:?}/v1/auth/token/lookup-self")" || die "Vault refused lookup-self, so the stamp cannot say what the run holds"
           read -r policies ttl meta_run < <(printf '%s' "$body" | python3 -c '
         import json,sys
