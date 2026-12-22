@@ -4,8 +4,10 @@
     name: kafka
     state: restarted
     daemon_reload: true
+  when: not ansible_check_mode
 
 - name: Restart clickhouse-server
   ansible.builtin.systemd:
     name: clickhouse-server
     state: restarted
+  when: not ansible_check_mode
