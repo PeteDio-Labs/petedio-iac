@@ -22,10 +22,9 @@ resource "vault_policy" "secrets_register" {
       capabilities = ["read"]
     }
 
-    # Look one token up by its accessor (PET-1024). The job reads the accessor of claude-ops's
-    # re-issued token from kv/handoff/claude-ops-token's metadata and asks whether Vault shows a
-    # renewal of it, which proves that claude-247 installed it. A lookup returns a token's
-    # policies and times, never the token. This grants no list of accessors and no revoke.
+    # Look one token up by its accessor, for an entry that names a `superseded_by` successor
+    # (PET-1024). A lookup returns a token's policies and times, never the token. This grants no
+    # list of accessors and no revoke.
     path "auth/token/lookup-accessor" {
       capabilities = ["update"]
     }
