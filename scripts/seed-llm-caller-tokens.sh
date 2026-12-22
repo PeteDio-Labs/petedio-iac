@@ -7,8 +7,8 @@
 #   kv/services/llm-gateway   caller_tokens   name=token pairs, comma-separated, one per caller
 # It adds the callers you name and keeps every caller already there. A caller that exists keeps its
 # token unless you pass --rotate. It never prints a token. It keeps door_tokens and ask_token as they are.
-# The caller `recall` also gets its own path, kv/services/search-thalamus-ask (field `token`), so Recall's deploy
-# can read that one bearer and no other caller's (PET-1023).
+# The caller `recall` also gets a copy at kv/services/search-thalamus (field `ask_token`), a path Recall's deploy
+# already reads, so it gets that one bearer and no other caller's (PET-1023). Other fields there are kept.
 #
 # THE ORDER
 #   1. scripts/seed-llm-gateway.sh has created kv/services/llm-gateway (this script refuses without it).
@@ -43,7 +43,7 @@ done
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
 GW_PATH="kv/services/llm-gateway"
-RECALL_ASK_PATH="kv/services/search-thalamus-ask"
+RECALL_PATH="kv/services/search-thalamus"
 VAULT_TOKEN_KEYCHAIN_ITEM="${VAULT_TOKEN_KEYCHAIN_ITEM:-vault-root-token}"
 export VAULT_ADDR="${VAULT_ADDR:-https://192.168.50.223:8200}"
 export VAULT_CACERT="${VAULT_CACERT:-$REPO_ROOT/environments/homelab/vault-ca.crt}"
@@ -97,9 +97,12 @@ for c in "${CALLERS[@]}"; do
     step "Recall's copy"
     TOK="$(printf '%s' "$GOT" | tr ',' '\n' | sed -n 's/^recall=//p')"
     [ -n "$TOK" ] || die "recall has no token after the merge."
-    printf '%s' "$TOK" | vault kv put "$RECALL_ASK_PATH" token=- >/dev/null || die "vault kv put failed for $RECALL_ASK_PATH."
-    [ "$(vault kv get -field=token "$RECALL_ASK_PATH")" = "$TOK" ] || die "the read-back of $RECALL_ASK_PATH does not match."
-    echo "  $RECALL_ASK_PATH token: ${#TOK} characters, read back"
+    # patch keeps the path's other fields. put -cas=0 only creates, so it can never replace an existing secret.
+    printf '%s' "$TOK" | vault kv patch "$RECALL_PATH" ask_token=- >/dev/null 2>&1 \
+      || printf '%s' "$TOK" | vault kv put -cas=0 "$RECALL_PATH" ask_token=- >/dev/null \
+      || die "vault could not write $RECALL_PATH."
+    [ "$(vault kv get -field=ask_token "$RECALL_PATH")" = "$TOK" ] || die "the read-back of $RECALL_PATH does not match."
+    echo "  $RECALL_PATH ask_token: ${#TOK} characters, read back"
     unset TOK
   fi
 done

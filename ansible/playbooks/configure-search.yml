@@ -85,7 +85,7 @@
     # Recall embedding straight from Ollama. 237 lets only 246 reach this port (llm_gateway_lan_sources).
     search_thalamus_url: "http://192.168.50.237:3100"
     search_thalamus_token: ""
-    # The reranker's bearer for the gateway's /v1/ask (kv/services/search-thalamus-ask field token, written by
+    # The reranker's bearer for the gateway's /v1/ask (kv/services/search-thalamus field ask_token, written by
     # scripts/seed-llm-caller-tokens.sh recall). Blank leaves search with no reranker.
     search_thalamus_ask_token: ""
     search_rerank_lane: "3060ti"

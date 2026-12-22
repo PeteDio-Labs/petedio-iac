@@ -4,7 +4,7 @@
 # WHAT IT RUNS, in order (they patch the same Vault path, so never in parallel)
 #   1. seed-warehouse-kafka.sh            the warehouse Kafka login for the call feed (PET-1255)
 #   2. seed-llm-proposal-token.sh         the n8n bearer for POST /v1/proposals (PET-1272)
-#   3. seed-llm-caller-tokens.sh recall   Recall's own gateway bearer
+#   3. seed-llm-caller-tokens.sh recall   Recall's own gateway bearer, copied to kv/services/search-thalamus (ask_token)
 # Each script is safe to rerun and states what it wrote. The first failure stops the run.
 #
 # AFTER IT: deploy pete-bot, so llm-gateway reads the three values.
