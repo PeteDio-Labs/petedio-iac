@@ -1,0 +1,20 @@
+# Managed by Ansible (roles/whisper-service).
+[Unit]
+Description=Whisper speech-to-text (OpenAI-shaped, PET-1084)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User={{ whisper_user }}
+Group={{ whisper_group }}
+WorkingDirectory={{ whisper_home }}
+EnvironmentFile={{ whisper_home }}/whisper.env
+ExecStart={{ whisper_home }}/venv/bin/uvicorn server:app --app-dir {{ whisper_home }} --host {{ whisper_bind }} --port {{ whisper_port }} --workers 1
+Restart=on-failure
+RestartSec=5
+NoNewPrivileges=true
+# The model load takes a while on a cold cache, so the unit waits for it before it counts as started.
+TimeoutStartSec=300
+
+[Install]
+WantedBy=multi-user.target
