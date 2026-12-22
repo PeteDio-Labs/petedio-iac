@@ -296,9 +296,13 @@ RUN_CLAIMS = {"run_id": "run_id", "run_attempt": "run_attempt", "sha": "sha", "e
               "environment": "environment", "workflow_ref": "workflow_ref"}
 
 
-def claim_mapping_problems(after):
+def claim_mapping_problems(after, before=None):
     m = after.get("claim_mappings")
-    if unset(m) or m == RUN_CLAIMS:
+    if unset(m):
+        if (before or {}).get("claim_mappings") == RUN_CLAIMS:
+            return ["claim_mappings is removed; an update may not drop the run stamp from a role"]
+        return []
+    if m == RUN_CLAIMS:
         return []
     return [f"claim_mappings must be the run map {sorted(RUN_CLAIMS)} or unset, not {m!r}"]
 # allowed_user_key_config only narrows which keys a caller may present, so any value is safe.
@@ -328,7 +332,7 @@ def values(v):
 
 
 def role_problems(after, before=None, unknown=None):
-    p = unread_problems(after, JWT_READ, unknown) + claim_mapping_problems(after)
+    p = unread_problems(after, JWT_READ, unknown) + claim_mapping_problems(after, before)
     name = str(after.get("role_name") or "")
     if not ROLE_NAME.match(name):
         p.append("role_name must be plane-ci, secrets-register or deploy-<name>")
@@ -888,7 +892,7 @@ def _nets(v):
 
 
 def protected_jwt_problems(after, before, unknown, create, texts):
-    p = unread_problems(after, JWT_P_READ, unknown) + claim_mapping_problems(after)
+    p = unread_problems(after, JWT_P_READ, unknown) + claim_mapping_problems(after, before)
     for attr in JWT_P_READ - {"id"}:
         if has_unknown((unknown or {}).get(attr)):
             p.append(f"{attr} is unknown until apply, so the guard cannot read it")

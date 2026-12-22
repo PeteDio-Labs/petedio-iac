@@ -645,6 +645,9 @@ class McpPortalSyncTests(unittest.TestCase):
         self.assertEqual(role({**DEPLOY, "claim_mappings": {**run_map, "run_id": "role"}}), 1)
         self.assertEqual(role({**DEPLOY, "claim_mappings": {"actor": "policy"}}), 1)
         self.assertEqual(role({**DEPLOY, "claim_mappings": {}}), 0)
+        # Once a role carries the stamp, an update may not take it off.
+        self.assertEqual(role({**DEPLOY}, before={**DEPLOY, "claim_mappings": run_map}), 1)
+        self.assertEqual(role({**DEPLOY, "claim_mappings": {}}, before={**DEPLOY, "claim_mappings": run_map}), 1)
 
 
 if __name__ == "__main__":

@@ -574,6 +574,7 @@ RM = dict(g.RUN_CLAIMS)
 check("a role update that adds the run claim map passes the protected apply", ok([jwt(claim_mappings=RM), held("terraform")]))
 check("a claim map with another source claim is refused", no([jwt(claim_mappings=dict(RM, repository="repository")), held("terraform")]))
 check("a claim map that renames a target key is refused", no([jwt(claim_mappings=dict(RM, sha="policy")), held("terraform")]))
+check("an update that drops the run claim map is refused", no([jwt(before=dict(JWT, claim_mappings=RM)), held("terraform")]))
 
 print("protected guard tests: ran %d checks, %d failed" % (ran, len(failures)))
-sys.exit(1 if failures or ran < 318 else 0)
+sys.exit(1 if failures or ran < 319 else 0)
