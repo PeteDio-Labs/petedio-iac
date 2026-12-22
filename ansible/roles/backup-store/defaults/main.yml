@@ -148,7 +148,9 @@ backup_store_jobs:
     #
     # 247 claude-247 is in the nightly job since PET-1241. It holds vault-breakglass and the
     # phone SSH, and its newest archive was about 100 days old, which made the patch gate
-    # refuse the rest batch. The nightly stop ends a Remote Control session in flight at 02:45.
+    # refuse the rest batch. The job stays in stop mode: 247's rootfs is a raw file on
+    # the `local` directory store (`local:247/vm-247-disk-0.raw`), which cannot snapshot, and the mode is
+    # per job. The nightly stop ends a Remote Control session in flight at 02:45.
     exclude: [210, 211, 212, 213, 214, 215, 216, 217, 218, 223, 244, 249]
     # The longest the job may run, in minutes. Uptime Kuma silences pve03's guests from
     # 02:40 to 03:40 (uptime_kuma_maintenances in roles/uptime-kuma, PET-635). The
