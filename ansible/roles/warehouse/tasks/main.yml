@@ -38,6 +38,15 @@
     group: kafka
     mode: "0750"
 
+# Kafka writes its own logs here. The install directory is root-owned, so the default logs path under it fails for kafka.
+- name: Create the Kafka log directory
+  ansible.builtin.file:
+    path: /var/log/kafka
+    state: directory
+    owner: kafka
+    group: kafka
+    mode: "0750"
+
 # Root owns the binaries and config, so a compromised broker cannot replace its own executable.
 - name: Download the Kafka tarball
   ansible.builtin.get_url:
@@ -108,11 +117,23 @@
   ansible.builtin.meta: flush_handlers
 
 - name: Wait for the Kafka port
-  ansible.builtin.wait_for:
-    host: "{{ warehouse_kafka_listen }}"
-    port: "{{ warehouse_kafka_port }}"
-    timeout: 60
   when: not ansible_check_mode
+  block:
+    - name: Wait for the Kafka port to open
+      ansible.builtin.wait_for:
+        host: "{{ warehouse_kafka_listen }}"
+        port: "{{ warehouse_kafka_port }}"
+        timeout: 60
+  rescue:
+    - name: Read the Kafka journal
+      ansible.builtin.command: journalctl -u kafka --no-pager -n 60
+      register: warehouse_kafka_journal
+      changed_when: false
+      failed_when: false
+
+    - name: Show the Kafka journal
+      ansible.builtin.fail:
+        msg: "Kafka did not open port {{ warehouse_kafka_port }}. Journal tail: {{ warehouse_kafka_journal.stdout_lines | default([]) }}"
 
 - name: Create the topics
   ansible.builtin.command: >-
