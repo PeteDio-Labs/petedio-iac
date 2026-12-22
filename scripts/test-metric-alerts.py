@@ -245,9 +245,19 @@ rc, _, state = run(state, [series("a")], rules=DRULES[:1])
 check("a flap inside six hours posts no second FIRING", len(posts) == n, str(posts))
 rc, _, state = run(state, [], rules=DRULES[:1])
 check("a held flap posts no RESOLVED", len(posts) == n, str(posts))
+posts.clear()
+NOHOLD = [dict(DRULES[0], flap_hold=False, severity="page")]
+rc, _, state = run({}, [series("a")], rules=NOHOLD)
+rc, _, state = run(state, [], rules=NOHOLD)
+n = len([p for p in posts if "FIRING" in p])
+rc, _, state = run(state, [series("a")], rules=NOHOLD)
+check("flap_hold false pages again inside six hours", len([p for p in posts if "FIRING" in p]) == n + 1, str(posts))
 check("the run says what it sent", any(l.startswith("sent ") for l in run({}, [], rules=DRULES[:1])[1]))
 # The shipped rules name a severity from the allowed list.
 rules_yaml = yaml.safe_load(open(os.path.join(ROOT, "ansible/roles/metric-alerts/defaults/main.yml")))["metric_alerts_rules"]
+for r in rules_yaml:
+    if r["name"] in ("vault-audit-watch-stale", "vault-audit-watch-unread"):
+        check("%s pages, holds in the backup window and has no flap hold" % r["name"], (r.get("severity"), r.get("backup_hold"), r.get("flap_hold")) == ("page", True, False), str(r))
 check("every shipped severity is page, digest or log", all(r.get("severity", "digest") in ("page", "digest", "log") for r in rules_yaml))
 # Service probes (PET-958): every probe tier has a rule, a tier that pages is only the core one, and
 # an empty or stopped exporter has a rule, so a probe store that reads nothing cannot read green.

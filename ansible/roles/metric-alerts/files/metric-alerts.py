@@ -196,7 +196,7 @@ def evaluate(rules, state, query_fn=query, post_fn=post, mode="run", event_fn=pu
                     sev = rule.get("severity", "digest")
                     if decoy or sev == "log":
                         posted = True
-                    elif now() - old_holds.get(key, 0) < FLAP_HOLD:
+                    elif rule.get("flap_hold", True) and now() - old_holds.get(key, 0) < FLAP_HOLD:
                         posted = True
                         held = True
                         lines.append("rule %s: %s held, it resolved less than %d hours ago" % (rule["name"], key, FLAP_HOLD // 3600))

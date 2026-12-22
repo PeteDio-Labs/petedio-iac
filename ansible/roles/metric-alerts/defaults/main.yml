@@ -205,9 +205,11 @@ metric_alerts_rules:
   # Vault writes go unwatched. The watch cannot say that itself, in observe mode above all.
   # Both page (CHG-0014): an unwatched privileged write is something Pedro must hear about. On 2026-12-22 the
   # watch stalled and this went to the digest only. `backup_hold` keeps the nightly stop from paging.
+  # `flap_hold: false`: a second stall inside six hours is a new unwatched gap, so it pages again.
   - name: vault-audit-watch-stale
     severity: page
     backup_hold: true
+    flap_hold: false
     summary: >-
       The Vault audit watch has not finished a good run in 20 minutes, so privileged Vault writes
       are unwatched. Read journalctl -u vault-audit-watch on metrics-240
@@ -216,6 +218,7 @@ metric_alerts_rules:
   - name: vault-audit-watch-unread
     severity: page
     backup_hold: true
+    flap_hold: false
     summary: "The Vault audit watch reports no metrics, so nobody knows whether it runs"
     expr: 'absent(vault_audit_watch_last_ok_run_timestamp_seconds)'
     for_runs: 5
