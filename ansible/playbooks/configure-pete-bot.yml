@@ -96,6 +96,8 @@
     # silent for two hours, tier 0 merges on CI and tier 1 on CI plus a clean Qwen review from
     # this Ollama. A Qwen answer can only hold a PR. Tier 2 never falls back. Empty turns it off.
     pete_bot_desk_qwen_url: http://192.168.50.246:11434
+    # The Hippocampus box the review ledger writes to (CHG-0024). The token arrives as pete_bot_ledger_token.
+    pete_bot_ledger_url: http://192.168.50.253:8530
     # Repos that run no PR validation, by decision. Only there may a head with no check merge
     # without a tap; anywhere else an empty check list may be CI that never started.
     pete_bot_desk_no_ci_repos: petedio-workspace,petedio-vault,petedio-pm
@@ -1213,6 +1215,31 @@
         state: "{{ 'restarted' if weekly_dash_allowlist_files is changed else 'started' }}"
         daemon_reload: true
       when: pete_bot_weekly_ready | bool
+
+    # Same rule for the review ledger token (CHG-0024): never render it away. A deploy that could not read
+    # token_desk would switch the ledger off under a green check.
+    - name: Look at the installed environment file
+      ansible.builtin.stat:
+        path: "{{ pete_bot_env_file }}"
+      register: pete_bot_env_stat
+
+    - name: Look for an installed review ledger token
+      ansible.builtin.command: grep -q '^DESK_LEDGER_TOKEN=.' {{ pete_bot_env_file | quote }}
+      register: pete_bot_ledger_installed
+      changed_when: false
+      failed_when: pete_bot_ledger_installed.rc > 1
+      check_mode: false
+      no_log: true
+      when: pete_bot_env_stat.stat.exists
+
+    - name: Refuse a deploy that would drop the installed review ledger token
+      ansible.builtin.assert:
+        that:
+          - (pete_bot_ledger_token | default('') | length > 0) or (pete_bot_ledger_installed.rc | default(1)) != 0
+        fail_msg: >-
+          pete-bot's env file holds DESK_LEDGER_TOKEN, but this deploy passed no
+          pete_bot_ledger_token, so the render would remove it and the desk would stop writing review
+          records. Deploy with the reflex deploy workflow, which reads token_desk from kv/services/hippocampus.
 
     - name: Install the environment file
       ansible.builtin.template:
