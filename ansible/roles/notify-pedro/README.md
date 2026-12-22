@@ -5,7 +5,7 @@ A pete-bot DM is the first way a session reaches him, so every session host carr
 
 | Host | Playbook | Session users | Deploy script |
 |---|---|---|---|
-| claude-247 | `services/configure-claude-code.yml` | `claude`, and `claude-ops` when `claude_ops_enable` | `scripts/deploy-claude-247.sh` |
+| claude-247 | `services/configure-claude-code.yml` | `claude`, and the operator account | `scripts/deploy-claude-247.sh` |
 | codex-248 | `services/configure-codex.yml` | `codex` | `scripts/deploy-codex-248.sh` |
 
 ## Usage

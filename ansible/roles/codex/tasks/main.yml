@@ -114,6 +114,13 @@
     state: present
   loop: "{{ codex_review_gate_keys }}"
 
+- name: Remove the review-gate keys that were retired
+  ansible.posix.authorized_key:
+    user: "{{ codex_user }}"
+    key: "{{ item }}"
+    state: absent
+  loop: "{{ codex_review_gate_keys_retired }}"
+
 # --- The Codex CLI -----------------------------------------------------------------------
 # The release's codex-package, checked against its published sha256. defaults/main.yml says
 # why the package and not the bare binary. Each version unpacks to its own directory, and
