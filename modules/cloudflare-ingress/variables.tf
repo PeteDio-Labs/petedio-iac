@@ -33,7 +33,7 @@ variable "routes" {
       }
     Example:
       {
-        "vault.pdlab.dev" = {
+        "app.pdlab.dev" = {
           service             = "https://192.168.50.223:8200"
           no_tls_verify       = true                   # self-signed origin
           access              = true                   # gate via Cloudflare Access
