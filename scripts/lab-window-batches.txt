@@ -31,7 +31,7 @@ platform 231  postgres-rds-231
 platform 235  plane-235
 platform 245  minio-data-245
 platform 223  vault-223
-plex     236  plex-gpu
+plex     236  plex-home
 plex     244  plex-remote
 skip     246  ollama-246
 skip     232  runner-232

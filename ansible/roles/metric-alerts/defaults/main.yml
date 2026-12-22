@@ -9,7 +9,7 @@
 # Discord bot API. It shares fate with the metrics host, which lab-watchdog does not watch: the
 # script posts when the store itself stops answering.
 
-# backup_hold: true keeps a page back while the pve03 backup job runs (02:40-03:20 ET, guests stop). The
+# backup_hold: true keeps a page back while the pve03 backup job runs (02:40-03:40 ET, guests stop). The
 # run after the window pages if the series still fires.
 # severity (default digest): page = its own DM now; digest = one DM per run, held in the quiet window
 # (02:30-03:30 ET, the backup window); log = the Loki event only. A series that resolved under six
@@ -216,7 +216,7 @@ metric_alerts_rules:
   # Service probes (PET-958), from roles/prometheus. probe_success is 0 when a target's probe fails.
   # core pages: Vault, Authentik on AWS and this host's own stores, none of which the pve03 backup
   # stops. minor goes to the digest, which the quiet window holds, because that job stops guests
-  # from 02:40 to 03:20 ET. `probe_from` names the side that ran the check; a second side adds its own series.
+  # from 02:40 to 03:40 ET. `probe_from` names the side that ran the check; a second side adds its own series.
   - name: service-down
     severity: page
     summary: "A core service fails its probe"

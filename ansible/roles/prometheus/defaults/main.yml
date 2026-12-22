@@ -75,7 +75,7 @@ prometheus_optional_jobs:
 # requires that the exporter answers for every target.
 #
 # tier core pages (a rule in roles/metric-alerts). tier minor goes to the digest, which the quiet
-# window holds: the pve03 backup stops guests from 02:40 to 03:20 ET, and a nightly page for that is
+# window holds: the pve03 backup stops guests from 02:40 to 03:40 ET, and a nightly page for that is
 # noise. Core holds only what that job does not stop: Vault (excluded from it), Authentik on AWS, and
 # this host's own stores. Targets come from the Kuma monitors in roles/uptime-kuma; the mesh Plex
 # addresses (192.168.86.x) are left out until a route from 240 is proved. tracerr is left out too:

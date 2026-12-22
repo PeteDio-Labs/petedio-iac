@@ -1,0 +1,21 @@
+# Managed by Ansible (roles/medulla).
+[Unit]
+Description=Medulla log tap: Loki to Kafka
+After=network-online.target kafka.service clickhouse-server.service
+Wants=network-online.target
+
+[Service]
+User={{ medulla_user }}
+Group={{ medulla_group }}
+WorkingDirectory={{ medulla_home }}
+EnvironmentFile={{ medulla_home }}/medulla.env
+# migrate creates the ClickHouse tables from the SQL inside the binary. Every statement is idempotent.
+ExecStartPre={{ medulla_exec_start }} migrate
+ExecStart={{ medulla_exec_start }}
+Restart=on-failure
+RestartSec=10
+NoNewPrivileges=true
+# No ProtectSystem or PrivateTmp: they need nesting=1 on a container that converges it as a host step.
+
+[Install]
+WantedBy=multi-user.target
