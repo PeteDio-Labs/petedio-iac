@@ -1,0 +1,5 @@
+# Receives remote write from the lab. It scrapes nothing: a target the collector reaches from AWS
+# would read as down when only the path from AWS fails.
+global:
+  external_labels:
+    collector: aws
