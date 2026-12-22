@@ -667,6 +667,17 @@ S=$(date +%s%N)
 echo "top_unit_query=$(ch 'SELECT unit, count() AS n FROM raw.lab_logs GROUP BY unit ORDER BY n DESC LIMIT 1' | tr '\t' ' ')"
 echo "top_unit_query_ms=$(( ($(date +%s%N) - S) / 1000000 ))"
 echo "tap_health=$(curl -sS -m 10 http://127.0.0.1:8531/health 2>&1 | head -c 200)"
+# Why rows stop: the tap's own journal lines hold counts and error names only. ClickHouse errors print a name and a count, never a message.
+echo "--- tap journal (last 12 lines)"
+journalctl -u medulla --no-pager -n 12 -o cat 2>&1 | cut -c1-200
+echo "--- clickhouse errors since start (name, count)"
+ch "SELECT name, value FROM system.errors WHERE value > 0 AND name NOT IN ('UNKNOWN_TABLE') ORDER BY last_error_time DESC LIMIT 8 FORMAT TSV"
+echo "--- kafka consumers (table, exceptions, assigned partitions)"
+ch "SELECT table, length(\`exceptions.text\`) AS exceptions, length(assignments.topic) AS partitions FROM system.kafka_consumers FORMAT TSV"
+echo "--- rows per five minutes, newest 8"
+ch "SELECT toStartOfFiveMinutes(ts) AS t, count() FROM raw.lab_logs GROUP BY t ORDER BY t DESC LIMIT 8 FORMAT TSV"
+echo "--- topic end offsets"
+/opt/kafka/bin/kafka-get-offsets.sh --bootstrap-server 127.0.0.1:9092 --topic lab.logs 2>&1 | cut -c1-120 | head -3
 REMOTE
 )" || OUT=""
     printf '%s\n' "$OUT" | cut -c1-300
