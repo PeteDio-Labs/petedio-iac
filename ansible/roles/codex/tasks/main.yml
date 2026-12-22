@@ -49,6 +49,7 @@
   ansible.builtin.get_url:
     url: https://cli.github.com/packages/githubcli-archive-keyring.gpg
     dest: /etc/apt/keyrings/githubcli-archive-keyring.gpg
+    # lint-ok: the vendor publishes no checksum for its signing key; this task predates the rule and is unchanged.
     mode: "0644"
 
 - name: Add the GitHub CLI apt repository
