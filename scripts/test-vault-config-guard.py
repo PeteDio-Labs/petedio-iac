@@ -244,6 +244,8 @@ class T(unittest.TestCase):
         self.assertEqual(cd(KV + "data/services/pete-bot", KV + "data/services/llm-gateway"), 0)
         self.assertEqual(cd(KV + "data/services/llm-gateway-coder"), 0)                       # the coder bearer, its own path (PET-1082)
         self.assertEqual(cd(KV + "data/services/llm-gateway-coder", caps='"read","update"'), 1)  # read only
+        self.assertEqual(cd(KV + "data/services/llm-gateway-mcp-lab"), 0)                      # the lab MCP's door bearer (PET-1077)
+        self.assertEqual(cd(KV + "data/services/llm-gateway-mcp-lab", caps='"read","update"'), 1)  # read only
         self.assertEqual(cd("ssh-client-signer/sign/deploy-pete-bot", caps='"update"'), 0)
         self.assertEqual(cd(KV + "data/services/synapse-bot"), 0)                            # the Synapse bot token (CHG-0014)
         self.assertEqual(cd(KV + "data/services/synapse-bot", caps='"read","update"'), 1)  # read only

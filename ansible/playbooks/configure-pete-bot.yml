@@ -277,6 +277,9 @@
       {"id":"1660s","url":"http://192.168.50.246:11435","role":"floor","models":{"short":"qwen3:4b-instruct"}}]
     # name=token for POST /v1/chat/completions, from kv/services/llm-gateway coder_token_qwen_code through the deploy. Empty leaves the coder route closed.
     llm_gateway_coder_tokens: ""
+    # The lab MCP's bearer for the embedding and Whisper doors (PET-1077), from kv/services/llm-gateway-mcp-lab token through the
+    # deploy. It must also appear in llm_gateway_door_tokens as mcp-lab. Empty leaves embed and transcribe out of the lab MCP.
+    lab_agent_llm_door_token: ""
     # The audit pushes straight to Loki, so shipping does not depend on Alloy's journal filter on 237.
     llm_gateway_loki_url: http://192.168.50.240:3100/loki/api/v1/push
     # The model doors (thalamus#16, PET-1075): /v1/embeddings, one lane on the GTX 1660 SUPER's :11435 server, which already
