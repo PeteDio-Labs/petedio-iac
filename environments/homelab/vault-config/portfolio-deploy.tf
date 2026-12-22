@@ -21,6 +21,7 @@ variable "portfolio_repo" {
 variable "portfolio_bucket" {
   description = "The portfolio's S3 bucket name (the BUCKET repository variable in pdlabs-portfolio)."
   type        = string
+  default     = "petedio-portfolio-site-847547470418" # modules/portfolio-site/s3.tf: "<name>-site-<account id>"
 
   validation {
     condition     = can(regex("^[a-z0-9][a-z0-9.-]{2,62}$", var.portfolio_bucket))
