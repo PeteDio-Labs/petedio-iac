@@ -178,6 +178,15 @@ jobs:
       - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
         with:
           persist-credentials: false
+      - name: Stamp the watch with its standing change
+        # The weekly watch is standing work under CHG-0001 / PET-1032 too (PET-1266).
+        uses: ./.github/actions/run-stamp
+        with:
+          change_id: CHG-0001
+          pet: PET-1032
+          purpose: lab-window watch
+          source: standing
+
       - name: Encode Vault CA
         id: vault_ca
         run: echo "b64=$(base64 -w0 environments/homelab/vault-ca.crt)" >> "$GITHUB_OUTPUT"
@@ -196,6 +205,16 @@ jobs:
             kv/data/services/secrets-register notify_bearer_token | NOTIFY_TOKEN
       # Every event: a dispatched run that patched counts as much as a scheduled one. A run whose title
       # the watch does not know counts for nothing.
+      - name: Stamp what the watch holds
+        # The weekly watch is standing work under CHG-0001 / PET-1032 too (PET-1266).
+        uses: ./.github/actions/run-stamp
+        with:
+          change_id: CHG-0001
+          pet: PET-1032
+          purpose: lab-window watch
+          source: standing
+          phase: credential
+
       - name: Read this workflow's runs and which of them patched
         env:
           GH_TOKEN: ${{ github.token }}
