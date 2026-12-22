@@ -2,7 +2,11 @@
 # No ExecStop on purpose: stopping this unit must never open the gateway to the LAN.
 [Unit]
 Description=llm-gateway LAN allowlist (nftables)
+After=nftables.service
 Before=llm-gateway.service
+# A restart of nftables.service loads /etc/nftables.conf, which flushes the ruleset and drops this table. PartOf
+# restarts this unit with it, so the table loads again. The gateway is PartOf nftables too, so it stops first.
+PartOf=nftables.service
 
 [Service]
 Type=oneshot
