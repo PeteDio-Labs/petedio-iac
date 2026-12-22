@@ -9,7 +9,7 @@
 # lab-runner certificate already reaches pve03: it logs in to the node as root and runs
 # `pct exec 253`. It writes the same three files roles/ssh-ca writes, with the same content, so a
 # later run of access/configure-ssh-ca.yml (ssh_ca_targets=medulla-254) finds nothing to change except
-# what host_vars/medulla-254.yml adds. After this play, the Claude-home deploy job signs a
+# what host_vars/warehouse-254.yml adds. After this play, the medulla deploy job signs a
 # `deploy-medulla` certificate and connects to the guest directly.
 #
 # WHAT IT CHANGES on medulla-254: /etc/ssh/trusted-user-ca-keys.pem, /etc/ssh/auth_principals/root

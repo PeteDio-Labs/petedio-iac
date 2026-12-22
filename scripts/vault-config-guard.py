@@ -121,7 +121,7 @@ KV_READS = {
     "deploy-aws-plan": {"services/aws-ci/dashboard-plan", "services/aws-ci/portfolio-plan", "services/aws-ci/authentik-plan"},
     "deploy-offsite-watchdog": {"services/aws-watchdog", "services/aws-ci/offsite-watchdog-apply"},
     "deploy-aws-apply": {"services/aws-ci/dashboard-apply", "services/aws-ci/portfolio-apply", "services/aws-ci/authentik-apply"},
-    "deploy-medulla": {},
+    "deploy-medulla": set(),
 }
 # A role attaches the policy of its own name and no other, so a role cannot collect policies.
 # A role outside this table binds petedio-iac only, by repository, ref and one workflow file.
