@@ -88,7 +88,7 @@ class Crowd(Exception):
     def __init__(self, ts, page=PAGE_SIZE):
         Exception.__init__(self, "%d or more lines share one timestamp (a page holds fewer when the lines are very large)" % page)
         self.ts = ts
-MAX_DM = 1900
+MAX_DM = 1800  # the hub refuses a longer message (/v1/post), and a refused page pins the window: every later run fails
 EVENT_CHUNK = 200  # findings per Loki push
 EVENT_BYTES = 512 * 1024  # and bytes per push; Loki refuses a push over 4 MB
 EVENT_FIELD = 400  # characters kept of one field of a finding
@@ -1093,7 +1093,11 @@ def run(rules, state, now, mode, read=loki_range, post_fn=post, event_fn=push_ev
         return (1 if findings else 0), summary, findings, state
     # The watch's own notices go first, so a burst of findings cannot push them past the cut.
     own = ("overflow", "unparsed", "silence", "unreadable")
-    findings = [f for f in findings if f["rule"] in own] + [f for f in findings if f["rule"] not in own]
+    # Unexpected writes next, ahead of the receipts for a tapped apply: a burst of `admin-apply` must not
+    # push them off the end of the DM or past MAX_FINDINGS.
+    urgent = ("privileged-write", "root-token")
+    findings = ([f for f in findings if f["rule"] in own] + [f for f in findings if f["rule"] in urgent]
+                + [f for f in findings if f["rule"] not in own + urgent])
     if len(findings) > MAX_FINDINGS:
         # Record the first ones and say how many were not. The cursor still moves: a burst this
         # large is its own alarm, and the audit lines stay in Loki to read.
