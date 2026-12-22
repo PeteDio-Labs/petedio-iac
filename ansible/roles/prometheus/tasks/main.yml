@@ -186,6 +186,7 @@
         prometheus_targets.json.data.activeTargets | length ==
         (prometheus_node_targets | length) + 1
         + (prometheus_extra_jobs | map(attribute='targets') | map('length') | sum)
+        + (prometheus_optional_jobs | map(attribute='targets') | map('length') | sum)
         + (prometheus_blackbox_targets | length)
       - prometheus_targets.json.data.activeTargets | selectattr('health', 'equalto', 'up') | list | length >= 1
       # An extra job is listed on purpose, so a target that is down fails the play. Node targets
@@ -199,7 +200,7 @@
     fail_msg: >-
       prometheus holds {{ prometheus_targets.json.data.activeTargets | length }} active targets and
       {{ prometheus_targets.json.data.activeTargets | selectattr('health', 'equalto', 'up') | list | length }} up;
-      the config declares {{ (prometheus_node_targets | length) + 1 }} plus the extra jobs and
+      the config declares {{ (prometheus_node_targets | length) + 1 }} plus the extra and optional jobs and
       {{ prometheus_blackbox_targets | length }} probes. Extra-job and probe targets that are not up: {{ prometheus_targets.json.data.activeTargets
       | selectattr('scrapePool', 'in', (prometheus_extra_jobs | map(attribute='job') | list) + ['blackbox'])
       | rejectattr('health', 'equalto', 'up') | map(attribute='scrapeUrl') | list }}.
