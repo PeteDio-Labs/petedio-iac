@@ -47,6 +47,7 @@
   ansible.builtin.get_url:
     url: https://deb.nodesource.com/gpgkey/nodesource-repo.gpg.key
     dest: /etc/apt/keyrings/nodesource.asc
+    # lint-ok: the vendor publishes no checksum for its signing key; this task predates the rule and is unchanged.
     mode: "0644"
 
 - name: Add the NodeSource apt repository
@@ -80,6 +81,7 @@
   ansible.builtin.get_url:
     url: https://cli.github.com/packages/githubcli-archive-keyring.gpg
     dest: /etc/apt/keyrings/githubcli-archive-keyring.gpg
+    # lint-ok: the vendor publishes no checksum for its signing key; this task predates the rule and is unchanged.
     mode: "0644"
 
 - name: Add the GitHub CLI apt repository
@@ -694,3 +696,8 @@
 # its feature is off, so turning one back on is not undone by this file.
 - name: Remove the retired push credentials of the session user
   ansible.builtin.import_tasks: push-apps-retired.yml
+
+# --- claude-ops and the Proxmox audit token, retired 2026-12-22 -------------------------------
+# Bella and Otto run the host steps. Each block removes its pieces only while its flag is off.
+- name: Remove claude-ops and the Proxmox audit token
+  ansible.builtin.import_tasks: claude-ops-retired.yml
