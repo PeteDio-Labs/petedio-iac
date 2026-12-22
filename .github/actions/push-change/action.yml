@@ -1,0 +1,52 @@
+# push-change: name the change a push to main serves, from the merged pull request (PET-1266).
+#
+# WHY. A merge applies with no dispatcher to declare a change, so the stamp reads the PR the
+# commit came from. The PR body carries `Change: CHG-NNNN` (workspace PR template), and the
+# title or body carries the PET key. A PR with a PET key and no Change line is `solo`.
+#
+# NEVER FAILS THE APPLY. This step only observes. When it finds no PR or no PET key, it sets no
+# outputs, the stamp steps skip, and the run ledger records the run as unstamped. The PR text is
+# untrusted, so only values that match the stamp's own patterns leave this step.
+name: push-change
+description: Name the change and PET key of the PR a push to main merged
+outputs:
+  change_id:
+    description: "CHG-NNNN, solo, or empty"
+    value: ${{ steps.find.outputs.change_id }}
+  pet:
+    description: "PET-N, or empty"
+    value: ${{ steps.find.outputs.pet }}
+runs:
+  using: composite
+  steps:
+    - name: Find the change this merge serves
+      id: find
+      shell: bash
+      env:
+        GH_TOKEN: ${{ github.token }}
+      run: |
+        python3 - <<'PY'
+        import json, os, re, urllib.request
+        repo, sha = os.environ["GITHUB_REPOSITORY"], os.environ["GITHUB_SHA"]
+        req = urllib.request.Request(f"https://api.github.com/repos/{repo}/commits/{sha}/pulls",
+            headers={"Authorization": "Bearer " + os.environ["GH_TOKEN"], "Accept": "application/vnd.github+json"})
+        try:
+            prs = json.load(urllib.request.urlopen(req, timeout=15))
+        except Exception as e:
+            print(f"push-change: could not read the PR for {sha[:7]} ({type(e).__name__}); the run stays unstamped")
+            raise SystemExit(0)
+        prs = [p for p in prs if p.get("merged_at") and p.get("base", {}).get("ref") == "main"]
+        if not prs:
+            print(f"push-change: read 0 merged PRs for {sha[:7]}; the run stays unstamped")
+            raise SystemExit(0)
+        p = prs[0]; title, body = p.get("title") or "", p.get("body") or ""
+        chg = re.search(r"(?m)^Change:\s*(CHG-[0-9]{4,6})\s*$", body)
+        pet = re.search(r"\bPET-([0-9]{1,6})\b", title) or re.search(r"\bPET-([0-9]{1,6})\b", body)
+        if not pet:
+            print(f"push-change: PR #{p['number']} names no PET key; the run stays unstamped")
+            raise SystemExit(0)
+        change = chg.group(1) if chg else "solo"
+        print(f"push-change: PR #{p['number']} serves {change} {'PET-' + pet.group(1)}")
+        with open(os.environ["GITHUB_OUTPUT"], "a") as f:
+            f.write(f"change_id={change}\npet=PET-{pet.group(1)}\n")
+        PY
