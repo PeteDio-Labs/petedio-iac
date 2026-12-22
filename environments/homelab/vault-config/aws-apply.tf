@@ -50,6 +50,7 @@ resource "vault_jwt_auth_backend_role" "deploy_aws_plan" {
   role_name         = "deploy-aws-plan"
   role_type         = "jwt"
   user_claim        = "actor"
+  claim_mappings    = local.github_run_claims
   bound_audiences   = [var.github_oidc_audience]
   bound_claims_type = "string"
   bound_claims = {
@@ -68,6 +69,7 @@ resource "vault_jwt_auth_backend_role" "deploy_aws_apply" {
   role_name         = "deploy-aws-apply"
   role_type         = "jwt"
   user_claim        = "actor"
+  claim_mappings    = local.github_run_claims
   bound_audiences   = [var.github_oidc_audience]
   bound_claims_type = "string"
   bound_claims = {

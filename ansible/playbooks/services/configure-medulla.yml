@@ -1,0 +1,15 @@
+---
+# services/configure-medulla.yml: the Medulla log tap on the warehouse host, LXC 254 (PET-1203, CHG-0013). Everything is in roles/medulla.
+#
+# ORDER, ONCE: services/configure-warehouse.yml puts ClickHouse and Kafka on 254, access/ssh-ca-medulla-254.yml
+# makes the guest trust the Vault SSH CA, then the medulla repo's deploy.yml runs this play. The unit runs
+# `medulla migrate` before the tap starts. The health check fails until Loki and Kafka answer and lines flow.
+#
+#   ansible-playbook playbooks/services/configure-medulla.yml [--check --diff]
+
+- name: Configure the Medulla log tap (LXC 254)
+  hosts: warehouse
+  become: true
+
+  roles:
+    - medulla

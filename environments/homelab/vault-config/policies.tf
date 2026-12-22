@@ -423,6 +423,13 @@ resource "vault_policy" "pete_bot_cd" {
       capabilities = ["read"]
     }
 
+    # The lab MCP's bearer for the gateway's embedding and Whisper doors (PET-1077, CHG-0002). Its own path, so the
+    # deploy never reads another caller's door token from door_tokens. Optional: an absent path leaves embed and
+    # transcribe out of the lab MCP. scripts/seed-llm-door-tokens.sh mcp-lab writes it.
+    path "kv/data/services/llm-gateway-mcp-lab" {
+      capabilities = ["read"]
+    }
+
     # The same bearer as the key manager mints it (PET-986): keys.yml writes and rotates
     # kv/callers/internal/llm-gateway-shared, field token. deploy.yml reads this path first and keeps
     # kv/services/llm-gateway ask_token as the fallback. One exact name, read only: the guard's

@@ -77,27 +77,26 @@
 
 # The first start downloads the model, which can take minutes, so fetch it before the unit starts and
 # fail here, with the real error, if the host cannot reach the model host.
+# runuser, not become_user: the minimal LXC template has no sudo. The script writes the marker after the
+# download returns, so a failed download runs again on the next play.
 - name: Download the model into the cache
   ansible.builtin.command:
     argv:
+      - runuser
+      - -u
+      - "{{ whisper_user }}"
+      - --
       - "{{ whisper_home }}/venv/bin/python"
       - -c
-      - "from faster_whisper import download_model; print(download_model('{{ whisper_model }}', cache_dir='{{ whisper_home }}/models'))"
+      - >-
+        import pathlib;
+        from faster_whisper import download_model;
+        download_model('{{ whisper_model }}', cache_dir='{{ whisper_home }}/models');
+        pathlib.Path('{{ whisper_home }}/models/.downloaded-{{ whisper_model }}').touch()
+    chdir: "{{ whisper_home }}"
     creates: "{{ whisper_home }}/models/.downloaded-{{ whisper_model }}"
-  become_user: "{{ whisper_user }}"
-  register: whisper_download
-  changed_when: whisper_download.rc == 0 and whisper_download.stdout | length > 0
-
-- name: Mark the model downloaded
-  ansible.builtin.file:
-    path: "{{ whisper_home }}/models/.downloaded-{{ whisper_model }}"
-    state: touch
-    owner: "{{ whisper_user }}"
-    group: "{{ whisper_group }}"
-    mode: "0640"
-    modification_time: preserve
-    access_time: preserve
-  when: whisper_download is changed
+  environment:
+    HF_HOME: "{{ whisper_home }}/models"
 
 - name: Enable and start whisper
   ansible.builtin.systemd_service:

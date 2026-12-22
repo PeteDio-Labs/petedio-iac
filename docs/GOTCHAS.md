@@ -107,7 +107,7 @@ section heading. History sections for systems that are gone get no rule.
   captures need the running `pct config` so the import plans as a no-op; the loop is
   author-only and must not guess specs on live hosts. `scripts/proxmox-ro-config.sh
   <node> <vmid>` GETs the config with a separate `PVEAuditor` token (`petedio@pam!loop-ro`,
-  read-only, from Vault `kv/services/agent-loop`) — distinct from the full
+  read-only, from Vault `kv/services/agent-loop`, deleted by PET-890 on Pedro's run of `scripts/retire-dead-services-vault.sh`) — distinct from the full
   `petedio@pam!petedio` mutation token at `kv/iac/proxmox`. `apply`/`import`/state edits
   stay operator-only. See `docs/runbooks/loop-proxmox-readonly.md`.
 

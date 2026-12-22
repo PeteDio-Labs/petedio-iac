@@ -13,6 +13,9 @@
 #   3. a deploy of pete-bot (scripts/deploy-pete-bot.sh, or a merge to its main once its deploy.yml passes door_tokens).
 #   4. Recall's own token: Recall (petedio-search) needs the same value as THALAMUS_TOKEN in its own environment.
 #      This script writes it to kv/services/search-thalamus as `token` when you name the caller `recall`.
+#   5. The lab MCP's token (PET-1077): the caller `mcp-lab` also gets its own path, kv/services/llm-gateway-mcp-lab
+#      (field `token`). Reflex's deploy reads that path instead of the whole door_tokens list, so pete-bot-cd
+#      never reads another caller's bearer.
 #
 # Usage:
 #   ./scripts/seed-llm-door-tokens.sh recall            # add the caller recall
@@ -27,7 +30,7 @@ CALLERS=()
 for arg in "$@"; do
   case "$arg" in
     --rotate) ROTATE=1 ;;
-    -h|--help) sed -n '2,23p' "$0"; exit 0 ;;
+    -h|--help) sed -n '2,26p' "$0"; exit 0 ;;
     -*) printf 'unknown argument: %s\n' "$arg" >&2; exit 2 ;;
     *) CALLERS+=("$arg") ;;
   esac
@@ -41,6 +44,7 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
 GW_PATH="kv/services/llm-gateway"
 RECALL_PATH="kv/services/search-thalamus"
+MCP_LAB_PATH="kv/services/llm-gateway-mcp-lab"
 VAULT_TOKEN_KEYCHAIN_ITEM="${VAULT_TOKEN_KEYCHAIN_ITEM:-vault-root-token}"
 export VAULT_ADDR="${VAULT_ADDR:-https://192.168.50.223:8200}"
 export VAULT_CACERT="${VAULT_CACERT:-$REPO_ROOT/environments/homelab/vault-ca.crt}"
@@ -91,6 +95,17 @@ for c in "${CALLERS[@]}"; do
     unset TOK
   fi
 done
+for c in "${CALLERS[@]}"; do
+  if [ "$c" = mcp-lab ]; then
+    step "The lab MCP's copy"
+    TOK="$(printf '%s' "$GOT" | tr ',' '\n' | sed -n 's/^mcp-lab=//p')"
+    [ -n "$TOK" ] || die "mcp-lab has no token after the merge."
+    printf '%s' "$TOK" | vault kv put "$MCP_LAB_PATH" token=- >/dev/null || die "vault kv put failed for $MCP_LAB_PATH."
+    [ "$(vault kv get -field=token "$MCP_LAB_PATH")" = "$TOK" ] || die "the read-back of $MCP_LAB_PATH does not match."
+    echo "  $MCP_LAB_PATH token: ${#TOK} characters, read back"
+    unset TOK
+  fi
+done
 unset NEW GOT EXISTING
 echo
-echo "Next: deploy pete-bot so the gateway reads door_tokens, then set THALAMUS_URL and THALAMUS_TOKEN for Recall."
+echo "Next: deploy pete-bot so the gateway reads door_tokens (and, for mcp-lab, lab-agent reads its own path), then set THALAMUS_URL and THALAMUS_TOKEN for Recall."

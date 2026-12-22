@@ -19,6 +19,7 @@
 #   scripts/lab-probe.sh schedule         # tracerr's scheduled search (MED-12): is it on, and what did its runs read and search
 #   scripts/lab-probe.sh health [service=pete-bot|lab-agent|llm-gateway]   # GET /health on 237; all three when none is named
 #   scripts/lab-probe.sh hippocampus   # GET /health on LXC 253 from 237 (CHG-0005): ok, journal and notes must all be true
+#   scripts/lab-probe.sh warehouse   # the log warehouse on LXC 254 (CHG-0013): row counts, newest and oldest line, dead letters, one timed query, the tap's health
 #   scripts/lab-probe.sh gateway [hours=1..72]   # llm-gateway on 237: unit state and its llm_call audit lines by caller, provider, result and error text (PET-964)
 #
 # WHAT RUNS. Each probe is a fixed command. The caller supplies values, never commands: every value
@@ -646,6 +647,45 @@ REMOTE
     echo "probe hippocampus: read 1 service on 253 from 237, HTTP ${CODE:-none}, $FLAGS of 3 flags true (ok, journal, notes)"
     [ "${CODE:-}" = 200 ] && [ "$FLAGS" = 3 ] || exit 1 ;;
 
+  warehouse)
+    # The log warehouse on LXC 254 (CHG-0013, PET-1203): an independent read of what landed. ClickHouse and the tap
+    # listen on 127.0.0.1 there, so the command runs inside the guest through its node. The caller supplies nothing.
+    only
+    OUT="$(ssh -o ConnectTimeout=8 -o BatchMode=yes "$NODE" "pct exec 254 -- bash -s" <<'REMOTE'
+set -u
+ch() { curl -sS -m 20 --data-binary "$1" http://127.0.0.1:8123/ 2>&1 | head -c 300; }
+echo "lab_logs_rows=$(ch 'SELECT count() FROM raw.lab_logs')"
+echo "lab_logs_hosts=$(ch 'SELECT uniqExact(host) FROM raw.lab_logs')"
+echo "lab_logs_newest=$(ch 'SELECT max(ts) FROM raw.lab_logs')"
+echo "lab_logs_oldest=$(ch 'SELECT min(ts) FROM raw.lab_logs')"
+echo "lab_logs_last_hour=$(ch 'SELECT count() FROM raw.lab_logs WHERE ts > now() - INTERVAL 1 HOUR')"
+echo "dead_letter_rows=$(ch 'SELECT count() FROM raw.dead_letter')"
+echo "llm_calls_rows=$(ch 'SELECT count() FROM raw.llm_calls')"
+echo "raw_tables=$(ch "SELECT count() FROM system.tables WHERE database = 'raw'")"
+echo "disk_bytes_lab_logs=$(ch "SELECT sum(bytes_on_disk) FROM system.parts WHERE active AND database = 'raw' AND table = 'lab_logs'")"
+S=$(date +%s%N)
+echo "top_unit_query=$(ch 'SELECT unit, count() AS n FROM raw.lab_logs GROUP BY unit ORDER BY n DESC LIMIT 1' | tr '\t' ' ')"
+echo "top_unit_query_ms=$(( ($(date +%s%N) - S) / 1000000 ))"
+echo "tap_health=$(curl -sS -m 10 http://127.0.0.1:8531/health 2>&1 | head -c 200)"
+# Why rows stop: the tap's own journal lines hold counts and error names only. ClickHouse errors print a name and a count, never a message.
+echo "--- tap journal (last 12 lines)"
+journalctl -u medulla --no-pager -n 12 -o cat 2>&1 | cut -c1-200
+echo "--- clickhouse errors since start (name, count)"
+ch "SELECT name, value FROM system.errors WHERE value > 0 AND name NOT IN ('UNKNOWN_TABLE') ORDER BY last_error_time DESC LIMIT 8 FORMAT TSV"
+echo "--- kafka consumers (table, exceptions, assigned partitions)"
+ch "SELECT table, length(\`exceptions.text\`) AS exceptions, length(assignments.topic) AS partitions FROM system.kafka_consumers FORMAT TSV"
+echo "--- rows per five minutes, newest 8"
+ch "SELECT toStartOfFiveMinutes(ts) AS t, count() FROM raw.lab_logs GROUP BY t ORDER BY t DESC LIMIT 8 FORMAT TSV"
+echo "--- topic end offsets"
+/opt/kafka/bin/kafka-get-offsets.sh --bootstrap-server 127.0.0.1:9092 --topic lab.logs 2>&1 | cut -c1-120 | head -3
+REMOTE
+)" || OUT=""
+    printf '%s\n' "$OUT" | cut -c1-300
+    ROWS="$(printf '%s\n' "$OUT" | sed -n 's/^lab_logs_rows=//p' | head -1)"
+    N="$(printf '%s\n' "$OUT" | grep -c '=' || true)"
+    echo "probe warehouse: read $N counters on 254, lab_logs rows ${ROWS:-none}"
+    [[ "${ROWS:-}" =~ ^[0-9]+$ ]] || { echo "FAILED: ClickHouse on 254 did not return a row count, so nothing was examined." >&2; exit 1; } ;;
+
   gateway)
     only hours
     HRS="${KV[hours]:-24}"
@@ -701,5 +741,5 @@ REMOTE
     echo "probe schedule: env on=$ON, $RUNS run record(s) shown"
     [ "$ON" = 1 ] || exit 1 ;;
 
-  *) die "'$PROBE' is not a probe (journal, mtrace, media_ask, guests, health, backup_jobs, vzdump_log, node_tasks, ollama_ps, prometheus, guest_unit, schedule, gateway, vault_audit, loki_hosts, loki_top, hippocampus)" ;;
+  *) die "'$PROBE' is not a probe (journal, mtrace, media_ask, guests, health, backup_jobs, vzdump_log, node_tasks, ollama_ps, prometheus, guest_unit, schedule, gateway, vault_audit, loki_hosts, loki_top, hippocampus, warehouse)" ;;
 esac
