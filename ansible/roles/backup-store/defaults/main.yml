@@ -152,12 +152,12 @@ backup_store_jobs:
     #     max_minutes below and fail backups-pve03.
     exclude: [210, 211, 212, 213, 214, 215, 216, 217, 218, 223, 244, 247, 249]
     # The longest the job may run, in minutes. Uptime Kuma silences pve03's guests from
-    # 02:40 to 03:15 (uptime_kuma_maintenances in roles/uptime-kuma, PET-635). The
+    # 02:40 to 03:40 (uptime_kuma_maintenances in roles/uptime-kuma, PET-635). The
     # 06:00 backup-health run fails when a run took longer than this, which leaves a
-    # 5-minute margin before the window's end. The warning comes the morning after a
+    # 10-minute margin before the window's end. The warning comes the morning after a
     # run that grew into the margin, not during the run. To widen the window, change
     # both values. A job without this key is not timed.
-    max_minutes: 25
+    max_minutes: 50
 
 # --------------------------------------------------------- backup-health ----
 # A daily check on each node that the night's archives landed on the share (PET-529).

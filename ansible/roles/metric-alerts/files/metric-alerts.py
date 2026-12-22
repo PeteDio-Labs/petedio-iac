@@ -72,11 +72,11 @@ def post(text, severity="page"):
 # PET digest (design option B): a rule is a page, a digest line or log-only. A page is its own DM now.
 # Digest lines from one run go out as one DM. The quiet window holds digest lines (the backup window
 # seals Vault around 02:45 ET). A series that resolved less than FLAP_HOLD ago does not notify again.
-QUIET = os.environ.get("METRIC_ALERTS_QUIET", "02:30-03:30")
+QUIET = os.environ.get("METRIC_ALERTS_QUIET", "02:30-03:45")
 QUIET_TZ = os.environ.get("METRIC_ALERTS_QUIET_TZ", "America/New_York")
-# The pve03 backup job stops guests from 02:40 to 03:20 ET, so a rule marked backup_hold (host-down,
+# The pve03 backup job stops guests from 02:40 to 03:40 ET, so a rule marked backup_hold (host-down,
 # coverage) cannot page inside that window. The run after the window pages if the host is still down.
-BACKUP = os.environ.get("METRIC_ALERTS_BACKUP", "02:40-03:20")
+BACKUP = os.environ.get("METRIC_ALERTS_BACKUP", "02:40-03:40")
 FLAP_HOLD = int(os.environ.get("METRIC_ALERTS_FLAP_HOLD", str(6 * 3600)))
 
 
