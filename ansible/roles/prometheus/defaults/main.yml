@@ -60,6 +60,14 @@ prometheus_extra_jobs:
   # up with the gateway's env (llm_gateway_metrics_port in configure-pete-bot.yml), so run that play first.
   - { job: thalamus, targets: ["192.168.50.237:9091"] }
 
+# Optional jobs: { job, host, targets: [host:port] }. Each is scraped and counted, but the play does
+# not fail when one is down. The laptop is the case: PETE-AI can be off, and an off laptop is a quiet
+# state (roles/metric-alerts reads absent series as quiet, not a page). PET-1076: nvidia_gpu_exporter on
+# the RTX 5070 Ti, port 9835, firewalled to this host (192.168.50.240). It emits the same nvidia_smi_*
+# names the Cortex dashboard reads for the Linux guests.
+prometheus_optional_jobs:
+  - { job: gpu-laptop, host: pete-ai, targets: ["192.168.50.182:9835"] }
+
 # Service probes (PET-958). prometheus-blackbox-exporter, from the same Debian repository, runs on
 # loopback and Prometheus asks it to probe each target below. Every series carries probe_from=lab, the
 # side that ran the check, so a probe that cannot reach a target from AWS later reads as "unreachable
