@@ -134,7 +134,7 @@ check("self-service token paths, a named signing path, a system read and a deny 
                            ("ssh-client-signer/sign/deploy-media", ["update"]), ("sys/health", ["read"]), ("sys/generate-root*", ["deny"])))))
 REISSUE = ('path "auth/token/create/claude-ops" {\n  capabilities = ["update"]\n  required_parameters = ["explicit_max_ttl"]\n'
            '  allowed_parameters = {\n    "explicit_max_ttl" = ["2160h"]\n  }\n}\n# a comment\n'
-           'path "kv/data/handoff/claude-ops-token" {\n  capabilities = ["create", "update"]\n}')
+           'path "kv/data/services/secrets-register" {\n  capabilities = ["create", "update"]\n}')
 check("a tabled grant passes for the policy that owns the row, with parameter attributes in the stanza", ok(pol("claude-ops-reissue", REISSUE)))
 check("the snapshot policy's tabled read passes", ok(pol("vault-snapshot", P(("sys/storage/raft/snapshot", ["read"]), ("kv/data/services/vault-snapshots", ["read"])))))
 
