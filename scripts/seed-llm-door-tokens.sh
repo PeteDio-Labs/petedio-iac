@@ -89,7 +89,10 @@ for c in "${CALLERS[@]}"; do
     step "Recall's copy"
     TOK="$(printf '%s' "$GOT" | tr ',' '\n' | sed -n 's/^recall=//p')"
     [ -n "$TOK" ] || die "recall has no token after the merge."
-    printf '%s' "$TOK" | vault kv put "$RECALL_PATH" token=- >/dev/null || die "vault kv put failed for $RECALL_PATH."
+    # patch keeps ask_token, which seed-llm-caller-tokens.sh puts at the same path. put -cas=0 only creates.
+    printf '%s' "$TOK" | vault kv patch "$RECALL_PATH" token=- >/dev/null 2>&1 \
+      || printf '%s' "$TOK" | vault kv put -cas=0 "$RECALL_PATH" token=- >/dev/null \
+      || die "vault could not write $RECALL_PATH."
     [ "$(vault kv get -field=token "$RECALL_PATH")" = "$TOK" ] || die "the read-back of $RECALL_PATH does not match."
     echo "  $RECALL_PATH token: ${#TOK} characters, read back"
     unset TOK
