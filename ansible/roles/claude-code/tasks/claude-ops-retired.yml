@@ -1,0 +1,95 @@
+---
+# claude-code / removes claude-ops, the Proxmox audit token and the Remote Control units that
+# the Mac and Pete-AI hosts replaced.
+#
+# Pedro retired the always-on Claude sessions on 247 on 2026-12-22: Bella (Mac) and Otto
+# (Pete-AI) run the host steps now. What stays on 247 is the operator account's phone SSH, the
+# break-glass Vault login and `claude-vault` (tasks/operator-ssh.yml, breakglass.yml and
+# claude-vault.yml). Pedro can still sign in to Claude there by hand.
+#
+# Each block runs only while its feature is off, so a host that turns one back on is never
+# fighting this file. Deleting a file here revokes nothing at GitHub or in Proxmox: Pedro removes
+# the claude-ops GitHub App and the `claude-247@pve!audit` token separately. The Vault token of
+# claude-ops is revoked here, before its home is deleted.
+#
+# ⚠ The claude-ops home sits under a user that could plant a symlink. `state: absent` unlinks a
+# symlink instead of following it, and `user: remove` deletes the home without following links.
+
+- name: Find the claude-ops units and timers on the host
+  ansible.builtin.stat:
+    path: "/etc/systemd/system/{{ item }}"
+  loop:
+    - claude-remote-ops.service
+    - claude-remote-pm.service
+    - claude-ops-vault-renew.service
+    - claude-ops-vault-renew.timer
+  register: claude_ops_retired_units
+  when: not (claude_ops_enable | bool)
+
+- name: Stop and disable the claude-ops units and timers
+  ansible.builtin.systemd:
+    name: "{{ item.item }}"
+    state: stopped
+    enabled: false
+  loop: "{{ claude_ops_retired_units.results | default([]) | selectattr('stat.exists', 'equalto', true) | list }}"
+  loop_control:
+    label: "{{ item.item }}"
+  when: not (claude_ops_enable | bool)
+
+# Before the home goes: the token file is the only copy of the token. The token role also lets
+# it expire on its own, so a failure here (Vault sealed, token already gone) is reported and not
+# fatal. no_log keeps the token out of the run log.
+- name: Revoke the claude-ops Vault token
+  ansible.builtin.shell:
+    cmd: >-
+      test -s "{{ claude_ops_vault_token_path }}" || exit 0;
+      VAULT_ADDR="{{ claude_ops_vault_addr }}" VAULT_CACERT="{{ claude_ops_vault_ca_path }}"
+      VAULT_TOKEN="$(cat "{{ claude_ops_vault_token_path }}")"
+      vault token revoke -self
+  register: claude_ops_token_revoke
+  changed_when: claude_ops_token_revoke.rc == 0
+  failed_when: false
+  no_log: true
+  when: not (claude_ops_enable | bool)
+
+- name: Report whether the claude-ops Vault token was revoked
+  ansible.builtin.debug:
+    msg: >-
+      claude-ops Vault token revoke: rc={{ claude_ops_token_revoke.rc | default('skipped') }}.
+      A non-zero rc means the token was already gone or Vault was unreachable; it expires on its
+      own at its TTL cap.
+  when: not (claude_ops_enable | bool)
+
+- name: Remove the claude-ops units, timers, serve script and sudo grant
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: absent
+  loop:
+    - /etc/systemd/system/claude-remote-ops.service
+    - /etc/systemd/system/claude-remote-pm.service
+    - /etc/systemd/system/claude-ops-vault-renew.service
+    - /etc/systemd/system/claude-ops-vault-renew.timer
+    - "{{ claude_ops_pm_serve_bin }}"
+    - /etc/sudoers.d/claude-ops-recover
+    - /usr/local/sbin/claude-ops-recover
+  notify: Reload systemd
+  when: not (claude_ops_enable | bool)
+
+# Deletes the user's home with it: its claude.ai login, SSH keys to the nodes, GitHub App key,
+# Vault token file, and the workspace and petedio-pm clones.
+- name: Remove the claude-ops user and its home
+  ansible.builtin.user:
+    name: "{{ claude_ops_user }}"
+    state: absent
+    remove: true
+    force: true
+  when: not (claude_ops_enable | bool)
+
+- name: Remove the session user's Proxmox audit token and wrapper
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: absent
+  loop:
+    - "{{ claude_pve_conf_dir }}"
+    - "{{ claude_pve_get }}"
+  when: not (claude_pve_audit_enable | bool)

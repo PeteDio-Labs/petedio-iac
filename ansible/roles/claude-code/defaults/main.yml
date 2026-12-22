@@ -701,7 +701,6 @@ claude_operator_ssh_key_options: >-
 # The accounts whose logins DM Pedro.
 claude_operator_notify_users:
   - "{{ claude_operator_user }}"
-  - "{{ claude_ops_user }}"
 
 # --- Break-glass Vault admin for the operator (PET-714) -------------------------------------
 # tasks/breakglass.yml installs /usr/local/bin/vault-breakglass. It needs the Vault CLI from

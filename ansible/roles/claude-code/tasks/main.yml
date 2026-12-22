@@ -694,3 +694,8 @@
 # its feature is off, so turning one back on is not undone by this file.
 - name: Remove the retired push credentials of the session user
   ansible.builtin.import_tasks: push-apps-retired.yml
+
+# --- claude-ops and the Proxmox audit token, retired 2026-12-22 -------------------------------
+# Bella and Otto run the host steps. Each block removes its pieces only while its flag is off.
+- name: Remove claude-ops and the Proxmox audit token
+  ansible.builtin.import_tasks: claude-ops-retired.yml
