@@ -11,6 +11,10 @@ Wants=network-online.target
 {% if llm_gateway_lan_sources | length > 0 %}
 # The LAN allowlist loads first, and a failed load stops the gateway, so it never listens on every address unfiltered.
 Requires=llm-gateway-allow.service
+# A restart of nftables.service flushes the allowlist. The gateway stops with it and starts again only after the
+# allowlist has reloaded, so it never listens on every address unfiltered.
+After=nftables.service
+PartOf=nftables.service
 {% endif %}
 
 # In [Unit], not [Service], for the reason pete-bot.service gives: under [Service] systemd
