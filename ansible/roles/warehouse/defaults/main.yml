@@ -15,10 +15,11 @@ warehouse_kafka_port: 9092
 warehouse_kafka_retention_hours: 168
 warehouse_kafka_retention_bytes: 10737418240
 
-# The two feeds. Retention is per topic so a stuck consumer cannot fill the disk.
+# The feeds. Retention is per topic so a stuck consumer cannot fill the disk.
 warehouse_kafka_topics:
   - lab.logs
   - llm.calls
+  - lab.metrics
 
 # ClickHouse: the stable apt repository. The service listens on 127.0.0.1 only.
 warehouse_clickhouse_http_port: 8123

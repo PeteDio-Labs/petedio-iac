@@ -661,6 +661,8 @@ echo "lab_logs_oldest=$(ch 'SELECT min(ts) FROM raw.lab_logs')"
 echo "lab_logs_last_hour=$(ch 'SELECT count() FROM raw.lab_logs WHERE ts > now() - INTERVAL 1 HOUR')"
 echo "dead_letter_rows=$(ch 'SELECT count() FROM raw.dead_letter')"
 echo "llm_calls_rows=$(ch 'SELECT count() FROM raw.llm_calls')"
+echo "metrics_rows=$(ch 'SELECT count() FROM raw.metrics')"
+echo "metrics_series_last_hour=$(ch 'SELECT uniqExact(metric, host, target) FROM raw.metrics WHERE ts > now() - INTERVAL 1 HOUR')"
 echo "raw_tables=$(ch "SELECT count() FROM system.tables WHERE database = 'raw'")"
 echo "disk_bytes_lab_logs=$(ch "SELECT sum(bytes_on_disk) FROM system.parts WHERE active AND database = 'raw' AND table = 'lab_logs'")"
 S=$(date +%s%N)
