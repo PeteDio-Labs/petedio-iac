@@ -17,6 +17,10 @@ name: vault-config-apply
 on:
   workflow_dispatch:
     inputs:
+      change_id:
+        description: "CHG-NNNN this run serves, or solo. Leave empty and the run ledger lists it as unstamped"
+        required: false
+        type: string
       pet:
         description: "The PET item this run answers, for example PET-861"
         required: false
@@ -41,6 +45,16 @@ jobs:
       changes: ${{ steps.plan.outputs.changes }}
     steps:
       - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
+
+      - name: Stamp the run with its change
+        # The ledger lists a run with no change_id as unstamped (PET-1265).
+        if: inputs.change_id != ''
+        uses: ./.github/actions/run-stamp
+        with:
+          change_id: ${{ inputs.change_id }}
+          pet: ${{ inputs.pet }}
+          purpose: ${{ 'vault-config-apply' }}
+
       - uses: hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e # v4.0.1
         with:
           terraform_version: 1.16.3 # same pin as terraform.yml; bump together
@@ -61,6 +75,17 @@ jobs:
           secrets: |
             kv/data/iac/minio access_key | AWS_ACCESS_KEY_ID ;
             kv/data/iac/minio secret_key | AWS_SECRET_ACCESS_KEY
+
+      - name: Stamp what the run holds
+        # The ledger lists a run with no change_id as unstamped (PET-1265).
+        if: inputs.change_id != ''
+        uses: ./.github/actions/run-stamp
+        with:
+          change_id: ${{ inputs.change_id }}
+          pet: ${{ inputs.pet }}
+          purpose: ${{ 'vault-config-apply' }}
+          phase: credential
+
       - name: Plan and run the guard
         id: plan
         run: scripts/vault-config-ci.sh plan
@@ -82,6 +107,16 @@ jobs:
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
+
+      - name: Stamp the run with its change
+        # The ledger lists a run with no change_id as unstamped (PET-1265).
+        if: inputs.change_id != ''
+        uses: ./.github/actions/run-stamp
+        with:
+          change_id: ${{ inputs.change_id }}
+          pet: ${{ inputs.pet }}
+          purpose: ${{ 'vault-config-apply' }}
+
       - uses: hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e # v4.0.1
         with:
           terraform_version: 1.16.3
@@ -102,6 +137,17 @@ jobs:
           secrets: |
             kv/data/iac/minio access_key | AWS_ACCESS_KEY_ID ;
             kv/data/iac/minio secret_key | AWS_SECRET_ACCESS_KEY
+
+      - name: Stamp what the run holds
+        # The ledger lists a run with no change_id as unstamped (PET-1265).
+        if: inputs.change_id != ''
+        uses: ./.github/actions/run-stamp
+        with:
+          change_id: ${{ inputs.change_id }}
+          pet: ${{ inputs.pet }}
+          purpose: ${{ 'vault-config-apply' }}
+          phase: credential
+
       - name: Re-plan, check the digest and apply
         env:
           EXPECT_DIGEST: ${{ needs.plan.outputs.digest }}
