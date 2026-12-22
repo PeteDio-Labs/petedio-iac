@@ -1,0 +1,129 @@
+---
+- name: Install Python's venv module
+  ansible.builtin.apt:
+    name:
+      - python3
+      - python3-venv
+      - python3-pip
+    state: present
+    update_cache: true
+    cache_valid_time: 3600
+
+- name: Create the whisper group
+  ansible.builtin.group:
+    name: "{{ whisper_group }}"
+    system: true
+
+- name: Create the whisper user
+  ansible.builtin.user:
+    name: "{{ whisper_user }}"
+    group: "{{ whisper_group }}"
+    system: true
+    shell: /usr/sbin/nologin
+    home: "{{ whisper_home }}"
+    create_home: false
+
+# Root owns the directory, the server and the env file, so a compromised service cannot replace its own code.
+- name: Create the whisper directory
+  ansible.builtin.file:
+    path: "{{ whisper_home }}"
+    state: directory
+    owner: root
+    group: "{{ whisper_group }}"
+    mode: "0755"
+
+- name: Create the model cache
+  ansible.builtin.file:
+    path: "{{ whisper_home }}/models"
+    state: directory
+    owner: "{{ whisper_user }}"
+    group: "{{ whisper_group }}"
+    mode: "0750"
+
+- name: Install the pinned packages in a venv
+  ansible.builtin.pip:
+    name: "{{ whisper_pip_packages }}"
+    virtualenv: "{{ whisper_home }}/venv"
+    virtualenv_command: python3 -m venv
+  notify: Restart whisper
+
+- name: Install the server
+  ansible.builtin.copy:
+    src: server.py
+    dest: "{{ whisper_home }}/server.py"
+    owner: root
+    group: "{{ whisper_group }}"
+    mode: "0644"
+  notify: Restart whisper
+
+- name: Install the environment file
+  ansible.builtin.template:
+    src: whisper.env.j2
+    dest: "{{ whisper_home }}/whisper.env"
+    owner: root
+    group: "{{ whisper_group }}"
+    mode: "0640"
+  no_log: true
+  notify: Restart whisper
+
+- name: Install the systemd unit
+  ansible.builtin.template:
+    src: whisper.service.j2
+    dest: /etc/systemd/system/whisper.service
+    owner: root
+    group: root
+    mode: "0644"
+  notify: Restart whisper
+
+# The first start downloads the model, which can take minutes, so fetch it before the unit starts and
+# fail here, with the real error, if the host cannot reach the model host.
+- name: Download the model into the cache
+  ansible.builtin.command:
+    argv:
+      - "{{ whisper_home }}/venv/bin/python"
+      - -c
+      - "from faster_whisper import download_model; print(download_model('{{ whisper_model }}', cache_dir='{{ whisper_home }}/models'))"
+    creates: "{{ whisper_home }}/models/.downloaded-{{ whisper_model }}"
+  become_user: "{{ whisper_user }}"
+  register: whisper_download
+  changed_when: whisper_download.rc == 0 and whisper_download.stdout | length > 0
+
+- name: Mark the model downloaded
+  ansible.builtin.file:
+    path: "{{ whisper_home }}/models/.downloaded-{{ whisper_model }}"
+    state: touch
+    owner: "{{ whisper_user }}"
+    group: "{{ whisper_group }}"
+    mode: "0640"
+    modification_time: preserve
+    access_time: preserve
+  when: whisper_download is changed
+
+- name: Enable and start whisper
+  ansible.builtin.systemd_service:
+    name: whisper
+    enabled: true
+    state: started
+    daemon_reload: true
+
+- name: Restart whisper now when its files changed, so the check below sees the new process
+  ansible.builtin.meta: flush_handlers
+
+# ⚠ /health answers 503 until the model is loaded, so this proves the model and not only the process (PET-590).
+- name: Wait for whisper to answer with its model loaded
+  ansible.builtin.uri:
+    url: "http://127.0.0.1:{{ whisper_port }}{{ whisper_health_path }}"
+    return_content: true
+  register: whisper_health
+  retries: 30
+  delay: 5
+  until: whisper_health.status is defined and whisper_health.status == 200
+  when: not ansible_check_mode
+
+- name: Assert every health flag is true
+  ansible.builtin.assert:
+    that:
+      - whisper_health.json[item] | default(false) | bool
+    fail_msg: "whisper /health flag {{ item }} is not true: {{ whisper_health.json | default({}) }}"
+  loop: "{{ whisper_health_flags }}"
+  when: not ansible_check_mode

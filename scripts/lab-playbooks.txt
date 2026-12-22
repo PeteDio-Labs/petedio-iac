@@ -70,3 +70,6 @@ ollama/configure-automata-hunt-246.yml
 services/configure-warehouse.yml
 # GPU temperature, VRAM and power from CT 246 as node-exporter textfile metrics (PET-1076).
 ollama/configure-gpu-metrics-246.yml
+# Whisper speech-to-text on CT 246, CPU (PET-1084). It runs after configure-ollama-246.yml opens the port on the allowlist. It places no credential.
+ollama/configure-whisper-246.yml
+ollama/configure-ollama-246.yml
