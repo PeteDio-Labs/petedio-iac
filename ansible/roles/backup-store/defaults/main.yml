@@ -127,9 +127,14 @@ backup_store_jobs:
     # the only lever is leaving it out. Only put a VMID here when losing it entirely is
     # acceptable, and say why:
     #
+    #   247 claude-247 — a weekly stop job instead (PET-1241, claude_247_weekly in
+    #     environments/homelab/backup.tf). It holds vault-breakglass and the phone SSH, and its
+    #     rootfs is a raw file on the `local` directory store, which cannot snapshot, so any
+    #     job stops it. A weekly stop ends a Remote Control session once a week, not nightly.
+    #     It is left out here, not unprotected, and the patch gate allows it 192 h.
     #   244 plex-remote — backed up by the weekly job plex-remote-weekly instead (MED-11,
     #     environments/homelab/backup.tf). It is left out here, not unprotected. Leaving it
-    #     off this list lets the play below reset the live exclude list to its old value and put
+    #     off this list lets the play below reset the live exclude list to 247 alone and put
     #     244 back in the nightly stop, which is what happened on 2026-11-15.
     #   223 vault — a stop-mode backup restarts Vault. With KMS auto-unseal (docs/runbooks/
     #     vault-kms-seal.md) it reopens in seconds, but a nightly restart is still a nightly
@@ -146,12 +151,7 @@ backup_store_jobs:
     #     configure-decoy-gw.yml. Nine more stop-mode guests would push the job past
     #     max_minutes below and fail backups-pve03.
     #
-    # 247 claude-247 is in the nightly job since PET-1241. It holds vault-breakglass and the
-    # phone SSH, and its newest archive was about 100 days old, which made the patch gate
-    # refuse the rest batch. The job stays in stop mode: 247's rootfs is a raw file on
-    # the `local` directory store (`local:247/vm-247-disk-0.raw`), which cannot snapshot, and the mode is
-    # per job. The nightly stop ends a Remote Control session in flight at 02:45.
-    exclude: [210, 211, 212, 213, 214, 215, 216, 217, 218, 223, 244, 249]
+    exclude: [210, 211, 212, 213, 214, 215, 216, 217, 218, 223, 244, 247, 249]
     # The longest the job may run, in minutes. Uptime Kuma silences pve03's guests from
     # 02:40 to 03:40 (uptime_kuma_maintenances in roles/uptime-kuma, PET-635). The
     # 06:00 backup-health run fails when a run took longer than this, which leaves a

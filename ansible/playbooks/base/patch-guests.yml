@@ -40,9 +40,9 @@
     # Guests the node's backup job does not cover. 223 (Vault) has its own snapshot job. 249 (staging)
     # is excluded from the nightly job and rebuilt from git (roles/backup-store/defaults/main.yml).
     security_patch_no_backup_ok_vmids: [223, 249]
-    # 244 has its own weekly job (Sunday 04:00, backup.tf), so a 30 hour limit always refuses it
+    # 244 (Sunday 04:00) and 247 (Sunday 05:00) have their own weekly jobs (backup.tf), so a 30 hour limit always refuses it
     # by midweek. Eight days covers one missed run's drift.
-    security_patch_backup_max_age_overrides: ["244:192"]
+    security_patch_backup_max_age_overrides: ["244:192", "247:192"]
 
   tasks:
     - name: List running guests on this node
