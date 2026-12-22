@@ -455,8 +455,9 @@
             (llm_gateway_proposal_tokens | default('') | trim | length == 0) or
             (lab_agent_search_token | default('') | trim | length > 0)
         fail_msg: >-
-          llm_gateway_proposal_tokens needs lab-agent's search token (kv/services/lab-agent-search). llm_gateway_proposal_tokens must be empty, or one name=token pair with a token of 32 or more characters
-          that differs from the ask token. Seed it with scripts/seed-llm-proposal-token.sh, then deploy again.
+          llm_gateway_proposal_tokens must be empty, or one name=token pair with a token of 32 or more
+          characters that differs from the ask token. It also needs lab-agent's search token
+          (kv/services/lab-agent-search). Seed it with scripts/seed-llm-proposal-token.sh, then deploy again.
       no_log: true
 
     - name: Assert llm-gateway's caller tokens are well formed, long and distinct
