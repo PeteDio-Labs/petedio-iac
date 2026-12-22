@@ -147,14 +147,7 @@ vault_audit_watch_known_addresses: []
 #     from: "2026-12-19T05:00:00Z"
 #     until: "2026-12-19T07:00:00Z"
 # The Mac gets such a token from scripts/mint-root-change-token.sh, never the raw root token.
-vault_audit_watch_root_changes:
-  # The Mac runs scripts/seed-llm-feeds.sh once. It reaches Vault through pete-pi's tailnet route.
-  # Remove this entry when the seed is done.
-  - chg: CHG-0013
-    pet: PET-1255
-    addr: 192.168.50.4
-    from: "2026-12-22T20:00:00Z"
-    until: "2026-12-23T00:00:00Z"
+vault_audit_watch_root_changes: []
 
 # A Loki read that fails this many runs in a row pages once (page mode only).
 vault_audit_watch_read_failures_before_page: 3
