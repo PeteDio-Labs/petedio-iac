@@ -522,6 +522,11 @@ resource "vault_policy" "search_cd" {
       capabilities = ["read"]
     }
 
+    # Recall's bearer for the gateway's /v1/ask, which the reranker calls (CHG-0031, PET-1023).
+    path "kv/data/services/search-thalamus-ask" {
+      capabilities = ["read"]
+    }
+
     path "${vault_mount.ssh_client_signer.path}/sign/${vault_ssh_secret_backend_role.search_deploy.name}" {
       capabilities = ["update"]
     }

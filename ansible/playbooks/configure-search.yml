@@ -85,6 +85,10 @@
     # Recall embedding straight from Ollama. 237 lets only 246 reach this port (llm_gateway_lan_sources).
     search_thalamus_url: "http://192.168.50.237:3100"
     search_thalamus_token: ""
+    # The reranker's bearer for the gateway's /v1/ask (kv/services/search-thalamus-ask field token, written by
+    # scripts/seed-llm-caller-tokens.sh recall). Blank leaves search with no reranker.
+    search_thalamus_ask_token: ""
+    search_rerank_lane: "3060ti"
 
   pre_tasks:
     - name: Assert the bind is a real address
@@ -108,6 +112,7 @@
           - search_plane_api_key is match('\\A[A-Za-z0-9_-]*\\Z')
           - search_hippocampus_token is match('\\A[A-Za-z0-9_-]*\\Z')
           - search_thalamus_token is match('\\A[A-Za-z0-9_.~+/-]*\\Z')
+          - search_thalamus_ask_token is match('\\A[A-Za-z0-9_.~+/-]*\\Z')
         fail_msg: >-
           Missing or malformed secret extra-vars. Run scripts/deploy-search.sh, which
           resolves them from Vault (kv/services/search and
@@ -315,6 +320,10 @@
         SEARCH_DATA_DIR: "{{ search_data }}"
         OLLAMA_URL: "{{ search_ollama_url }}"
         EMBED_MODEL: "{{ search_embed_model }}"
+        # Blank when there is no token: search then skips the rerank scoring.
+        THALAMUS_URL: "{{ search_thalamus_url if search_thalamus_ask_token | length > 0 else '' }}"
+        THALAMUS_ASK_TOKEN: "{{ search_thalamus_ask_token }}"
+        RERANK_LANE: "{{ search_rerank_lane }}"
       register: search_eval
       changed_when: false
       failed_when: false
