@@ -130,6 +130,11 @@ check("the mac-code-ide policy (mac-steps.tf, PET-1060) passes the protected app
       ok(pol("mac-code-ide", P(("kv" + "/data/coding-interview/deploy-key", ["read"])), actions=("create",))))
 check("the mac-llm-gateway-coder policy (mac-steps.tf, PET-1082) passes the protected apply",
       ok(pol("mac-llm-gateway-coder", P(("kv" + "/data/services/llm-gateway-coder", ["read"]), ("kv" + "/metadata/services/llm-gateway-coder", ["read"])), actions=("create",))))
+check("the otto-pete-ai policy (otto.tf, PET-1228) passes the protected apply",
+      ok(pol("otto-pete-ai", P(("kv" + "/data/services/llm-gateway-coder", ["read"]), ("kv" + "/metadata/services/llm-gateway-coder", ["read"]),
+                               ("kv" + "/data/callers/internal/llm-gateway-shared", ["read"]), ("kv" + "/metadata/callers/internal/llm-gateway-shared", ["read"])), actions=("create",))))
+check("a policy that adds kv/admin to the otto-pete-ai reads is refused",
+      no(pol("otto-pete-ai", P(("kv" + "/data/services/llm-gateway-coder", ["read"]), ("kv" + "/data/admin/probe", ["read"])), actions=("create",))))
 check("a new policy passes", ok(pol("new-thing", P(("kv" + "/data/services/new-thing", ["read"])), actions=("create",))))
 check("self-service token paths, a named signing path, a system read and a deny pass",
       ok(pol("media-ci", P(("auth/token/renew-self", ["update"]), ("auth/token/lookup-self", ["read"]),
