@@ -3,7 +3,7 @@
 # pve02 and pve03 each carry a hand-made job (02:30 and 02:45 Eastern). pve01 joined the
 # cluster on 2026-10-23 (PET-528) with no job, so CT 246 has no backup. This declares the
 # pve01 job as config. It does not import the other two: they run in different modes and
-# the pve03 job excludes 247, so declaring them is a separate change.
+# the pve03 job covers 247 (PET-1241), so declaring them is a separate change.
 #
 # Mode is snapshot because ollama-246 sits on pve01's `local-lvm` (LVM thin), which
 # snapshots. A directory store would need `stop` (vault/Systems/backups-and-vzdump-modes.md).
@@ -36,7 +36,7 @@ resource "proxmox_backup_job" "pve01" {
 
 # plex-remote (244) backs up weekly, keeping two copies (MED-11, Pedro's decision 2026-11-15).
 #
-# pve03's hand-made 02:45 job covers every guest except 247, so 244 was in it nightly.
+# pve03's hand-made 02:45 job covers every guest except 247 until PET-1241, so 244 was in it nightly.
 # backup/configure-backup-plex-remote.yml adds 244 to that job's exclude list. This job takes its place.
 #
 # Mode is stop. 244's rootfs sits on pve03's `local` directory store, which cannot snapshot, so a

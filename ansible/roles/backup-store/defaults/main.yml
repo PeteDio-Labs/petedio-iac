@@ -127,14 +127,9 @@ backup_store_jobs:
     # the only lever is leaving it out. Only put a VMID here when losing it entirely is
     # acceptable, and say why:
     #
-    #   247 claude-247 — rebuilt end to end by claude.tf + the Claude Code role. Its repos
-    #     are clones of GitHub main and its one unique file (~/.claude/.credentials.json)
-    #     is recovered by an interactive /login that no restore avoids. Against that, the
-    #     nightly stop kills whatever Remote Control session is in flight, which is the
-    #     single thing the host exists to provide (PET-396, PET-403).
     #   244 plex-remote — backed up by the weekly job plex-remote-weekly instead (MED-11,
     #     environments/homelab/backup.tf). It is left out here, not unprotected. Leaving it
-    #     off this list lets the play below reset the live exclude list to 247 alone and put
+    #     off this list lets the play below reset the live exclude list to its old value and put
     #     244 back in the nightly stop, which is what happened on 2026-11-15.
     #   223 vault — a stop-mode backup restarts Vault. With KMS auto-unseal (docs/runbooks/
     #     vault-kms-seal.md) it reopens in seconds, but a nightly restart is still a nightly
@@ -150,7 +145,11 @@ backup_store_jobs:
     #     containers that run nothing but sshd, rebuilt by villain-decoys.tf and
     #     configure-decoy-gw.yml. Nine more stop-mode guests would push the job past
     #     max_minutes below and fail backups-pve03.
-    exclude: [210, 211, 212, 213, 214, 215, 216, 217, 218, 223, 244, 247, 249]
+    #
+    # 247 claude-247 is in the nightly job since PET-1241. It holds vault-breakglass and the
+    # phone SSH, and its newest archive was about 100 days old, which made the patch gate
+    # refuse the rest batch. The nightly stop ends a Remote Control session in flight at 02:45.
+    exclude: [210, 211, 212, 213, 214, 215, 216, 217, 218, 223, 244, 249]
     # The longest the job may run, in minutes. Uptime Kuma silences pve03's guests from
     # 02:40 to 03:40 (uptime_kuma_maintenances in roles/uptime-kuma, PET-635). The
     # 06:00 backup-health run fails when a run took longer than this, which leaves a
