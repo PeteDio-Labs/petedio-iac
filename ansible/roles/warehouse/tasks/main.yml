@@ -1,7 +1,7 @@
 ---
 # warehouse role (PET-1203). Kafka (KRaft, one node) and ClickHouse on LXC 254. Both listen on
-# 127.0.0.1. The health check at the end fails unless ClickHouse answers and both topics exist.
-
+# 127.0.0.1; Kafka also has a SCRAM-only LAN listener for emitters on other hosts. The health check at the
+# end fails unless ClickHouse answers and every topic exists.
 - name: Install packages
   ansible.builtin.apt:
     name:

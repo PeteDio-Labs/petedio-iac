@@ -60,7 +60,13 @@ fi
 export VAULT_TOKEN
 vault token lookup >/dev/null 2>&1 || die "the Vault token is invalid, or Vault is sealed. Run scripts/pet-secrets doctor."
 # The path must hold the gateway's bearer: a failed read is not proof of absence, so the script stops.
-vault kv get -field=ask_token "$GW_PATH" >/dev/null 2>&1 || die "$GW_PATH has no readable ask_token. Run scripts/seed-llm-gateway.sh first."
+# One read of the whole path: a failed read stops here, so it can never look like an absent password
+# and rotate it.
+SNAPSHOT="$(vault kv get -format=json "$GW_PATH" 2>/dev/null)" || die "cannot read $GW_PATH. Run scripts/seed-llm-gateway.sh first, or check the token."
+field(){ SNAPSHOT="$SNAPSHOT" python3 -c '
+import json, os, sys
+print((json.loads(os.environ["SNAPSHOT"])["data"]["data"] or {}).get(sys.argv[1], ""))' "$1"; }
+[ -n "$(field ask_token)" ] || die "$GW_PATH has no ask_token. Run scripts/seed-llm-gateway.sh first."
 echo "  $GW_PATH: ask_token present"
 
 step "The broker"
@@ -72,7 +78,7 @@ echo "  ACL for thalamus: present"
 step "The password"
 PW=""
 if [ "$ROTATE" = 0 ]; then
-  PW="$(vault kv get -field="$FIELD" "$GW_PATH" 2>/dev/null || true)"
+  PW="$(field "$FIELD")"
 fi
 if [ -z "$PW" ]; then
   PW="$(python3 -c 'import secrets, string; print("".join(secrets.choice(string.ascii_letters + string.digits) for _ in range(40)))')"
@@ -90,7 +96,7 @@ step "The broker credential"
 # The password travels on stdin into a root-only file on 254, which the trap removes. It is in no argv.
 printf 'SCRAM-SHA-512=password=%s\n' "$PW" | pve03 "pct exec $CT -- bash -c 'umask 077; f=\$(mktemp); trap \"rm -f \$f\" EXIT; cat >\$f; /opt/kafka/bin/kafka-configs.sh --bootstrap-server 127.0.0.1:9092 --alter --add-config-file \$f --entity-type users --entity-name thalamus'" \
   || die "kafka-configs failed on $CT. Rerun this script."
-unset PW
+unset PW SNAPSHOT
 pve03 "pct exec $CT -- /opt/kafka/bin/kafka-configs.sh --bootstrap-server 127.0.0.1:9092 --describe --entity-type users --entity-name thalamus" </dev/null \
   | grep -q 'SCRAM-SHA-512=iterations' || die "the broker does not list a SCRAM credential for thalamus."
 echo "  thalamus: SCRAM-SHA-512 credential present"
