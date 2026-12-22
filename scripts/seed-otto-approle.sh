@@ -86,9 +86,7 @@ otto "powershell -NoProfile -Command \"if (Test-Path \\\"\$env:USERPROFILE/$OTTO
   || die "ssh to $OTTO_SSH failed or the iac clone lacks scripts/windows/vault-read.ps1. Set OTTO_SSH, or have Otto pull main."
 
 step "Checking what the laptop holds"
-HAVE=0
 if otto "powershell -NoProfile -Command \"if ((Test-Path \\\"\$env:USERPROFILE/$OTTO_SECRETS_DIR/otto.role_id\\\") -or (Test-Path \\\"\$env:USERPROFILE/$OTTO_SECRETS_DIR/otto.secret_id\\\")) { exit 0 } else { exit 1 }\"" >/dev/null 2>&1; then
-  HAVE=1
   if OUT="$(proof)"; then
     printf '%s\n' "$OUT"
     if [ "$ROTATE" -eq 0 ]; then echo "The laptop already logs in as $ROLE. Nothing changed."; exit 0; fi
