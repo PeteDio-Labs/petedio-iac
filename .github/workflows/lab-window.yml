@@ -89,6 +89,16 @@ jobs:
             python3 scripts/lab-window.py plan --cron "$SCHEDULE" | tee -a "$GITHUB_OUTPUT"
           fi
 
+      - name: Stamp the window with its standing change
+        # A window is standing work under CHG-0001 / PET-1032 (PET-1266), so its stamp is fixed here.
+        if: steps.plan.outputs.batch != 'none'
+        uses: ./.github/actions/run-stamp
+        with:
+          change_id: CHG-0001
+          pet: PET-1032
+          purpose: ${{ format('lab-window {0}', steps.plan.outputs.batch) }}
+          source: standing
+
       - name: Say when no window is due
         if: steps.plan.outputs.batch == 'none'
         run: echo "No window is due now (a schedule entry for the other DST hour, or a dispatch outside its slot). Nothing ran."
@@ -112,6 +122,17 @@ jobs:
           ignoreNotFound: true
           secrets: |
             kv/data/services/secrets-register notify_bearer_token | NOTIFY_TOKEN
+
+      - name: Stamp what the window holds
+        # A window is standing work under CHG-0001 / PET-1032 (PET-1266), so its stamp is fixed here.
+        if: steps.plan.outputs.batch != 'none'
+        uses: ./.github/actions/run-stamp
+        with:
+          change_id: CHG-0001
+          pet: PET-1032
+          purpose: ${{ format('lab-window {0}', steps.plan.outputs.batch) }}
+          source: standing
+          phase: credential
 
       - name: Refuse a window that started after its Kuma window could cover it
         if: steps.plan.outputs.batch != 'none' && steps.plan.outputs.late == 'true'
