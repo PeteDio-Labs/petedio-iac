@@ -3,3 +3,13 @@
 # playbooks/access/configure-ssh-ca-deploy-hosts.yml, which writes the same file through the node.
 # deploy-metrics is the Vault SSH role that .github/workflows/deploy-*.yml signs per run (vault-config/deploy-hosts.tf).
 ssh_ca_root_extra_principals: [deploy-metrics]
+
+# A declared root window for one host step (PET-1060, roles/vault-audit-watch/defaults/main.yml holds the
+# rules). The role's default stays empty, and its test keeps it so. Remove this entry when the step is done.
+# The Mac runs scripts/seed-llm-feeds.sh once. It reaches Vault through pete-pi's tailnet route.
+vault_audit_watch_root_changes:
+  - chg: CHG-0013
+    pet: PET-1255
+    addr: 192.168.50.4
+    from: "2026-12-22T20:00:00Z"
+    until: "2026-12-23T00:00:00Z"
