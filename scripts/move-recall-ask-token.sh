@@ -11,8 +11,9 @@
 #
 # Usage:
 #   VAULT_ALLOW_KEYCHAIN_ROOT=1 ./scripts/move-recall-ask-token.sh
-#     reads the root token from the macOS Keychain and mints a 10-minute child tagged CHG-0013 PET-1255, the
-#     window ansible/inventory/host_vars/metrics-240.yml declares. It revokes the child when it ends.
+#     reads the root token from the macOS Keychain and mints a 10-minute child tagged CHG-0013 PET-1255. It
+#     revokes the child when it ends. No root window is declared, so vault-audit-watch pages the run as a
+#     privileged write. That page is expected.
 #   VAULT_TOKEN=<tagged token> ./scripts/move-recall-ask-token.sh
 set -euo pipefail
 set +x
@@ -20,7 +21,7 @@ umask 077
 
 case "${1:-}" in
   "") ;;
-  -h|--help) sed -n '2,17p' "$0"; exit 0 ;;
+  -h|--help) sed -n '2,18p' "$0"; exit 0 ;;
   *) printf 'unknown argument: %s\n' "$1" >&2; exit 2 ;;
 esac
 
