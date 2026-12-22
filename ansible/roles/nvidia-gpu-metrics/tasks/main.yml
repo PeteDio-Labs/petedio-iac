@@ -35,11 +35,14 @@
 - name: Apply the systemd reload before enabling the timer
   ansible.builtin.meta: flush_handlers
 
+# A check run does not write the units, so systemd cannot find the timer and the task would fail the check.
+# The apply run enables it, and the read-back below proves the writer ran.
 - name: Enable the timer
   ansible.builtin.systemd:
     name: nvidia-gpu-metrics.timer
     enabled: true
     state: started
+  when: not ansible_check_mode
 
 # One run now, so a failed read fails the deploy and the series exist before the first alert evaluation.
 - name: Run the writer once
@@ -48,7 +51,9 @@
     NVIDIA_GPU_METRICS_OUT: "{{ nvidia_gpu_metrics_textfile_dir }}/nvidia_smi.prom"
   register: nvidia_gpu_metrics_first
   changed_when: false
+  when: not ansible_check_mode
 
 - name: Report what the writer read
   ansible.builtin.debug:
     msg: "{{ nvidia_gpu_metrics_first.stdout_lines }}"
+  when: not ansible_check_mode
