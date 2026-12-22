@@ -88,7 +88,7 @@ class Crowd(Exception):
     def __init__(self, ts, page=PAGE_SIZE):
         Exception.__init__(self, "%d or more lines share one timestamp (a page holds fewer when the lines are very large)" % page)
         self.ts = ts
-MAX_DM = 1900
+MAX_DM = 1800  # the hub refuses a longer message (/v1/post), and a refused page pins the window: every later run fails
 EVENT_CHUNK = 200  # findings per Loki push
 EVENT_BYTES = 512 * 1024  # and bytes per push; Loki refuses a push over 4 MB
 EVENT_FIELD = 400  # characters kept of one field of a finding
