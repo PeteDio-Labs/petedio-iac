@@ -22,3 +22,22 @@ resource "vault_policy" "mac_code_ide" {
     }
   EOT
 }
+
+# `mac-llm-gateway` reads kv/services/llm-gateway (data and metadata), so the Mac can prove a gateway route without a root
+# change token (PET-1082, CHG-0002, Pedro's pick on 2026-12-21). The path holds the ask token, the coder bearer, the door
+# tokens and the gateway's Vault login, so a token with this policy reads all of them. It has no write, list or other path.
+# scripts/mint-mac-step-token.sh gateway mints a short-lived token with it.
+resource "vault_policy" "mac_llm_gateway" {
+  name = "mac-llm-gateway"
+
+  allow_overwrite = false
+
+  policy = <<-EOT
+    path "kv/data/services/llm-gateway" {
+      capabilities = ["read"]
+    }
+    path "kv/metadata/services/llm-gateway" {
+      capabilities = ["read"]
+    }
+  EOT
+}
