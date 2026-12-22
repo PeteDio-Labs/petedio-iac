@@ -68,6 +68,7 @@ locals {
     ollama_pve03 = module.ollama_pve03.vm_id
     hippocampus  = module.hippocampus.vm_id
     warehouse    = module.warehouse.vm_id
+    n8n          = module.n8n.vm_id
     # Lab Villains decoys (PET-954) join through pool_decoy_members below.
   } : {}
 

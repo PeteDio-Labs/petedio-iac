@@ -1,0 +1,24 @@
+# Managed by Ansible (roles/n8n).
+[Unit]
+Description=n8n
+After=docker.service network-online.target
+Requires=docker.service
+Wants=network-online.target
+
+[Service]
+ExecStartPre=-/usr/bin/docker rm -f n8n
+# Plain HTTP on the LAN, so the secure-cookie requirement is off. No public route.
+ExecStart=/usr/bin/docker run --rm --name n8n -p {{ n8n_port }}:5678 \
+  -v {{ n8n_home }}/data:/home/node/.n8n \
+  -e N8N_SECURE_COOKIE=false \
+  -e N8N_DIAGNOSTICS_ENABLED=false \
+  -e N8N_VERSION_NOTIFICATIONS_ENABLED=false \
+  -e GENERIC_TIMEZONE={{ n8n_timezone }} \
+  {{ n8n_image }}
+ExecStop=/usr/bin/docker stop n8n
+Restart=on-failure
+RestartSec=10
+TimeoutStartSec=600
+
+[Install]
+WantedBy=multi-user.target
