@@ -37,9 +37,9 @@
            'want': _want,
            'target': item.declared | combine(_want),
            'undeclared': (_declared_entry | length == 0) | bool,
-           'leave_as_is': _leave_as_is | bool,
+           'leave_as_is': _leave_as_is,
            'needs_set': ((item.declared | combine(_want)) != item.declared) | bool,
-           'extra': [] if _leave_as_is | bool else (item.declared.keys() | list) | difference(_want.keys() | list),
+           'extra': [] if _leave_as_is else (item.declared.keys() | list) | difference(_want.keys() | list),
            'restart_pending': _restart_pending | bool,
          }] }}
   vars:
@@ -51,8 +51,8 @@
     # flag: an empty entry reads as undeclared and fails the play, which is right for
     # a forgotten container and wrong for one that must gain nothing (runner-write-250
     # has no features and must not gain nesting or a reboot).
-    _leave_as_is: "{{ _declared_entry.leave_as_is | default(false) | bool }}"
-    _want: "{{ {} if _leave_as_is | bool else _declared_entry }}"
+    _leave_as_is: "{{ _declared_entry.leave_as_is | default(false) }}"
+    _want: "{{ {} if _leave_as_is else _declared_entry }}"
     # Only the flags the reporter can actually observe at runtime. Comparing the
     # running state against a flag with no runtime marker would report a restart
     # as pending forever, and a permanent failure is one you learn to ignore.
