@@ -75,17 +75,16 @@
   notify: Restart kafka
   when: not ansible_check_mode
 
+# The LXC has no sudo and the kafka user has no login shell, so runuser starts each command as kafka.
 # The cluster ID is generated once and kept in meta.properties, so a rerun never reformats the log.
 - name: Format the Kafka log directory once
   ansible.builtin.shell: |
     set -o pipefail
-    id=$({{ warehouse_kafka_home }}/bin/kafka-storage.sh random-uuid)
-    {{ warehouse_kafka_home }}/bin/kafka-storage.sh format --standalone -t "$id" -c {{ warehouse_kafka_home }}/config/server.properties
+    id=$(runuser -u kafka -- {{ warehouse_kafka_home }}/bin/kafka-storage.sh random-uuid)
+    runuser -u kafka -- {{ warehouse_kafka_home }}/bin/kafka-storage.sh format --standalone -t "$id" -c {{ warehouse_kafka_home }}/config/server.properties
   args:
     executable: /bin/bash
     creates: "{{ warehouse_kafka_data }}/meta.properties"
-  become: true
-  become_user: kafka
   when: not ansible_check_mode
 
 - name: Write the Kafka unit
