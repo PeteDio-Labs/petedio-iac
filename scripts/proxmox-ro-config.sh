@@ -17,7 +17,7 @@
 #
 # Token resolution (first set wins; the token is NEVER printed):
 #   $PROXMOX_RO_TOKEN                          full 'user@realm!tokenid=secret'
-#   else Vault kv/services/agent-loop          field proxmox_ro_token
+#   else Vault kv/services/agent-loop          field proxmox_ro_token (path deleted by PET-890)
 #
 # CA: $PROXMOX_CA_FILE, default environments/homelab/proxmox-ca.crt. The script pins it with
 # --cacert and fails closed when it is missing (PET-541; scripts/export-proxmox-ca.sh writes it).
