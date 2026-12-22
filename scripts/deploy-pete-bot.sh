@@ -176,6 +176,8 @@ LLM_TOKEN="$(field ask_token 2>/dev/null || true)"
 # Optional (llm-gateway#5): the gateway's Vault login. Both present turns its hosted Anthropic lanes on.
 # Optional (thalamus#16): per-caller bearers for the model doors, `name=token,...`. Absent leaves the doors off.
 LLM_DOOR_TOKENS="$(field door_tokens 2>/dev/null || true)"
+# Optional (thalamus#11, PET-1080): per-caller bearers for /v1/ask and the other service routes, `name=token,...`.
+LLM_CALLER_TOKENS="$(field caller_tokens 2>/dev/null || true)"
 LLM_VAULT_ROLE_ID="$(field vault_role_id 2>/dev/null || true)"
 LLM_VAULT_SECRET_ID="$(field vault_secret_id 2>/dev/null || true)"
 # Optional (PET-1082): the Qwen Code CLI's bearer for POST /v1/chat/completions, on its own path so a laptop-side token reads it
@@ -311,7 +313,7 @@ LAB_PVE_ID="$LAB_PVE_ID" LAB_PVE_SECRET="$LAB_PVE_SECRET" LAB_PVE_ENDPOINT="$LAB
 LAB_PVE_CA="$LAB_PVE_CA" LAB_PLANE_TOKEN="$LAB_PLANE_TOKEN" LAB_SEARCH_TOKEN="$LAB_SEARCH_TOKEN" LAB_HIPPOCAMPUS_TOKEN="$LAB_HIPPOCAMPUS_TOKEN" LAB_HIPPOCAMPUS_TIDY_TOKEN="$LAB_HIPPOCAMPUS_TIDY_TOKEN" \
 LAB_MTRACE_TOKEN="$LAB_MTRACE_TOKEN" LAB_BAZARR_KEY="$LAB_BAZARR_KEY" \
 PB_CODEX_REVIEW_BEARER="$PB_CODEX_REVIEW_BEARER" PB_WINDOWS_TOKEN="$PB_WINDOWS_TOKEN" PB_SYNAPSE_BOT_TOKEN="$PB_SYNAPSE_BOT_TOKEN" \
-LLM_CODER_TOKEN="$LLM_CODER_TOKEN" LLM_TOKEN="$LLM_TOKEN" LLM_DOOR_TOKENS="$LLM_DOOR_TOKENS" LLM_BIN="$LLM_BIN" LLM_VAULT_ROLE_ID="$LLM_VAULT_ROLE_ID" LLM_VAULT_SECRET_ID="$LLM_VAULT_SECRET_ID" \
+LLM_CODER_TOKEN="$LLM_CODER_TOKEN" LLM_TOKEN="$LLM_TOKEN" LLM_DOOR_TOKENS="$LLM_DOOR_TOKENS" LLM_CALLER_TOKENS="$LLM_CALLER_TOKENS" LLM_BIN="$LLM_BIN" LLM_VAULT_ROLE_ID="$LLM_VAULT_ROLE_ID" LLM_VAULT_SECRET_ID="$LLM_VAULT_SECRET_ID" \
 DOCTOR_TOKEN="$DOCTOR_TOKEN" DOCTOR_TRACERR_TOKEN="$DOCTOR_TRACERR_TOKEN" DOCTOR_BIN="$DOCTOR_BIN" \
 python3 -c '
 import json, os
@@ -353,6 +355,7 @@ json.dump({
     "llm_gateway_coder_tokens":      ("qwen-code=" + os.environ["LLM_CODER_TOKEN"]) if os.environ.get("LLM_CODER_TOKEN") else "",
     "llm_gateway_binary_src":        os.environ["LLM_BIN"] if os.environ.get("LLM_TOKEN") else "",
     "llm_gateway_door_tokens":       os.environ.get("LLM_DOOR_TOKENS", "") if os.environ.get("LLM_TOKEN") else "",
+    "llm_gateway_caller_tokens":     os.environ.get("LLM_CALLER_TOKENS", "") if os.environ.get("LLM_TOKEN") else "",
     "llm_gateway_vault_role_id":     os.environ.get("LLM_VAULT_ROLE_ID", ""),
     "llm_gateway_vault_secret_id":   os.environ.get("LLM_VAULT_SECRET_ID", ""),
     "media_doctor_token":            os.environ.get("DOCTOR_TOKEN", ""),
