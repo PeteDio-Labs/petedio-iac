@@ -280,6 +280,9 @@
     # The lab MCP's bearer for the embedding and Whisper doors (PET-1077), from kv/services/llm-gateway-mcp-lab token through the
     # deploy. It must also appear in llm_gateway_door_tokens as mcp-lab. Empty leaves embed and transcribe out of the lab MCP.
     lab_agent_llm_door_token: ""
+    # name=token pairs for POST /v1/ask, /v1/chat, /v1/batch and /v1/mode (thalamus#11, PET-1080), from kv/services/llm-gateway
+    # caller_tokens. Empty leaves the shared ask token as the only bearer.
+    llm_gateway_caller_tokens: ""
     # The audit pushes straight to Loki, so shipping does not depend on Alloy's journal filter on 237.
     llm_gateway_loki_url: http://192.168.50.240:3100/loki/api/v1/push
     # The model doors (thalamus#16, PET-1075): /v1/embeddings, one lane on the GTX 1660 SUPER's :11435 server, which already
@@ -428,6 +431,37 @@
           differ from each other and from the ask token, and the gateway must be installed. Seed it with
           scripts/seed-llm-door-tokens.sh, then deploy again.
       no_log: true
+
+    - name: Assert llm-gateway's caller tokens are well formed, long and distinct
+      ansible.builtin.assert:
+        that:
+          - (llm_gateway_caller_tokens | default('') | trim | length == 0) or (llm_gateway_ready | bool)
+          - >-
+            (llm_gateway_caller_tokens | default('') | trim | length == 0) or
+            (llm_gateway_caller_tokens | trim | regex_search(
+            '^([a-z0-9][a-z0-9-]{0,39}=[A-Za-z0-9_.~+/-]{32,})'
+            '(,[a-z0-9][a-z0-9-]{0,39}=[A-Za-z0-9_.~+/-]{32,})*$')) is not none
+          - >-
+            (llm_gateway_caller_tokens | default('') | trim | length == 0) or
+            (llm_gateway_caller_tokens | trim | split(',')
+            | map('regex_replace', '^[^=]*=', '') | list | unique | length)
+            == (llm_gateway_caller_tokens | trim | split(',') | length)
+          - >-
+            (llm_gateway_caller_tokens | default('') | trim | length == 0) or
+            (llm_gateway_caller_tokens | trim | split(',')
+            | map('regex_replace', '^[^=]*=', '') | list
+            | intersect([llm_gateway_ask_token | default('')]
+            + (llm_gateway_door_tokens | default('') | trim | split(',') | map('regex_replace', '^[^=]*=', '') | select | list)) | length) == 0
+          - >-
+            (llm_gateway_caller_tokens | default('') | trim | length == 0) or
+            (llm_gateway_caller_tokens | trim | split(',')
+            | map('regex_replace', '=.*$', '') | list | unique | length)
+            == (llm_gateway_caller_tokens | trim | split(',') | length)
+        fail_msg: >-
+          llm_gateway_caller_tokens must be empty, or name=token pairs with tokens of 32 or more characters that
+          differ from each other and from the ask token, and the gateway must be installed. Seed it with
+          scripts/seed-llm-caller-tokens.sh, then deploy again.
+      no_log: false  # the conditions name variables, never values, so a failure message can print
 
     # ⚠ HALF A LOGIN IS A SEED THAT STOPPED HALFWAY, AND IT WOULD SWITCH THE LANES OFF WITHOUT A WORD.
     - name: Assert llm-gateway's Vault login is whole or absent

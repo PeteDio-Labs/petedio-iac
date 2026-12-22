@@ -59,7 +59,7 @@ on:
         type: string
         default: ""
       args:
-        description: "villain_strike: optional seed=N to replay a pick. lab_probe: key=value pairs, for example: unit=lab-agent since=2026-11-07T08:12:00 until=2026-11-07T08:16:00 mode=callers"
+        description: "playbook_check and playbook_apply of base/patch-guests.yml: batch=apps, batch=platform or batch=plex (an apply needs one; a whole-fleet apply does not fit the 28-minute job). villain_strike: optional seed=N to replay a pick. lab_probe: key=value pairs, for example: unit=lab-agent since=2026-11-07T08:12:00 until=2026-11-07T08:16:00 mode=callers"
         required: false
         type: string
         default: ""
@@ -200,7 +200,7 @@ jobs:
         env:
           ACTION: ${{ inputs.action }}
           TARGET: ${{ inputs.target }}
-          ARGS: ${{ inputs.action == 'villain_strike' && inputs.args || '' }}
+          ARGS: ${{ (inputs.action == 'villain_strike' || inputs.action == 'playbook_apply') && inputs.args || '' }}
           # A strike's hold reads this every 30 seconds. It cannot change during the job, so to end a
           # hold early, cancel the run: the steps below stop the play and put the decoys back.
           VILLAINS_SWITCH_SNAPSHOT: ${{ vars.VILLAINS_ENABLED }}

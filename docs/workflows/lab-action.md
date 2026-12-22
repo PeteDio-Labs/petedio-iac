@@ -10,7 +10,7 @@ Source: `.github/workflows/lab-action.yml`
 | **Vault** | Role `lab-action-read`, bound to ref, event and this file (`vault-config/auth.tf`). |
 | **Secrets** | None in Actions. |
 | **Gates** | <br>• Only `playbook_apply` waits on `lab-write` (Pedro approves; `main` only).<br>• A playbook must be listed in `scripts/lab-playbooks.txt` and pass `scripts/lab-playbook-guard.py`, which refuses an unmarked `check_mode: false` task.<br>• The `run` job checks first; the `apply` job runs the same commit.<br>• The log is public: status and counts only, key-shaped strings masked, no `--diff` to Ansible.<br>• No concurrency group, so a newer dispatch never cancels an older read. |
-| **Run it** | `gh workflow run lab-action.yml --ref main -f action=lab_verify -f pet=PET-<n>`, then read the run log. For `playbook_apply`, post the run link and Pedro taps approve. |
+| **Run it** | `gh workflow run lab-action.yml --ref main -f action=lab_verify -f pet=PET-<n>`, then read the run log. For `playbook_apply`, post the run link and Pedro taps approve. An apply of `base/patch-guests.yml` needs `-f args=batch=apps`, `batch=platform` or `batch=plex` (the batches in `scripts/lab-window-batches.txt`, with the backup gate), because every guest at once does not fit the job's 28 minutes; a check may run on all guests. |
 
 A check cannot see `command` and `shell` tasks, because Ansible skips them in check mode. Read the check's skipped count, not only its changed count, before you approve an apply.
 

@@ -22,6 +22,8 @@ HERE = Path(__file__).resolve().parent
 BATCHES = HERE / "lab-window-batches.txt"
 ET = ZoneInfo("America/New_York")
 PATCH_BATCHES = ("apps", "platform", "plex")
+# `rest` is never a window slot. A person runs it with a lab-write tap: playbook_apply base/patch-guests.yml batch=rest.
+MANUAL_BATCHES = ("rest",)
 # (weekday Mon=0, hour, minute, batch). The workflow fires at both UTC hours that can mean this
 # ET time, so winter and summer both match, and plan() drops the wrong one. A run more than 20 minutes away from a slot is `none`.
 SLOTS = [(5, 4, 30, "apps"), (5, 5, 0, "platform"), (0, 4, 30, "plex")]
@@ -45,7 +47,7 @@ def read_batches(path=BATCHES):
         if len(parts) != 3 or not parts[1].isdigit():
             raise Refused(f"malformed batches line: {raw!r}")
         batch, vmid, name = parts[0], int(parts[1]), parts[2]
-        if batch not in PATCH_BATCHES + ("skip",):
+        if batch not in PATCH_BATCHES + MANUAL_BATCHES + ("skip",):
             raise Refused(f"unknown batch {batch!r} on line: {raw!r}")
         if vmid in seen:
             raise Refused(f"vmid {vmid} is on two lines")
@@ -123,8 +125,8 @@ def plan_slot(now, slot):
 
 
 def vmids(batch, rows):
-    if batch not in PATCH_BATCHES:
-        raise Refused(f"'{batch}' is not a batch ({', '.join(PATCH_BATCHES)})")
+    if batch not in PATCH_BATCHES + MANUAL_BATCHES:
+        raise Refused(f"'{batch}' is not a batch ({', '.join(PATCH_BATCHES + MANUAL_BATCHES)})")
     only = [str(v) for b, v, _ in rows if b == batch]
     known = [str(v) for _, v, _ in rows]
     return ",".join(only), ",".join(known)
