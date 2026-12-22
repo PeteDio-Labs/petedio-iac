@@ -1,7 +1,7 @@
 ---
 # warehouse role (PET-1203). Kafka (KRaft, one node) and ClickHouse on LXC 254. Both listen on
-# 127.0.0.1. The health check at the end fails unless ClickHouse answers and both topics exist.
-
+# 127.0.0.1; Kafka also has a SCRAM-only LAN listener for emitters on other hosts. The health check at the
+# end fails unless ClickHouse answers and every topic exists.
 - name: Install packages
   ansible.builtin.apt:
     name:
@@ -153,6 +153,37 @@
     --add-config retention.ms={{ warehouse_kafka_retention_hours * 3600000 }}
   loop: "{{ warehouse_kafka_topics }}"
   changed_when: false
+  when: not ansible_check_mode
+
+# --add changes nothing when the ACL is there already.
+- name: Allow each LAN emitter to write its topic
+  ansible.builtin.command: >-
+    {{ warehouse_kafka_home }}/bin/kafka-acls.sh --bootstrap-server {{ warehouse_kafka_listen }}:{{ warehouse_kafka_port }}
+    --add --allow-principal User:{{ item.user }} --operation Write --operation Describe --topic {{ item.topic }}
+  loop: "{{ warehouse_kafka_emitters }}"
+  changed_when: false
+  when: not ansible_check_mode
+
+- name: Wait for the Kafka LAN listener
+  ansible.builtin.wait_for:
+    host: "{{ warehouse_kafka_lan_address }}"
+    port: "{{ warehouse_kafka_lan_port }}"
+    timeout: 60
+  when: not ansible_check_mode
+
+- name: List the Kafka ACLs
+  ansible.builtin.command: >-
+    {{ warehouse_kafka_home }}/bin/kafka-acls.sh --bootstrap-server {{ warehouse_kafka_listen }}:{{ warehouse_kafka_port }} --list
+  register: warehouse_kafka_acls
+  changed_when: false
+  when: not ansible_check_mode
+
+- name: Require an ACL for every LAN emitter
+  ansible.builtin.assert:
+    that:
+      - "'principal=User:' ~ item.user ~ ',' in warehouse_kafka_acls.stdout"
+    fail_msg: "no ACL names {{ item.user }}: {{ warehouse_kafka_acls.stdout }}"
+  loop: "{{ warehouse_kafka_emitters }}"
   when: not ansible_check_mode
 
 # ---- ClickHouse ------------------------------------------------------------------------------
