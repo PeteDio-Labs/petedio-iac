@@ -7,9 +7,11 @@
 # alone. scripts/deploy-code-ide-251.sh reads that file when VAULT_TOKEN is unset.
 #
 #   bash scripts/mint-mac-step-token.sh code-ide [ttl]     # ttl defaults to 2h, at most 8h
-#   bash scripts/mint-mac-step-token.sh --check            # read only: is the saved token exactly mac-code-ide, with a ttl
+#   bash scripts/mint-mac-step-token.sh gateway [ttl]      # a gateway proof: reads kv/services/llm-gateway
+#   bash scripts/mint-mac-step-token.sh --check [step]     # read only: is the saved token exactly that step's policy, with a ttl
 #
 # Steps: code-ide -> policy mac-code-ide (read kv/coding-interview/deploy-key).
+#        gateway  -> policy mac-llm-gateway-coder (read kv/services/llm-gateway-coder, data and metadata).
 # FAILS CLOSED. It exits non-zero unless the saved token looks up with exactly the one policy
 # (plus default) and a ttl, and it prints what it checked.
 set -uo pipefail
@@ -36,12 +38,20 @@ check() {
     || die "the saved token is not exactly policy $want with a ttl of 1 to $max seconds"
 }
 
-if [ "${1:-}" = "--check" ]; then check mac-code-ide 28800; exit 0; fi
+if [ "${1:-}" = "--check" ]; then
+  case "${2:-code-ide}" in
+    code-ide) check mac-code-ide 28800 ;;
+    gateway) check mac-llm-gateway-coder 28800 ;;
+    *) die "usage: $0 --check [code-ide|gateway]" ;;
+  esac
+  exit 0
+fi
 
 step="${1:-}"; ttl="${2:-2h}"
 case "$step" in
   code-ide) policy="mac-code-ide" ;;
-  *) die "usage: $0 code-ide [ttl] | --check" ;;
+  gateway) policy="mac-llm-gateway-coder" ;;
+  *) die "usage: $0 code-ide|gateway [ttl] | --check [code-ide|gateway]" ;;
 esac
 # ttl is Nh or Nm. Check the digits first, then convert to minutes and hold it to 480 (eight hours).
 printf '%s' "${ttl%[hm]}" | grep -Eq '^[1-9][0-9]{0,3}$' || die "ttl must be a positive whole number, got '$ttl'"

@@ -22,3 +22,22 @@ resource "vault_policy" "mac_code_ide" {
     }
   EOT
 }
+
+# `mac-llm-gateway-coder` reads kv/services/llm-gateway-coder (data and metadata), so the Mac can prove the gateway's coder
+# route without a root change token (PET-1082, CHG-0002, Pedro's pick on 2026-12-21). That path holds the Qwen Code CLI's
+# bearer and nothing else. It has no write, list or other path, and it does not reach kv/services/llm-gateway, which holds
+# the ask token and the gateway's Vault login. scripts/mint-mac-step-token.sh gateway mints a short-lived token with it.
+resource "vault_policy" "mac_llm_gateway_coder" {
+  name = "mac-llm-gateway-coder"
+
+  allow_overwrite = false
+
+  policy = <<-EOT
+    path "kv/data/services/llm-gateway-coder" {
+      capabilities = ["read"]
+    }
+    path "kv/metadata/services/llm-gateway-coder" {
+      capabilities = ["read"]
+    }
+  EOT
+}

@@ -242,6 +242,8 @@ class T(unittest.TestCase):
         def cd(*paths, name="pete-bot-cd", caps='"read"'):
             return pol("".join(stanza(x, caps) for x in paths), name=name, action="update")
         self.assertEqual(cd(KV + "data/services/pete-bot", KV + "data/services/llm-gateway"), 0)
+        self.assertEqual(cd(KV + "data/services/llm-gateway-coder"), 0)                       # the coder bearer, its own path (PET-1082)
+        self.assertEqual(cd(KV + "data/services/llm-gateway-coder", caps='"read","update"'), 1)  # read only
         self.assertEqual(cd("ssh-client-signer/sign/deploy-pete-bot", caps='"update"'), 0)
         self.assertEqual(cd(KV + "data/services/synapse-bot"), 0)                            # the Synapse bot token (CHG-0014)
         self.assertEqual(cd(KV + "data/services/synapse-bot", caps='"read","update"'), 1)  # read only
