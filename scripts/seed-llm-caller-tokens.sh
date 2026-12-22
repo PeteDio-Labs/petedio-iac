@@ -7,6 +7,8 @@
 #   kv/services/llm-gateway   caller_tokens   name=token pairs, comma-separated, one per caller
 # It adds the callers you name and keeps every caller already there. A caller that exists keeps its
 # token unless you pass --rotate. It never prints a token. It keeps door_tokens and ask_token as they are.
+# The caller `recall` also gets its own path, kv/services/search-thalamus-ask (field `token`), so Recall's deploy
+# can read that one bearer and no other caller's (PET-1023).
 #
 # THE ORDER
 #   1. scripts/seed-llm-gateway.sh has created kv/services/llm-gateway (this script refuses without it).
@@ -28,7 +30,7 @@ CALLERS=()
 for arg in "$@"; do
   case "$arg" in
     --rotate) ROTATE=1 ;;
-    -h|--help) sed -n '2,21p' "$0"; exit 0 ;;
+    -h|--help) sed -n '2,24p' "$0"; exit 0 ;;
     -*) printf 'unknown argument: %s\n' "$arg" >&2; exit 2 ;;
     *) CALLERS+=("$arg") ;;
   esac
@@ -41,6 +43,7 @@ done
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
 GW_PATH="kv/services/llm-gateway"
+RECALL_ASK_PATH="kv/services/search-thalamus-ask"
 VAULT_TOKEN_KEYCHAIN_ITEM="${VAULT_TOKEN_KEYCHAIN_ITEM:-vault-root-token}"
 export VAULT_ADDR="${VAULT_ADDR:-https://192.168.50.223:8200}"
 export VAULT_CACERT="${VAULT_CACERT:-$REPO_ROOT/environments/homelab/vault-ca.crt}"
@@ -89,6 +92,17 @@ GOT="$(vault kv get -field=caller_tokens "$GW_PATH")" || die "the read-back of c
 vault kv get -field=ask_token "$GW_PATH" >/dev/null || die "ask_token is gone from $GW_PATH after the patch."
 echo "  caller_tokens: $(printf '%s' "$GOT" | tr ',' '\n' | wc -l | tr -d ' ') callers, read back; ask_token still present"
 
+for c in "${CALLERS[@]}"; do
+  if [ "$c" = recall ]; then
+    step "Recall's copy"
+    TOK="$(printf '%s' "$GOT" | tr ',' '\n' | sed -n 's/^recall=//p')"
+    [ -n "$TOK" ] || die "recall has no token after the merge."
+    printf '%s' "$TOK" | vault kv put "$RECALL_ASK_PATH" token=- >/dev/null || die "vault kv put failed for $RECALL_ASK_PATH."
+    [ "$(vault kv get -field=token "$RECALL_ASK_PATH")" = "$TOK" ] || die "the read-back of $RECALL_ASK_PATH does not match."
+    echo "  $RECALL_ASK_PATH token: ${#TOK} characters, read back"
+    unset TOK
+  fi
+done
 unset NEW GOT EXISTING TAKEN ASK SNAP
 echo
 echo "Next: deploy pete-bot so the gateway reads caller_tokens, then move each caller to its own token."
