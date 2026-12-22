@@ -23,6 +23,13 @@ scrape_configs:
     static_configs:
       - targets: {{ j.targets | to_json }}
 {% endfor %}
+{% for j in prometheus_optional_jobs %}
+
+  - job_name: {{ j.job }}
+    static_configs:
+      - targets: {{ j.targets | to_json }}
+        labels: { host: "{{ j.host }}" }
+{% endfor %}
 
   # Service probes (PET-958). The exporter on loopback does the probing; each target's url becomes
   # the instance label, and the module and labels come from prometheus_blackbox_targets.

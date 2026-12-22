@@ -221,6 +221,15 @@ jobs:
         working-directory: environments/authentik
         run: terraform validate
 
+      # environments/collector is the standby log collector (PET-1029). Same credential-free validate.
+      - name: Init collector root (no backend)
+        working-directory: environments/collector
+        run: terraform init -input=false -backend=false
+
+      - name: Validate collector root
+        working-directory: environments/collector
+        run: terraform validate
+
       # environments/docs is the AWS root of the docs site, built from modules/portfolio-site. Nothing else in CI
       # loads that module, so validate it here, with dummy variable values. The functions
       # test renders the CloudFront functions the module ships and runs them under node.

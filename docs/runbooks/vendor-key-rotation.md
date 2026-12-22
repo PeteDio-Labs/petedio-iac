@@ -25,7 +25,6 @@ For a token the lab mints for itself, see [secret-rotation.md](secret-rotation.m
 | `kv/services/keys-cloudflare` | Cloudflare dashboard, API Tokens | Access: Service Tokens, Edit | `scripts/seed-keys-cloudflare.sh` |
 | `kv/services/cloudflare-logs` | Cloudflare dashboard, API Tokens | Account, Access: Audit Logs, Read | `scripts/seed-cloudflare-logs.sh --rotate` |
 | `kv/services/mcp-portal-sync` | Cloudflare dashboard, API Tokens | Account, MCP Portals, Edit | `scripts/seed-mcp-portal-sync.sh --rotate` |
-| `kv/services/failover-dns` | Cloudflare dashboard, API Tokens | Zone, DNS, Edit on `pdlab.dev` only | `scripts/seed-failover-dns.sh --rotate` |
 | `kv/services/anthropic` | Anthropic Console, the lab workspace | One API key | `scripts/seed-llm-gateway-anthropic.sh --key-only` |
 | `kv/iac/proxmox` | Proxmox UI, Datacenter, Permissions, API Tokens | The Terraform token | `scripts/vault-seed.sh` |
 | `kv/services/claude-ops-github`, `claude-code-push`, `claude-vault-push`, `codex-review-app`, `staging-app`, `tracker-app` | GitHub, the App's settings page, Private keys | The App's own permissions | The matching `scripts/seed-*-app*.sh` |
