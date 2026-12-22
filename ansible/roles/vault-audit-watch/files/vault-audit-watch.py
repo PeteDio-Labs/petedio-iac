@@ -831,8 +831,12 @@ def finding_key(f):
     """What makes two findings the same one for the repeat window: the rule, caller, operation, path and address.
 
     An `unparsed` finding names how many lines did not parse. Two lines and four lines are the same
-    problem, so the count stays out of its key."""
-    path = re.sub(r"\d+", "N", f.get("path", "")) if f.get("rule") == "unparsed" else f.get("path", "")
+    problem, but ten times as many is a different one: unparsed lines are unchecked by definition, so a
+    flood means the shipper broke or someone is hiding writes. The key holds the count's order of
+    magnitude, not the count."""
+    path = f.get("path", "")
+    if f.get("rule") == "unparsed":
+        path = re.sub(r"\d+", lambda m: "N10^%d" % (len(m.group(0).lstrip("0")) - 1), path)
     return hashlib.sha256(("%s|%s|%s|%s|%s|%s" % (f.get("rule"), f.get("caller", ""), f.get("op", ""), path,
                                                   f.get("addr", ""), f.get("scope_id", ""))).encode()).hexdigest()[:20]
 
