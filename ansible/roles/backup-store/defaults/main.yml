@@ -127,11 +127,11 @@ backup_store_jobs:
     # the only lever is leaving it out. Only put a VMID here when losing it entirely is
     # acceptable, and say why:
     #
-    #   247 claude-247 — rebuilt end to end by claude.tf + the Claude Code role. Its repos
-    #     are clones of GitHub main and its one unique file (~/.claude/.credentials.json)
-    #     is recovered by an interactive /login that no restore avoids. Against that, the
-    #     nightly stop kills whatever Remote Control session is in flight, which is the
-    #     single thing the host exists to provide (PET-396, PET-403).
+    #   247 claude-247 — a weekly stop job instead (PET-1241, claude_247_weekly in
+    #     environments/homelab/backup.tf). It holds vault-breakglass and the phone SSH, and its
+    #     rootfs is a raw file on the `local` directory store, which cannot snapshot, so any
+    #     job stops it. A weekly stop ends a Remote Control session once a week, not nightly.
+    #     It is left out here, not unprotected, and the patch gate allows it 192 h.
     #   244 plex-remote — backed up by the weekly job plex-remote-weekly instead (MED-11,
     #     environments/homelab/backup.tf). It is left out here, not unprotected. Leaving it
     #     off this list lets the play below reset the live exclude list to 247 alone and put
@@ -150,14 +150,15 @@ backup_store_jobs:
     #     containers that run nothing but sshd, rebuilt by villain-decoys.tf and
     #     configure-decoy-gw.yml. Nine more stop-mode guests would push the job past
     #     max_minutes below and fail backups-pve03.
+    #
     exclude: [210, 211, 212, 213, 214, 215, 216, 217, 218, 223, 244, 247, 249]
     # The longest the job may run, in minutes. Uptime Kuma silences pve03's guests from
-    # 02:40 to 03:15 (uptime_kuma_maintenances in roles/uptime-kuma, PET-635). The
+    # 02:40 to 03:40 (uptime_kuma_maintenances in roles/uptime-kuma, PET-635). The
     # 06:00 backup-health run fails when a run took longer than this, which leaves a
-    # 5-minute margin before the window's end. The warning comes the morning after a
+    # 10-minute margin before the window's end. The warning comes the morning after a
     # run that grew into the margin, not during the run. To widen the window, change
     # both values. A job without this key is not timed.
-    max_minutes: 25
+    max_minutes: 50
 
 # --------------------------------------------------------- backup-health ----
 # A daily check on each node that the night's archives landed on the share (PET-529).
