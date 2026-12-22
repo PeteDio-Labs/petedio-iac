@@ -503,6 +503,11 @@ resource "vault_policy" "search_cd" {
       capabilities = ["read"]
     }
 
+    # Recall's bearer for the gateway's embeddings door (thalamus#16).
+    path "kv/data/services/search-thalamus" {
+      capabilities = ["read"]
+    }
+
     path "${vault_mount.ssh_client_signer.path}/sign/${vault_ssh_secret_backend_role.search_deploy.name}" {
       capabilities = ["update"]
     }

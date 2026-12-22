@@ -78,6 +78,11 @@
     # that caller the private `pedro` notes.
     search_hippocampus_url: "http://192.168.50.253:8530"
     search_hippocampus_token: ""
+    # Embed through Thalamus (thalamus#16, PET-1075). The token is the `recall` door caller
+    # (kv/services/search-thalamus field token, written by scripts/seed-llm-door-tokens.sh). Blank keeps
+    # Recall embedding straight from Ollama. 237 lets only 246 reach this port (llm_gateway_lan_sources).
+    search_thalamus_url: "http://192.168.50.237:3100"
+    search_thalamus_token: ""
 
   pre_tasks:
     - name: Assert the bind is a real address
@@ -100,6 +105,7 @@
           - search_caller_tokens.values() | reject('match', '\\A[A-Za-z0-9_-]+\\Z') | list | length == 0
           - search_plane_api_key is match('\\A[A-Za-z0-9_-]*\\Z')
           - search_hippocampus_token is match('\\A[A-Za-z0-9_-]*\\Z')
+          - search_thalamus_token is match('\\A[A-Za-z0-9_.~+/-]*\\Z')
         fail_msg: >-
           Missing or malformed secret extra-vars. Run scripts/deploy-search.sh, which
           resolves them from Vault (kv/services/search and
