@@ -10,7 +10,8 @@
 # The API has no authentication. It binds every interface so the bot host can query it, and an
 # nftables table (prometheus-allowlist) admits only loopback, this host's own address and
 # prometheus_query_sources. Pedro chose "bot host only" on 2026-12-06 for lab-agent's read-only
-# query_metrics tool. Add a source here only on his word.
+# query_metrics tool. On 2026-12-22 he also allowed warehouse-254, for the Medulla rollup feed
+# (PET-1254). Add a source here only on his word.
 
 prometheus_retention: 90d
 prometheus_listen: "0.0.0.0:9090"
@@ -20,6 +21,7 @@ prometheus_port: 9090
 # Addresses that may query the API from the LAN: pete-bot and lab-agent on 237.
 prometheus_query_sources:
   - 192.168.50.237
+  - 192.168.50.254
 prometheus_scrape_interval: 30s
 
 # Every host that runs roles/node-exporter, by the address the metrics host reaches. Addresses

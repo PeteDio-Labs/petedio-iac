@@ -1,0 +1,15 @@
+---
+# services/configure-n8n.yml: n8n: triggers the GPU proposal flow on LXC 224 (PET-1272). Everything is in roles/n8n.
+#
+# ORDER, ONCE: terraform apply creates the container, playbooks/proxmox/configure-lxc-features.yml
+# sets its features, the operator restarts it, then run this play.
+# The health check at the end of the role fails until n8n answers ok.
+#
+#   ansible-playbook playbooks/services/configure-n8n.yml [--check --diff]
+
+- name: Configure n8n (LXC 224)
+  hosts: n8n
+  become: true
+
+  roles:
+    - n8n

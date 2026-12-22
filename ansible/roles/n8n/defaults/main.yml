@@ -1,0 +1,9 @@
+---
+# n8n role defaults (PET-1272). n8n is third-party Node software, so it runs from its published image.
+n8n_home: /opt/n8n
+n8n_port: 5678
+# The npm `stable` tag on 2026-12-22. Bump by hand: an upgrade migrates the database, and there is no downgrade.
+n8n_image: docker.io/n8nio/n8n:2.49.9
+# The image runs as `node`, uid 1000, and writes its database and encryption key under /home/node/.n8n.
+n8n_data_uid: 1000
+n8n_timezone: America/New_York

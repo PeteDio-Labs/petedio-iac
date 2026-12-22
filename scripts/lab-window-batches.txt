@@ -12,7 +12,7 @@
 # Add a pve01 job and move it to `apps` to patch it here. Also never patched: the runners (232, 233, 250) run the window itself, 237 carries the
 # failure message. The Lab Villains decoys (210 to 218) are strike targets. All of these are `skip`.
 #
-# rest     never a window slot. 237, 247 and 248 hold sessions, and 251 to 254 joined after the windows were built.
+# rest     never a window slot. 237, 247 and 248 hold sessions, and 224 and 251 to 254 joined after the windows were built.
 #          A person runs them with a lab-write tap: playbook_apply base/patch-guests.yml with args batch=rest.
 #          A guest that runs and is on no line here fails every batch before it patches, so add each new guest.
 apps     101  seerr
@@ -53,3 +53,4 @@ skip     215  decoy-dc-215
 skip     216  decoy-dc-216
 skip     217  decoy-dc-217
 skip     218  decoy-dc-218
+rest     224  n8n-224
