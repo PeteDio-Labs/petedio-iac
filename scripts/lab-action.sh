@@ -73,15 +73,15 @@ case "$ACTION" in
     # so an apply of this playbook needs a batch. A check may still run on every guest. Any other playbook takes no argument.
     if [ "$TARGET" = base/patch-guests.yml ]; then
       if [ -n "$PROBE_ARGS" ]; then
-        [[ "$PROBE_ARGS" =~ ^batch=(apps|platform|plex)$ ]] \
-          || { echo "REFUSED: base/patch-guests.yml takes batch=apps, batch=platform or batch=plex." >&2; exit 2; }
+        [[ "$PROBE_ARGS" =~ ^batch=(apps|platform|plex|rest)$ ]] \
+          || { echo "REFUSED: base/patch-guests.yml takes batch=apps, platform, plex or rest." >&2; exit 2; }
         WINDOW_VARS="$(python3 "$REPO_ROOT/scripts/lab-window.py" vmids "${BASH_REMATCH[1]}")" || exit 2
         LAB_PATCH_ONLY="$(sed -n 's/^ONLY=//p' <<<"$WINDOW_VARS")"
         LAB_PATCH_KNOWN="$(sed -n 's/^KNOWN=//p' <<<"$WINDOW_VARS")"
         [ -n "$LAB_PATCH_ONLY" ] && [ -n "$LAB_PATCH_KNOWN" ] || { echo "REFUSED: batch '${BASH_REMATCH[1]}' resolved to no guests." >&2; exit 2; }
         export LAB_PATCH_ONLY LAB_PATCH_KNOWN
       elif [ "$ACTION" = playbook_apply ]; then
-        echo "REFUSED: an apply of base/patch-guests.yml needs batch=apps, batch=platform or batch=plex; every guest at once does not fit the 28-minute job." >&2
+        echo "REFUSED: an apply of base/patch-guests.yml needs batch=apps, platform, plex or rest; every guest at once does not fit the 28-minute job." >&2
         exit 2
       fi
     elif [ -n "$PROBE_ARGS" ]; then

@@ -102,7 +102,7 @@ clean scripts/lab-action.sh playbook_apply base/patch-guests.yml "batch=vault" >
 clean scripts/lab-action.sh playbook_apply base/patch-guests.yml "batch=apps;id" >/dev/null 2>&1; check "a batch with more than the name is refused" "$?" 2
 clean scripts/lab-action.sh playbook_check base/patch-guests.yml "x=1" >/dev/null 2>&1; check "a check with a bad argument is refused" "$?" 2
 clean scripts/lab-action.sh playbook_apply base/configure-timezone.yml "batch=apps" >/dev/null 2>&1; check "another playbook takes no argument" "$?" 2
-for b in apps platform plex; do
+for b in apps platform plex rest; do
   OUT="$(clean scripts/lab-action.sh playbook_apply base/patch-guests.yml "batch=$b" 2>&1)"; check "an apply of batch $b passes the checks and reaches the Vault check" "$(grep -c 'VAULT_ADDR is not set' <<<"$OUT")" 1
 done
 OUT="$(clean scripts/lab-action.sh playbook_check base/patch-guests.yml 2>&1)"; check "a check of every guest still runs" "$(grep -c 'VAULT_ADDR is not set' <<<"$OUT")" 1
