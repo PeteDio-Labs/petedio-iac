@@ -14,8 +14,8 @@ import { join } from "node:path";
 import { $ } from "bun";
 
 const ORG = "PeteDio-Labs";
-const FIRST = 225;
-const MAX = 5;
+const FIRST = 226;
+const MAX = 4;
 const NODE = "192.168.50.10"; // pve03
 const root = join(import.meta.dir, "..");
 

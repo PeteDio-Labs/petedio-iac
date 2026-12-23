@@ -79,7 +79,6 @@ lxc_features_declared:
   "119": { nesting: "1", keyctl: "1" }   # authentik — Docker LXC
   "221": { nesting: "1", keyctl: "1" }   # minio-221 — the Terraform state backend
   "223": { nesting: "1", keyctl: "1" }   # vault-223
-  "225": { nesting: "1", keyctl: "1" }   # ci-worker-225 — Docker; exists only when ci_worker_count covers it
   "226": { nesting: "1", keyctl: "1" }   # ci-worker-226 — Docker; exists only when ci_worker_count covers it
   "227": { nesting: "1", keyctl: "1" }   # ci-worker-227 — Docker; exists only when ci_worker_count covers it
   "228": { nesting: "1", keyctl: "1" }   # ci-worker-228 — Docker; exists only when ci_worker_count covers it

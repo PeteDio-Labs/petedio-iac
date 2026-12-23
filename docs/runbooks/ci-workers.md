@@ -1,13 +1,13 @@
 # Bulk CI workers (PET-692)
 
-You change one number, from 0 to 5: the default of `ci_worker_count` in
+You change one number, from 0 to 4: the default of `ci_worker_count` in
 `environments/homelab/ci-workers.tf`.
-Each worker is an LXC on pve03 (VMIDs 225 to 229, 2 cores, 2 GiB, 20 GiB) with the labels of
+Each worker is an LXC on pve03 (VMIDs 226 to 229, 2 cores, 2 GiB, 20 GiB) with the labels of
 runner-232 and runner-233.
 
 ## Before the first scale-up
 
-1. Check that `192.168.50.225` to `.229` answer nothing and sit outside the DHCP pool.
+1. Check that `192.168.50.226` to `.229` answer nothing and sit outside the DHCP pool.
 2. Check free memory and `local` disk on pve03. Each worker takes up to 2 GiB and 20 GiB.
 
 ## Scale up

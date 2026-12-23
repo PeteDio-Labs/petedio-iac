@@ -1,4 +1,4 @@
-# ci-worker-225..229: bulk x64 CI runners (PET-692). The one number is the default of
+# ci-worker-226..229: bulk x64 CI runners (PET-692). The one number is the default of
 # `ci_worker_count` below. 0 declares nothing, so merging this file creates no guest.
 #
 # Raising the count creates containers on merge. Lowering it destroys containers, which
@@ -13,20 +13,20 @@
 # mints, exactly as on 232 and 233.
 
 variable "ci_worker_count" {
-  description = "Number of bulk CI runners, 0 to 5. scripts/runner-fleet.ts reads this default."
+  description = "Number of bulk CI runners, 0 to 4. scripts/runner-fleet.ts reads this default."
   type        = number
   default     = 0
 
   validation {
-    # VMIDs stop at .229, so a larger count would run into VMID 230.
-    condition     = var.ci_worker_count >= 0 && var.ci_worker_count <= 5 && floor(var.ci_worker_count) == var.ci_worker_count
-    error_message = "ci_worker_count must be a whole number from 0 to 5."
+    # VMIDs stop at .229, and 225 is Barrier, so a larger count would run into VMID 230.
+    condition     = var.ci_worker_count >= 0 && var.ci_worker_count <= 4 && floor(var.ci_worker_count) == var.ci_worker_count
+    error_message = "ci_worker_count must be a whole number from 0 to 4."
   }
 }
 
 locals {
   # VMID = last octet.
-  ci_workers = { for i in range(var.ci_worker_count) : "ci-worker-${225 + i}" => 225 + i }
+  ci_workers = { for i in range(var.ci_worker_count) : "ci-worker-${226 + i}" => 226 + i }
 }
 
 module "ci_worker" {
