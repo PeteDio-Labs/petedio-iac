@@ -153,5 +153,5 @@
     HF_HOME: "{{ whisper_home }}/models"
   register: whisper_selftest
   changed_when: false
-  failed_when: whisper_selftest.rc != 0 or 'selftest: transcribed' not in whisper_selftest.stdout
+  failed_when: "whisper_selftest.rc != 0 or 'selftest: transcribed' not in whisper_selftest.stdout"
   when: not ansible_check_mode
