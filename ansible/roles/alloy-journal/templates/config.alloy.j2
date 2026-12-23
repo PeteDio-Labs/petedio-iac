@@ -171,3 +171,26 @@ loki.write "lab" {
   }
 {% endif %}
 }
+{% if alloy_journal_standby_metrics_url | length > 0 %}
+
+// A copy of the lab's host and probe series for the standby collector on AWS (PET-1029). Each series
+// keeps the labels the lab Prometheus gave it, probe_from=lab included.
+prometheus.scrape "standby" {
+  targets         = [{ "__address__" = "{{ alloy_journal_standby_metrics_source }}" }]
+  metrics_path    = "/federate"
+  params          = { "match[]" = {{ alloy_journal_standby_metrics_match | to_json }} }
+  honor_labels    = true
+  scrape_interval = "60s"
+  forward_to      = [prometheus.remote_write.standby.receiver]
+}
+
+prometheus.remote_write "standby" {
+  endpoint {
+    url     = "{{ alloy_journal_standby_metrics_url }}"
+    headers = {
+      "CF-Access-Client-Id"     = {{ alloy_journal_standby_client_id | to_json }},
+      "CF-Access-Client-Secret" = {{ alloy_journal_standby_client_secret | to_json }},
+    }
+  }
+}
+{% endif %}
