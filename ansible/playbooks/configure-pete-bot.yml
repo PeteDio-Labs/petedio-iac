@@ -202,7 +202,7 @@
     lab_agent_metrics_peer: 192.168.50.240
     # Kits to offer the media assistant. Empty offers every kit.
     lab_agent_media_toolkits: ""
-    # off, shadow or on. shadow logs a plan beside each media answer. on routes read questions through the state machine; writes fall back to the old loop (PET-995).
+    # off, shadow or on. on routes read questions through the state machine; writes fall back to the old loop (PET-995).
     lab_agent_machine: "on"
     # off or on. on serves the alert skill, which reads the lab before the model explains a Kuma DOWN (pete-bot#223).
     # On since 2026-12-16, with pete_bot_triage_skill. To turn the skill off, set both to off and redeploy pete-bot.
