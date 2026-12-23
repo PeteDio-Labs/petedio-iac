@@ -310,6 +310,11 @@
     # The Whisper door (thalamus#16, PET-1084): /v1/audio/transcriptions forwards to the CPU server on CT 246 (roles/whisper-service).
     # It renders with the other doors, so it needs llm_gateway_door_tokens. Empty leaves the door off.
     llm_gateway_whisper_url: http://192.168.50.246:8527
+    # The image door (PET-1209): /v1/images/generations forwards to the ComfyUI shim on the laptop. It renders only when the deploy
+    # passes llm_gateway_image_token (kv/services/llm-gateway image_token, scripts/seed-llm-image-token.sh). A laptop that is off
+    # answers this door with an error and leaves the others alone.
+    llm_gateway_image_url: http://192.168.50.182:8189
+    llm_gateway_image_token: ""
     # Prometheus metrics (PET-1079) on their own listener, so the API stays on loopback. It serves only /metrics:
     # counts, caller names and lane names, no text and no credential. The metrics host (240) scrapes it.
     llm_gateway_metrics_port: 9091
