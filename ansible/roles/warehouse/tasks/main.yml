@@ -215,6 +215,90 @@
     cache_valid_time: 3600
   when: not ansible_check_mode
 
+# Both locks go in before ClickHouse can open the LAN address.
+- name: Limit the ClickHouse default user to this host
+  ansible.builtin.copy:
+    src: 00-default-local.xml
+    dest: /etc/clickhouse-server/users.d/00-default-local.xml
+    owner: root
+    group: clickhouse
+    mode: "0640"
+  notify: Restart clickhouse-server
+  when: not ansible_check_mode
+
+- name: Install nftables
+  ansible.builtin.apt:
+    name: nftables
+    state: present
+
+- name: Create the warehouse firewall directory
+  ansible.builtin.file:
+    path: /etc/warehouse-firewall
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: Install the ClickHouse firewall rules
+  ansible.builtin.template:
+    src: warehouse-firewall.nft.j2
+    dest: /etc/warehouse-firewall/clickhouse.nft
+    owner: root
+    group: root
+    mode: "0644"
+    validate: /usr/sbin/nft -c -f %s
+  register: warehouse_rules
+
+# No ExecStop: stopping this unit must never open the ports to the LAN.
+- name: Install the ClickHouse firewall unit
+  ansible.builtin.copy:
+    content: |
+      # Managed by Ansible (roles/warehouse).
+      [Unit]
+      Description=ClickHouse allowlist (nftables)
+      Before=clickhouse-server.service
+
+      [Service]
+      Type=oneshot
+      RemainAfterExit=yes
+      ExecStart=/usr/sbin/nft -f /etc/warehouse-firewall/clickhouse.nft
+
+      [Install]
+      WantedBy=multi-user.target
+    dest: /etc/systemd/system/warehouse-firewall.service
+    owner: root
+    group: root
+    mode: "0644"
+
+# Without this, ClickHouse would still start at boot if the rules failed to load.
+- name: Create the ClickHouse unit's drop-in directory
+  ansible.builtin.file:
+    path: /etc/systemd/system/clickhouse-server.service.d
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: Make ClickHouse require its firewall
+  ansible.builtin.copy:
+    content: |
+      # Managed by Ansible (roles/warehouse).
+      [Unit]
+      Requires=warehouse-firewall.service
+      After=warehouse-firewall.service
+    dest: /etc/systemd/system/clickhouse-server.service.d/10-firewall.conf
+    owner: root
+    group: root
+    mode: "0644"
+
+- name: Enable the ClickHouse firewall
+  ansible.builtin.systemd:
+    name: warehouse-firewall
+    enabled: true
+    state: "{{ 'restarted' if warehouse_rules is changed else 'started' }}"
+    daemon_reload: true
+  when: not ansible_check_mode
+
 - name: Write the ClickHouse lab config
   ansible.builtin.template:
     src: clickhouse-lab.xml.j2
@@ -270,3 +354,28 @@
       NOT EXAMINED: check mode skipped the Kafka unpack, config and service, the ClickHouse install, config and service,
       the ClickHouse ping, the Kafka topic list and the topic retention. Read the skipped count; only an apply proves them.
   when: ansible_check_mode
+
+# The two locks on the LAN address, read back from what is running. A remote refusal is not testable from here.
+- name: Read the default user's allowed hosts
+  ansible.builtin.uri:
+    url: "http://127.0.0.1:{{ warehouse_clickhouse_http_port }}/"
+    method: POST
+    body: "SELECT toString(host_ip), toString(host_names) FROM system.users WHERE name = 'default' FORMAT TSV"
+    return_content: true
+  register: warehouse_default_hosts
+  when: not ansible_check_mode
+
+- name: Read the live ClickHouse firewall
+  ansible.builtin.command: nft list table inet warehouse_clickhouse
+  register: warehouse_firewall_live
+  changed_when: false
+  when: not ansible_check_mode
+
+- name: Require both locks on the ClickHouse LAN address
+  ansible.builtin.assert:
+    that:
+      - "'::/0' not in warehouse_default_hosts.content"
+      - "'localhost' in warehouse_default_hosts.content or '127.0.0.1' in warehouse_default_hosts.content"
+      - "'reject' in warehouse_firewall_live.stdout"
+    fail_msg: "ClickHouse's LAN address is not locked. default user: {{ warehouse_default_hosts.content }}"
+  when: not ansible_check_mode
