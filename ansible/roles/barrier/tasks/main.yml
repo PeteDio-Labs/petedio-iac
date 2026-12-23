@@ -57,7 +57,22 @@
     fail_msg: "{{ barrier_exec_start }} is missing. Deploy the barrier repo's binary first."
     quiet: true
 
+# A check from lab-action holds no Barrier secret: only the deploy job's Vault policy reads
+# kv/services/barrier (PET-893). Such a check skips every step that needs one, and says so. A real run
+# never skips: `barrier_secretless` is false outside check mode, so a missing secret still stops it.
+- name: Note whether this is a check with no secrets
+  ansible.builtin.set_fact:
+    barrier_secretless: "{{ ansible_check_mode and barrier_muse_token is not defined }}"
+
+- name: Say what a check with no secrets does not examine
+  ansible.builtin.debug:
+    msg: >-
+      NOT examined: the secrets, /etc/barrier.env, the permission list and every read through Barrier.
+      The deploy job asserts each of them.
+  when: barrier_secretless
+
 - name: Require the secrets from kv/services/barrier
+  when: not barrier_secretless
   ansible.builtin.assert:
     that:
       - barrier_muse_token is defined and barrier_muse_token | length >= 32
@@ -88,6 +103,7 @@
 # Barrier refuses to start with a grant whose login is missing, and that would take the working services
 # down with it. Stop before the settings change.
 - name: Require a login for every granted service
+  when: not barrier_secretless
   vars:
     barrier_logins:
       health: "{{ barrier_pve_token_secret }}"
@@ -113,6 +129,7 @@
 
 # systemd reads this as root before it drops to the service user, so only root can read the file.
 - name: Write the barrier settings
+  when: not barrier_secretless
   ansible.builtin.template:
     src: barrier.env.j2
     dest: /etc/barrier.env
@@ -158,6 +175,7 @@
 
 # /health says only that the process is up. This proves the key and the permission list loaded.
 - name: List the tools the muse key is granted
+  when: not barrier_secretless
   ansible.builtin.uri:
     url: "http://127.0.0.1:{{ barrier_port }}/api/tools"
     headers:
@@ -168,6 +186,7 @@
   check_mode: false  # lab-action: read-only
 
 - name: Report how many tools the muse key reaches
+  when: not barrier_secretless
   ansible.builtin.debug:
     msg: "muse reaches {{ barrier_listed.json.tools | length }} tools through services {{ barrier_listed.json.services | join(', ') }}"
 
@@ -184,7 +203,9 @@
   no_log: true
   check_mode: false  # lab-action: read-only
   failed_when: false
-  when: "'media' in barrier_listed.json.services"
+  when:
+    - not barrier_secretless
+    - "'media' in barrier_listed.json.services"
 
 - name: Require that the media read worked
   ansible.builtin.assert:
@@ -208,7 +229,9 @@
   no_log: true
   check_mode: false  # lab-action: read-only
   failed_when: false
-  when: item.service in barrier_listed.json.services
+  when:
+    - not barrier_secretless
+    - item.service in barrier_listed.json.services
   loop:
     - { service: health, tool: list_guests, body: {} }
     - { service: health, tool: check_monitors, body: {} }
@@ -220,6 +243,7 @@
 
 # One assert with no loop: a looped result carries the request, and the request carries the key.
 - name: Require that each granted read worked
+  when: not barrier_secretless
   vars:
     barrier_failed_reads: >-
       {{ barrier_reads.results | rejectattr('skipped', 'defined') | rejectattr('status', 'equalto', 200)
