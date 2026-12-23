@@ -86,7 +86,7 @@ Steps to turn it on, once, in order:
 
 | Step | What | Who |
 |---|---|---|
-| 1 | Right after the merge, run `vault-config-protected-apply.yml` and approve it. It changes `keys-list`, `keys-sync` and `deploy-barrier`. Until then, the other Vault apply path refuses its plan. | A thread, with Pedro's tap |
+| 1 | Right after the merge, run `vault-config-protected-apply.yml` and approve it. It changes `keys-list`, `keys-sync` and `deploy-barrier`. Until then, the other Vault apply path refuses its plan, and `vault-config-watch.yml` reports the change. | A thread, with Pedro's tap |
 | 2 | Merge the `reflex` change that reads the new path. A Barrier deploy before step 1 fails closed on a refused read. | A thread |
 | 3 | Run `keys.yml` `action=sync`, approve it, then deploy Barrier. | A thread, with Pedro's tap |
 
