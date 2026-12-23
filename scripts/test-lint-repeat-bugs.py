@@ -225,13 +225,21 @@ expect("expandvars: a shell task is not flagged, because shell has no such optio
        tree(**{"ansible/roles/x/tasks/main.yml": "- name: Shell as the IDE user\n  ansible.builtin.shell: runuser -u coder -- bash -c 'echo \"$HOME\"'\n"}),
        "expandvars: examined 1, found 0", 0)
 
+TPL = "ExecStart=/usr/sbin/nft -f {{ my_ruleset | default('/etc/x.nft') }}\nA={{ reg.stdout | default('') }}\n"
+REG = "- name: t\n  ansible.builtin.template: {src: a.j2, dest: /tmp/a}\n  register: %s\n"
+expect("clobber: a register that replaces a template's input is flagged (iac#1125)",
+       tree(**{"ansible/templates/a.j2": TPL, "ansible/roles/x/tasks/main.yml": REG % "my_ruleset"}), "`register: my_ruleset` replaces", 1)
+expect("clobber: another name passes, and an attribute with a default is not an input",
+       tree(**{"ansible/templates/a.j2": TPL, "ansible/roles/x/tasks/main.yml": REG % "my_ruleset_task" + REG % "stdout"}),
+       "clobber: examined 1, found 0", 0)
+
 # The real tree must pass, and must say what it read.
 rc, out = run(ROOT)
 print(("ok   " if rc == 0 else "FAIL ") + "the real tree passes")
 if rc != 0:
     fails.append("real tree")
     print(out)
-for rule in ("bool", "glob", "lambda", "alert"):
+for rule in ("bool", "glob", "lambda", "alert", "clobber"):
     if f"{rule}: examined 0" in out:
         fails.append(f"{rule} read nothing")
         print(f"FAIL {rule} examined 0 on the real tree")
