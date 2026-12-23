@@ -170,7 +170,9 @@
           {{ 'The hook has run since .env changed: nothing pending.'
              if (runner_hook_stat.results[0].stat.exists and runner_hook_stat.results[1].stat.exists
                  and runner_hook_stat.results[0].stat.mtime > runner_hook_stat.results[1].stat.mtime)
-             else 'RESTART PENDING: the listener has not loaded the hook yet. Restart it when the runner is idle, or pass -e runner_prune_restart=true on an idle run. Until a job runs through the hook, the prune only reports.' }}
+             else 'RESTART PENDING: the listener has not loaded the hook yet.
+                   Restart it when the runner is idle, or pass -e runner_prune_restart=true on an idle run.
+                   Until a job runs through the hook, the prune only reports.' }}
 
     # Opt in, and only when idle. The window between the idle check and the restart is short but not zero.
     - name: Restart the listener when asked and no job is running
