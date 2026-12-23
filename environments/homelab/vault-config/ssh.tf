@@ -150,7 +150,7 @@ resource "vault_ssh_secret_backend_role" "lab_runner" {
   # The same sentinel as inventory-read, for the same reason: no request can drop the default.
   allowed_critical_options = "petedio-no-overrides"
   default_critical_options = {
-    "source-address" = "192.168.50.232/32,192.168.50.233/32"
+    "source-address" = "192.168.50.220/32,192.168.50.232/32,192.168.50.233/32"
   }
 
   ttl     = "1800"
@@ -184,7 +184,7 @@ resource "vault_ssh_secret_backend_role" "lab_read" {
   # The same sentinel as lab-runner: no request can drop or replace the defaults.
   allowed_critical_options = "petedio-no-overrides"
   default_critical_options = {
-    "source-address" = "192.168.50.232/32,192.168.50.233/32"
+    "source-address" = "192.168.50.220/32,192.168.50.232/32,192.168.50.233/32"
     "force-command"  = "/usr/local/sbin/lab-read-ssh"
   }
 
@@ -218,7 +218,7 @@ resource "vault_ssh_secret_backend_role" "lab_patch" {
   # The same sentinel as lab-runner: no request can drop or replace the defaults.
   allowed_critical_options = "petedio-no-overrides"
   default_critical_options = {
-    "source-address" = "192.168.50.232/32,192.168.50.233/32"
+    "source-address" = "192.168.50.220/32,192.168.50.232/32,192.168.50.233/32"
     "force-command"  = "/usr/local/sbin/lab-read-ssh"
   }
 

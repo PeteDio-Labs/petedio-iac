@@ -39,6 +39,7 @@ prometheus_node_targets:
   - { host: radarr, address: 192.168.50.16 }
   - { host: prowlarr, address: 192.168.50.20 }
   - { host: authentik, address: 192.168.50.119 }
+  - { host: runner-220, address: 192.168.50.220 }
   - { host: minio-221, address: 192.168.50.221 }
   - { host: vault-223, address: 192.168.50.223 }
   - { host: postgres-rds-231, address: 192.168.50.231 }

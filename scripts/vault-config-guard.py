@@ -161,6 +161,8 @@ SUB = re.compile(r"repo:PeteDio-Labs(?:@\d+)?/([a-z0-9][a-z0-9-]*)(?:@\d+)?:(ref
 WORKFLOW_REF = re.compile(r"(PeteDio-Labs/[a-z0-9][a-z0-9-]*)/\.github/workflows/[A-Za-z0-9._-]+\.ya?ml@refs/heads/main\Z")
 MAX_TTL = 900
 SSH_SOURCES = "192.168.50.232/32,192.168.50.233/32"
+# PET-889: petedio-iac's own roles also accept runner-220, the second iac-only runner.
+IAC_SSH_SOURCES = "192.168.50.220/32," + SSH_SOURCES
 
 
 # Vault's capability names. A word outside this set is refused, not ignored.
@@ -424,8 +426,8 @@ def ssh_role_problems(after, unknown=None):
         p.append("ssh role must be key_type ca with allow_user_certificates")
     if after.get("allow_user_key_ids"):
         p.append("ssh role must not allow user key ids")
-    if (after.get("default_critical_options") or {}) != {"source-address": SSH_SOURCES}:
-        p.append(f"ssh role default_critical_options must be exactly source-address={SSH_SOURCES}")
+    if (after.get("default_critical_options") or {}) not in ({"source-address": SSH_SOURCES}, {"source-address": IAC_SSH_SOURCES}):
+        p.append(f"ssh role default_critical_options must be exactly source-address={SSH_SOURCES} or {IAC_SSH_SOURCES}")
     if str(after.get("allowed_critical_options") or "") != "petedio-no-overrides":
         p.append("ssh role allowed_critical_options must be petedio-no-overrides (no caller override)")
     if str(after.get("allowed_extensions") or ""):
