@@ -1,5 +1,5 @@
 # ci-worker-226..229: bulk x64 CI runners (PET-692). The one number is the default of
-# `ci_worker_count` below. 0 declares nothing, so merging this file creates no guest.
+# `ci_worker_count` below. 0 declares nothing. Pedro asked for 3 on 2026-12-22 (ET).
 #
 # Raising the count creates containers on merge. Lowering it destroys containers, which
 # the apply job holds for one `lab-write` approval. Terraform owns the containers only:
@@ -15,7 +15,7 @@
 variable "ci_worker_count" {
   description = "Number of bulk CI runners, 0 to 4. scripts/runner-fleet.ts reads this default."
   type        = number
-  default     = 0
+  default     = 3
 
   validation {
     # VMIDs stop at .229, and 225 is Barrier, so a larger count would run into VMID 230.

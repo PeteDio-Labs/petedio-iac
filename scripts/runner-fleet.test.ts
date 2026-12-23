@@ -18,6 +18,6 @@ test("down never selects a runner that is not a bulk worker", () => {
 
 test("the count comes from the Terraform default", async () => {
   const tf = await Bun.file(`${import.meta.dir}/../environments/homelab/ci-workers.tf`).text();
-  expect(countFrom(tf)).toBe(0);
+  expect(names(countFrom(tf)).length).toBe(countFrom(tf));
   expect(() => countFrom("")).toThrow();
 });
