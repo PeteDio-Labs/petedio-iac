@@ -70,7 +70,7 @@ rm -f "$TMP/key.json"
 as_key(){ ( set -a; . "$TMP/aws.env"; set +a; unset AWS_PROFILE AWS_SESSION_TOKEN; aws --region "$REGION" --no-cli-pager "$@" ); }
 printf 'probe' > "$TMP/probe"
 OK=0
-for i in 1 2 3 4 5 6 7 8; do
+for _ in 1 2 3 4 5 6 7 8; do
   if as_key s3api put-object --bucket "$BUCKET" --key status/seed-probe --body "$TMP/probe" > /dev/null 2> "$TMP/put.err"; then OK=1; break; fi
   sleep 5
 done

@@ -21,7 +21,9 @@ log() { printf 'offsite-backup: %s\n' "$*"; }
 [ -r "$CONF" ] || die "$CONF is missing. Run the offsite-backup role."
 [ -r "$KEYF" ] || die "$KEYF is missing. Pedro runs scripts/seed-offsite-backup.sh."
 # shellcheck disable=SC1090
-. "$CONF"; . "$KEYF"
+. "$CONF"
+# shellcheck disable=SC1090
+. "$KEYF"
 : "${SOURCE:?}" "${NAME:?}" "${BUCKET:?}" "${REGION:?}" "${STAGE_DIR:?}" "${AWS_ACCESS_KEY_ID:?}" "${AWS_SECRET_ACCESS_KEY:?}"
 for t in curl jq sha256sum md5sum zstd tar; do command -v "$t" >/dev/null || die "$t is not installed."; done
 
