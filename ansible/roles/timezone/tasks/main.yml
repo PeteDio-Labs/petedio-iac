@@ -112,6 +112,7 @@
 # Plex reads TZ once at start, so until it restarts it keeps scheduling against
 # the old offset — which is the actual bug this role exists to fix. Restarting
 # drops any in-flight stream, so never do it to someone who is watching.
+# A session list the server does not return is not an empty one, so it fails the play.
 - name: Find Plex guests that need restarting to pick up the change
   when: timezone_include_guests | bool
   ansible.builtin.shell: |
@@ -135,7 +136,10 @@
       | sed 's/.*="//;s/"//')
     N=$(pct exec {{ item }} -- curl -s --max-time 8 -H "X-Plex-Token: $TOK" \
       http://127.0.0.1:32400/status/sessions | grep -oE 'size="[0-9]+"' | head -1 | grep -oE '[0-9]+')
-    if [ "${N:-0}" -gt 0 ] && [ "{{ timezone_force_restart }}" != "True" ]; then
+    if [ -z "$N" ] && [ "{{ timezone_force_restart }}" != "True" ]; then
+      echo "cannot tell whether anyone is watching on {{ item }}; Plex was not restarted" >&2
+      exit 1
+    elif [ "${N:-0}" -gt 0 ] && [ "{{ timezone_force_restart }}" != "True" ]; then
       echo "SKIPPED: ${N} active stream(s) on {{ item }}"
     else
       pct exec {{ item }} -- systemctl restart plexmediaserver && echo "restarted {{ item }}"
