@@ -705,7 +705,7 @@ set -euo pipefail
 ch() { curl -sS --fail -m 90 --data-binary @- "http://127.0.0.1:8123/?max_execution_time=80&max_memory_usage=1500000000"; }
 TZ_="'America/New_York'"
 H="replaceRegexpAll(substring(host, 1, 40), '[^A-Za-z0-9._-]', '_')"
-U="replaceRegexpAll(substring(if(unit = '', app, unit), 1, 60), '[^A-Za-z0-9@._-]', '_')"
+U="replaceRegexpAll(substring(replaceRegexpOne(if(unit = '', app, unit), '@.*[.]', '@.'), 1, 60), '[^A-Za-z0-9@._-]', '_')"
 L="multiIf(lower(level) IN ('error','err','crit','critical','alert','emerg','fatal'), 'error', lower(level) IN ('warn','warning'), 'warning', 'other')"
 IN_WINDOW="ts > now() - INTERVAL 8 DAY"
 src() { echo "(SELECT ts, host, unit, app, $L AS lvl$1 FROM raw.lab_logs WHERE $IN_WINDOW LIMIT 1 BY id)"; }
@@ -746,8 +746,8 @@ REMOTE
     printf '%s\n' "$OUT" | cut -c1-300
     N="$(printf '%s\n' "$OUT" | sed -n 's/^window=\([0-9]*\) .*/\1/p' | head -1)"
     echo "probe warehouse_errors: read ${N:-no} rows from the last 8 days on 254, printed $(printf '%s\n' "$OUT" | grep -c "$(printf '\t')" || true) result lines"
-    [[ "${N:-}" =~ ^[1-9][0-9]*$ ]] && printf '%s\n' "$OUT" | grep -qx 'done=1' || { echo "FAILED: the warehouse read on 254 was empty or incomplete, so the week was not examined." >&2; exit 1; }
-    ! printf '%s\n' "$OUT" | grep -q '^capped=' || { echo "FAILED: a section reached its row cap, so its oldest days are missing." >&2; exit 1; } ;;
+    [[ "${N:-}" =~ ^[1-9][0-9]*$ ]] && grep -qx 'done=1' <<<"$OUT" || { echo "FAILED: the warehouse read on 254 was empty or incomplete, so the week was not examined." >&2; exit 1; }
+    if grep -q '^capped=' <<<"$OUT"; then echo "FAILED: a section reached its row cap, so its oldest days are missing." >&2; exit 1; fi ;;
 
   gateway)
     only hours
