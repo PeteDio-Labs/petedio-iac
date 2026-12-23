@@ -1,5 +1,6 @@
 ---
-# n8n's tailnet name, the same way roles/barrier does it. Userspace tailscaled needs no /dev/net/tun, so no
+# n8n's tailnet name, the same way roles/barrier does it. Once joined, userspace tailscaled also forwards any
+# tailnet connection to the same port on 127.0.0.1, so 5678 and sshd answer on the tailnet address too. Userspace tailscaled needs no /dev/net/tun, so no
 # passthrough and no restart. Joining is an operator step (docs/runbooks/n8n.md): no auth key is stored.
 # Written before the package, so the first start is already in userspace mode. apt keeps this file.
 - name: Run tailscaled with userspace networking
