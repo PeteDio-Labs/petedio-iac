@@ -47,6 +47,12 @@ on:
       - "ansible/**"
       - ".github/workflows/ansible-validate.yml"
 
+# A newer push to the same PR cancels the older run. A push to main gets its own group, so no
+# run on main is ever cancelled or replaced while it waits.
+concurrency:
+  group: ansible-validate-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 permissions:
   contents: read
 
