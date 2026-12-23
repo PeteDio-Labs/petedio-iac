@@ -1,0 +1,6 @@
+{
+  "queues": [
+    { "id": "log-shipping-1", "change": "CHG-0032", "steps": [{ "target": "observability/configure-log-shipping.yml", "pet": "PET-1284" }] },
+    { "id": "prune-runners-1", "change": "CHG-0020", "steps": [{ "target": "services/prune-runners.yml", "pet": "PET-1117" }] }
+  ]
+}
