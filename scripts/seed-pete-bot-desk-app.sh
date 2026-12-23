@@ -131,7 +131,7 @@ for entry in "${OTHER_APPS[@]}"; do
   path="${entry%%|*}" owner="${entry#*|}"
   if ! other_id="$(vault kv get -field=app_id "$path" 2>&1)"; then
     case "$other_id" in
-      "No value found at "*) echo "  $path is not seeded ($owner), so it cannot conflict."; continue ;;
+      "No value found at "*|"No data found at "*) echo "  $path is not seeded ($owner), so it cannot conflict."; continue ;;
     esac
     die "Could not read $path to compare its app_id. Vault said:
   $other_id
