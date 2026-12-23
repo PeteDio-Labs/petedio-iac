@@ -39,6 +39,12 @@ U="$(python3 -I "$SCRIPT_DIR/minio-cred.py" "$FILE" ROOT_USER)" || die "no ROOT_
 W="$(python3 -I "$SCRIPT_DIR/minio-cred.py" "$FILE" ROOT_PASSWORD)" || die "no ROOT_PASSWORD line in $FILE"
 [ -n "$U" ] && [ -n "$W" ] || die "an empty value in $FILE"
 
+# minio-cred.py reads only the first match, so a second line would be deleted without a comparison.
+for k in '[Uu][Ss][Ee][Rr]' '[Pp][Aa][Ss][Ss][Ww][Oo][Rr][Dd]'; do
+  c="$(grep -cE "^[[:space:]]*(export[[:space:]]+)?([Mm][Ii][Nn][Ii][Oo]_)?[Rr][Oo][Oo][Tt]_${k}[[:space:]]*[=:]" "$FILE" || true)"
+  [ "$c" -le 1 ] || die "$FILE has $c root user or password lines for one key. Keep the right one, then rerun. The file is kept."
+done
+
 # Line numbers only: any other line can hold a secret.
 others="$(grep -nvE '^[[:space:]]*(#.*)?$|^[[:space:]]*(export[[:space:]]+)?([Mm][Ii][Nn][Ii][Oo]_)?[Rr][Oo][Oo][Tt]_([Uu][Ss][Ee][Rr]|[Pp][Aa][Ss][Ss][Ww][Oo][Rr][Dd])[[:space:]]*[=:]' "$FILE" | cut -d: -f1 | tr '\n' ' ' || true)"
 

@@ -38,4 +38,6 @@ run --apply --discard-other-lines
 check "discard flag deletes" '[ ! -f "$T/c" ]'
 run --apply
 check "absent file is a no-op" 'grep -q "nothing to do" "$T/out"'
+file; echo 'MINIO_ROOT_PASSWORD=second-pw' >> "$T/c"; printf 'alice\ns3cr3t-pw\n' > "$T/store"; run --apply --discard-other-lines
+check "duplicate key keeps file" '[ -f "$T/c" ] && grep -q "for one key" "$T/out" && ! grep -q second-pw "$T/out"'
 echo "ran $n checks"; exit $fail
