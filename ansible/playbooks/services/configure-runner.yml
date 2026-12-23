@@ -46,7 +46,7 @@
   import_playbook: configure-runner-docker.yml
 
 - name: Register the self-hosted GitHub Actions runner with the PeteDio-Labs org
-  hosts: "{{ runner_hosts | default('runner') }}"
+  hosts: runner
   become: true
 
   vars:

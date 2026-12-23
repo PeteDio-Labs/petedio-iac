@@ -1,5 +1,5 @@
-# ci-worker-225..229: bulk x64 CI runners (PET-692). The one number is `count` in
-# ci-workers.json. 0 declares nothing, so merging this file creates no guest.
+# ci-worker-225..229: bulk x64 CI runners (PET-692). The one number is the default of
+# `ci_worker_count` below. 0 declares nothing, so merging this file creates no guest.
 #
 # Raising the count creates containers on merge. Lowering it destroys containers, which
 # the apply job holds for one `lab-write` approval. Terraform owns the containers only:
@@ -12,11 +12,21 @@
 # They hold no credential at rest. A job that lands on one receives whatever that job
 # mints, exactly as on 232 and 233.
 
+variable "ci_worker_count" {
+  description = "Number of bulk CI runners, 0 to 5. scripts/runner-fleet.ts reads this default."
+  type        = number
+  default     = 0
+
+  validation {
+    # VMIDs stop at .229, so a larger count would run into VMID 230.
+    condition     = var.ci_worker_count >= 0 && var.ci_worker_count <= 5 && floor(var.ci_worker_count) == var.ci_worker_count
+    error_message = "ci_worker_count must be a whole number from 0 to 5."
+  }
+}
+
 locals {
-  ci_worker_count = jsondecode(file("${path.module}/ci-workers.json")).count
-  # VMID = last octet. slice() fails the plan above 5 or below 0, so a larger count can't
-  # run into VMID 230. A check block would only warn.
-  ci_workers = { for id in slice([225, 226, 227, 228, 229], 0, local.ci_worker_count) : "ci-worker-${id}" => id }
+  # VMID = last octet.
+  ci_workers = { for i in range(var.ci_worker_count) : "ci-worker-${225 + i}" => 225 + i }
 }
 
 module "ci_worker" {

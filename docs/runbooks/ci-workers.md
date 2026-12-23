@@ -1,6 +1,7 @@
 # Bulk CI workers (PET-692)
 
-You change one number, `count` in `environments/homelab/ci-workers.json`, from 0 to 5.
+You change one number, from 0 to 5: the default of `ci_worker_count` in
+`environments/homelab/ci-workers.tf`.
 Each worker is an LXC on pve03 (VMIDs 225 to 229, 2 cores, 2 GiB, 20 GiB) with the labels of
 runner-232 and runner-233.
 
@@ -11,7 +12,7 @@ runner-232 and runner-233.
 
 ## Scale up
 
-1. Merge a PR that raises `count`. The apply creates the containers. No tap is needed.
+1. Merge a PR that raises `ci_worker_count`. The apply creates the containers. No tap is needed.
 2. From a machine with `gh` (`admin:org`) and the lab keys, run `bun scripts/runner-fleet.ts up`.
    The command sets `nesting` and `keyctl`, restarts each new worker, installs Docker and the
    runner, registers it, and fails unless every worker is online.
@@ -19,7 +20,7 @@ runner-232 and runner-233.
 ## Scale down
 
 1. Run `bun scripts/runner-fleet.ts down --keep <new count>`. It refuses a busy runner.
-2. Merge a PR that lowers `count`. The apply waits for one `lab-write` approval, then destroys.
+2. Merge a PR that lowers `ci_worker_count`. The apply waits for one `lab-write` approval, then destroys.
 
 ## Limits
 

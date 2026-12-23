@@ -13,10 +13,15 @@
         that: ci_worker_names | default([]) | length > 0
         fail_msg: Pass ci_worker_names. Run scripts/runner-fleet.ts instead of this play.
 
+    - name: Require a limit, so runner-232 and runner-233 are left alone
+      ansible.builtin.assert:
+        that: ansible_limit is defined
+        fail_msg: Pass --limit "localhost,ci-worker-*".
+
     - name: Add each worker
       ansible.builtin.add_host:
         name: "{{ item }}"
-        groups: ci_worker
+        groups: runner
         ansible_host: "192.168.50.{{ item | regex_replace('^ci-worker-', '') }}"
         ansible_user: root
         ansible_ssh_private_key_file: ~/.ssh/id_ed25519_ansible
@@ -24,7 +29,7 @@
       changed_when: false
 
 - name: Wait for the workers to answer after their restart
-  hosts: ci_worker
+  hosts: runner
   gather_facts: false
   become: false
   tasks:
@@ -34,5 +39,3 @@
 
 - name: Provision and register the workers
   import_playbook: configure-runner.yml
-  vars:
-    runner_hosts: ci_worker

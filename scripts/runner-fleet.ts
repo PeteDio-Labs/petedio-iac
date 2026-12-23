@@ -1,5 +1,6 @@
 #!/usr/bin/env bun
-// Bring the bulk CI runners (PET-692) in line with environments/homelab/ci-workers.json.
+// Bring the bulk CI runners (PET-692) in line with the `ci_worker_count` default in
+// environments/homelab/ci-workers.tf.
 //
 //   bun scripts/runner-fleet.ts status           read only: what GitHub lists
 //   bun scripts/runner-fleet.ts up               register every counted worker
@@ -23,6 +24,12 @@ export type Runner = { id: number; name: string; status: string; busy: boolean }
 export const names = (count: number): string[] => {
   if (!Number.isInteger(count) || count < 0 || count > MAX) throw new Error(`count must be 0 to ${MAX}, got ${count}`);
   return Array.from({ length: count }, (_, i) => `ci-worker-${FIRST + i}`);
+};
+
+export const countFrom = (tf: string): number => {
+  const found = tf.match(/variable "ci_worker_count" \{[\s\S]*?\n\s*default\s*=\s*(\d+)/);
+  if (!found) throw new Error("no ci_worker_count default in ci-workers.tf");
+  return Number(found[1]);
 };
 
 export const surplus = (runners: Runner[], keep: number): Runner[] => {
@@ -57,7 +64,8 @@ const up = async (count: number) => {
   try {
     const vars = join(dir, "vars.json");
     writeFileSync(vars, JSON.stringify({ ci_worker_names: wanted, github_runner_reg_token: token }), { mode: 0o600 });
-    await $`ansible-playbook playbooks/services/configure-ci-workers.yml -e ${`@${vars}`}`.cwd(ansible);
+    // --limit keeps runner-232 and runner-233 out: the workers join their `runner` group.
+    await $`ansible-playbook playbooks/services/configure-ci-workers.yml --limit ${"localhost,ci-worker-*"} -e ${`@${vars}`}`.cwd(ansible);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
@@ -78,7 +86,7 @@ const down = async (keep: number) => {
 
 if (import.meta.main) {
   const [command, flag, value] = process.argv.slice(2);
-  const { count } = await Bun.file(join(root, "environments/homelab/ci-workers.json")).json();
+  const count = countFrom(await Bun.file(join(root, "environments/homelab/ci-workers.tf")).text());
   if (command === "status") {
     const runners = await list();
     console.log(`count ${count}, ${runners.length} runners listed`);
