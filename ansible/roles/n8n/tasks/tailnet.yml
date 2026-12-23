@@ -1,0 +1,62 @@
+---
+# n8n's tailnet name, the same way roles/barrier does it. Once joined, userspace tailscaled also forwards any
+# tailnet connection to the same port on 127.0.0.1, so 5678 and sshd answer on the tailnet address too. Userspace tailscaled needs no /dev/net/tun, so no
+# passthrough and no restart. Joining is an operator step (docs/runbooks/n8n.md): no auth key is stored.
+# Written before the package, so the first start is already in userspace mode. apt keeps this file.
+- name: Run tailscaled with userspace networking
+  ansible.builtin.copy:
+    content: |
+      PORT="41641"
+      FLAGS="--tun=userspace-networking"
+    dest: /etc/default/tailscaled
+    owner: root
+    group: root
+    mode: "0644"
+  notify: Restart tailscaled
+
+- name: Trust the Tailscale apt key
+  ansible.builtin.get_url:
+    url: https://pkgs.tailscale.com/stable/debian/trixie.noarmor.gpg
+    dest: /usr/share/keyrings/tailscale-archive-keyring.gpg
+    # lint-ok: the vendor publishes no checksum for its signing key, and apt verifies every package against it.
+    owner: root
+    group: root
+    mode: "0644"
+
+- name: Add the Tailscale apt source
+  ansible.builtin.copy:
+    content: |
+      deb [signed-by=/usr/share/keyrings/tailscale-archive-keyring.gpg] https://pkgs.tailscale.com/stable/debian trixie main
+    dest: /etc/apt/sources.list.d/tailscale.list
+    owner: root
+    group: root
+    mode: "0644"
+
+- name: Install Tailscale
+  ansible.builtin.apt:
+    name: tailscale
+    state: present
+    update_cache: true
+
+- name: Enable and start tailscaled
+  ansible.builtin.systemd:
+    name: tailscaled
+    enabled: true
+    state: started
+
+- name: Restart tailscaled before reading it
+  ansible.builtin.meta: flush_handlers
+
+- name: Read the tailnet state
+  ansible.builtin.command: tailscale status --json
+  register: n8n_tailnet
+  changed_when: false
+  failed_when: false
+  check_mode: false  # lab-action: read-only
+
+# Empty until the host has joined. The unit and the serve task both read it, so a rebuild keeps the name.
+- name: Work out n8n's tailnet URL
+  ansible.builtin.set_fact:
+    n8n_public_url: >-
+      {%- if n8n_tailnet.rc == 0 and (n8n_tailnet.stdout | from_json).BackendState == 'Running' -%}
+      https://{{ (n8n_tailnet.stdout | from_json).Self.DNSName | regex_replace('\.$', '') }}{%- endif -%}

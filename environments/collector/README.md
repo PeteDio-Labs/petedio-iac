@@ -15,8 +15,10 @@ Terraform for the standby log and metric collector (`PET-1029`, `CHG-0018`). The
 
 ## What it does not do yet
 
-- **No tunnel.** The Cloudflare tunnel and Access service token belong to `environments/homelab`
-  (step 3). Until the seed script writes `tunnel_token` to SSM, the host waits and starts nothing.
+- **No published push names yet.** `environments/homelab/cloudflare-collector.tf` declares the
+  tunnel. After this root is applied, run `bun scripts/seed-collector.ts --profile <profile>`,
+  then set `collector_service_token_id` to the id it prints. Until the script writes
+  `tunnel_token` to SSM, the host waits and starts nothing.
 - **The CI path needs two steps from Pedro first.** Run `scripts/seed-aws-ci.sh --profile <profile>`
   to create the IAM users and keys, and approve the `vault-config` apply that lets `aws-apply.yml`
   read them. Then dispatch `aws-apply.yml` with `root=collector` and `first_apply`.

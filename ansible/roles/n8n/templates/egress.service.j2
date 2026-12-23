@@ -1,0 +1,12 @@
+# Managed by Ansible (roles/n8n).
+[Unit]
+Description=What the n8n container may reach
+Before=n8n.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/sbin/nft -f /etc/n8n-egress.nft
+
+[Install]
+WantedBy=multi-user.target
