@@ -42,6 +42,8 @@ case "$VERB" in
     # Only a running container on this node. pct exec into a stopped guest would fail anyway; the
     # check gives a clear message and keeps a VM id from reaching pct.
     grep -qx 'status: running' <<<"$(pct status "$2" 2>/dev/null)" || refuse "guest $2 is not a running container on this node"
-    note "patch $1 $2"; exec pct exec "$2" -- sh -s "$1" < "$LIB/security-patch.sh" ;;
+    # A pipe, not a redirect: a redirect would hand the guest a descriptor to the host's root-owned
+    # script, which guest root in a privileged container could reopen for writing.
+    note "patch $1 $2"; cat "$LIB/security-patch.sh" | pct exec "$2" -- sh -s "$1" ;;
   *) refuse "'$VERB' is not a lab-patch verb" ;;
 esac

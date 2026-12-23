@@ -34,6 +34,11 @@ named after the account, so `lab-read` reaches only `lab-read` and `lab-patch` r
 
 The role installs `backup-gate.py` and `security-patch.sh` from `ansible/playbooks/files/` to
 `/usr/local/lib/lab-patch/`, so the window and a manual `base/patch-guests.yml` run share one copy.
+`lab-patch` itself does not read the batch file or the backup gate before `patch apply`: the driver
+does. So a stolen `lab-patch` certificate can install pending security updates in any running container
+on a node, without a fresh backup. It cannot run anything else. That is the accepted limit (review of
+`petedio-iac#1097`).
+
 `scripts/lab-patch-window.sh` does what `base/patch-guests.yml` does, one verb at a time, and prints the
 lines `scripts/lab-window.py verify` reads. `scripts/test-lab-patch-window.sh` runs it against fake nodes.
 
