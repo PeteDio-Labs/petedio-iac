@@ -1,0 +1,149 @@
+---
+# dbt models and tests, run by dagster-daemon every 30 minutes against ClickHouse on 127.0.0.1.
+# No credential: ClickHouse listens on loopback only. The daemon opens no port.
+
+- name: Install the Python venv package
+  ansible.builtin.apt:
+    name: python3-venv
+    state: present
+    update_cache: true
+    cache_valid_time: 3600
+
+- name: Create the analytics directories
+  ansible.builtin.file:
+    path: "{{ item.path }}"
+    state: directory
+    owner: "{{ item.owner }}"
+    group: "{{ medulla_group }}"
+    mode: "0750"
+  loop:
+    - { path: "{{ medulla_analytics_home }}", owner: root }
+    - { path: "{{ medulla_analytics_home }}/dbt", owner: root }
+    - { path: "{{ medulla_analytics_home }}/dagster", owner: root }
+    - { path: "{{ medulla_dagster_home }}", owner: "{{ medulla_user }}" }
+
+# The trailing slash copies the directory's contents.
+- name: Copy the dbt project
+  ansible.builtin.copy:
+    src: "{{ medulla_analytics_src }}/dbt/"
+    dest: "{{ medulla_analytics_home }}/dbt/"
+    owner: root
+    group: "{{ medulla_group }}"
+    mode: "0640"
+    directory_mode: "0750"
+  notify: Restart medulla-dagster
+
+- name: Copy the Dagster project
+  ansible.builtin.copy:
+    src: "{{ medulla_analytics_src }}/dagster/{{ item }}"
+    dest: "{{ medulla_analytics_home }}/dagster/{{ item }}"
+    owner: root
+    group: "{{ medulla_group }}"
+    mode: "0640"
+    directory_mode: "0750"
+  loop:
+    - medulla_dagster/
+    - workspace.yaml
+    - requirements.lock
+  notify: Restart medulla-dagster
+
+- name: Create the virtual environment
+  ansible.builtin.command:
+    cmd: "python3 -m venv {{ medulla_venv }}"
+    creates: "{{ medulla_venv }}/bin/pip"
+
+# Hashes make pip refuse anything the lock does not name. It prints "Successfully installed" only on a change.
+- name: Install the pinned Python packages
+  ansible.builtin.command:
+    cmd: "{{ medulla_venv }}/bin/pip install --no-cache-dir --require-hashes -r {{ medulla_analytics_home }}/dagster/requirements.lock"
+  register: medulla_pip
+  changed_when: "'Successfully installed' in medulla_pip.stdout"
+  notify: Restart medulla-dagster
+
+- name: Write the dbt profile
+  ansible.builtin.copy:
+    src: "{{ medulla_analytics_home }}/dbt/profiles.yml.example"
+    dest: "{{ medulla_analytics_home }}/dbt/profiles.yml"
+    remote_src: true
+    owner: root
+    group: "{{ medulla_group }}"
+    mode: "0640"
+  notify: Restart medulla-dagster
+
+- name: Write the Dagster instance config
+  ansible.builtin.copy:
+    content: |
+      # Managed by Ansible (roles/medulla).
+      telemetry:
+        enabled: false
+    dest: "{{ medulla_dagster_home }}/dagster.yaml"
+    owner: root
+    group: "{{ medulla_group }}"
+    mode: "0640"
+  notify: Restart medulla-dagster
+
+- name: Install the Dagster unit
+  ansible.builtin.template:
+    src: dagster.service.j2
+    dest: /etc/systemd/system/medulla-dagster.service
+    owner: root
+    group: root
+    mode: "0644"
+  notify: Restart medulla-dagster
+
+- name: Enable and start the Dagster daemon
+  ansible.builtin.systemd:
+    name: medulla-dagster
+    enabled: true
+    state: started
+    daemon_reload: true
+
+- name: Restart what changed before the check
+  ansible.builtin.meta: flush_handlers
+
+# A daemon that cannot load its code exits or loops. Count restarts across one RestartSec, so an old
+# restart does not fail a later deploy.
+# The systemd module reports no restart count, and a looping daemon reads active between restarts.
+- name: Read the Dagster restart count  # noqa: command-instead-of-module
+  ansible.builtin.command: systemctl show medulla-dagster --property=NRestarts --value
+  register: medulla_dagster_before
+  changed_when: false
+
+- name: Wait longer than the restart delay
+  ansible.builtin.pause:
+    seconds: 45
+
+- name: Read the Dagster restart count again  # noqa: command-instead-of-module
+  ansible.builtin.command: systemctl show medulla-dagster --property=NRestarts --value
+  register: medulla_dagster_after
+  changed_when: false
+
+- name: Read whether the daemon is active  # noqa: command-instead-of-module
+  ansible.builtin.command: systemctl show medulla-dagster --property=ActiveState --value
+  register: medulla_dagster_active
+  changed_when: false
+
+- name: Require a running daemon that did not restart
+  ansible.builtin.assert:
+    that:
+      - medulla_dagster_active.stdout == 'active'
+      - medulla_dagster_before.stdout == medulla_dagster_after.stdout
+    fail_msg: >-
+      medulla-dagster is not steady: {{ medulla_dagster_active.stdout }}, restarts {{ medulla_dagster_before.stdout }}
+      then {{ medulla_dagster_after.stdout }}. Read journalctl -u medulla-dagster on the host.
+
+# LXC 254 has no sudo, so runuser drops to the service user.
+- name: Load the Dagster definitions as the service user
+  ansible.builtin.command:
+    cmd: "runuser -u {{ medulla_user }} -- {{ medulla_venv }}/bin/dagster schedule list -m medulla_dagster"
+    chdir: "{{ medulla_analytics_home }}/dagster"
+  environment:
+    DAGSTER_HOME: "{{ medulla_dagster_home }}"
+    PYTHONDONTWRITEBYTECODE: "1"
+  register: medulla_dagster_schedules
+  changed_when: false
+
+- name: Require the schedule to be running
+  ansible.builtin.assert:
+    that: "'warehouse_job_schedule [RUNNING]' in medulla_dagster_schedules.stdout"
+    fail_msg: "The schedule is not running: {{ medulla_dagster_schedules.stdout }}"

@@ -1,0 +1,26 @@
+# Managed by Ansible (roles/medulla).
+[Unit]
+Description=Medulla Dagster daemon: dbt build and freshness checks on a schedule
+After=network-online.target clickhouse-server.service
+Wants=network-online.target
+
+[Service]
+User={{ medulla_user }}
+Group={{ medulla_group }}
+WorkingDirectory={{ medulla_analytics_home }}/dagster
+Environment=DAGSTER_HOME={{ medulla_dagster_home }}
+Environment=DBT_DIR={{ medulla_analytics_home }}/dbt
+Environment=DBT_TARGET_PATH={{ medulla_home }}/data/dbt-target
+Environment=DBT_LOG_PATH={{ medulla_home }}/data/dbt-logs
+Environment=DO_NOT_TRACK=1
+Environment=PYTHONDONTWRITEBYTECODE=1
+Environment=PATH={{ medulla_venv }}/bin:/usr/bin:/bin
+ExecStart={{ medulla_venv }}/bin/dagster-daemon run -w workspace.yaml
+Restart=on-failure
+RestartSec=30
+# ClickHouse and Kafka share this 6 GB guest.
+MemoryMax=1500M
+NoNewPrivileges=true
+
+[Install]
+WantedBy=multi-user.target
