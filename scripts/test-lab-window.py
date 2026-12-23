@@ -17,6 +17,7 @@ It proves, with fakes and no route to the lab:
 """
 import http.server
 import json
+import re
 import os
 import subprocess
 import sys
@@ -220,10 +221,20 @@ check(refuses(lw.verify, "apps", rows, driver.replace("3 of 3 nodes", "2 of 3 no
 # ---------------------------------------------------------------- alert path
 print("== the rest batch is manual only")
 only_r, known_r = lw.vmids("rest", lw.read_batches())
-check(only_r.split(",") == ["237", "247", "248", "251", "252", "253", "254", "224"], f"rest names the manual guests: {only_r}")
+check(only_r.split(",") == ["237", "247", "248", "251", "252", "253", "254", "224", "225", "226", "227", "228", "229"], f"rest names the manual guests: {only_r}")
 check("210" in known_r.split(",") and "254" in known_r.split(","), "the known list holds the decoys and the newer guests, so the batch check passes")
 check(all(sl[3] != "rest" for sl in lw.SLOTS), "no window slot runs rest")
 check(refuses(lw.vmids, "skip", lw.read_batches()), "skip is not a batch")
+print("== every container this repo declares is on a line")
+# A running guest on no line fails every batch on its node before it patches, so a new guest must be added here.
+listed = {v for _, v, _ in lw.read_batches()}
+declared = set()
+for tf in sorted((ROOT / "environments/homelab").glob("*.tf")):
+    declared |= {int(v) for v in re.findall(r"^\s*(?:vm_id|vmid)\s*=\s*(\d+)\s*$", tf.read_text(), re.M)}
+declared |= set(range(226, 230))  # ci-workers.tf computes these ids from ci_worker_count (0 to 4)
+check(len(declared) > 15, f"the scan read {len(declared)} declared ids")
+check(not (declared - listed), f"declared ids with no line in lab-window-batches.txt: {sorted(declared - listed)}")
+
 print("== the alert: exactly one message, no token")
 TOKEN = "tok-" + "x" * 40
 got = []
