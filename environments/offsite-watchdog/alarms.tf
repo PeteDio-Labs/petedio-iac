@@ -68,6 +68,29 @@ resource "aws_cloudwatch_metric_alarm" "check_down" {
   ok_actions    = [data.aws_sns_topic.alarms.arn]
 }
 
+# The standby log collector (PET-1029). This watches the EC2 instance only: it does not prove that
+# Loki accepts a push. A stopped or failed instance reports no datapoint, which also alarms.
+# Its name starts with the watchdog prefix, so the apply user's existing alarm grant covers it.
+resource "aws_cloudwatch_metric_alarm" "collector_down" {
+  count = var.collector_instance_id == "" ? 0 : 1
+
+  alarm_name          = "${local.name}-collector-down"
+  alarm_description   = "The standby log collector fails its EC2 status check, or reports none."
+  namespace           = "AWS/EC2"
+  metric_name         = "StatusCheckFailed"
+  dimensions          = { InstanceId = var.collector_instance_id }
+  statistic           = "Maximum"
+  comparison_operator = "GreaterThanThreshold"
+  threshold           = 0
+  period              = 300
+  evaluation_periods  = 2
+  datapoints_to_alarm = 2
+  treat_missing_data  = "breaching"
+
+  alarm_actions = [data.aws_sns_topic.alarms.arn]
+  ok_actions    = [data.aws_sns_topic.alarms.arn]
+}
+
 # The billing alarm is a budget notification (budgets.tf), not a CloudWatch alarm (PET-966).
 # EstimatedCharges exists only in us-east-1, an alarm can notify only a topic in its own region,
 # and the organization's service control policy denies SNS there. Budgets email directly.
