@@ -176,7 +176,7 @@
     - name: Restart the listener when asked and no job is running
       ansible.builtin.shell:
         cmd: |
-          if pgrep -f Runner.Worker >/dev/null; then
+          if pgrep -f '[R]unner.Worker' >/dev/null  # the bracket keeps pgrep from matching this shell's own command line; then
             echo "a job is running: rerun this play when the runner is idle" >&2
             exit 3
           fi

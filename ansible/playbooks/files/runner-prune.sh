@@ -23,6 +23,13 @@ workspace_days=${WORKSPACE_DAYS:-14}
 temp_days=${TEMP_DAYS:-2}
 docker_hours=${DOCKER_HOURS:-168}
 
+# The runner's hook opens this file for writing too. If it is missing, create it so both users can open it,
+# because a root-owned 0644 lock would fail every job's hook.
+if [ ! -e "$state/lock" ]; then
+  : > "$state/lock"
+  chown runner:runner "$state/lock" 2>/dev/null || true
+  chmod 0664 "$state/lock"
+fi
 exec 9>"$state/lock"
 if ! flock -n 9; then
   echo "runner-prune: skipped, another prune holds the lock (examined nothing)"
