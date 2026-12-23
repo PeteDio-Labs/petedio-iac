@@ -34,7 +34,7 @@ export VAULT_ADDR="${VAULT_ADDR:-https://192.168.50.223:8200}"
 export VAULT_CACERT="${VAULT_CACERT:-$REPO_ROOT/environments/homelab/vault-ca.crt}"
 
 die(){ printf 'ABORT: %s\n' "$*" >&2; exit 1; }
-for t in vault openssl ssh curl; do command -v "$t" >/dev/null || die "$t not in PATH."; done
+for t in vault openssl ssh curl; do command -v "$t" >/dev/null || die "$t not in PATH."; done # lint-ok: a tool check, not a download
 if [ -z "${VAULT_TOKEN:-}" ] && command -v security >/dev/null && [ "${VAULT_ALLOW_KEYCHAIN_ROOT:-}" = 1 ]; then
   VAULT_TOKEN="$(security find-generic-password -s "$VAULT_TOKEN_KEYCHAIN_ITEM" -w 2>/dev/null || true)"
 fi
