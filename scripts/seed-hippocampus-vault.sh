@@ -91,7 +91,9 @@ T1="$(openssl rand -hex 32 | tr -d '\n')"
 T2="$(openssl rand -hex 32 | tr -d '\n')"
 # jq reads the values from its environment, never from argv, where ps would show them.
 export T1 T2
-RESULT="$(jq -n '{token_claude: env.T1, token_tidy: env.T2}' | vault kv put -format=json "$CAS" "$SECRET_PATH" -)"
+# Rotate patches, so the optional callers (search, desk, codex, qwen-code, muse) stay in the secret.
+if [ "$ACTION" = "rotate" ]; then VERB="patch"; else VERB="put"; fi
+RESULT="$(jq -n '{token_claude: env.T1, token_tidy: env.T2}' | vault kv "$VERB" -format=json "$CAS" "$SECRET_PATH" -)"
 unset T1 T2
 echo "version: $(printf '%s' "$RESULT" | jq -r '.data.version')"
 
