@@ -18,20 +18,40 @@ nodes, with no tap.
 A task log can name guests and paths, so the probe that calls it prints only failure lines.
 
 Root can run `lab-read` too, so a script sends the same command under either certificate.
-`scripts/test-lab-read.sh` runs both scripts against stubs: 5 allowed requests and 18 refused ones, each refused with exit 2.
+`scripts/test-lab-read.sh` runs the scripts against stubs: 43 checks, where every allowed request reaches one fixed call and every refused one exits 2 before anything runs.
+
+## The lab-patch account
+
+`lab-patch` is the weekly patch window's account (`PET-1260`). Before it, `lab-window.yml` signed
+`lab-runner` on a schedule, with no tap. It uses the same forced command: `lab-read-ssh` runs the tool
+named after the account, so `lab-read` reaches only `lab-read` and `lab-patch` reaches only `lab-patch`.
+
+| Verb | What it runs as root |
+|---|---|
+| `guests` | `pct list` |
+| `gate <hours> <ids> <exempt> <overrides>` | `backup-gate.py`, read-only, with arguments checked by pattern |
+| `patch <plan\|apply> <vmid>` | `security-patch.sh` inside one running container, through `pct exec` |
+
+The role installs `backup-gate.py` and `security-patch.sh` from `ansible/playbooks/files/` to
+`/usr/local/lib/lab-patch/`, so the window and a manual `base/patch-guests.yml` run share one copy.
+`scripts/lab-patch-window.sh` does what `base/patch-guests.yml` does, one verb at a time, and prints the
+lines `scripts/lab-window.py verify` reads. `scripts/test-lab-patch-window.sh` runs it against fake nodes.
 
 ## Roll it out
 
 1. Merge the PR. Nothing changes on a node yet.
 2. Apply `vault-config` from the Mac with `scripts/apply-vault-config.sh`. Both guards refuse an SSH role
    that is not `deploy-<name>`, and a policy that signs, so this stays a Mac step, as `lab-runner` does.
-   Expect one role created, `lab-read`, and one policy updated, `lab-action-read`.
+   Expect two roles created, `lab-read` and `lab-patch`, and two policies updated, `lab-action-read`
+   and `lab-window`.
 3. Dispatch `lab-action.yml` with `playbook_check access/configure-lab-read.yml`, then `playbook_apply`
    after Pedro's `lab-write` tap. The play installs the scripts first and the principals file second.
 4. Before the tap, read the `playbook_check` output: the role's `apt` task refreshes the package lists on
    each node, which no live read has checked.
 5. A later PR moves the probes that read only through `pvesh` (`guests`, `backup_jobs`, `vzdump_log` and
-   `node_tasks`) to `lab-read`. `lab-runner` stays for the rest until each one has a verb.
+   `node_tasks`) to `lab-read`, and moves `playbook_window` to `lab-patch` with
+   `scripts/lab-patch-window.sh`. `lab-runner` stays for the rest until each one has a verb. A last PR
+   drops `lab-runner` from the `lab-window` policy.
 
 ## Add a verb
 

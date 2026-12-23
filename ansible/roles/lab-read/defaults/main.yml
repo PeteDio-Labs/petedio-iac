@@ -6,3 +6,5 @@
 # sudoers entry. Until environments/homelab/vault-config signs the lab-read principal, nothing
 # can log in as it.
 lab_read_user: lab-read
+# lab-patch (PET-1260): the weekly patch window's account, with the same forced command.
+lab_patch_user: lab-patch

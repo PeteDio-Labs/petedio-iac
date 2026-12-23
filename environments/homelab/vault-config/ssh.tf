@@ -197,6 +197,40 @@ resource "vault_ssh_secret_backend_role" "lab_read" {
   }
 }
 
+# lab-patch (PET-1260, CHG-0030): the weekly patch window logs in to the nodes as the lab-patch account,
+# not as root. The certificate forces the same /usr/local/sbin/lab-read-ssh, which runs lab-patch for
+# this account: list guests, read the backup gate, and run security-patch.sh in one running guest. A
+# stolen certificate cannot run a shell, stop a guest or read a secret. lab-window signs it; lab-runner
+# stays in the lab-window policy until scripts/lab-action.sh switches the window to lab-patch.
+resource "vault_ssh_secret_backend_role" "lab_patch" {
+  backend  = vault_mount.ssh_client_signer.path
+  name     = "lab-patch"
+  key_type = "ca"
+
+  allow_user_certificates = true
+  allowed_users           = "lab-patch"
+  default_user            = "lab-patch"
+  allow_user_key_ids      = false
+
+  allowed_extensions = ""
+  default_extensions = {}
+
+  # The same sentinel as lab-runner: no request can drop or replace the defaults.
+  allowed_critical_options = "petedio-no-overrides"
+  default_critical_options = {
+    "source-address" = "192.168.50.232/32,192.168.50.233/32"
+    "force-command"  = "/usr/local/sbin/lab-read-ssh"
+  }
+
+  ttl     = "1800"
+  max_ttl = "1800"
+
+  allowed_user_key_config {
+    type    = "ed25519"
+    lengths = [0]
+  }
+}
+
 # search-deploy (PET-526): the petedio-search deploy.yml job on runner 232 or 233 signs a fresh key per
 # run and connects to ollama-246 as root with it, so the deploy no longer reads the shared
 # kv/iac/lxc-ssh key that opens root on every Terraform LXC (audit H6). Only ollama-246 lists this
@@ -333,6 +367,10 @@ resource "vault_policy" "lab_window" {
 
   policy = <<-EOT
     path "${vault_mount.ssh_client_signer.path}/sign/${vault_ssh_secret_backend_role.lab_runner.name}" {
+      capabilities = ["update"]
+    }
+
+    path "${vault_mount.ssh_client_signer.path}/sign/${vault_ssh_secret_backend_role.lab_patch.name}" {
       capabilities = ["update"]
     }
 
