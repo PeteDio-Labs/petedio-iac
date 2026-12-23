@@ -1,0 +1,11 @@
+---
+# ollama/configure-ollama-proxy-246.yml: the token door in front of the Ollama lanes on CT 246 (PET-965).
+#
+# Order: this playbook (every request answers 401), then scripts/seed-ollama-proxy.sh, which writes
+# the token. Run ollama/configure-ollama-246.yml too, so the allowlist covers the proxy ports.
+# Consumers move to the proxy ports in a later change. The plain ports stay open until they have.
+- name: Put a token door in front of the Ollama lanes
+  hosts: ollama
+  become: true
+  roles:
+    - ollama-proxy
