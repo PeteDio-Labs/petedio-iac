@@ -1,6 +1,6 @@
 # {{ ansible_managed }}
 [Unit]
-Description=Daily offsite backup of {{ offsite_backup_name }}
+Description=Offsite backup of {{ offsite_backup_name }} ({{ offsite_backup_oncalendar }})
 
 [Timer]
 OnCalendar={{ offsite_backup_oncalendar }}
