@@ -67,7 +67,10 @@ Plane uses a copy of lab-agent's key, so the two share its limit of 120 calls a 
 | Give the agent its key | `vault kv get -field=muse_token kv/services/barrier \| pbcopy` |
 | See the permission list | `scripts/seed-barrier.sh show` |
 | Change one permission | `scripts/seed-barrier.sh grant <service> <read\|off>`, then deploy. `journal` also takes `write`. |
-| Replace the key | `scripts/seed-barrier.sh rotate`, then deploy |
+| Replace the key | `scripts/seed-barrier.sh rotate`, then deploy. Move the `kv/services/barrier` expiry date in `secrets/register.yml` 90 days on. |
+| Prove the old key is dead | After the deploy, a call with the old key returns 401. |
+| Key age warning | The nightly secrets register run warns 30 days before the recorded date. Barrier itself keeps accepting the key. |
+| Read the call log | In Loki: `{unit="barrier.service"}`. Each tool call that runs logs the caller, the tool and `ok`. A 401, 403 or 429 refusal logs its status. It ships after `observability/configure-log-shipping.yml` runs. |
 | Cut all access now | `systemctl disable --now barrier` on `barrier-225`. A deploy starts it again. |
 | Restart | `systemctl restart barrier` |
 
