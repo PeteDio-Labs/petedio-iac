@@ -1,7 +1,7 @@
 ---
-# backup/configure-offsite-backup.yml — install the daily offsite backup on the three hosts that hold
-# what the lab cannot rebuild: Plane's database (postgres-231), Plane's attachments (minio-245) and
-# the Terraform state (minio-221). Each sends to the write-only S3 bucket from environments/offsite-backup.
+# backup/configure-offsite-backup.yml — install the daily offsite backup on the four hosts that hold
+# what the lab cannot rebuild: Plane's database (postgres-231), Plane's attachments (minio-245),
+# the Terraform state (minio-221) and the Vault snapshot (vault-223, PET-1259). Each sends to the write-only S3 bucket from environments/offsite-backup.
 #
 # Not on lab-playbooks.txt: the runner cannot reach guest containers. Run from the Mac or 247:
 #   ansible-playbook playbooks/backup/configure-offsite-backup.yml
@@ -41,3 +41,16 @@
         offsite_backup_source: minio
         offsite_backup_name: tfstate
         offsite_backup_minio_bucket: tfstate
+
+# The newest Vault raft snapshot, which roles/vault-snapshot writes at 02:30 (PET-1259). The bucket
+# holds it under Object Lock, so a burnt lab host cannot erase the copy for 14 days.
+- name: Offsite backup of the Vault snapshot
+  hosts: vault
+  become: true
+  roles:
+    - role: offsite-backup
+      vars:
+        offsite_backup_source: latest
+        offsite_backup_name: vault-snapshot
+        offsite_backup_latest_dir: /var/backups/vault-snapshots
+        offsite_backup_latest_glob: "vault-*.snap"
