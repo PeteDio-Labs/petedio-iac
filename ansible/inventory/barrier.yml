@@ -1,0 +1,13 @@
+# barrier: its own inventory source, so an edit to hosts.yml does not re-run playbooks that
+# target it. LXC 225 is created by Terraform (environments/homelab/barrier.tf) and configured by
+# playbooks/services/configure-barrier.yml.
+---
+all:
+  children:
+    barrier:
+      vars:
+        ansible_user: root
+        ansible_ssh_private_key_file: ~/.ssh/id_ed25519_ansible
+      hosts:
+        barrier-225:
+          ansible_host: 192.168.50.225

@@ -1,0 +1,14 @@
+---
+# services/configure-barrier.yml: Barrier: the read-only door for an agent's key on LXC 225 (PET-1280). Everything is in roles/barrier.
+#
+# ORDER, ONCE: terraform apply creates the container, access/ssh-ca-barrier-225.yml lets CI log in,
+# scripts/seed-barrier.sh writes the secrets, then reflex's deploy runs this play (docs/runbooks/barrier.md).
+#
+#   ansible-playbook playbooks/services/configure-barrier.yml [--check --diff]
+
+- name: Configure barrier (LXC 225)
+  hosts: barrier
+  become: true
+
+  roles:
+    - barrier

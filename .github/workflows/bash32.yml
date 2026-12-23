@@ -5,8 +5,19 @@
 # that read nothing is red.
 name: bash32
 
+# The filter is safe because `parse` is not a required status check. Every listed script and
+# every test it runs lives under scripts/. A macOS runner is scarce, so a PR that changes neither
+# the scripts nor this file does not take one.
 on:
-  pull_request: {}
+  pull_request:
+    paths:
+      - "scripts/**"
+      - ".github/workflows/bash32.yml"
+
+# A newer push to the same PR cancels the older run. This workflow runs on pull requests only.
+concurrency:
+  group: bash32-${{ github.ref }}
+  cancel-in-progress: true
 
 permissions: {}
 

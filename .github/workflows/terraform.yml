@@ -22,6 +22,8 @@ name: terraform
 
 on:
   pull_request: {}
+  # A merge queue reads its required checks from this event. Only `validate` runs on it (CHG-0027).
+  merge_group: {}
   push:
     branches: [main]
 
@@ -46,7 +48,7 @@ on:
 # every non-push event, which is only sound because NO NON-PUSH EVENT CAN REACH AN APPLY.
 # Three things enforce that, in three different places, and all three are load-bearing:
 #
-#   1. the trigger list is `pull_request` and `push` only — there is no `workflow_dispatch`
+#   1. the trigger list is `pull_request`, `merge_group` and `push` only, with no `workflow_dispatch`
 #   2. `plan-gate` is gated `github.event_name == 'push' && github.ref == 'refs/heads/main'`
 #   3. `apply` carries the same guard
 #
