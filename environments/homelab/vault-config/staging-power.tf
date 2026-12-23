@@ -31,7 +31,7 @@ resource "vault_ssh_secret_backend_role" "staging_power" {
 
   allowed_critical_options = "petedio-no-overrides"
   default_critical_options = {
-    "source-address" = "192.168.50.232/32,192.168.50.233/32"
+    "source-address" = "192.168.50.220/32,192.168.50.232/32,192.168.50.233/32"
     "force-command"  = "/usr/local/sbin/staging-power"
   }
 

@@ -108,7 +108,7 @@ resource "vault_ssh_secret_backend_role" "host_deploy" {
   # The same sentinel as inventory-read, for the same reason: no request can drop the default.
   allowed_critical_options = "petedio-no-overrides"
   default_critical_options = {
-    "source-address" = "192.168.50.232/32,192.168.50.233/32"
+    "source-address" = "192.168.50.220/32,192.168.50.232/32,192.168.50.233/32"
   }
 
   ttl     = "1800"

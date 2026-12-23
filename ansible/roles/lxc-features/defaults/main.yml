@@ -77,6 +77,7 @@ lxc_features_declared:
   # that does not describe it.
   "112": { nesting: "1", keyctl: "1" }   # cloud-flare-main — Alpine + cloudflared
   "119": { nesting: "1", keyctl: "1" }   # authentik — Docker LXC
+  "220": { nesting: "1", keyctl: "1" }   # runner-220 — Docker (PET-889)
   "221": { nesting: "1", keyctl: "1" }   # minio-221 — the Terraform state backend
   "223": { nesting: "1", keyctl: "1" }   # vault-223
   "226": { nesting: "1", keyctl: "1" }   # ci-worker-226 — Docker; exists only when ci_worker_count covers it

@@ -517,7 +517,7 @@ import sys,json
 a,b=[json.loads(x or "{}") for x in sys.argv[1:3]]
 print(json.dumps({"runners": a.get("runners",[])+b.get("runners",[])}))' "$RUNNERS_JSON" "$REPO_JSON")
 fi
-for r in runner-232 runner-233 pete-pi-1; do
+for r in runner-220 runner-232 runner-233 pete-pi-1; do
   if [ -n "$RUNNERS_JSON" ]; then
     s=$(printf '%s' "$RUNNERS_JSON" | python3 -c "
 import sys,json
@@ -527,8 +527,9 @@ for x in json.load(sys.stdin).get('runners',[]):
     continue
   fi
   unit="actions.runner.PeteDio-Labs.$r.service"
-  if [ "$r" = runner-232 ]; then unit="actions.runner.PeteDio-Labs-petedio-iac.$r.service"; fi
+  if [ "$r" = runner-232 ] || [ "$r" = runner-220 ]; then unit="actions.runner.PeteDio-Labs-petedio-iac.$r.service"; fi
   case $r in
+    runner-220) u=$(on_root 192.168.50.220 "systemctl is-active $unit") ;;
     runner-232) u=$(on_root 192.168.50.232 "systemctl is-active $unit") ;;
     runner-233) u=$(on_root 192.168.50.233 "systemctl is-active $unit") ;;
     pete-pi-1)  u=$(on $PI "systemctl is-active $unit") ;;
@@ -568,7 +569,7 @@ fi
 # Both runners, not just the one that broke: they carry the same runs-on label, so a job
 # lands on either at random and a single bad runner makes CI a coin flip rather than an
 # outage. That is harder to notice, not easier.
-for v in 232 233; do
+for v in 220 232 233; do
   # From lab-action (PET-861) this probe would pull and run an image with no approval, so skip it.
   if [ "${LAB_ACTION:-0}" = 1 ]; then
     skip "runner-$v can run containers" "lab-action runs no container; run from the Mac"

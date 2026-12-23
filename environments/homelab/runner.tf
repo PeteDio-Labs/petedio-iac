@@ -150,6 +150,35 @@ output "runner_2_id" {
   value       = module.runner_2.vm_id
 }
 
+# runner-220 (LXC 220) — the second iac-only runner (PET-889). runner-232 is registered with
+# petedio-iac alone, so it needs its own backup, on the other node. Same shape as runner-233.
+# TF owns the container only. docs/runbooks/iac-only-runner.md has the order: the SSH certificate
+# roles must accept .220 before the runner registers.
+module "runner_3" {
+  source = "../../modules/proxmox-lxc"
+
+  vm_id          = 220
+  hostname       = "runner-220"
+  ipv4_address   = "192.168.50.220/24"
+  ssh_public_key = var.ssh_public_key
+
+  target_node      = "pve02"
+  cores            = 2
+  memory_dedicated = 2048
+  memory_swap      = 512
+  disk_size        = 40
+  # The thin pool, not `local`, for the reason runner-233 gives.
+  datastore_id     = "local-lvm"
+  bridge           = "vmbr0"
+  template_file_id = "local:vztmpl/debian-12-standard_12.12-1_amd64.tar.zst"
+  description      = "GitHub Actions runner for petedio-iac only, backup of runner-232 (PET-889). Managed by Terraform."
+}
+
+output "runner_3_id" {
+  description = "VMID of the second iac-only runner container (pve02)."
+  value       = module.runner_3.vm_id
+}
+
 # runner-write (LXC 250): the runner for the gated vault-config apply, and nothing else (PET-993).
 #
 # WHY A SEPARATE BOX. Runners 232 and 233 are long-lived services that every repository in the org

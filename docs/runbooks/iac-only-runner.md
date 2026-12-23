@@ -15,7 +15,7 @@ a box with an `iac` apply (`PET-889`).
 ## Limits
 
 - `petedio-iac` runs one shared-runner job at a time, so a long apply delays the next job.
-- While 232 is down, `petedio-iac` jobs wait in the queue. Other repositories keep 233.
+- Until the backup below exists, `petedio-iac` jobs wait while 232 is down.
 - `runner-233` still runs `media-iac` and `reflex` jobs beside unprotected repositories.
 - The SSH certificate roles still accept both runner addresses. Narrowing them is a later change.
 
@@ -56,3 +56,23 @@ from `main`, which registers it with the org again.
 1. Revert the change on `main`, so `iac` jobs ask for `homelab` again.
 2. Repeat step 2 with `repos/PeteDio-Labs/petedio-iac/actions/runners/remove-token`.
 3. Run the play from `main` with an org registration token.
+
+## Add the backup runner (runner-220)
+
+`runner-220` (LXC 220, `192.168.50.220`, pve02) is a second `petedio-iac`-only runner, so `iac`
+jobs keep running when 232 or pve03 is down. The other repositories still have one runner, 233.
+
+Do these after the first host step, in this order:
+
+1. Check that nothing answers on `192.168.50.220`: `ping -c2 192.168.50.220` fails.
+2. Merge the change. The `terraform` workflow creates the container.
+3. Apply `environments/homelab/vault-config`, so the SSH certificate roles accept `.220`. If the
+   gated workflow refuses the lab roles, run `scripts/apply-vault-config.sh` from the Mac.
+4. Set the container features: run `playbooks/proxmox/configure-lxc-features.yml` for 220, as
+   for any new guest.
+5. Register it, from `ansible/`, with a repository registration token as in step 3 above:
+   `ansible-playbook playbooks/services/configure-runner.yml --limit runner-220 -e @<file>`.
+
+Register only after step 3. A job that needs a certificate fails on a runner the roles refuse.
+
+To undo it, remove the runner from the repository, then revert the change.
