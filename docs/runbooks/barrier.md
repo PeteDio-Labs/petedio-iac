@@ -11,7 +11,7 @@ grants. The code is `src/barrier/` in `PeteDio-Labs/reflex`.
 | LXC 225 | Debian 13, 1 core, 512 MiB, 8 GiB, pve03 | `environments/homelab/barrier.tf`, `pool.tf`, `roles/lxc-features` |
 | Service | Listens on `127.0.0.1:3021` | `roles/barrier` |
 | Tailnet | `tailscale serve` publishes HTTPS on the tailnet and forwards to the service. Nothing on the LAN can reach port 3021. A tailnet device also reaches ports 3021 and 22 on the node address, as far as the tailnet policy allows; both still need a key. | `roles/barrier`, userspace networking |
-| Secrets | `kv/services/barrier`: `muse_token`, `mtrace_token`, `grants` | `scripts/seed-barrier.sh` |
+| Secrets | `kv/services/barrier`: `muse_token`, `mtrace_token`, `grants`, and one optional login per other service | `scripts/seed-barrier.sh` |
 | tracerr | Barrier is caller `barrier`, not in `mtrace_write_callers`, so it can only read. | `playbooks/configure-media-dash.yml` allows `192.168.50.225` |
 
 The first permission list is `{"muse":{"media":"read"}}`: media only. Widen it with
@@ -39,6 +39,20 @@ The agent's device can already reach the lab LAN through the subnet router, so B
 what the agent reaches. A tailnet policy that allows the agent only `barrier:443` is separate work
 (PET-1285).
 
+## Add health, search, Plane and messages
+
+Each service needs a login before Barrier can grant it (PET-1283, PET-1286). Run these after the first deploy, and after `reflex` `main` passes the optional logins.
+
+| # | Step | Who |
+|---|---|---|
+| 1 | In `ansible/`: `ansible-playbook playbooks/access/mint-pve-audit-token.yml -e pve_client=barrier`. It mints Barrier's own read-only Proxmox token. | Pedro or a host session |
+| 2 | `scripts/search-secrets.sh create barrier`, then `scripts/deploy-search.sh`. | Pedro |
+| 3 | `scripts/seed-barrier.sh add-reads`. It copies each login that exists, names each one it skips, and grants each new service. | Pedro |
+| 4 | Deploy the journal: `hippocampus` `deploy.yml`, or `scripts/deploy-hippocampus.sh`. | CI or a host session |
+| 5 | Deploy Barrier again. The play reads each granted service once and fails if a read fails. | CI, or Pedro |
+
+Plane uses a copy of lab-agent's key, so the two share its limit of 120 calls a minute.
+
 ## Prove it
 
 1. The play prints how many tools the `muse` key reaches.
@@ -52,7 +66,7 @@ what the agent reaches. A tailnet policy that allows the agent only `barrier:443
 |---|---|
 | Give the agent its key | `vault kv get -field=muse_token kv/services/barrier \| pbcopy` |
 | See the permission list | `scripts/seed-barrier.sh show` |
-| Change one permission | `scripts/seed-barrier.sh grant media off` or `read`, then deploy. Other services join when the role renders their logins (PET-1283). |
+| Change one permission | `scripts/seed-barrier.sh grant <service> <read\|off>`, then deploy. `journal` also takes `write`. |
 | Replace the key | `scripts/seed-barrier.sh rotate`, then deploy |
 | Cut all access now | `systemctl disable --now barrier` on `barrier-225`. A deploy starts it again. |
 | Restart | `systemctl restart barrier` |

@@ -34,3 +34,7 @@ medulla_analytics_src: "{{ (medulla_binary_src | dirname | dirname) if medulla_b
 medulla_analytics_home: /opt/medulla/analytics
 medulla_venv: /opt/medulla/venv
 medulla_dagster_home: /opt/medulla/data/dagster
+
+# History the tap copies once, so the warehouse holds more than the days since it started (PET-1199). 0 skips it.
+# The marker stops a second run. A rerun is safe: dbt keeps the first row per id.
+medulla_backfill_hours: 168
