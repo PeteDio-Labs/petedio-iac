@@ -151,6 +151,11 @@
         enabled: true
         daemon_reload: true
 
+    # The control for the next task: if `su` itself failed, every denial below would pass.
+    - name: Prove the account can run the tools its jobs call
+      ansible.builtin.command: su {{ runner_user }} -s /bin/sh -c 'git --version && jq --version && python3 --version'
+      changed_when: false
+
     # Each command must FAIL as the runner account. A success is a finding.
     - name: Prove the account can't become root or read the recovery key
       ansible.builtin.command: su {{ runner_user }} -s /bin/sh -c '{{ item }}'
