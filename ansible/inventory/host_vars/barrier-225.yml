@@ -1,0 +1,4 @@
+---
+# barrier-225: the certificate principal that PeteDio-Labs/reflex's deploy signs. access/configure-ssh-ca.yml keeps it
+# in root's principals file, as the bootstrap play access/ssh-ca-barrier-225.yml writes it.
+ssh_ca_root_extra_principals: [deploy-barrier]
