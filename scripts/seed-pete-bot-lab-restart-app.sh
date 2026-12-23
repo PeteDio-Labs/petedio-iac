@@ -138,7 +138,15 @@ for entry in "${OTHER_APPS[@]}"; do
   [ "$other_id" != "$APP_ID" ] || die "App $APP_ID is $owner's App, seeded at $path.
   The restart card needs its own App, $APP_SLUG."
 done
-desk_id="$(vault kv get -field=desk_app_id "$DESK_PATH" 2>/dev/null || true)"
+# The same rule as the loop: only "absent" passes. A permission error here once read as "no desk App", which skipped the check.
+if ! desk_id="$(vault kv get -field=desk_app_id "$DESK_PATH" 2>&1)"; then
+  case "$desk_id" in
+    "No value found at "*|"No data found at "*|'Field "desk_app_id" not present'*) desk_id="" ;;
+    *) die "Could not read $DESK_PATH to compare the merge desk's app_id. Vault said:
+  $desk_id
+  Run ./scripts/pet-secrets doctor, unseal if needed, and run this again." ;;
+  esac
+fi
 [ -z "$desk_id" ] || [ "$desk_id" != "$APP_ID" ] || die "App $APP_ID is the merge desk's App. The restart card needs its own App, $APP_SLUG."
 echo "  app $APP_ID matches none of them, the merge desk included."
 
