@@ -1,0 +1,11 @@
+<!-- Managed by Ansible (roles/warehouse). `default` has no password, so only this host may use it. -->
+<clickhouse>
+  <users>
+    <default>
+      <networks replace="replace">
+        <ip>127.0.0.1</ip>
+        <ip>::1</ip>
+      </networks>
+    </default>
+  </users>
+</clickhouse>

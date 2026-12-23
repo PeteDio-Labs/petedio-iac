@@ -15,6 +15,9 @@ name: import-gated-guard
 on:
   pull_request:
     types: [opened, reopened, synchronize, labeled, unlabeled]
+  # A merge queue waits for this required check too (CHG-0027). The event carries no PR, so the
+  # job passes: a PR enters the queue only after this check passed on the PR itself.
+  merge_group: {}
 
 permissions:
   contents: read

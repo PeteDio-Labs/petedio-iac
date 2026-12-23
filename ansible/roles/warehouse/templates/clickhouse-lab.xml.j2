@@ -1,6 +1,7 @@
-<!-- Managed by Ansible (roles/warehouse). Loopback only until a caller credential exists. -->
+<!-- Managed by Ansible (roles/warehouse). The LAN address is for Grafana: see defaults/main.yml for its two locks. -->
 <clickhouse>
   <listen_host>127.0.0.1</listen_host>
+  <listen_host>{{ warehouse_clickhouse_lan_address }}</listen_host>
   <http_port>{{ warehouse_clickhouse_http_port }}</http_port>
   <max_server_memory_usage>{{ warehouse_clickhouse_max_memory_bytes }}</max_server_memory_usage>
 </clickhouse>

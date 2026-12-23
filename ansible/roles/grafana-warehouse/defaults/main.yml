@@ -1,0 +1,7 @@
+---
+# grafana-warehouse (PET-1206): the log warehouse on metrics-240's Grafana. It runs after roles/grafana.
+# The password is not here: scripts/seed-warehouse-grafana.sh writes it to /etc/grafana/clickhouse.env.
+grafana_warehouse_plugin: grafana-clickhouse-datasource
+grafana_warehouse_plugin_dir: /var/lib/grafana/plugins
+grafana_warehouse_host: "192.168.50.254"
+grafana_warehouse_port: 9000
