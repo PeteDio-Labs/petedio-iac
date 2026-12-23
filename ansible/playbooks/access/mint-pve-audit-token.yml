@@ -56,6 +56,7 @@
     pve_clients:
       claude-247: scripts/deploy-claude-247.sh
       lab-agent: scripts/deploy-pete-bot.sh
+      barrier: scripts/seed-barrier.sh
   tasks:
     - name: Refuse a client this play does not mint for
       ansible.builtin.assert:

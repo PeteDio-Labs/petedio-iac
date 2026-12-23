@@ -1,0 +1,61 @@
+{
+  "uid": "medulla-errors",
+  "title": "Errors per host per week",
+  "description": "Which hosts log the most errors, and which units cause the noise.",
+  "schemaVersion": 39,
+  "version": 1,
+  "time": {
+    "from": "now-90d",
+    "to": "now"
+  },
+  "panels": [
+    {
+      "id": 1,
+      "type": "table",
+      "title": "Errors per host per week",
+      "gridPos": {
+        "x": 0,
+        "y": 0,
+        "w": 24,
+        "h": 10
+      },
+      "datasource": {
+        "type": "grafana-clickhouse-datasource",
+        "uid": "medulla-clickhouse"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "editorType": "sql",
+          "format": 1,
+          "rawSql": "SELECT week, host, errors, warnings, error_share FROM analytics.errors_per_host_week ORDER BY week DESC, errors DESC LIMIT 200",
+          "queryType": "table"
+        }
+      ]
+    },
+    {
+      "id": 2,
+      "type": "table",
+      "title": "Noisiest units, last 7 days",
+      "gridPos": {
+        "x": 0,
+        "y": 10,
+        "w": 24,
+        "h": 10
+      },
+      "datasource": {
+        "type": "grafana-clickhouse-datasource",
+        "uid": "medulla-clickhouse"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "editorType": "sql",
+          "format": 1,
+          "rawSql": "SELECT host, unit, lines, errors, sample_line FROM analytics.noisy_units",
+          "queryType": "table"
+        }
+      ]
+    }
+  ]
+}
