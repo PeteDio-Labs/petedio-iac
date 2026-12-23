@@ -91,15 +91,15 @@
         mode: "0755"
         follow: false
 
+    # lineinfile has no follow option. It runs as `runner`, so a job that swaps .env for a symlink cannot make root
+    # write through it, and the file keeps its owner.
     - name: Name the hook in the runner's environment file
+      become_user: runner
       ansible.builtin.lineinfile:
         path: "{{ runner_prune_work_dir | dirname }}/.env"
         regexp: '^ACTIONS_RUNNER_HOOK_JOB_STARTED='
         line: ACTIONS_RUNNER_HOOK_JOB_STARTED=/usr/local/sbin/runner-prune-gate.sh
-        owner: runner
-        group: runner
         mode: "0644"
-        follow: false
 
     # The runner's hook opens the lock for writing and touches hook-seen, and root's prune opens the lock too. Both
     # files are root:runner 0664 inside the root-owned directory, so the runner can write them and cannot replace them.
