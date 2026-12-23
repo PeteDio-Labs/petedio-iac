@@ -221,6 +221,46 @@ def mtrace_writers() -> list[str] | None:
     return re.findall(r'"([^"]*)"', m.group(1)) if m else None
 
 
+# Barrier's permission list (PET-1281). The services mirror BARRIER_SERVICES in reflex src/barrier/door.ts.
+GRANTS = os.environ.get("KEYS_BARRIER_GRANTS") or os.path.join(REPO_ROOT, "secrets", "barrier-grants.yml")
+GRANT_SERVICES = ("health", "media", "search", "plane", "journal")
+WRITABLE_SERVICES = ("journal",)
+
+
+def validate_grants(data: dict, agent_names: set[str]) -> tuple[list[str], int]:
+    """Return (problems, grants read). An unknown agent, service, level or field is a problem."""
+    problems: list[str] = []
+    if data.get("version") != 1:
+        problems.append("barrier grants: version must be 1")
+    if set(data) - {"version", "agents"}:
+        problems.append(f"barrier grants: unknown field(s) {sorted(map(str, set(data) - {'version', 'agents'}))}")
+    agents = data.get("agents")
+    if not isinstance(agents, list) or not agents:
+        return problems + ["barrier grants: agents must be a list with at least one entry"], 0
+    seen: set[str] = set()
+    count = 0
+    for a in agents:
+        if not isinstance(a, dict) or set(a) != {"name", "grants"} or not isinstance(a.get("grants"), dict):
+            problems.append(f"barrier grants: entry {a!r} needs exactly name and a grants mapping")
+            continue
+        n = a["name"]
+        if not isinstance(n, str) or n not in agent_names:
+            problems.append(f"barrier grants: agent {n!r} is not in callers.yml")
+            continue
+        if n in seen:
+            problems.append(f"barrier grants: agent {n} is listed twice")
+        seen.add(n)
+        for service, level in a["grants"].items():
+            count += 1
+            # YAML 1.1 reads a bare `off` as false.
+            level = "off" if level is False else level
+            if service not in GRANT_SERVICES:
+                problems.append(f"barrier grants: {n} names no such service: {service!r}")
+            elif level not in ("off", "read") and not (level == "write" and service in WRITABLE_SERVICES):
+                problems.append(f"barrier grants: {n}.{service} cannot be {level!r}")
+    return problems, count
+
+
 def cmd_check(path: str) -> int:
     data = load_callers(path)
     problems, agents = validate(data)
@@ -233,6 +273,8 @@ def cmd_check(path: str) -> int:
                 problems.append(f"{f}: route lists agent {n!r}, which is not in callers.yml")
     iproblems, internals = validate_internals(data, set(agents))
     problems += iproblems
+    gproblems, ngrants = validate_grants(load_callers(GRANTS), set(agents))
+    problems += gproblems
     writers = mtrace_writers()
     if writers is None:
         problems.append(f"{os.path.relpath(MTRACE_PLAY, REPO_ROOT)}: no mtrace_write_callers list found")
@@ -247,8 +289,11 @@ def cmd_check(path: str) -> int:
         print(f"FAIL {p}")
     people = len(data.get("people") or [])
     print(f"keys check: read {len(agents)} agents, {len(internals)} internal keys and {people} people in "
-          f"{os.path.relpath(path, REPO_ROOT)}, {nrefs} route agent references in {files} files; "
-          f"{len(problems)} problems")
+          f"{os.path.relpath(path, REPO_ROOT)}, {nrefs} route agent references in {files} files, "
+          f"{ngrants} Barrier grants; {len(problems)} problems")
+    if ngrants == 0:
+        print("keys check: no Barrier grants were read, so the permission list was not examined.", file=sys.stderr)
+        return 2
     if files == 0:
         print("keys check: no Terraform files were read, so nothing was examined.", file=sys.stderr)
         return 2
@@ -274,7 +319,17 @@ def cmd_self_test() -> int:
     if missing:
         print(f"keys self-test: FAILED, check did not catch {missing}")
         return 1
-    print(f"keys self-test: a bad callers file produced {len(problems)} problems, as expected")
+    bad_grants = {"version": 1, "agents": [
+        {"name": "stranger", "grants": {"media": "read"}},
+        {"name": "muse", "grants": {"villain": "read", "media": "write", "plane": "admin"}},
+    ]}
+    gproblems, _ = validate_grants(bad_grants, {"muse"})
+    gwant = ["'stranger' is not in callers.yml", "no such service: 'villain'", "muse.media cannot be 'write'", "muse.plane cannot be 'admin'"]
+    gmissing = [w for w in gwant if not any(w in p for p in gproblems)]
+    if gmissing:
+        print(f"keys self-test: FAILED, check did not catch {gmissing}")
+        return 1
+    print(f"keys self-test: a bad callers file produced {len(problems)} problems and a bad Barrier list {len(gproblems)}, as expected")
     return 0
 
 
