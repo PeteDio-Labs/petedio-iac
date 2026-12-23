@@ -236,30 +236,6 @@ done
 check 1 "an unrelated role stays tier-1" "$REPO_ROOT" ansible/roles/claude-code/defaults/main.yml
 
 echo
-# --- app repo profiles ----------------------------------------------------
-# A profile makes ordinary app source tier-1 and keeps the sensitive files tier-2.
-apptier() {  # apptier <want> <label> <repo> <path>
-  local got; got="$(python3 "$CLASSIFY" --repo-root "$PLAIN" --repo "$3" --paths "$4" --json | jq -r '.tier')"
-  if [ "$got" = "$1" ]; then printf '  PASS  tier-%s  %s\n' "$got" "$2"; pass=$((pass+1))
-  else printf '  FAIL  want tier-%s got tier-%s  %s\n' "$1" "$got" "$2"; fail=$((fail+1)); fi
-}
-M=PeteDio-Labs/petedio-media-control
-S=PeteDio-Labs/petedio-search
-apptier 1 "app source is tier-1" "$M" src/render.ts
-apptier 1 "app test is tier-1" "$M" test/render.test.ts
-apptier 2 "app auth stays tier-2" "$M" src/auth.ts
-apptier 2 "app writes stay tier-2" "$M" src/writes.ts
-apptier 2 "app service clients stay tier-2" "$M" src/clients/arr.ts
-apptier 2 "app dependencies stay tier-2" "$M" bun.lock
-apptier 2 "app workflow stays tier-2" "$M" .github/workflows/deploy.yml
-apptier 2 "app shell builder stays tier-2" "$M" src/partial.ts
-apptier 2 "app timer writes stay tier-2" "$M" src/schedule.ts
-apptier 2 "search auth refusal stays tier-2" "$S" src/cli.ts
-apptier 2 "search tests run on the runner" "$S" test/search.test.ts
-apptier 2 "search sources stay tier-2" "$S" src/sources/vault.ts
-apptier 2 "an unknown path in an app repo still fails closed" "$S" infra/thing.tf
-apptier 2 "a repo with no profile keeps the default" PeteDio-Labs/reflex src/render.ts
-
 echo "-----"
 printf '%d passed, %d failed\n' "$pass" "$fail"
 [ "$fail" -eq 0 ]

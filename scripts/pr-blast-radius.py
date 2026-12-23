@@ -116,58 +116,6 @@ TIER1_PATTERNS = [
     ("**/Makefile", "changes tooling"),
 ]
 
-# App repos the merge desk watches. The rules above were written for petedio-iac, so every source
-# file in these repos fell to "unrecognised" and tier-2. Each profile names the files that stay
-# tier-2; other source and tests are tier-1.
-# ⚠ THESE REPOS DEPLOY ON PUSH TO MAIN. A tier-1 merge here runs on a live host. What tier-1
-# changes is the reviewer the desk asks for, not whether the code runs. Name a repo here only when
-# a Claude review is enough for its ordinary source.
-# A repo with no profile, or a caller that passes no --repo, keeps the fail-closed default.
-APP_COMMON_TIER2 = [
-    ("**/package.json", "changes dependencies or what the scripts run"),
-    ("**/bun.lock", "changes the dependencies that are installed"),
-    ("**/bunfig.toml", "changes how Bun installs and runs"),
-    ("**/Dockerfile*", "changes the image that runs"),
-    ("**/docker-compose*", "changes how the service runs"),
-    ("**/.env*", "changes environment or secrets wiring"),
-]
-APP_PROFILES = {
-    "petedio-media-control": [
-        ("src/auth*", "changes who may call the service"),
-        ("src/server.ts", "changes the request boundary"),
-        ("src/mcp.ts", "changes what an agent may call"),
-        ("src/tools.ts", "changes what an agent may call"),
-        ("src/transport.ts", "changes how hosts are reached"),
-        ("src/hosts.ts", "changes which hosts are reached"),
-        ("src/writes.ts", "changes what the service may write or delete"),
-        ("src/clients/**", "changes calls made with service credentials"),
-        ("src/partial.ts", "builds shell commands that run on hosts"),
-        ("src/mounts.ts", "builds shell commands that run on hosts"),
-        ("src/pool.ts", "builds shell commands that run on hosts"),
-        ("src/schedule.ts", "writes to the media apps on a timer"),
-        ("src/names.ts", "changes which titles a write scope covers"),
-    ],
-    "petedio-search": [
-        ("src/auth*", "changes who may call the service"),
-        ("src/server.ts", "changes the request boundary"),
-        ("src/config.ts", "changes startup checks and credentials wiring"),
-        ("src/github-app.ts", "changes how a GitHub token is minted"),
-        ("src/sources/**", "changes what is indexed, and the exclusions"),
-        ("src/refresh.ts", "changes what is indexed, and the exclusions"),
-        ("src/cli.ts", "holds the refusal to serve with open auth"),
-        ("src/embed.ts", "sends a token and indexed text to the gateway"),
-        ("test/**", "runs on the lab runner during a deploy"),
-    ],
-}
-APP_TIER1_PATTERNS = [
-    ("src/**", "changes application source (this repo deploys on merge)"),
-    ("test/**", "changes tests"),
-    ("tests/**", "changes tests"),
-    ("eval/**", "changes evaluation cases"),
-    ("eslint.config.js", "changes lint rules"),
-    ("tsconfig*.json", "changes type checking"),
-]
-
 TIER0_PATTERNS = [
     ("**/*.md", "prose"),
     ("docs/**", "prose"),
@@ -400,15 +348,10 @@ def tf_changes_are_comment_only(diff_text: str) -> bool:
 # ---------------------------------------------------------------------------
 
 
-def classify_path(path: str, live_apply, tf_comment_only: dict[str, bool], profile=None) -> tuple[int, str]:
+def classify_path(path: str, live_apply, tf_comment_only: dict[str, bool]) -> tuple[int, str]:
     reason = match_any(path, TIER2_PATTERNS)
     if reason:
         return 2, reason
-
-    if profile is not None:
-        reason = match_any(path, APP_COMMON_TIER2 + profile)
-        if reason:
-            return 2, reason
 
     reason = match_any(path, live_apply)
     if reason:
@@ -418,11 +361,6 @@ def classify_path(path: str, live_apply, tf_comment_only: dict[str, bool], profi
         if tf_comment_only.get(path):
             return 1, "Terraform, comments only — the plan cannot move"
         return 2, "changes Terraform resources"
-
-    if profile is not None:
-        reason = match_any(path, APP_TIER1_PATTERNS)
-        if reason:
-            return 1, reason
 
     reason = match_any(path, TIER1_PATTERNS)
     if reason:
@@ -435,8 +373,8 @@ def classify_path(path: str, live_apply, tf_comment_only: dict[str, bool], profi
     return 2, "unrecognised path — classified tier-2 because the rules fail closed"
 
 
-def classify(paths, live_apply, unfiltered, tf_comment_only, profile=None):
-    rows = [(p, *classify_path(p, live_apply, tf_comment_only, profile)) for p in sorted(paths)]
+def classify(paths, live_apply, unfiltered, tf_comment_only):
+    rows = [(p, *classify_path(p, live_apply, tf_comment_only)) for p in sorted(paths)]
     tier = max((t for _, t, _ in rows), default=0)
     floor_note = None
     if unfiltered and tier < 1:
@@ -486,7 +424,7 @@ def fetch_workflows(repo: str, ref: str) -> str:
 def main() -> int:
     ap = argparse.ArgumentParser(description="Classify a change by what it can do on merge.")
     ap.add_argument("--pr", type=int, help="classify a pull request instead of the working branch")
-    ap.add_argument("--repo", help="owner/repo for --pr (default: the repo you are in); also picks an app profile")
+    ap.add_argument("--repo", help="owner/repo for --pr (default: the repo you are in)")
     ap.add_argument("--paths", nargs="+", help="classify this literal path list")
     ap.add_argument("--paths-from", help="classify the paths in this file, one per line")
     ap.add_argument("--base", default="origin/main", help="base ref for the local diff")
@@ -543,8 +481,7 @@ def main() -> int:
         return 0
 
     live_apply, unfiltered = derive_live_apply(root)
-    profile = APP_PROFILES.get(args.repo.split("/")[-1].lower()) if args.repo else None
-    tier, rows, floor_note = classify(paths, live_apply, unfiltered, tf_comment_only, profile)
+    tier, rows, floor_note = classify(paths, live_apply, unfiltered, tf_comment_only)
 
     if args.json:
         print(json.dumps({
