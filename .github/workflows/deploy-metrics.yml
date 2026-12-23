@@ -39,7 +39,7 @@ jobs:
   deploy:
     # ⚠ PIN x64. [self-hosted, homelab] also matches pete-pi-1, which is arm64 and has no route to
     # the Docker socket this job needs.
-    runs-on: [self-hosted, linux, x64, homelab]
+    runs-on: [self-hosted, linux, x64, iac]
     timeout-minutes: 30
     steps:
       # A dispatch from another ref must fail, not skip: a skipped job reads as a green deploy that

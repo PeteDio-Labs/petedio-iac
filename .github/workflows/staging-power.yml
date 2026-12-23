@@ -45,7 +45,7 @@ env:
 jobs:
   power:
     # ⚠ PIN x64. [self-hosted, homelab] also matches pete-pi-1, which is arm64 and has no pinned node keys.
-    runs-on: [self-hosted, linux, x64, homelab]
+    runs-on: [self-hosted, linux, x64, iac]
     timeout-minutes: 10
     steps:
       # A run from another ref must fail, not skip. Vault would refuse the login anyway.

@@ -507,6 +507,16 @@ if [ -z "$RUNNERS_JSON" ]; then
   bad "org runners API" "refused ($(grep -m1 -oE 'HTTP [0-9]+' "$RUNNERS_ERR" || echo 'no answer')); the token needs admin:org: gh auth refresh -h github.com -s admin:org"
 fi
 rm -f "$RUNNERS_ERR"
+# PET-889: runner-232 is registered with petedio-iac alone, so the org list does not hold it.
+if [ -n "$RUNNERS_JSON" ]; then
+  REPO_JSON=$(gh api repos/PeteDio-Labs/petedio-iac/actions/runners 2>/dev/null) || REPO_JSON=""
+  if [ -z "$REPO_JSON" ]; then bad "repo runners API" "unread; runner-232 is listed there"; fi
+  # Two arguments, not one stream: each answer is a JSON document of several lines.
+  RUNNERS_JSON=$(python3 -c '
+import sys,json
+a,b=[json.loads(x or "{}") for x in sys.argv[1:3]]
+print(json.dumps({"runners": a.get("runners",[])+b.get("runners",[])}))' "$RUNNERS_JSON" "$REPO_JSON")
+fi
 for r in runner-232 runner-233 pete-pi-1; do
   if [ -n "$RUNNERS_JSON" ]; then
     s=$(printf '%s' "$RUNNERS_JSON" | python3 -c "
@@ -517,6 +527,7 @@ for x in json.load(sys.stdin).get('runners',[]):
     continue
   fi
   unit="actions.runner.PeteDio-Labs.$r.service"
+  if [ "$r" = runner-232 ]; then unit="actions.runner.PeteDio-Labs-petedio-iac.$r.service"; fi
   case $r in
     runner-232) u=$(on_root 192.168.50.232 "systemctl is-active $unit") ;;
     runner-233) u=$(on_root 192.168.50.233 "systemctl is-active $unit") ;;

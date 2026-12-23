@@ -212,7 +212,7 @@ jobs:
   plan:
     needs: inspect
     if: needs.inspect.outputs.verdict == 'ok'
-    runs-on: [self-hosted, linux, x64, homelab]
+    runs-on: [self-hosted, linux, x64, iac]
     timeout-minutes: 25
     permissions:
       contents: read
