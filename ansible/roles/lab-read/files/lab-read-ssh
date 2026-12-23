@@ -1,0 +1,25 @@
+#!/usr/bin/env bash
+# lab-read-ssh — the forced command of the lab-read and lab-patch principals (PET-1258, PET-1260).
+#
+# sshd runs this in place of whatever the caller asked for, and puts the request in
+# SSH_ORIGINAL_COMMAND. It splits that text into words with no shell, no globbing and no quotes,
+# drops a leading tool name, and hands the words to the tool through sudo. The tool is the account's
+# own: lab-read for lab-read, lab-patch for lab-patch, and nothing for any other account. The tool
+# checks each word against its verb's pattern. A request with any character outside the set below
+# is refused here, before sudo runs.
+set -euo pipefail
+set -f
+export PATH=/usr/sbin:/usr/bin:/sbin:/bin
+TOOL="$(id -un)"
+case "$TOOL" in lab-read|lab-patch) ;; *) echo "lab-read: refused: account $TOOL has no tool" >&2; exit 2 ;; esac
+REQ="${SSH_ORIGINAL_COMMAND:-}"
+if [ -z "$REQ" ] || [ "${#REQ}" -gt 300 ] || [[ ! "$REQ" =~ ^[A-Za-z0-9:@._!,\ -]+$ ]]; then
+  logger -t lab-read "refused at the gate: a request of ${#REQ} characters" 2>/dev/null || true
+  echo "$TOOL: refused: send '$TOOL <verb> [args]' with letters, digits and :@._!,- only" >&2
+  exit 2
+fi
+read -r -a WORDS <<<"$REQ"
+[ "${#WORDS[@]}" -gt 0 ] || { echo "$TOOL: refused: no verb" >&2; exit 2; }
+[ "${WORDS[0]}" != "$TOOL" ] || WORDS=("${WORDS[@]:1}")
+[ "${#WORDS[@]}" -gt 0 ] || { echo "$TOOL: refused: no verb" >&2; exit 2; }
+exec sudo -n "/usr/local/sbin/$TOOL" "${WORDS[@]}"
