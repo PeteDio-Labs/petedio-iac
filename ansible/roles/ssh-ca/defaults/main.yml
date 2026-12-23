@@ -43,6 +43,10 @@ ssh_ca_users:
     principals: [inventory-read]
     create: true
 
+# Users a host group adds beside ssh_ca_users, in the same shape. The node groups add lab-read
+# (PET-1258), so a host_vars ssh_ca_users override never drops it.
+ssh_ca_extra_users: []
+
 # Principals a host adds to root's file beside `pedro`. The node groups set [lab-runner] in
 # group_vars (PET-861), so lab-action.yml can run lab-verify.sh and lab-updates.sh from the runners.
 ssh_ca_root_extra_principals: []
