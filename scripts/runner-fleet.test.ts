@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { countFrom, names, surplus } from "./runner-fleet";
+import { countFrom, names, startupInventory, surplus } from "./runner-fleet";
 
 const runner = (name: string) => ({ id: 1, name, status: "online", busy: false });
 
@@ -20,4 +20,9 @@ test("the count comes from the Terraform default", async () => {
   const tf = await Bun.file(`${import.meta.dir}/../environments/homelab/ci-workers.tf`).text();
   expect(names(countFrom(tf)).length).toBe(countFrom(tf));
   expect(() => countFrom("")).toThrow();
+});
+
+test("the startup inventory is always a host list", () => {
+  expect(startupInventory(names(3))).toBe("ci-worker-226,ci-worker-227,ci-worker-228,");
+  expect(startupInventory(names(1))).toBe("ci-worker-226,");
 });

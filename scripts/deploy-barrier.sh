@@ -3,6 +3,7 @@
 # services/configure-barrier.yml against barrier-225 (PET-1280).
 #
 #   kv/services/barrier -> muse_token, mtrace_token, grants  (written by scripts/seed-barrier.sh)
+#   and the optional logins that `seed-barrier.sh add-reads` copies in
 #
 # Each value reaches the play as an extra var in a 0700 temp directory that the script deletes on
 # exit, and never on argv. A missing value is a hard stop, because a play that ran without it
@@ -40,6 +41,16 @@ read_secret() { # <var name> <kv path> <field>
 step "Reading secrets from Vault"
 for f in muse_token mtrace_token grants; do
   read_secret "barrier_$f" "kv/services/barrier" "$f"
+done
+
+# Optional: the logins `seed-barrier.sh add-reads` copies in. Absent leaves that service out.
+FIELDS="$(vault kv get -format=json kv/services/barrier | jq -r '.data.data | keys[]')"
+for f in pve_url pve_token_id pve_token_secret pve_ca_pem search_token plane_token journal_token; do
+  if grep -qx "$f" <<<"$FIELDS"; then
+    read_secret "barrier_$f" "kv/services/barrier" "$f"
+  else
+    echo "  barrier_$f: absent"
+  fi
 done
 
 step "Running services/configure-barrier.yml"
