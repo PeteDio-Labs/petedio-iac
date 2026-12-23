@@ -44,7 +44,8 @@ env:
 jobs:
   apply:
     environment: lab-write
-    runs-on: [self-hosted, linux, x64, homelab]
+    # PET-998: the gated box, not the shared runners (configure-runner-write.yml allows this file).
+    runs-on: [self-hosted, linux, x64, lab-write]
     timeout-minutes: 30
     steps:
       # A dispatch from another ref must fail, not skip: a skipped job reads as a green deploy that
