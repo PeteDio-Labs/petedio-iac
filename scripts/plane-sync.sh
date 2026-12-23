@@ -25,9 +25,10 @@
 # (Backlog < Todo < In Progress < In Review < Done), or any move off Cancelled, is
 # refused with a warning and no PATCH. A person moves an item backward by hand.
 #
-# PARTIAL MERGES (PET-490): a HEAD_REF of `<key>-<n>-part-<slug>` delivers part of the
-# item, so PLANE_TRANSITION=done on it moves the item to In Review, not Done. Use it
-# when the item stays open after the merge, such as for a deploy Pedro still owes.
+# A MERGE IS NOT DONE (Pedro, 2026-12-23): the `done` transition, which a merge
+# sends, moves the item to In Review. Done means proven live, and only a `close`
+# intent in petedio-pm with a `proof` line moves an item there. A `-part-` branch
+# needs no special case, because no merge closes an item.
 #
 # ADVISORY BY DESIGN: every failure path exits 0 with a ::warning:: annotation.
 # Plane is a homelab LXC — it being down must never block a merge across nine
@@ -67,18 +68,10 @@ CURL=(curl -sS --max-time 15 -H "X-API-Key: ${PLANE_API_KEY}" -H "Content-Type: 
 case "$PLANE_TRANSITION" in
   in-progress) WANT="In Progress" ;;
   in-review)   WANT="In Review"   ;;
-  done)        WANT="Done"        ;;
+  done)        WANT="In Review"   ;; # merged, not yet proven
   todo)        WANT="Todo"        ;;
   *) warn "unknown PLANE_TRANSITION '$PLANE_TRANSITION'"; exit 0 ;;
 esac
-
-# A `pet-<n>-part-` branch delivers part of the item, so its merge leaves the item
-# open at In Review rather than closing it (PET-490). The nightly reconciler passes
-# the same branch name, so it stops re-applying Done too.
-if [[ "$HEAD_REF" =~ ^(pet|pdl)-[0-9]+-part- ]] && [ "$PLANE_TRANSITION" = "done" ]; then
-  WANT="In Review"
-  info "the -part- branch delivers part of $ITEM_KEY, so the merge keeps it open at In Review"
-fi
 
 # --- resolve the work item by its identifier -------------------------------------
 # One GET to the workspace-level route `work-items/PET-<n>/` returns the item at

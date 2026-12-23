@@ -5,8 +5,8 @@
 # by-identifier route (PET-503), and the paths that matter cannot be reached on
 # demand against the live board: an item already in the target state, an item that
 # moves, a 404, a Plane that drops off the network, and an identifier that resolves
-# to another project. PET-490 adds the backward-move guard and the `pet-<n>-part-`
-# marker, whose cases need an item in each state. So `curl` is a shim here. It answers each case from the
+# to another project. PET-490 adds the backward-move guard,
+# whose cases need an item in each state. So `curl` is a shim here. It answers each case from the
 # environment and records every call, and the assertions count the calls as well
 # as reading the messages.
 #
@@ -98,12 +98,15 @@ case_() {
 }
 
 printf "\n\033[1mThe item resolves in one GET\033[0m\n"
-case_ "PET-386 already Done: found, and no PATCH" pet-386-kuma-backup-to-ollama-host 'done' found st-done \
-  'PET-386 resolved by identifier in one GET.*PET-386 already Done — no change' 1 0
+case_ "a merge never reopens a Done item, and never PATCHes it" pet-386-kuma-backup-to-ollama-host 'done' found st-done \
+  'PET-386 resolved by identifier in one GET.*PET-386 is Done; refused the move to In Review' 1 0
 
-case_ "PET-500 In Review: found, then one PATCH to Done" pet-500-fixture 'done' found st-rev \
-  'PET-500 resolved by identifier in one GET.*PET-500 .+ Done ✓' 1 1 \
-  '^PATCH http://plane\.test/api/v1/workspaces/ws/projects/proj/work-items/item-500/ \{"state": "st-done"\}$'
+case_ "a merge moves In Progress to In Review, not Done" pet-500-fixture 'done' found st-prog \
+  'PET-500 resolved by identifier in one GET.*PET-500 .+ In Review ✓' 1 1 \
+  '^PATCH http://plane\.test/api/v1/workspaces/ws/projects/proj/work-items/item-500/ \{"state": "st-rev"\}$'
+
+case_ "a merge on an In Review item changes nothing" pet-500-fixture 'done' found st-rev \
+  'PET-500 already In Review — no change' 1 0
 
 printf "\n\033[1mA lookup that fails leaves the item as-is\033[0m\n"
 # The two 404 bodies get the same warning: the script does not tell them apart.
@@ -146,14 +149,6 @@ case_ "Backlog to In Progress: one PATCH" pet-386-fixture in-progress found st-b
   'PET-386 .+ In Progress ✓' 1 1 \
   '^PATCH http://plane\.test/api/v1/workspaces/ws/projects/proj/work-items/item-386/ \{"state": "st-prog"\}$'
 
-printf "\n\033[1mA -part- branch merges to In Review (PET-490)\033[0m\n"
-case_ "a -part- merge from In Progress: one PATCH to In Review" pet-490-part-fixture 'done' found st-prog \
-  'keeps it open at In Review.*PET-490 .+ In Review ✓' 1 1 \
-  '^PATCH http://plane\.test/api/v1/workspaces/ws/projects/proj/work-items/item-490/ \{"state": "st-rev"\}$'
-
-case_ "a -part- reconcile on a Done item: refused, no PATCH" pet-490-part-fixture 'done' found st-done \
-  'PET-490 is Done; refused the move to In Review \(backward-move guard, PET-490\)' 1 0
-
 printf "\n\033[1mA second project (PDL cutover, PET-730)\033[0m\n"
 case_ "pdl-5 In Progress to In Review: one PATCH" pdl-5-fixture in-review found st-prog \
   'PDL-5 .+ In Review ✓' 1 1 \
@@ -163,9 +158,6 @@ PROJECT_LIST="proj-a,proj" case_ "PLANE_PROJECT_ID lists two projects: the item'
   'PET-386 .+ In Review ✓' 1 1
 PROJECT_LIST="proj-a proj-b" case_ "a project missing from the list is refused" pet-386-fixture in-review found st-prog \
   'not in PLANE_PROJECT_ID \(proj-a proj-b\)' 1 0
-
-case_ "a pdl -part- merge keeps the item at In Review" pdl-7-part-fixture 'done' found st-prog \
-  'keeps it open at In Review.*PDL-7 .+ In Review ✓' 1 1
 
 printf "\n\033[1mUnchanged behaviour\033[0m\n"
 case_ "a branch without the prefix syncs nothing" docs-typo 'done' found st-done \
