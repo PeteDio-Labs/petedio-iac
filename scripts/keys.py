@@ -227,10 +227,30 @@ GRANT_SERVICES = ("health", "media", "search", "plane", "journal")
 WRITABLE_SERVICES = ("journal",)
 
 
+def load_grants(path: str) -> dict:
+    """Read the permission list, refusing a repeated key: YAML keeps the last one, which hides the others."""
+    data = load_callers(path)  # also fails closed when PyYAML is missing
+    import yaml
+
+    with open(path, encoding="utf-8") as f:
+        nodes = [yaml.compose(f, Loader=yaml.SafeLoader)]
+    while nodes:
+        node = nodes.pop()
+        if isinstance(node, yaml.MappingNode):
+            keys = [k.value for k, _ in node.value if isinstance(k, yaml.ScalarNode)]
+            repeated = sorted({k for k in keys if keys.count(k) > 1})
+            if repeated:
+                raise Fail(f"{os.path.basename(path)} repeats the key(s) {repeated}")
+            nodes += [v for _, v in node.value]
+        elif isinstance(node, yaml.SequenceNode):
+            nodes += node.value
+    return data
+
+
 def validate_grants(data: dict, agent_names: set[str]) -> tuple[list[str], int]:
     """Return (problems, grants read). An unknown agent, service, level or field is a problem."""
     problems: list[str] = []
-    if data.get("version") != 1:
+    if type(data.get("version")) is not int or data["version"] != 1:
         problems.append("barrier grants: version must be 1")
     if set(data) - {"version", "agents"}:
         problems.append(f"barrier grants: unknown field(s) {sorted(map(str, set(data) - {'version', 'agents'}))}")
@@ -273,7 +293,7 @@ def cmd_check(path: str) -> int:
                 problems.append(f"{f}: route lists agent {n!r}, which is not in callers.yml")
     iproblems, internals = validate_internals(data, set(agents))
     problems += iproblems
-    gproblems, ngrants = validate_grants(load_callers(GRANTS), set(agents))
+    gproblems, ngrants = validate_grants(load_grants(GRANTS), set(agents))
     problems += gproblems
     writers = mtrace_writers()
     if writers is None:
@@ -329,6 +349,18 @@ def cmd_self_test() -> int:
     if gmissing:
         print(f"keys self-test: FAILED, check did not catch {gmissing}")
         return 1
+    with tempfile.NamedTemporaryFile("w", suffix=".yml", delete=False) as f:
+        f.write("version: 1\nagents:\n  - name: muse\n    grants: {plane: write, plane: read}\n")
+        tmp = f.name
+    try:
+        load_grants(tmp)
+    except Fail:
+        pass
+    else:
+        print("keys self-test: FAILED, a repeated key in the Barrier list passed")
+        return 1
+    finally:
+        os.unlink(tmp)
     print(f"keys self-test: a bad callers file produced {len(problems)} problems and a bad Barrier list {len(gproblems)}, as expected")
     return 0
 
