@@ -43,6 +43,8 @@ if { [ -z "$MROOT_U" ] || [ -z "$MROOT_P" ]; } && [ -f "$MINIO_CREDS_FILE" ]; th
   MROOT_U="$(grep -iE 'ROOT_USER'     "$MINIO_CREDS_FILE" | head -1 | sed 's/.*[=:][[:space:]]*//' | tr -d ' "'\''')"
   MROOT_P="$(grep -iE 'ROOT_PASSWORD' "$MINIO_CREDS_FILE" | head -1 | sed 's/.*[=:][[:space:]]*//' | tr -d ' "'\''')"
 fi
+. "$SCRIPT_DIR/minio-root-vault.sh"
+minio_root_from_vault
 [ -n "$MROOT_U" ] || read -rp  "MinIO admin user: " MROOT_U
 [ -n "$MROOT_P" ] || { read -rsp "MinIO admin password: " MROOT_P; echo; }
 
