@@ -150,7 +150,7 @@ lxc_features_declared:
   "250": { leave_as_is: true }           # runner-write-250 — gated vault-config apply runner (PET-993); has no features, must not gain nesting or a reboot
   "254": { nesting: "1" }                # warehouse-254: Log warehouse: ClickHouse, Kafka and Dagster, Debian 13
   "224": { nesting: "1", keyctl: "1" }  # n8n-224: n8n in Docker, triggers the GPU proposal flow (PET-1272)
-  "225": { nesting: "0" }                # barrier-225: Barrier: the read-only door for an agent's key; scaffolded with no features: its unit uses no mount-namespace sandboxing
+  "225": { nesting: "0" }                # barrier-225: Barrier, the read-only agent door (PET-1280); its unit needs no nesting
 
 # The play converges config and refuses to call that success while a container is
 # still RUNNING without the features. Set true only for a run whose whole point is
