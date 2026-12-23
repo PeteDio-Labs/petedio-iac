@@ -25,7 +25,9 @@
   become: true
 
   vars:
-    runner_prune_work_dir: /home/runner/actions-runner/_work
+    # runner-233 keeps its runner in /opt/actions-runner (runner_home_dir in hosts.yml), as configure-runner.yml does.
+    runner_prune_home: "{{ runner_home_dir | default('/home/runner/actions-runner') }}"
+    runner_prune_work_dir: "{{ runner_prune_home }}/_work"
 
   tasks:
     - name: Read the root filesystem
@@ -78,13 +80,16 @@
         group: root
         mode: "0755"
 
+    # The directory is root-owned on purpose. Job code runs as `runner`, and root's prune opens the lock for
+    # writing. A runner-owned directory would let a job replace the lock with a symlink and make root truncate its target.
     - name: Create the state directory the prune and the hook share
       ansible.builtin.file:
         path: /var/lib/runner-prune
         state: directory
-        owner: runner
-        group: runner
+        owner: root
+        group: root
         mode: "0755"
+        follow: false
 
     - name: Name the hook in the runner's environment file
       ansible.builtin.lineinfile:
@@ -94,18 +99,48 @@
         owner: runner
         group: runner
         mode: "0644"
+        follow: false
 
-    # The lock is opened for writing by the runner's hook and by root's prune. Whichever opens it first would
-    # otherwise create it, and a root-owned 0644 lock would make every job's hook fail to open it.
+    # The runner's hook opens the lock for writing and touches hook-seen, and root's prune opens the lock too. Both
+    # files are root:runner 0664 inside the root-owned directory, so the runner can write them and cannot replace them.
     - name: Create the shared lock file the runner and root both open
       ansible.builtin.file:
         path: /var/lib/runner-prune/lock
         state: touch
-        owner: runner
+        owner: root
         group: runner
         mode: "0664"
+        follow: false
         modification_time: preserve
         access_time: preserve
+
+    - name: Check whether the hook proof file exists
+      ansible.builtin.stat:
+        path: /var/lib/runner-prune/hook-seen
+        follow: false
+      register: runner_hook_seen_file
+
+    # A new proof file starts at the epoch, so it never counts as a job having run through the hook.
+    - name: Create the hook proof file the runner's hook touches
+      ansible.builtin.file:
+        path: /var/lib/runner-prune/hook-seen
+        state: touch
+        owner: root
+        group: runner
+        mode: "0664"
+        follow: false
+        modification_time: "197001020000.00"
+        access_time: "197001020000.00"
+      when: not runner_hook_seen_file.stat.exists
+
+    - name: Keep the proof file's owner and mode when it exists
+      ansible.builtin.file:
+        path: /var/lib/runner-prune/hook-seen
+        owner: root
+        group: runner
+        mode: "0664"
+        follow: false
+      when: runner_hook_seen_file.stat.exists
 
     - name: Install the prune service
       ansible.builtin.copy:
@@ -119,6 +154,8 @@
 
           [Service]
           Type=oneshot
+          Environment=RUNNER_WORK={{ runner_prune_work_dir }}
+          Environment=RUNNER_ENV={{ runner_prune_home }}/.env
           ExecStart=/usr/local/sbin/runner-prune
       notify: Reload systemd
 
@@ -178,7 +215,8 @@
     - name: Restart the listener when asked and no job is running
       ansible.builtin.shell:
         cmd: |
-          if pgrep -f '[R]unner.Worker' >/dev/null  # the bracket keeps pgrep from matching this shell's own command line; then
+          # The bracket keeps pgrep from matching this shell's own command line.
+          if pgrep -f '[R]unner.Worker' >/dev/null; then
             echo "a job is running: rerun this play when the runner is idle" >&2
             exit 3
           fi
