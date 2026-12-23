@@ -24,7 +24,7 @@ n8n: triggers the GPU proposal flow, on `n8n-224` (LXC 224, `192.168.50.224`, pv
 n8n is published as `https://n8n.<tailnet>.ts.net` on the tailnet only, with no Funnel.
 
 1. Create the owner account before you join the tailnet. Once joined, ports 5678 and 22 answer on the node's tailnet address, as far as the tailnet policy allows, even without `tailscale serve`.
-2. Run the play, then on `n8n-224` run `tailscale up --hostname=n8n` and open the login URL it prints.
+2. Run the play, then on `n8n-224` run `tailscale up --hostname=n8n --accept-dns=false` and open the login URL it prints.
 3. Run the play again. It sets the n8n URL settings and runs `tailscale serve`.
 4. In the Tailscale admin console, check that HTTPS certificates are on, and disable key expiry for `n8n`.
 
