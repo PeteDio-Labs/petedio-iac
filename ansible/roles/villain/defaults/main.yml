@@ -20,3 +20,5 @@ villain_guard: "{{ playbook_dir }}/../../../scripts/villain/guard.py"
 # Installed on the node. files/villain-strike.sh names this path for the dead-man, so keep them equal.
 villain_undo_script: /usr/local/sbin/villain-undo
 villain_strike_script: /usr/local/sbin/villain-strike
+# Where villain.start and villain.end events go (PET-959). The Loki on metrics-240.
+villain_loki_url: http://192.168.50.240:3100
