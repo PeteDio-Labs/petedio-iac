@@ -92,6 +92,9 @@ resource "vault_policy" "vault_protected_apply" {
     path "identity/*" {
       capabilities = ["read", "list"]
     }
+    path "aws-portfolio/roles/*" {
+      capabilities = ["read"]
+    }
 
     # Writes: create and update only. No delete anywhere, so a bug in the guard still cannot
     # remove a live resource.

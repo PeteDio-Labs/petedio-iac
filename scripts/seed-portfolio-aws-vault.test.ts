@@ -41,7 +41,8 @@ test("a first seed writes the key through stdin, reads it back, mints once and n
 test("a re-run with a key in Vault writes nothing and creates no IAM key", () => {
   const w = world({ rootKey: "AKIANEW", iamKeys: ["AKIAGITHUB", "AKIANEW"] });
   expect(run(w).code).toBe(0);
-  expect(w.log.some((l) => l.includes("create-access-key") || l.includes("put-user-policy"))).toBe(false);
+  expect(w.log.some((l) => l.includes("create-access-key"))).toBe(false);
+  expect(w.log.some((l) => l.includes("put-user-policy"))).toBe(true);
 });
 test("the wrong account stops before any write", () => {
   const w = world({ account: "111111111111" });
@@ -67,7 +68,9 @@ test("rotate-root with Vault's key alone changes the key id", () => {
   expect(r.code).toBe(0);
   expect(r.text).toContain("AKIANEW -> AKIAVAULTNEW");
 });
-test("the self-rotate policy names only this user's ARN", () => {
+test("the engine policy covers minting and rotation, on this user and account only", () => {
   const p = JSON.parse(selfRotatePolicy());
   expect(p.Statement[0].Resource).toBe(`arn:aws:iam::${ACCOUNT}:user/${USER}`);
+  expect(p.Statement[0].Action).toContain("iam:GetUser");
+  expect(p.Statement[1]).toEqual({ Effect: "Allow", Action: ["sts:GetFederationToken"], Resource: `arn:aws:sts::${ACCOUNT}:federated-user/*` });
 });

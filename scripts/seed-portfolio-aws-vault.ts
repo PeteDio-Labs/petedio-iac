@@ -35,10 +35,15 @@ export const realExec: Exec = (cmd, stdin, env) => {
 export class Abort extends Error {}
 const die = (m: string): never => { throw new Abort(m); };
 
-/** The inline policy that lets the user rotate its own key, which rotate-root needs. Own ARN only. */
+/** What the engine needs on the root user: mint federation tokens, and let rotate-root replace its own key. */
 export const selfRotatePolicy = () => JSON.stringify({
   Version: "2012-10-17",
-  Statement: [{ Effect: "Allow", Action: ["iam:CreateAccessKey", "iam:DeleteAccessKey", "iam:ListAccessKeys"], Resource: `arn:aws:iam::${ACCOUNT}:user/${USER}` }],
+  Statement: [
+    // rotate-root calls GetUser first, to learn whose key it holds.
+    { Effect: "Allow", Action: ["iam:GetUser", "iam:CreateAccessKey", "iam:DeleteAccessKey", "iam:ListAccessKeys"], Resource: `arn:aws:iam::${ACCOUNT}:user/${USER}` },
+    // A federation token holds only what both this user's policies and the role's policy allow.
+    { Effect: "Allow", Action: ["sts:GetFederationToken"], Resource: `arn:aws:sts::${ACCOUNT}:federated-user/*` },
+  ],
 });
 
 export function seed(opts: { profile: string; rotateRoot: boolean }, x: Exec, say: (s: string) => void = console.log): number {
@@ -59,6 +64,8 @@ export function seed(opts: { profile: string; rotateRoot: boolean }, x: Exec, sa
   if (keys.code !== 0) die(`cannot list the keys of ${USER}: ${keys.err.trim().split("\n")[0]}`);
   const ids: string[] = JSON.parse(keys.out).AccessKeyMetadata.map((k: { AccessKeyId: string }) => k.AccessKeyId);
   say(`  ${USER} holds ${ids.length} key(s)`);
+  const pol = aws(["iam", "put-user-policy", "--user-name", USER, "--policy-name", "vault-engine", "--policy-document", selfRotatePolicy()]);
+  if (pol.code !== 0) die(`could not put the vault-engine policy: ${pol.err.trim().split("\n")[0]}`);
 
   if (opts.rotateRoot) {
     if (!before) die("Vault holds no root key. Run this script without --rotate-root first.");
@@ -74,19 +81,17 @@ export function seed(opts: { profile: string; rotateRoot: boolean }, x: Exec, sa
   if (before) { say("  keeping the key Vault holds; nothing written."); return mint(vault, say); }
   if (ids.length >= 2) die(`${USER} already holds 2 keys, the most IAM allows. Delete an unused key first.`);
 
-  const pol = aws(["iam", "put-user-policy", "--user-name", USER, "--policy-name", "self-rotate", "--policy-document", selfRotatePolicy()]);
-  if (pol.code !== 0) die(`could not put the self-rotate policy: ${pol.err.trim().split("\n")[0]}`);
   const created = aws(["iam", "create-access-key", "--user-name", USER]);
   if (created.code !== 0) die(`could not create a key: ${created.err.trim().split("\n")[0]}`);
   const k = JSON.parse(created.out).AccessKey as { AccessKeyId: string; SecretAccessKey: string };
   const w = vault(["write", `${MOUNT}/config/root`, "-"], JSON.stringify({ access_key: k.AccessKeyId, secret_key: k.SecretAccessKey, region: "us-east-2" }));
   if (w.code !== 0) {
     // Vault did not take the key: delete it, so a failed seed leaves no stray key.
-    aws(["iam", "delete-access-key", "--user-name", USER, "--access-key-id", k.AccessKeyId]);
-    die(`Vault refused the root key (${w.err.trim().split("\n")[0]}); the new IAM key is deleted.`);
+    const del = aws(["iam", "delete-access-key", "--user-name", USER, "--access-key-id", k.AccessKeyId]);
+    die(`Vault refused the root key (${w.err.trim().split("\n")[0]}); ${del.code === 0 ? "the new IAM key is deleted." : `delete IAM key ${k.AccessKeyId} by hand, because the delete failed.`}`);
   }
   const back: string = JSON.parse(vault(["read", "-format=json", `${MOUNT}/config/root`]).out).data?.access_key ?? "";
-  if (back !== k.AccessKeyId) die("read-back: the root key id in Vault does not match the key written.");
+  if (back !== k.AccessKeyId) die(`read-back: the root key id in Vault does not match. Check ${MOUNT}/config/root, then delete IAM key ${k.AccessKeyId} if Vault does not hold it.`);
   say(`  wrote root key ${k.AccessKeyId} (secret: ${k.SecretAccessKey.length} characters, never printed); read-back matches.`);
   return mint(vault, say);
 }
@@ -119,6 +124,7 @@ if (import.meta.main) {
     if (!token) { console.error("ABORT: export VAULT_TOKEN, or put it in the Keychain item vault-root-token."); process.exit(1); }
     process.env.VAULT_TOKEN = token;
     process.env.VAULT_ADDR ??= "https://192.168.50.223:8200";
+    process.env.VAULT_CACERT ??= `${import.meta.dir}/../environments/homelab/vault-ca.crt`;
     process.exit(seed({ profile, rotateRoot: a.includes("--rotate-root") }, realExec));
   } catch (e) {
     if (e instanceof Abort) { console.error(`ABORT: ${e.message}`); process.exit(1); }

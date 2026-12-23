@@ -117,6 +117,7 @@ resource "vault_jwt_auth_backend_role" "deploy_portfolio" {
     event_name   = "push,workflow_dispatch"
     workflow_ref = "${var.portfolio_repo}/.github/workflows/deploy.yml@refs/heads/main"
   }
+  claim_mappings = local.github_run_claims
   token_policies = [vault_policy.deploy_portfolio.name]
   token_ttl      = 900
   token_max_ttl  = 900
