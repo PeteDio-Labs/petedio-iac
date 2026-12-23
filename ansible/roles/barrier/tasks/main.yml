@@ -1,0 +1,209 @@
+---
+# barrier role. Scaffolded by scripts/new-service.py. Barrier is the read-only door for an agent's key
+# (PET-1280). It listens on 127.0.0.1, and `tailscale serve` is the only way in from outside the host.
+
+- name: Create the barrier group
+  ansible.builtin.group:
+    name: "{{ barrier_group }}"
+    system: true
+
+- name: Create the barrier user
+  ansible.builtin.user:
+    name: "{{ barrier_user }}"
+    group: "{{ barrier_group }}"
+    system: true
+    shell: /usr/sbin/nologin
+    home: "{{ barrier_home }}"
+    create_home: false
+
+# Root owns the directory and the binary. The service writes only to data/.
+- name: Create the barrier directory
+  ansible.builtin.file:
+    path: "{{ barrier_home }}"
+    state: directory
+    owner: root
+    group: "{{ barrier_group }}"
+    mode: "0750"
+
+- name: Create the barrier data directory
+  ansible.builtin.file:
+    path: "{{ barrier_home }}/data"
+    state: directory
+    owner: "{{ barrier_user }}"
+    group: "{{ barrier_group }}"
+    mode: "0750"
+
+# The app repo's deploy.yml builds the binary on the runner and passes its path. Without it the
+# play expects the binary already there.
+- name: Place the barrier binary
+  ansible.builtin.copy:
+    src: "{{ barrier_binary_src }}"
+    dest: "{{ barrier_exec_start }}"
+    owner: root
+    group: root
+    mode: "0755"
+  when: barrier_binary_src | length > 0
+  notify: Restart barrier
+
+# Name the missing piece instead of failing on a unit that cannot start.
+- name: Read the barrier binary
+  ansible.builtin.stat:
+    path: "{{ barrier_exec_start }}"
+  register: barrier_binary
+
+- name: Require the barrier binary
+  ansible.builtin.assert:
+    that: barrier_binary.stat.exists
+    fail_msg: "{{ barrier_exec_start }} is missing. Deploy the barrier repo's binary first."
+    quiet: true
+
+- name: Require the secrets from kv/services/barrier
+  ansible.builtin.assert:
+    that:
+      - barrier_muse_token is defined and barrier_muse_token | length >= 32
+      - barrier_mtrace_token is defined and barrier_mtrace_token | length >= 32
+      - barrier_grants is defined and barrier_grants | length > 0
+    fail_msg: "A Barrier secret is missing or short. Run scripts/seed-barrier.sh, then deploy again."
+    quiet: true
+  no_log: true
+
+# systemd reads this as root before it drops to the service user, so only root can read the file.
+- name: Write the barrier settings
+  ansible.builtin.template:
+    src: barrier.env.j2
+    dest: /etc/barrier.env
+    owner: root
+    group: root
+    mode: "0600"
+  no_log: true
+  diff: false
+  notify: Restart barrier
+
+# The unit has no ProtectSystem, PrivateTmp or ReadWritePaths: they need nesting=1, and converging
+# that feature is a restart. Root owns the binary, and the service user can write only data/.
+- name: Install the barrier unit
+  ansible.builtin.template:
+    src: unit.service.j2
+    dest: /etc/systemd/system/barrier.service
+    owner: root
+    group: root
+    mode: "0644"
+  notify: Restart barrier
+
+# Handlers run only on a change. Start the unit here so a converged host with a stopped
+# service does not pass the health check by luck.
+- name: Enable and start barrier
+  ansible.builtin.systemd:
+    name: barrier
+    enabled: true
+    state: started
+    daemon_reload: true
+
+- name: Run handlers before the health check
+  ansible.builtin.meta: flush_handlers
+
+- name: Read the barrier health route
+  ansible.builtin.uri:
+    url: "http://127.0.0.1:{{ barrier_port }}/health"
+    return_content: true
+  register: barrier_health
+  until: barrier_health.status == 200
+  retries: 10
+  delay: 3
+  check_mode: false  # lab-action: read-only
+
+# /health says only that the process is up. This proves the key and the permission list loaded.
+- name: List the tools the muse key is granted
+  ansible.builtin.uri:
+    url: "http://127.0.0.1:{{ barrier_port }}/api/tools"
+    headers:
+      Authorization: "Bearer {{ barrier_muse_token }}"
+    return_content: true
+  register: barrier_listed
+  no_log: true
+  check_mode: false  # lab-action: read-only
+
+- name: Report how many tools the muse key reaches
+  ansible.builtin.debug:
+    msg: "muse reaches {{ barrier_listed.json.tools | length }} tools through services {{ barrier_listed.json.services | join(', ') }}"
+
+# --------------------------------------------------------------------------- the tailnet
+# Userspace networking needs no /dev/net/tun in the container, so it needs no passthrough and no
+# restart. Joining the tailnet is Pedro's step (docs/runbooks/barrier.md): no auth key is stored.
+- name: Trust the Tailscale apt key
+  ansible.builtin.get_url:
+    url: https://pkgs.tailscale.com/stable/debian/trixie.noarmor.gpg
+    dest: /usr/share/keyrings/tailscale-archive-keyring.gpg
+    owner: root
+    group: root
+    mode: "0644"
+
+- name: Add the Tailscale apt source
+  ansible.builtin.copy:
+    content: |
+      deb [signed-by=/usr/share/keyrings/tailscale-archive-keyring.gpg] https://pkgs.tailscale.com/stable/debian trixie main
+    dest: /etc/apt/sources.list.d/tailscale.list
+    owner: root
+    group: root
+    mode: "0644"
+
+- name: Install Tailscale
+  ansible.builtin.apt:
+    name: tailscale
+    state: present
+    update_cache: true
+
+- name: Run tailscaled with userspace networking
+  ansible.builtin.copy:
+    content: |
+      PORT="41641"
+      FLAGS="--tun=userspace-networking"
+    dest: /etc/default/tailscaled
+    owner: root
+    group: root
+    mode: "0644"
+  notify: Restart tailscaled
+
+- name: Enable and start tailscaled
+  ansible.builtin.systemd:
+    name: tailscaled
+    enabled: true
+    state: started
+
+- name: Restart tailscaled before reading it
+  ansible.builtin.meta: flush_handlers
+
+- name: Read the tailnet state
+  ansible.builtin.command: tailscale status --json
+  register: barrier_tailnet
+  changed_when: false
+  failed_when: false
+  check_mode: false  # lab-action: read-only
+
+- name: Say whether this host has joined the tailnet
+  ansible.builtin.set_fact:
+    barrier_joined: >-
+      {{ barrier_tailnet.rc == 0 and (barrier_tailnet.stdout | from_json).BackendState == 'Running' }}
+
+- name: Read what tailscale serve publishes
+  ansible.builtin.command: tailscale serve status
+  register: barrier_serve
+  changed_when: false
+  failed_when: false
+  check_mode: false  # lab-action: read-only
+
+- name: Put Barrier behind tailscale serve once the host has joined
+  ansible.builtin.command:
+    argv: [tailscale, serve, --bg, "http://127.0.0.1:{{ barrier_port }}"]
+  when:
+    - barrier_joined | bool
+    - (barrier_port | string) not in barrier_serve.stdout
+  changed_when: true
+  timeout: 60
+
+- name: Report whether the tailnet can reach Barrier
+  ansible.builtin.debug:
+    msg: >-
+      {{ 'Joined the tailnet; tailscale serve fronts port ' ~ barrier_port
+         if barrier_joined | bool
+         else 'NOT on the tailnet yet, so nothing outside this host can reach Barrier. See docs/runbooks/barrier.md.' }}

@@ -1,0 +1,54 @@
+# barrier (PET-1280)
+
+Barrier is the read-only door for an agent's key, on `barrier-225` (LXC 225, `192.168.50.225`, pve03).
+The agent holds one key. Barrier holds the service logins and offers only the tools the permission list
+grants. The code is `src/barrier/` in `PeteDio-Labs/reflex`.
+
+## How the pieces connect
+
+| Piece | What it does | Where it is declared |
+|---|---|---|
+| LXC 225 | Debian 13, 1 core, 512 MiB, 8 GiB, pve03 | `environments/homelab/barrier.tf`, `pool.tf`, `roles/lxc-features` |
+| Service | Listens on `127.0.0.1:3021` | `roles/barrier` |
+| Tailnet | `tailscale serve` publishes HTTPS on the tailnet and forwards to the service. Nothing on the LAN can reach port 3021. | `roles/barrier`, userspace networking |
+| Secrets | `kv/services/barrier`: `muse_token`, `mtrace_token`, `grants` | `scripts/seed-barrier.sh` |
+| tracerr | Barrier is caller `barrier`, not in `mtrace_write_callers`, so it can only read. | `playbooks/configure-media-dash.yml` allows `192.168.50.225` |
+
+The first permission list is `{"muse":{"media":"read"}}`: media only. Widen it with
+`scripts/seed-barrier.sh grant`, then deploy again. Only a person with Vault write access can widen it.
+
+## First deploy
+
+The merge applies Terraform and creates LXC 225. Run these in order.
+
+| # | Step | Who |
+|---|---|---|
+| 1 | `lab-action`: `playbook_check`, then `playbook_apply`, on `access/ssh-ca-barrier-225.yml`. | Thread, Pedro taps `lab-write` |
+| 2 | Protected apply of `vault-config`: the `deploy-barrier` policy, JWT role and SSH role. | Thread, Pedro taps |
+| 3 | `scripts/seed-barrier.sh seed` | Pedro |
+| 4 | `scripts/deploy-media-dash.sh`, so tracerr accepts caller `barrier` from `.225`. | Pedro or a host session |
+| 5 | Deploy Barrier: `reflex` `deploy.yml` (needs its Barrier job), or `scripts/deploy-barrier.sh -e barrier_binary_src=<reflex>/dist/barrier`. | CI, or Pedro |
+| 6 | Join the tailnet: on `barrier-225`, run `tailscale up --hostname=barrier` and open the login URL it prints. | Pedro |
+| 7 | Deploy Barrier again. The play runs `tailscale serve`. | CI, or Pedro |
+
+Before step 7, check that HTTPS certificates are on in the Tailscale admin console under DNS.
+No auth key is stored anywhere.
+
+## Prove it
+
+1. The play prints how many tools the `muse` key reaches.
+2. From another tailnet device, `GET https://barrier.<tailnet>.ts.net/health` returns `{"status":"ok"}`.
+3. With the key, `GET /api/tools` lists the media tools. Without the key, it returns 401.
+
+## Operate
+
+| Task | Command |
+|---|---|
+| Give the agent its key | `vault kv get -field=muse_token kv/services/barrier \| pbcopy` |
+| See the permission list | `scripts/seed-barrier.sh show` |
+| Change one permission | `scripts/seed-barrier.sh grant media off` or `read`, then deploy. Other services join when the role renders their logins (PET-1283). |
+| Replace the key | `scripts/seed-barrier.sh rotate`, then deploy |
+| Cut all access now | `systemctl stop barrier` on `barrier-225`, or `tailscale serve reset` |
+| Restart | `systemctl restart barrier` |
+
+After the first deploy, record the host in `vault/Hosts/hosts-inventory.md` and a host note.

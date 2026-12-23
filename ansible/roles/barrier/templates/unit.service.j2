@@ -1,0 +1,18 @@
+# Managed by Ansible (roles/barrier).
+[Unit]
+Description=barrier
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User={{ barrier_user }}
+Group={{ barrier_group }}
+WorkingDirectory={{ barrier_home }}
+EnvironmentFile=/etc/barrier.env
+ExecStart={{ barrier_exec_start }}
+Restart=on-failure
+RestartSec=5
+NoNewPrivileges=true
+
+[Install]
+WantedBy=multi-user.target
