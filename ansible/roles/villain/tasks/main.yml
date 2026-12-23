@@ -161,6 +161,11 @@
         villain_strike_at: "{{ villain_struck.stdout | regex_search('struck at (\\S+):', '\\1') | first }}"
       run_once: true
 
+    - name: Record the strike
+      ansible.builtin.include_tasks: event.yml
+      vars:
+        villain_event_kind: villain.start
+
     - name: Hold, and end early when the kill switch reads off
       ansible.builtin.command:
         argv: ["python3", "{{ villain_guard }}", "switch"]
@@ -190,6 +195,13 @@
       loop: "{{ villain_victims }}"
       loop_control: {label: "{{ item.vmid }}"}
       changed_when: true
+      when: "'villain-strike: arming' in (villain_struck.stdout | default(''))"
+
+    # After the undo, so a slow or dead Loki never delays a victim's recovery.
+    - name: Record the end of the strike
+      ansible.builtin.include_tasks: event.yml
+      vars:
+        villain_event_kind: villain.end
       when: "'villain-strike: arming' in (villain_struck.stdout | default(''))"
 
     - name: Print the times the scorecard needs
