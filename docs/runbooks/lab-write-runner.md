@@ -1,6 +1,6 @@
 # The lab-write runner (runner-write-250)
 
-`runner-write-250` (LXC 250, `192.168.50.250`, pve03) runs one job: the `apply` job of
+`runner-write-250` (LXC 250, `192.168.50.250`, pve03) runs tapped apply jobs only, one at a time. The first was the `apply` job of
 `vault-config-apply.yml`. It exists so that a token Pedro approved never shares a box with code
 nobody approved (PET-993).
 
@@ -22,8 +22,11 @@ It does not stop a wrong job from waiting for the right one.
 | No root | No Docker, no sudo, and the hook is set in a root-owned systemd drop-in | The runner user editing or unsetting the gate |
 | Label | `lab-write`, which only the apply job asks for | A job landing here by accident |
 
-Since `PET-1028` the list holds two files: `vault-config-apply.yml` and
-`vault-config-protected-apply.yml` ([vault-protected-apply.md](vault-protected-apply.md)).
+The list holds four files: `vault-config-apply.yml`, `vault-config-protected-apply.yml`
+([vault-protected-apply.md](vault-protected-apply.md)), and, since `PET-998`, `aws-apply.yml` and
+`deploy-offsite-watchdog.yml`. The box runs one job at a time, so a long AWS apply delays a gated
+Vault apply.
+
 The list of workflow files is `runner_gate_workflows` in
 `ansible/playbooks/services/configure-runner-write.yml`. Each line you add puts another job on
 the box that holds the apply token, so treat a change to that list as a trust-boundary change.
@@ -36,9 +39,10 @@ the box that holds the apply token, so treat a change to that list as a trust-bo
 - The box is long-lived, not rebuilt per job. The gate keeps unreviewed code off it, so there is
   nothing for a later job to inherit. An ephemeral runner would need an org credential on the
   box to register again after each job, which is a larger risk than it removes.
-- `keys.yml`, `lab-action.yml` (`playbook_apply`) and `aws-apply.yml` still run their approved
-  jobs on the shared runners. They need Docker, Ansible or an SSH certificate pinned to the
-  addresses of 232 and 233. Moving each one is a separate change.
+- `keys.yml`, `rotate-secret.yml`, `lab-action.yml` (tapped actions) and `deploy-uptime-kuma.yml`
+  still run their approved jobs on the shared runners. The first two need Docker. The other two
+  need Ansible and an SSH certificate pinned to the addresses of 232 and 233. Moving each one is a
+  separate change.
 - While this box is down, a gated apply waits in the queue. Apply from the Mac with
   `scripts/apply-vault-config.sh` instead.
 
