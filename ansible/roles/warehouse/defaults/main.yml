@@ -29,6 +29,7 @@ warehouse_kafka_topics:
   - lab.logs
   - llm.calls
   - lab.metrics
+  - lab.events
 
 # ClickHouse: the stable apt repository. It listens on loopback and, for Grafana on metrics-240, on the LAN
 # address (PET-1206, Pedro's decision 2026-12-22). Two locks guard the LAN address: the `default` user, which
