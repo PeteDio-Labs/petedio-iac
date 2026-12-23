@@ -21,7 +21,7 @@ data "aws_caller_identity" "current" {}
 
 locals {
   bucket   = "petedio-offsite-backup-${data.aws_caller_identity.current.account_id}"
-  prefixes = ["plane-db", "plane-files", "tfstate", "status"]
+  prefixes = ["plane-db", "plane-files", "tfstate", "vault-snapshot", "status"]
 }
 
 resource "aws_s3_bucket" "this" {
@@ -57,6 +57,23 @@ resource "aws_s3_bucket_versioning" "this" {
   bucket = aws_s3_bucket.this.id
   versioning_configuration {
     status = "Enabled"
+  }
+}
+
+# OBJECT LOCK (PET-1259). Every new object version is held for var.lock_days in GOVERNANCE mode: no
+# one can delete or overwrite it before then without s3:BypassGovernanceRetention, which the writer
+# lacks. That closes the gap where a key that can put can also replace a good copy with a bad one.
+# GOVERNANCE, not COMPLIANCE, so the admin profile can still lift a lock by hand if it must.
+# AWS lets you turn lock on for a bucket that is already versioned; it never turns off again.
+resource "aws_s3_bucket_object_lock_configuration" "this" {
+  bucket     = aws_s3_bucket.this.id
+  depends_on = [aws_s3_bucket_versioning.this]
+
+  rule {
+    default_retention {
+      mode = "GOVERNANCE"
+      days = var.lock_days
+    }
   }
 }
 

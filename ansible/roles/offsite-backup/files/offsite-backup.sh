@@ -21,7 +21,9 @@ log() { printf 'offsite-backup: %s\n' "$*"; }
 [ -r "$CONF" ] || die "$CONF is missing. Run the offsite-backup role."
 [ -r "$KEYF" ] || die "$KEYF is missing. Pedro runs scripts/seed-offsite-backup.sh."
 # shellcheck disable=SC1090
-. "$CONF"; . "$KEYF"
+. "$CONF"
+# shellcheck disable=SC1090
+. "$KEYF"
 : "${SOURCE:?}" "${NAME:?}" "${BUCKET:?}" "${REGION:?}" "${STAGE_DIR:?}" "${AWS_ACCESS_KEY_ID:?}" "${AWS_SECRET_ACCESS_KEY:?}"
 for t in curl jq sha256sum md5sum zstd tar; do command -v "$t" >/dev/null || die "$t is not installed."; done
 
@@ -94,19 +96,37 @@ case "$SOURCE" in
     UNIT=objects
     PRODUCER=""
     ;;
-  *) die "SOURCE '$SOURCE' is not pgdump or minio." ;;
+  latest)
+    # The newest file matching LATEST_GLOB in LATEST_DIR, which another job writes (the Vault
+    # snapshot on 223, PET-1259). A newest file older than LATEST_MAX_AGE_H fails the run, because a
+    # stale copy sent offsite every day would read as a healthy backup.
+    : "${LATEST_DIR:?}" "${LATEST_GLOB:?}" "${LATEST_MAX_AGE_H:?}"
+    SRC="$(find "$LATEST_DIR" -maxdepth 1 -type f -name "$LATEST_GLOB" -printf '%T@ %p\n' 2>/dev/null | sort -rn | head -n1 | cut -d' ' -f2-)"
+    [ -n "$SRC" ] || die "$LATEST_DIR holds no file matching $LATEST_GLOB, so there is nothing to back up."
+    AGE_H=$(( ($(date +%s) - $(stat -c %Y "$SRC")) / 3600 ))
+    [ "$AGE_H" -le "$LATEST_MAX_AGE_H" ] || die "the newest file, $(basename "$SRC"), is ${AGE_H}h old, over ${LATEST_MAX_AGE_H}h. The job that writes it has stopped."
+    OBJ="$WORK/$NAME-$STAMP.${SRC##*.}"
+    cp -- "$SRC" "$OBJ" || die "could not copy $SRC."
+    log "read $(find "$LATEST_DIR" -maxdepth 1 -type f -name "$LATEST_GLOB" | wc -l) files matching $LATEST_GLOB; sending $(basename "$SRC") (${AGE_H}h old)."
+    COUNT=1
+    UNIT=files
+    PRODUCER=""
+    ;;
+  *) die "SOURCE '$SOURCE' is not pgdump, minio or latest." ;;
 esac
 
 [ -s "$OBJ" ] || die "the backup file is empty."
 SIZE="$(wc -c < "$OBJ" | tr -d ' ')"
 SUM="$(sha256sum "$OBJ" | cut -d' ' -f1)"
 MD5="$(md5sum "$OBJ" | cut -d' ' -f1)"
+# S3 Object Lock refuses a PUT without Content-MD5 (PET-1259): the base64 of the binary digest.
+b64md5() { printf '%b' "$(md5sum "$1" | cut -d' ' -f1 | sed 's/../\\x&/g')" | base64; }
 [ "$SIZE" -lt 5000000000 ] || die "the backup is $SIZE bytes, over the 5 GB single-PUT limit. Change the script to multipart."
 
 KEY="$NAME/$(basename "$OBJ")"
 HDR="$WORK/headers"
 CODE="$(signed "$AWS_ACCESS_KEY_ID" "$AWS_SECRET_ACCESS_KEY" "$REGION" s3 -o /dev/null -D "$HDR" -w '%{http_code}' \
-  -H "x-amz-content-sha256: $SUM" -H 'x-amz-server-side-encryption: AES256' \
+  -H "x-amz-content-sha256: $SUM" -H "Content-MD5: $(b64md5 "$OBJ")" -H 'x-amz-server-side-encryption: AES256' \
   --upload-file "$OBJ" "https://s3.$REGION.amazonaws.com/$BUCKET/$KEY")" || CODE=000
 [ "$CODE" = 200 ] || die "upload of $KEY failed (HTTP $CODE)."
 ETAG="$(tr -d '\r' < "$HDR" | awk -F': ' 'tolower($1)=="etag"{gsub(/"/,"",$2); print $2}')"
@@ -117,7 +137,7 @@ SSE="$(tr -d '\r' < "$HDR" | awk -F': ' 'tolower($1)=="x-amz-server-side-encrypt
 jq -n --arg name "$NAME" --arg key "$KEY" --arg taken "$STAMP" --argjson size "$SIZE" --arg sha "$SUM" --argjson count "$COUNT" --arg unit "$UNIT" --arg producer "$PRODUCER" \
   '{name:$name,key:$key,taken:$taken,size:$size,sha256:$sha,count:$count,unit:$unit,pg_major:$producer}' > "$WORK/status.json"
 CODE="$(signed "$AWS_ACCESS_KEY_ID" "$AWS_SECRET_ACCESS_KEY" "$REGION" s3 -o /dev/null -w '%{http_code}' \
-  -H "x-amz-content-sha256: $(sha256sum "$WORK/status.json" | cut -d' ' -f1)" -H 'x-amz-server-side-encryption: AES256' \
+  -H "x-amz-content-sha256: $(sha256sum "$WORK/status.json" | cut -d' ' -f1)" -H "Content-MD5: $(b64md5 "$WORK/status.json")" -H 'x-amz-server-side-encryption: AES256' \
   --upload-file "$WORK/status.json" "https://s3.$REGION.amazonaws.com/$BUCKET/status/$NAME.json")" || CODE=000
 [ "$CODE" = 200 ] || die "upload of status/$NAME.json failed (HTTP $CODE)."
 
