@@ -343,6 +343,65 @@
         },
         "overrides": []
       }
+    },
+    {
+      "id": 12,
+      "type": "state-timeline",
+      "title": "Cortex mode",
+      "gridPos": {
+        "h": 5,
+        "w": 24,
+        "x": 0,
+        "y": 26
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "targets": [
+        {
+          "expr": "thalamus_coding_mode",
+          "legendFormat": "mode",
+          "refId": "A"
+        },
+        {
+          "expr": "thalamus_coding_forced",
+          "legendFormat": "set by hand",
+          "refId": "B"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "mappings": [
+            {
+              "type": "value",
+              "options": {
+                "0": { "text": "no", "index": 0 },
+                "1": { "text": "yes", "index": 1 }
+              }
+            }
+          ]
+        },
+        "overrides": [
+          {
+            "matcher": { "id": "byName", "options": "mode" },
+            "properties": [
+              {
+                "id": "mappings",
+                "value": [
+                  {
+                    "type": "value",
+                    "options": {
+                      "0": { "text": "normal", "index": 0 },
+                      "1": { "text": "coding", "index": 1 }
+                    }
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      }
     }
   ]
 }
