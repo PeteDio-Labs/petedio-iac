@@ -27,3 +27,10 @@ medulla_health_flags:
   - "passing"
   - "flowing"
   - "metrics"
+
+# dbt and Dagster run on this host against ClickHouse on loopback (PET-1204). The source is the medulla
+# checkout the deploy mounts, two levels above the compiled binary. Blank skips these tasks.
+medulla_analytics_src: "{{ (medulla_binary_src | dirname | dirname) if medulla_binary_src | length > 0 else '' }}"
+medulla_analytics_home: /opt/medulla/analytics
+medulla_venv: /opt/medulla/venv
+medulla_dagster_home: /opt/medulla/data/dagster
