@@ -66,6 +66,9 @@ grep -q 'another prune holds the lock' "$tmp/out" && [ -d "$tmp/work/idle" ] || 
 # the hook waits while the lock is held: with a 1 second wait budget it must still be waiting
 ( STATE_DIR="$tmp/state" timeout 1 sh "$gate"; echo $? > "$tmp/gate.rc" ) || true
 [ "$(cat "$tmp/gate.rc")" = 124 ] || fail "the hook did not wait for the held lock"
+# a hook that waits out its budget with the lock still held must fail the job, not let it go
+( STATE_DIR="$tmp/state" GATE_WAIT=1 sh "$gate" 2>"$tmp/gate.err"; echo $? > "$tmp/gate.rc" ) || true
+[ "$(cat "$tmp/gate.rc")" = 1 ] && grep -q 'failing this job' "$tmp/gate.err" || fail "the hook let a job go after its wait ran out"
 flock -u 8; exec 8>&-
 STATE_DIR="$tmp/state" sh "$gate" || fail "the hook failed once the lock was free"
 [ -e "$tmp/state/hook-seen" ] || fail "the hook did not record that it ran"

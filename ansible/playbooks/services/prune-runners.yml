@@ -14,6 +14,10 @@
 #      for 14 days and temp files older than 2 days, prunes Docker images and build cache older than 7 days, and
 #      prints one summary line with the bytes freed.
 #
+# LISTENER RESTART. The hook reaches a job only after the runner listener restarts, and this play does not restart it
+# by default, because a restart can cancel a job accepted after any idle check. It prints whether a restart is pending.
+# Pass -e runner_prune_restart=true on an idle run to restart it. Until a job runs through the hook, the prune only reports.
+#
 # REACH. The `runner` group is reached through its node (`pct exec`), as scripts/lab-guest-playbooks.txt
 # says. A check reads the report and installs nothing. `--limit runner-233` runs one box.
 - name: Report disk use and install the prune timer on the runners
@@ -69,7 +73,7 @@
     - name: Install the job-started hook
       ansible.builtin.copy:
         src: "{{ playbook_dir | dirname }}/files/runner-prune-gate.sh"
-        dest: /usr/local/sbin/runner-prune-gate
+        dest: /usr/local/sbin/runner-prune-gate.sh
         owner: root
         group: root
         mode: "0755"
@@ -86,11 +90,22 @@
       ansible.builtin.lineinfile:
         path: "{{ runner_prune_work_dir | dirname }}/.env"
         regexp: '^ACTIONS_RUNNER_HOOK_JOB_STARTED='
-        line: ACTIONS_RUNNER_HOOK_JOB_STARTED=/usr/local/sbin/runner-prune-gate
+        line: ACTIONS_RUNNER_HOOK_JOB_STARTED=/usr/local/sbin/runner-prune-gate.sh
         owner: runner
         group: runner
         mode: "0644"
-      notify: Restart the runner listener when idle
+
+    # The lock is opened for writing by the runner's hook and by root's prune. Whichever opens it first would
+    # otherwise create it, and a root-owned 0644 lock would make every job's hook fail to open it.
+    - name: Create the shared lock file the runner and root both open
+      ansible.builtin.file:
+        path: /var/lib/runner-prune/lock
+        state: touch
+        owner: runner
+        group: runner
+        mode: "0664"
+        modification_time: preserve
+        access_time: preserve
 
     - name: Install the prune service
       ansible.builtin.copy:
@@ -129,16 +144,36 @@
     - name: Flush handlers so the timer unit is known
       ansible.builtin.meta: flush_handlers
 
+    # A check on a host that has no timer unit yet cannot enable it: the unit file above is only reported in check mode.
     - name: Enable the prune timer
       ansible.builtin.systemd:
         name: runner-prune.timer
         enabled: true
         state: started
+      when: not ansible_check_mode
 
-  handlers:
-    # A restart cancels an accepted job, so this refuses while a worker runs. A refusal fails the play
-    # with the reason, and a rerun when the runner is idle finishes the change.
-    - name: Restart the runner listener when idle
+    # The listener reads its .env only when it starts, so the hook takes effect at its next start. This play never
+    # restarts it on its own: a restart cancels an accepted job, and no check can rule out a job accepted a moment
+    # later. runner-prune stays safe meanwhile, because it deletes only after a job has run through the hook
+    # since .env changed. The pending state is recomputed from the files on every run, so a rerun still reports it.
+    - name: Read when the hook last ran and when the environment file changed
+      ansible.builtin.stat:
+        path: "{{ item }}"
+      loop:
+        - /var/lib/runner-prune/hook-seen
+        - "{{ runner_prune_work_dir | dirname }}/.env"
+      register: runner_hook_stat
+
+    - name: Say whether the listener still needs a restart
+      ansible.builtin.debug:
+        msg: >-
+          {{ 'The hook has run since .env changed: nothing pending.'
+             if (runner_hook_stat.results[0].stat.exists and runner_hook_stat.results[1].stat.exists
+                 and runner_hook_stat.results[0].stat.mtime > runner_hook_stat.results[1].stat.mtime)
+             else 'RESTART PENDING: the listener has not loaded the hook yet. Restart it when the runner is idle, or pass -e runner_prune_restart=true on an idle run. Until a job runs through the hook, the prune only reports.' }}
+
+    # Opt in, and only when idle. The window between the idle check and the restart is short but not zero.
+    - name: Restart the listener when asked and no job is running
       ansible.builtin.shell:
         cmd: |
           if pgrep -f Runner.Worker >/dev/null; then
@@ -147,7 +182,12 @@
           fi
           systemctl restart 'actions.runner.*'
       changed_when: true
+      when:
+        - runner_prune_restart | default(false) | bool
+        - not (runner_hook_stat.results[0].stat.exists and runner_hook_stat.results[1].stat.exists
+               and runner_hook_stat.results[0].stat.mtime > runner_hook_stat.results[1].stat.mtime)
 
+  handlers:
     - name: Reload systemd
       ansible.builtin.systemd:
         daemon_reload: true
