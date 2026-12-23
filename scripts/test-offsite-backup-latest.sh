@@ -14,19 +14,20 @@ mkdir -p "$T/bin" "$T/etc" "$T/snaps" "$T/stage"
 cat > "$T/bin/curl" <<'STUB'
 #!/usr/bin/env bash
 # Stub S3: read the upload file and the Content-MD5 header, answer like S3 with Object Lock on.
-up="" hdr="" md5h="" out=""
+up="" hdr="" md5h="" out="" mt=""
 while [ $# -gt 0 ]; do
   case "$1" in
     --upload-file) up="$2"; shift ;;
     -D) hdr="$2"; shift ;;
     -o) out="$2"; shift ;;
+    --max-time) mt="$2"; shift ;;
     -H) case "$2" in Content-MD5:*) md5h="${2#Content-MD5: }" ;; esac; shift ;;
     -K) cat > /dev/null ;;
   esac
   shift
 done
 want="$(openssl dgst -md5 -binary "$up" | base64)"
-echo "PUT $(basename "$up") md5=${md5h:-none}" >> "$STUB_LOG"
+echo "PUT $(basename "$up") md5=${md5h:-none} max=$mt" >> "$STUB_LOG"
 if [ "$md5h" != "$want" ]; then printf '400'; exit 0; fi
 [ -z "$hdr" ] || printf 'ETag: "%s"\r\nx-amz-server-side-encryption: AES256\r\n' "$(md5sum "$up" | cut -d' ' -f1)" > "$hdr"
 printf '200'
@@ -64,9 +65,10 @@ mkdir -p "$T/dump"
 head -c 50000 /dev/urandom > "$T/dump/vzdump-lxc-231-2026_12_20-03_15_02.tar.zst"; touch -d '3 days ago' "$T/dump/vzdump-lxc-231-2026_12_20-03_15_02.tar.zst"
 head -c 60000 /dev/urandom > "$T/dump/vzdump-lxc-231-2026_12_23-03_15_02.tar.zst"; touch -d '2 hours ago' "$T/dump/vzdump-lxc-231-2026_12_23-03_15_02.tar.zst"
 head -c 10 /dev/urandom > "$T/dump/vzdump-lxc-2310-2026_12_23-04_00_00.tar.zst"; touch -d '1 hour ago' "$T/dump/vzdump-lxc-2310-2026_12_23-04_00_00.tar.zst"
-printf 'SOURCE=latest\nNAME=vzdump-231\nBUCKET=b\nREGION=us-east-2\nSTAGE_DIR=%s\nLATEST_DIR=%s\nLATEST_GLOB=vzdump-lxc-231-*.tar.zst\nLATEST_MAX_AGE_H=26\n' "$T/stage" "$T/dump" > "$T/etc/config-vzdump-231.env"
+printf 'SOURCE=latest\nNAME=vzdump-231\nBUCKET=b\nREGION=us-east-2\nSTAGE_DIR=%s\nLATEST_DIR=%s\nLATEST_GLOB=vzdump-lxc-231-*.tar.zst\nLATEST_MAX_AGE_H=26\nMAX_TIME_S=7200\n' "$T/stage" "$T/dump" > "$T/etc/config-vzdump-231.env"
 : > "$T/log"; STUB_LOG="$T/log" PATH="$T/bin:$PATH" bash "$T/run.sh" "$T/etc/config-vzdump-231.env" > "$T/out" 2>&1; rc=$?
 [ $rc -eq 0 ] && grep -q 'ok: vzdump-231/vzdump-231-.*\.tar\.zst, 60000 bytes' "$T/out"; check $? "an instance config sends the newest archive of its own guest only, keeping .tar.zst"
+grep -q 'max=7200' "$T/log"; check $? "MAX_TIME_S from the config reaches curl"
 
 echo "offsite-backup latest tests: ran $ran checks, $failed failed"
 [ "$ran" -gt 0 ] && [ "$failed" -eq 0 ]

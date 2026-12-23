@@ -32,3 +32,5 @@ offsite_backup_allow_empty: false
 offsite_backup_latest_dir: ""
 offsite_backup_latest_glob: "*"
 offsite_backup_latest_max_age_h: 26
+# The longest one S3 request may take, in seconds.
+offsite_backup_max_time_s: 1800

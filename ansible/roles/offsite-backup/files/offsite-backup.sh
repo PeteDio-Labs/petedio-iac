@@ -38,7 +38,7 @@ STAMP="$(date -u +%Y%m%dT%H%M%SZ)"
 # One signed call to a named endpoint. Keys reach curl on stdin, never argv.
 signed() { # $1 key id, $2 secret, $3 region, $4 service; the rest is curl arguments
   local id="$1" sec="$2" reg="$3" svc="$4"; shift 4
-  curl -sS --connect-timeout 15 --max-time 1800 --aws-sigv4 "aws:amz:${reg}:${svc}" -K - "$@" <<CFG
+  curl -sS --connect-timeout 15 --max-time "${MAX_TIME_S:-1800}" --aws-sigv4 "aws:amz:${reg}:${svc}" -K - "$@" <<CFG
 user = "${id}:${sec}"
 CFG
 }
