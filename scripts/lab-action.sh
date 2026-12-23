@@ -111,8 +111,9 @@ case "$ACTION" in
     LAB_PATCH_KNOWN="$(sed -n 's/^KNOWN=//p' <<<"$WINDOW_VARS")"
     [ -n "$LAB_PATCH_ONLY" ] && [ -n "$LAB_PATCH_KNOWN" ] || { echo "REFUSED: batch '$BATCH' resolved to no guests." >&2; exit 2; }
     export LAB_PATCH_ONLY LAB_PATCH_KNOWN
-    CMD=("$REPO_ROOT/scripts/lab-playbook.sh" apply base/patch-guests.yml)
-    SUMMARY='^playbook apply base/patch-guests\.yml: [0-9]+ of [0-9]+ hosts' ;;
+    # The window runs over the lab-patch account (PET-1260): three fixed verbs, never root.
+    CMD=("$REPO_ROOT/scripts/lab-patch-window.sh" "$BATCH")
+    SUMMARY='^patch window [a-z0-9-]+: [0-9]+ of [0-9]+ nodes' ;;
   # A Lab Villains strike or undo (PET-954), against the decoys on vmbr66 only. lab-action.yml runs
   # the same action twice: in the `run` job it checks (check mode strikes nothing), and in the `apply`
   # job, after Pedro approves the lab-write environment, it applies. The job name decides which, and
@@ -179,7 +180,7 @@ case "$ACTION" in
   *) echo "REFUSED: '$ACTION' is not an allowlisted action (lab_verify, lab_updates, lab_probe, repo_vars, playbook_check, playbook_apply, villain_strike, villain_undo, guest_bounce, guest_restart)." >&2; exit 2 ;;
 esac
 
-# Which principal this run signs (PET-1258). A probe that reads the nodes only through roles/lab-read's
+# Which principal this run signs (PET-1258, PET-1260). The patch window signs lab-patch. A probe that reads the nodes only through roles/lab-read's
 # fixed verbs signs lab-read: the nodes run nothing else for it, as a non-root account. Every other
 # action still signs lab-runner, which is root, until it has a verb.
 PRINCIPAL=lab-runner
@@ -187,6 +188,10 @@ NODE_USER=root
 if [ "$ACTION" = lab_probe ] && [[ " guests backup_jobs vzdump_log node_tasks " == *" $TARGET "* ]]; then
   PRINCIPAL=lab-read
   NODE_USER=lab-read
+fi
+if [ "$ACTION" = playbook_window ]; then
+  PRINCIPAL=lab-patch
+  NODE_USER=lab-patch
 fi
 
 for v in VAULT_ADDR VAULT_CACERT VAULT_TOKEN; do
