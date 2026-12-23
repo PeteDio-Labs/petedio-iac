@@ -53,9 +53,9 @@
     runner_user: runner
     runner_home: /home/runner/actions-runner
     runner_org_url: https://github.com/PeteDio-Labs
-    # `light` is the lane for the short Plane jobs: Pete-Pi-1 and these two (PET-692).
+    # `plane` is the lane for the Plane jobs: Pete-Pi-1, and these x64 runners as backup (PET-692).
     runner_labels: >-
-      self-hosted,linux,x64,homelab{{ ',light' if inventory_hostname in ['runner-232', 'runner-233'] else '' }}
+      self-hosted,linux,x64,homelab{{ ',plane' if inventory_hostname is match('(runner-23[23]|ci-worker-)') else '' }}
     # Pinned (NOT 'latest') — supply-chain hygiene, mirrors PET-111. CONFIRM/bump to the
     # current actions/runner release before a rebuild run; leave runner_sha256 empty to
     # skip the checksum, or set it to the release's published x64 SHA-256 to verify.

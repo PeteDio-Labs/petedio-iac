@@ -24,7 +24,7 @@
     runner_home: /home/ghrunner/actions-runner
     runner_name: pete-pi-1
     runner_unit: actions.runner.PeteDio-Labs.pete-pi-1.service
-    runner_labels: homelab,pi,offcluster,light
+    runner_labels: plane
     runner_version: "2.338.2"
     runner_sha256: "670adb2f268fe21dcbb58b3db0e0aa9d5b3bddfe2c651481336e561ff86de945"
 
