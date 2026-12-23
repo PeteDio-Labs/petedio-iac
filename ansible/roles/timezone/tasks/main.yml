@@ -59,6 +59,9 @@
 # Proved rather than assumed: 102 read America/New_York after the file was set,
 # and America/Chicago again after `pct reboot`. Three guests carried a stale key
 # (100, 101, 102), all from the community-script templates that created them.
+#
+# ⚠ PROXMOX SPELLS UTC ITS OWN WAY. `pct set --timezone Etc/UTC` answers "invalid
+# time zone" (pve03, run 51293874049, PET-989); the key takes `UTC`.
 - name: Align the Proxmox-level timezone key with the files
   when:
     - timezone_include_guests | bool
@@ -66,8 +69,8 @@
   ansible.builtin.shell: |
     set -o pipefail
     cur=$(pct config {{ item }} | grep -oP '^timezone: \K.*' || true)
-    if [ -n "$cur" ] && [ "$cur" != "{{ timezone_name }}" ]; then
-      pct set {{ item }} --timezone {{ timezone_name }} && echo "changed {{ item }}: $cur -> {{ timezone_name }}"
+    if [ -n "$cur" ] && [ "$cur" != "{{ timezone_pct_name }}" ]; then
+      pct set {{ item }} --timezone {{ timezone_pct_name }} && echo "changed {{ item }}: $cur -> {{ timezone_pct_name }}"
     fi
   args: { executable: /bin/bash }
   loop: "{{ timezone_guests.stdout_lines[1:] | map('regex_replace', '^([0-9]+).*$', '\\1') | list }}"
