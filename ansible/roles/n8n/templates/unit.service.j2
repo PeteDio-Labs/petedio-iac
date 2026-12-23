@@ -1,19 +1,24 @@
 # Managed by Ansible (roles/n8n).
 [Unit]
 Description=n8n
-After=docker.service network-online.target
-Requires=docker.service
+After=docker.service network-online.target n8n-egress.service
+Requires=docker.service n8n-egress.service
 Wants=network-online.target
 
 [Service]
 ExecStartPre=-/usr/bin/docker rm -f n8n
-# Plain HTTP on the LAN, so the secure-cookie requirement is off. No public route.
+# Plain HTTP on the LAN, so the secure-cookie requirement is off. HTTPS is tailnet only, by tailscale serve.
 ExecStart=/usr/bin/docker run --rm --name n8n -p {{ n8n_port }}:5678 \
   -v {{ n8n_home }}/data:/home/node/.n8n \
   -e N8N_SECURE_COOKIE=false \
   -e N8N_DIAGNOSTICS_ENABLED=false \
   -e N8N_VERSION_NOTIFICATIONS_ENABLED=false \
   -e GENERIC_TIMEZONE={{ n8n_timezone }} \
+{% if n8n_public_url %}
+  -e N8N_EDITOR_BASE_URL={{ n8n_public_url }}/ \
+  -e WEBHOOK_URL={{ n8n_public_url }}/ \
+  -e N8N_PROXY_HOPS=1 \
+{% endif %}
   {{ n8n_image }}
 ExecStop=/usr/bin/docker stop n8n
 Restart=on-failure

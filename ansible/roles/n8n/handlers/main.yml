@@ -1,6 +1,17 @@
 ---
+- name: Restart n8n egress
+  ansible.builtin.systemd:
+    name: n8n-egress
+    state: restarted
+    daemon_reload: true
+
 - name: Restart n8n
   ansible.builtin.systemd:
     name: n8n
     state: restarted
     daemon_reload: true
+
+- name: Restart tailscaled
+  ansible.builtin.systemd:
+    name: tailscaled
+    state: restarted

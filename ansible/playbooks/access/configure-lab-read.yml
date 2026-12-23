@@ -1,0 +1,18 @@
+---
+# access/configure-lab-read.yml — give the Proxmox nodes the lab-read account (PET-1258, CHG-0030).
+#
+#   scripts/lab-action.sh playbook_check access/configure-lab-read.yml   # no tap
+#   scripts/lab-action.sh playbook_apply access/configure-lab-read.yml   # after Pedro's lab-write tap
+#
+# roles/lab-read installs the fixed-read script, its forced command and one sudoers entry.
+# roles/ssh-ca then lands the lab-read account and its principals file from ssh_ca_extra_users in
+# the node group_vars, with root's file unchanged. Until vault-config signs the lab-read principal,
+# no certificate opens the account. The order matters: the forced command exists before any
+# principals file names it.
+- name: Give the nodes the lab-read account
+  hosts: proxmox:pve_new:pve_gpu
+  become: true
+  serial: 1
+  roles:
+    - lab-read
+    - ssh-ca

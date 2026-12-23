@@ -9,6 +9,9 @@
     update_cache: true
     cache_valid_time: 3600
 
+- name: Join-ready Tailscale, and the tailnet URL if this host has joined
+  ansible.builtin.include_tasks: tailnet.yml
+
 # The data directory holds the encryption key n8n generates on first start. Losing it loses every
 # stored credential, so nothing here deletes or recreates it.
 - name: Create the n8n data directory
@@ -18,6 +21,39 @@
     owner: "{{ n8n_data_uid }}"
     group: "{{ n8n_data_uid }}"
     mode: "0700"
+
+# Before n8n starts, so no workflow ever runs without the fence.
+- name: Install nftables
+  ansible.builtin.apt:
+    name: nftables
+    state: present
+
+- name: Write the n8n egress rules
+  ansible.builtin.template:
+    src: egress.nft.j2
+    dest: /etc/n8n-egress.nft
+    owner: root
+    group: root
+    mode: "0644"
+    validate: /usr/sbin/nft -c -f %s
+  notify: Restart n8n egress
+
+- name: Install the n8n egress unit
+  ansible.builtin.template:
+    src: egress.service.j2
+    dest: /etc/systemd/system/n8n-egress.service
+    owner: root
+    group: root
+    mode: "0644"
+  notify: Restart n8n egress
+
+- name: Enable and start the n8n egress rules
+  ansible.builtin.systemd:
+    name: n8n-egress
+    enabled: true
+    state: started
+    daemon_reload: true
+  when: not ansible_check_mode  # a check on a host without the unit cannot start it
 
 - name: Install the n8n unit
   ansible.builtin.template:
@@ -48,3 +84,36 @@
   retries: 60
   delay: 5
   check_mode: false  # lab-action: read-only
+
+# --------------------------------------------------------------------------- the tailnet
+# Never publish the first-run setup page: whoever opens it first owns the instance.
+- name: Read whether n8n still waits for its owner
+  ansible.builtin.uri:
+    url: "http://127.0.0.1:{{ n8n_port }}/rest/settings"
+    return_content: true
+  register: n8n_settings
+  check_mode: false  # lab-action: read-only
+
+- name: Read what tailscale serve publishes
+  ansible.builtin.command: tailscale serve status
+  register: n8n_serve
+  changed_when: false
+  failed_when: false
+  check_mode: false  # lab-action: read-only
+
+- name: Put n8n behind tailscale serve once it has an owner
+  ansible.builtin.command:
+    argv: [tailscale, serve, --bg, "http://127.0.0.1:{{ n8n_port }}"]
+  when:
+    - n8n_public_url | length > 0
+    - not n8n_settings.json.data.userManagement.showSetupOnFirstLoad
+    - (n8n_port | string) not in n8n_serve.stdout
+  changed_when: true
+  timeout: 60
+
+- name: Report the tailnet address
+  ansible.builtin.debug:
+    msg: >-
+      {% if not n8n_public_url %}NOT on the tailnet yet. See docs/runbooks/n8n.md.
+      {% elif n8n_settings.json.data.userManagement.showSetupOnFirstLoad %}NOT published: create the owner account first, then run this play again.
+      {% else %}tailscale serve fronts n8n at {{ n8n_public_url }}{% endif %}
