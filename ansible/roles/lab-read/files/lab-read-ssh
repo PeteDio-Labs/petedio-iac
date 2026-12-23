@@ -16,6 +16,7 @@ if [ -z "$REQ" ] || [ "${#REQ}" -gt 300 ] || [[ ! "$REQ" =~ ^[A-Za-z0-9:@._!\ -]
   exit 2
 fi
 read -r -a WORDS <<<"$REQ"
+[ "${#WORDS[@]}" -gt 0 ] || { echo "lab-read: refused: no verb" >&2; exit 2; }
 [ "${WORDS[0]}" != lab-read ] || WORDS=("${WORDS[@]:1}")
 [ "${#WORDS[@]}" -gt 0 ] || { echo "lab-read: refused: no verb" >&2; exit 2; }
 exec sudo -n /usr/local/sbin/lab-read "${WORDS[@]}"
