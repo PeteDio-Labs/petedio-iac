@@ -132,7 +132,8 @@ jobs:
     concurrency:
       group: lab-write
       cancel-in-progress: false
-    runs-on: [self-hosted, linux, x64, homelab]
+    # PET-998: the gated box, not the shared runners (configure-runner-write.yml allows this file).
+    runs-on: [self-hosted, linux, x64, lab-write]
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
