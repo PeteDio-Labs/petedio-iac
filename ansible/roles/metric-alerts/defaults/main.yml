@@ -9,10 +9,10 @@
 # Discord bot API. It shares fate with the metrics host, which lab-watchdog does not watch: the
 # script posts when the store itself stops answering.
 
-# backup_hold: true keeps a page back while the pve03 backup job runs (02:40-03:40 ET, guests stop). The
+# backup_hold: true keeps a page back while the pve03 backup job runs (07:40-08:40 UTC, guests stop). The
 # run after the window pages if the series still fires.
 # severity (default digest): page = its own DM now; digest = one DM per run, held in the quiet window
-# (02:30-03:30 ET, the backup window); log = the Loki event only. A series that resolved under six
+# (07:30-08:45 UTC, the backup window); log = the Loki event only. A series that resolved under six
 # hours ago does not notify again when it fires. See the "Alert digest" mock, option B (PET digest).
 metric_alerts_interval: "5min"
 
@@ -316,11 +316,12 @@ metric_alerts_rules:
     for_runs: 2
   # Without this, a Loki with no shippers reads green: no lines, no offenders.
   # Digest, not page: a gap in logs is missing data, and Pedro is paged only when he must act.
+  # metrics-240 ships its own journal, the evaluator's runs included, so its lines do not count (PET-931).
   - name: logs-unread
     source: loki
     backup_hold: true
-    summary: "Loki has received no log line from any host in 30 minutes, so log-errors-high reads green over nothing"
-    expr: 'absent_over_time({job=~".+"}[30m])'
+    summary: "Loki has received no log line from any other host in 30 minutes, so log-errors-high reads green over nothing"
+    expr: 'absent_over_time({job=~".+", host!="metrics-240"}[30m])'
     for_runs: 3
 
 # Absent by default. The deploy script passes them from kv/services/lab-watchdog, fields

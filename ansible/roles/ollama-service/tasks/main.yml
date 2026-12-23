@@ -119,6 +119,8 @@
   ansible.builtin.command: nvidia-smi --query-gpu=index,name,uuid --format=csv,noheader
   register: nvidia_smi_out
   changed_when: false
+  # A skipped read lists no card, and the assert below then fails every check (PET-893).
+  check_mode: false  # lab-action: read-only
 
 # ollama_expected_gpu_count is 2 for CT 246 and 1 for CT 252 (host_vars). The assertion lives in its
 # own file so tests/ollama-gpu-count.yml can run it on fixtures.

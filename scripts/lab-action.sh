@@ -88,6 +88,14 @@ case "$ACTION" in
       echo "REFUSED: $TARGET takes no argument." >&2
       exit 2
     fi
+    # A check-only playbook needs a secret that no lab-action job holds, so its apply always fails.
+    # LAB_REQUESTED is the action Pedro was asked for: the run job passes ACTION=playbook_check for an
+    # apply, and refusing there means no tap is ever requested.
+    if { [ "$ACTION" = playbook_apply ] || [ "${LAB_REQUESTED:-}" = playbook_apply ]; } \
+       && sed -e 's/#.*//' -e 's/[[:space:]]//g' "$REPO_ROOT/scripts/lab-check-only.txt" | grep -qxF "$TARGET"; then
+      echo "REFUSED: '$TARGET' is check only (scripts/lab-check-only.txt); its deploy workflow applies it." >&2
+      exit 2
+    fi
     CMD=("$REPO_ROOT/scripts/lab-playbook.sh" "${ACTION#playbook_}" "$TARGET")
     SUMMARY='^playbook (check|apply) ([a-z0-9-]+/)?[a-z0-9-]+\.yml: [0-9]+ of [0-9]+ hosts' ;;
   # The unattended weekly patch (PET window). Only .github/workflows/lab-window.yml may run it, with

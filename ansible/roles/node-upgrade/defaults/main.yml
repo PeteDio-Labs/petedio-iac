@@ -18,10 +18,10 @@
 # is safe and changes nothing until boot. Rebooting pve01 is a whole-homelab
 # outage, so it stays a human decision made while someone is watching.
 
-node_upgrade_hour: "04:00"
+node_upgrade_hour: "09:00"
 
 # The backup must be newer than this many hours, or the run aborts. The nightly
-# job starts at 02:30, so a 6-hour window covers it with room while still
+# job starts at 07:30 UTC, so a 6-hour window covers it with room while still
 # refusing to run against yesterday's archive.
 node_upgrade_backup_max_age_h: 6
 node_upgrade_backup_dir: /mnt/ollama-backups/dump
