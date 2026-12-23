@@ -1,12 +1,19 @@
 # offsite-backup: a daily systemd timer that sends one source to the write-only S3 bucket from
-# environments/offsite-backup. Three hosts use it, each with its own host_vars:
-#   postgres-231   offsite_backup_source: pgdump  (the `plane` database)
-#   minio-245      offsite_backup_source: minio   (bucket `plane`, Plane's attachments)
-#   minio-221      offsite_backup_source: minio   (bucket `tfstate`, the Terraform state)
+# environments/offsite-backup. playbooks/backup/configure-offsite-backup.yml sets the vars per host:
+#   postgres-231   pgdump  (the `plane` database)
+#   minio-245      minio   (bucket `plane`, Plane's attachments)
+#   minio-221      minio   (bucket `tfstate`, the Terraform state)
+#   vault-223      latest  (the daily Vault snapshot)
+#   pve01          latest  (four weekly instances, one per platform guest's vzdump archive)
 ---
 offsite_backup_bucket: "petedio-offsite-backup-847547470418"
 offsite_backup_region: us-east-2
 offsite_backup_dir: /etc/offsite-backup
+# One host can run several jobs (PET-1259): each instance gets its own config, service and timer.
+# The empty instance keeps the original names, so hosts installed before instances stay as they are.
+offsite_backup_instance: ""
+offsite_backup_unit: "offsite-backup{{ ('-' ~ offsite_backup_instance) if offsite_backup_instance else '' }}"
+offsite_backup_conf: "{{ offsite_backup_dir }}/config{{ ('-' ~ offsite_backup_instance) if offsite_backup_instance else '' }}.env"
 offsite_backup_script: /usr/local/sbin/offsite-backup.sh
 offsite_backup_stage_dir: /var/tmp/offsite-backup
 # Daily, after the 02:45 vzdump window that stops pve03 guests.
@@ -14,7 +21,7 @@ offsite_backup_oncalendar: "*-*-* 03:40:00"
 
 # Set per host.
 offsite_backup_source: ""      # pgdump | minio | latest
-offsite_backup_name: ""        # the S3 prefix: plane-db | plane-files | tfstate
+offsite_backup_name: ""        # the S3 prefix, one of `prefixes` in environments/offsite-backup
 offsite_backup_pg_database: plane
 offsite_backup_minio_bucket: ""
 offsite_backup_minio_url: "http://127.0.0.1:9000"

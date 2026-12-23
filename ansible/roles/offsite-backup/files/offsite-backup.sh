@@ -1,9 +1,11 @@
 #!/usr/bin/env bash
 # offsite-backup.sh — send one source to the write-only offsite S3 bucket, then prove it landed.
-# Run by offsite-backup.timer. Config: /etc/offsite-backup/config.env. Key: aws.env (seeded).
+# Run by offsite-backup[-<instance>].timer. Config: the first argument, default
+# /etc/offsite-backup/config.env. Key: /etc/offsite-backup/aws.env (seeded).
 #
 # SOURCE=pgdump  pg_dump -Fc of $PG_DATABASE as the postgres user. No database credential.
 # SOURCE=minio   every object of $MINIO_BUCKET, read with the host's own MinIO root key, into one tar.
+# SOURCE=latest  the newest file matching $LATEST_GLOB in $LATEST_DIR: the Vault snapshot, a vzdump archive.
 #
 # The key may only PutObject. It cannot read the object back, so the proof is the PUT's own checks:
 # the payload hash is signed (S3 rejects a body that differs), and S3 returns the stored ETag, which
@@ -13,7 +15,8 @@
 set -euo pipefail
 umask 077
 
-CONF=/etc/offsite-backup/config.env
+# The config path is the first argument, so one host can run several jobs (PET-1259).
+CONF="${1:-/etc/offsite-backup/config.env}"
 KEYF=/etc/offsite-backup/aws.env
 die() { printf 'offsite-backup: ERROR: %s\n' "$*" >&2; exit 1; }
 log() { printf 'offsite-backup: %s\n' "$*"; }
@@ -101,12 +104,16 @@ case "$SOURCE" in
     # snapshot on 223, PET-1259). A newest file older than LATEST_MAX_AGE_H fails the run, because a
     # stale copy sent offsite every day would read as a healthy backup.
     : "${LATEST_DIR:?}" "${LATEST_GLOB:?}" "${LATEST_MAX_AGE_H:?}"
-    SRC="$(find "$LATEST_DIR" -maxdepth 1 -type f -name "$LATEST_GLOB" -printf '%T@ %p\n' 2>/dev/null | sort -rn | head -n1 | cut -d' ' -f2-)"
-    [ -n "$SRC" ] || die "$LATEST_DIR holds no file matching $LATEST_GLOB, so there is nothing to back up."
+    SRC="$(find "$LATEST_DIR" -maxdepth 1 -type f -name "$LATEST_GLOB" -mmin +10 -printf '%T@ %p\n' 2>/dev/null | sort -rn | head -n1 | cut -d' ' -f2-)"
+    [ -n "$SRC" ] || die "$LATEST_DIR holds no file matching $LATEST_GLOB older than 10 minutes, so there is nothing to back up."
     AGE_H=$(( ($(date +%s) - $(stat -c %Y "$SRC")) / 3600 ))
     [ "$AGE_H" -le "$LATEST_MAX_AGE_H" ] || die "the newest file, $(basename "$SRC"), is ${AGE_H}h old, over ${LATEST_MAX_AGE_H}h. The job that writes it has stopped."
-    OBJ="$WORK/$NAME-$STAMP.${SRC##*.}"
-    cp -- "$SRC" "$OBJ" || die "could not copy $SRC."
+    # Send the file in place: a vzdump archive can be gigabytes, and a copy would need that much
+    # room in STAGE_DIR. The Vault snapshot job writes straight to its final name, so the search
+    # above skips any file modified in the last 10 minutes, which may still be open for writing.
+    OBJ="$SRC"
+    BASE="$(basename "$SRC")"
+    OBJNAME="$NAME-$STAMP.${BASE#*.}"   # keeps a two-part extension such as .tar.zst
     log "read $(find "$LATEST_DIR" -maxdepth 1 -type f -name "$LATEST_GLOB" | wc -l) files matching $LATEST_GLOB; sending $(basename "$SRC") (${AGE_H}h old)."
     COUNT=1
     UNIT=files
@@ -123,7 +130,7 @@ MD5="$(md5sum "$OBJ" | cut -d' ' -f1)"
 b64md5() { printf '%b' "$(md5sum "$1" | cut -d' ' -f1 | sed 's/../\\x&/g')" | base64; }
 [ "$SIZE" -lt 5000000000 ] || die "the backup is $SIZE bytes, over the 5 GB single-PUT limit. Change the script to multipart."
 
-KEY="$NAME/$(basename "$OBJ")"
+KEY="$NAME/${OBJNAME:-$(basename "$OBJ")}"
 HDR="$WORK/headers"
 CODE="$(signed "$AWS_ACCESS_KEY_ID" "$AWS_SECRET_ACCESS_KEY" "$REGION" s3 -o /dev/null -D "$HDR" -w '%{http_code}' \
   -H "x-amz-content-sha256: $SUM" -H "Content-MD5: $(b64md5 "$OBJ")" -H 'x-amz-server-side-encryption: AES256' \
