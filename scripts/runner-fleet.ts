@@ -26,6 +26,9 @@ export const names = (count: number): string[] => {
   return Array.from({ length: count }, (_, i) => `ci-worker-${FIRST + i}`);
 };
 
+// A trailing comma makes ansible read the value as a host list, even with one name.
+export const startupInventory = (wanted: string[]): string => `${wanted.join(",")},`;
+
 export const countFrom = (tf: string): number => {
   const found = tf.match(/variable "ci_worker_count" \{[\s\S]*?\n\s*default\s*=\s*(\d+)/);
   if (!found) throw new Error("no ci_worker_count default in ci-workers.tf");
@@ -65,7 +68,9 @@ const up = async (count: number) => {
     const vars = join(dir, "vars.json");
     writeFileSync(vars, JSON.stringify({ ci_worker_names: wanted, github_runner_reg_token: token }), { mode: 0o600 });
     // --limit keeps runner-232 and runner-233 out: the workers join their `runner` group.
-    await $`ansible-playbook playbooks/services/configure-ci-workers.yml --limit ${"localhost,ci-worker-*"} -e ${`@${vars}`}`.cwd(ansible);
+    // The second -i names the workers at startup: ansible refuses a --limit that matches nothing,
+    // and add_host runs too late for that check.
+    await $`ansible-playbook playbooks/services/configure-ci-workers.yml -i inventory/ -i ${startupInventory(wanted)} --limit ${"localhost,ci-worker-*"} -e ${`@${vars}`}`.cwd(ansible);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

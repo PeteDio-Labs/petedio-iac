@@ -1,0 +1,85 @@
+---
+# Stop pvestatd logging about storage that a node cannot activate (PET-1043, PET-1044).
+# Read on 2026-12-22: pve02 logged 354 lines an hour for each of pve02-backups and pve02-shared (the disk
+# left pve02), and pve03 logged 360 an hour for local-lvm, which has no nodes line while pve03 has no thin
+# pool (ext4 root).
+#
+# storage.cfg is cluster-wide, so one node writes it. Nothing is removed: the two dead stores are
+# disabled, which `pvesh set /storage/<id> --disable 0` reverses. local-lvm is pinned to the nodes that
+# hold the pve/data pool, read from the nodes and never assumed.
+#
+#   ansible-playbook -i inventory/ playbooks/proxmox/configure-storage-nodes.yml --check   # first
+- name: Read which nodes hold the pve/data thin pool
+  hosts: proxmox:pve_new:pve_gpu
+  become: true
+  any_errors_fatal: true
+  gather_facts: false
+  tasks:
+    - name: Look for the pool
+      ansible.builtin.command: lvs --noheadings -o lv_name pve/data
+      register: storage_nodes_pool
+      changed_when: false
+      check_mode: false  # lab-action: read-only
+      # rc 5 is "no such volume group or volume"; any other failure is a node that could not be read.
+      failed_when: storage_nodes_pool.rc not in [0, 5]
+
+# One node writes: pve02, the only member of the proxmox group.
+- name: Pin local-lvm and disable the dead pve02 stores
+  hosts: proxmox
+  become: true
+  any_errors_fatal: true
+  gather_facts: false
+  vars:
+    storage_nodes_dead: [pve02-backups, pve02-shared]
+    storage_nodes_all: [pve01, pve02, pve03]
+  tasks:
+    - name: Require all three nodes, because a missing node would be left out of the pin
+      ansible.builtin.assert:
+        that: hostvars[item].storage_nodes_pool.rc is defined
+        fail_msg: "no pool read from {{ item }}"
+      loop: "{{ storage_nodes_all }}"
+
+    - name: List the nodes that hold the pool
+      ansible.builtin.set_fact:
+        storage_nodes_with_pool: >-
+          {{ storage_nodes_all | map('extract', hostvars) | selectattr('storage_nodes_pool.rc', 'equalto', 0)
+             | map(attribute='inventory_hostname') | sort }}
+
+    - name: Refuse to pin local-lvm to no node
+      ansible.builtin.assert:
+        that: storage_nodes_with_pool | length > 0
+        fail_msg: "no node holds pve/data; refusing to pin local-lvm"
+
+    - name: Read local-lvm
+      ansible.builtin.command: pvesh get /storage/local-lvm --output-format json
+      register: storage_nodes_lvm
+      changed_when: false
+      check_mode: false  # lab-action: read-only
+
+    - name: Report the pin
+      vars:
+        storage_nodes_now: "{{ (storage_nodes_lvm.stdout | from_json).nodes | default('every node') }}"
+      ansible.builtin.debug:
+        msg: >-
+          read {{ storage_nodes_all | length }} nodes; local-lvm now '{{ storage_nodes_now }}',
+          pool on {{ storage_nodes_with_pool | join(',') }}
+
+    - name: Pin local-lvm to the nodes with the pool
+      when: ((storage_nodes_lvm.stdout | from_json).nodes | default('')).split(',') | sort != storage_nodes_with_pool
+      ansible.builtin.command: pvesh set /storage/local-lvm --nodes {{ storage_nodes_with_pool | join(',') }}
+      changed_when: true
+
+    - name: Read each dead store
+      ansible.builtin.command: pvesh get /storage/{{ item }} --output-format json
+      loop: "{{ storage_nodes_dead }}"
+      register: storage_nodes_store
+      changed_when: false
+      check_mode: false  # lab-action: read-only
+
+    - name: Disable each dead store
+      when: (item.stdout | from_json).disable | default(0) | int != 1
+      ansible.builtin.command: pvesh set /storage/{{ item.item }} --disable 1
+      loop: "{{ storage_nodes_store.results }}"
+      loop_control:
+        label: "{{ item.item }}"
+      changed_when: true

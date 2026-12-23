@@ -5,3 +5,4 @@ self-hosted-runner:
   labels:
     - homelab
     - lab-write
+    - plane

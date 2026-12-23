@@ -1,0 +1,13 @@
+#!/usr/sbin/nft -f
+# MANAGED BY ANSIBLE (roles/warehouse). Its own table, so nothing else on this host changes.
+table inet warehouse_clickhouse
+delete table inet warehouse_clickhouse
+
+table inet warehouse_clickhouse {
+  chain input {
+    type filter hook input priority filter; policy accept;
+    iif "lo" accept
+    tcp dport {{ warehouse_clickhouse_native_port }} ip saddr { {{ warehouse_clickhouse_readers | join(', ') }} } accept
+    tcp dport { {{ ([warehouse_clickhouse_native_port] + warehouse_clickhouse_closed_ports) | join(', ') }} } reject with tcp reset
+  }
+}

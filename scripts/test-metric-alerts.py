@@ -75,6 +75,22 @@ rc, _, state = run(state, [series("b")])
 rc, _, state = run(state, [])
 check("a series that never posted resolves silently", posts == [] and state == {}, str(state))
 
+# 2b. A `source: loki` rule is read from Loki, not Prometheus, and a failed Loki read is a failed run.
+posts.clear()
+LOG_RULE = [{"name": "log-errors-high", "source": "loki", "severity": "page", "summary": "errors", "expr": "logql", "for_runs": 1}]
+seen_exprs = []
+rc, _, _ = m.evaluate(LOG_RULE, {}, query_fn=lambda e: (_ for _ in ()).throw(AssertionError("prom read")), loki_fn=lambda e: seen_exprs.append(e) or [series("p", "120")], post_fn=fake_post, quiet_fn=lambda t: False, backup_fn=lambda t: False, event_fn=lambda *a: True)
+check("a loki rule reads Loki and posts", rc == 0 and seen_exprs == ["logql"] and len(posts) == 1, str(posts))
+
+
+def loki_down(expr):
+    raise OSError("loki down")
+
+
+rc, lines, _ = m.evaluate(LOG_RULE, {}, loki_fn=loki_down, post_fn=fake_post, quiet_fn=lambda t: False, backup_fn=lambda t: False, event_fn=lambda *a: True)
+check("a failed Loki read fails the run", rc == 1 and any("QUERY FAILED" in x for x in lines), str(lines))
+posts.clear()
+
 # 3. A failed post leaves its marker unset, and the next run retries.
 posts.clear()
 calls = []

@@ -67,6 +67,50 @@
     quiet: true
   no_log: true
 
+- name: Require a whole Proxmox login or none
+  ansible.builtin.assert:
+    that: barrier_pve_url | length > 0 and barrier_pve_token_id | length > 0 and barrier_pve_ca_pem | length > 0
+    fail_msg: "The Proxmox login in kv/services/barrier is incomplete. Run scripts/seed-barrier.sh add-reads again."
+    quiet: true
+  when: barrier_pve_token_secret | length > 0
+
+# The certificate is public. It lets Barrier verify the Proxmox API.
+- name: Write the Proxmox CA certificate
+  ansible.builtin.copy:
+    content: "{{ barrier_pve_ca_pem }}\n"
+    dest: "{{ barrier_home }}/pve-root-ca.pem"
+    owner: root
+    group: root
+    mode: "0644"
+  when: barrier_pve_token_secret | length > 0
+  notify: Restart barrier
+
+# Barrier refuses to start with a grant whose login is missing, and that would take the working services
+# down with it. Stop before the settings change.
+- name: Require a login for every granted service
+  vars:
+    barrier_logins:
+      health: "{{ barrier_pve_token_secret }}"
+      media: "{{ barrier_mtrace_token }}"
+      search: "{{ barrier_search_token }}"
+      plane: "{{ barrier_plane_token }}"
+      journal: "{{ barrier_journal_token }}"
+    barrier_grant_map: "{{ barrier_grants if barrier_grants is mapping else barrier_grants | from_json }}"
+    barrier_missing: >-
+      {%- set out = [] -%}
+      {%- for services in barrier_grant_map.values() -%}
+      {%- for service, level in services.items() if level != 'off' and barrier_logins.get(service, '') | length == 0 -%}
+      {%- set _ = out.append(service) -%}
+      {%- endfor -%}
+      {%- endfor -%}
+      {{ out | unique | join(', ') }}
+  ansible.builtin.assert:
+    that: barrier_missing | trim | length == 0
+    fail_msg: >-
+      The permission list grants {{ barrier_missing }}, and this deploy passed no login for it. Nothing
+      changed. Run scripts/seed-barrier.sh add-reads, or deploy from a branch that passes the logins.
+    quiet: true
+
 # systemd reads this as root before it drops to the service user, so only root can read the file.
 - name: Write the barrier settings
   ansible.builtin.template:
@@ -150,6 +194,40 @@
       accepts caller barrier from this host: docs/runbooks/barrier.md, step 4.
     quiet: true
   when: barrier_queue is not skipped
+
+# The same proof for every other granted service: one real read each, with no write.
+- name: Read each other granted service through Barrier
+  ansible.builtin.uri:
+    url: "http://127.0.0.1:{{ barrier_port }}/api/tool/{{ item.tool }}"
+    method: POST
+    headers:
+      Authorization: "Bearer {{ barrier_muse_token }}"
+    body_format: json
+    body: "{{ item.body }}"
+  register: barrier_reads
+  no_log: true
+  check_mode: false  # lab-action: read-only
+  failed_when: false
+  when: item.service in barrier_listed.json.services
+  loop:
+    - { service: health, tool: list_guests, body: {} }
+    - { service: health, tool: check_monitors, body: {} }
+    - { service: search, tool: search_knowledge, body: { query: barrier, source: vault } }
+    - { service: plane, tool: list_plane_projects, body: {} }
+    - { service: journal, tool: read_messages, body: {} }
+  loop_control:
+    label: "{{ item.service }} {{ item.tool }}"
+
+# One assert with no loop: a looped result carries the request, and the request carries the key.
+- name: Require that each granted read worked
+  vars:
+    barrier_failed_reads: >-
+      {{ barrier_reads.results | rejectattr('skipped', 'defined') | rejectattr('status', 'equalto', 200)
+         | map(attribute='item.tool') | list }}
+  ansible.builtin.assert:
+    that: barrier_failed_reads | length == 0
+    fail_msg: "Barrier cannot run {{ barrier_failed_reads | join(', ') }}. journalctl -u barrier on this host names each call."
+    quiet: true
 
 # --------------------------------------------------------------------------- the tailnet
 # Userspace tailscaled also forwards any tailnet connection to the same port on 127.0.0.1, so port

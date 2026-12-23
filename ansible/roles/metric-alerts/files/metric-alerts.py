@@ -40,6 +40,17 @@ ENV = os.environ.get("METRIC_ALERTS_ENV", "lab")
 DECOY = re.compile(os.environ.get("METRIC_ALERTS_DECOY_HOST", r"^decoy-"))
 
 
+def loki_query(expr):
+    """Return the instant-vector result for a LogQL metric query (rules with source: loki, PET-958).
+    Loki answers in the same vector shape as Prometheus, so the evaluator treats both alike."""
+    url = "%s/loki/api/v1/query?%s" % (LOKI, urllib.parse.urlencode({"query": expr}))
+    with urllib.request.urlopen(url, timeout=30) as resp:
+        body = json.load(resp)
+    if body.get("status") != "success" or body["data"].get("resultType") != "vector":
+        raise RuntimeError("Loki query failed: %s" % str(body)[:300])
+    return body["data"]["result"]
+
+
 def query(expr):
     """Return the instant-vector result for expr, or raise when the store did not answer."""
     url = "%s/api/v1/query?%s" % (PROM, urllib.parse.urlencode({"query": expr}))
@@ -139,11 +150,13 @@ def digest_post(text):
     return post(text, "digest")
 
 
-def evaluate(rules, state, query_fn=query, post_fn=post, mode="run", event_fn=push_event, now=time.time, quiet_fn=in_quiet, digest_fn=None, backup_fn=in_backup):
+def evaluate(rules, state, query_fn=query, post_fn=post, mode="run", event_fn=push_event, now=time.time, quiet_fn=in_quiet, digest_fn=None, backup_fn=in_backup, loki_fn=loki_query):
     """Run every rule once. Returns (exit_code, lines_printed)."""
     rc, lines = 0, []
     new_state = {}
     failed = 0
+    prom_failed = 0
+    prom_rules = sum(1 for r in rules if r.get("source") != "loki")
     outbox = []  # (severity, text, revert): flushed after the rules, so one run is one digest DM
     quiet = quiet_fn(now())
     backup = backup_fn(now())
@@ -164,11 +177,12 @@ def evaluate(rules, state, query_fn=query, post_fn=post, mode="run", event_fn=pu
 
     for rule in rules:
         try:
-            result = query_fn(rule["expr"])
+            result = (loki_fn if rule.get("source") == "loki" else query_fn)(rule["expr"])
         except Exception as err:  # noqa: BLE001 - any failure to read the store is a failed run
             lines.append("rule %s: QUERY FAILED: %s" % (rule["name"], err))
             rc = 1
             failed += 1
+            prom_failed += rule.get("source") != "loki"
             # Keep this rule's counters as they were: a failed read proves nothing either way.
             for key, val in state.items():
                 if key.startswith(rule["name"] + "{"):
@@ -227,9 +241,9 @@ def evaluate(rules, state, query_fn=query, post_fn=post, mode="run", event_fn=pu
                 rc = 1
                 new_state[key] = dict(prev, resolved_at=resolved_at)  # the marker stays and the next run retries
         lines.append("rule %s: examined, %d firing" % (rule["name"], len(result)))
-    # Every query failing means the store is down, and a down store cannot fire its own rules.
+    # Every PromQL query failing means the store is down, and a down store cannot fire its own rules.
     prev = state.get("store{}", {"runs": 0, "posted": False})
-    if rules and failed == len(rules):
+    if prom_rules and prom_failed == prom_rules:
         runs, posted = prev["runs"] + 1, prev["posted"]
         if mode == "run" and runs >= 2 and not posted and backup:
             backup_held.append("store")  # the backup job may have stopped this host: the next run decides
