@@ -92,6 +92,10 @@
     url: "http://127.0.0.1:{{ n8n_port }}/rest/settings"
     return_content: true
   register: n8n_settings
+  # healthz answers ok before the REST routes are registered, so a read right after a restart gets 404.
+  until: n8n_settings.status == 200 and n8n_settings.json.data.userManagement is defined
+  retries: 30
+  delay: 5
   check_mode: false  # lab-action: read-only
 
 - name: Read what tailscale serve publishes
