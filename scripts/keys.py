@@ -225,6 +225,8 @@ def mtrace_writers() -> list[str] | None:
 GRANTS = os.environ.get("KEYS_BARRIER_GRANTS") or os.path.join(REPO_ROOT, "secrets", "barrier-grants.yml")
 GRANT_SERVICES = ("health", "media", "search", "plane", "journal")
 WRITABLE_SERVICES = ("journal",)
+# Where sync puts the list for Barrier's deploy (PET-1282). It holds levels only, no secret.
+GRANTS_PATH = "services/barrier-grants"
 
 
 def load_grants(path: str) -> dict:
@@ -245,6 +247,34 @@ def load_grants(path: str) -> dict:
         elif isinstance(node, yaml.SequenceNode):
             nodes += node.value
     return data
+
+
+def wanted_grants(agent_names: set[str]) -> str | None:
+    """The permission list as Barrier reads it: one canonical JSON string. None when no file is named."""
+    if not GRANTS:
+        return None
+    data = load_grants(GRANTS)
+    problems, count = validate_grants(data, agent_names)
+    if problems or count == 0:
+        raise Fail("barrier-grants.yml is invalid: " + "; ".join(problems or ["it grants nothing"]))
+    return json.dumps({a["name"]: {s: "off" if v is False else v for s, v in a["grants"].items()}
+                       for a in data["agents"]}, sort_keys=True, separators=(",", ":"))
+
+
+def grants_to_set(vault: "Vault", agent_names: set[str]) -> str | None:
+    """The list sync must write, or None when Vault already holds it or the policy is not applied yet."""
+    want = wanted_grants(agent_names)
+    if want is None:
+        return None
+    have = vault.read_grants()
+    if have is None:
+        print(f"grants: kv/{GRANTS_PATH} refused the read, so the Vault policy for PET-1282 is not applied. "
+              "The permission list was not compared and will not be written.")
+        return None
+    if have == want:
+        print(f"grants: kv/{GRANTS_PATH} already matches barrier-grants.yml")
+        return None
+    return want
 
 
 def validate_grants(data: dict, agent_names: set[str]) -> tuple[list[str], int]:
@@ -441,6 +471,23 @@ class Vault:
         if code not in (200, 204):
             raise Fail(f"Vault delete for {name} returned {code}")
 
+    def read_grants(self) -> str | None:
+        """The synced permission list, "" when none exists, None when the token may not read the path."""
+        code, j = self._call("GET", f"{VAULT_MOUNT}/data/{GRANTS_PATH}")
+        if code == 403:
+            return None
+        if code == 404:
+            return ""
+        if code != 200:
+            raise Fail(f"Vault read of kv/{GRANTS_PATH} returned {code}")
+        return str(j.get("data", {}).get("data", {}).get("grants", ""))
+
+    def write_grants(self, grants: str) -> int:
+        code, j = self._call("POST", f"{VAULT_MOUNT}/data/{GRANTS_PATH}", {"data": {"grants": grants}})
+        if code not in (200, 204):
+            raise Fail(f"Vault write of kv/{GRANTS_PATH} returned {code}")
+        return j.get("data", {}).get("version", 0)
+
     def cf_credentials(self) -> tuple[str, str]:
         code, j = self._call("GET", f"{VAULT_MOUNT}/data/{CF_CRED_PATH}")
         if code != 200:
@@ -623,7 +670,8 @@ def cmd_rotate_internal(name: str, expect: str) -> int:
 
 def compute_plan(agents: dict[str, dict], in_vault: list[str], target: str | None = None,
                  verb: str = "rotate", internals: dict[str, dict] | None = None,
-                 internal_in_vault: list[str] | None = None) -> tuple[list[str], str]:
+                 internal_in_vault: list[str] | None = None,
+                 grants: str | None = None) -> tuple[list[str], str]:
     internals, internal_in_vault = internals or {}, internal_in_vault or []
     if target and target in internals:
         if verb != "rotate":
@@ -646,6 +694,9 @@ def compute_plan(agents: dict[str, dict], in_vault: list[str], target: str | Non
         actions += [f"revoke {n}" for n in sorted(set(in_vault) - set(agents))]
         actions += [f"create-internal {n}" for n in sorted(set(internals) - set(internal_in_vault))]
         actions += [f"revoke-internal {n}" for n in sorted(set(internal_in_vault) - set(internals))]
+        if grants is not None:
+            # The whole list is in the action, so the digest Pedro approves covers its content.
+            actions.append(f"set-grants {grants}")
     digest = hashlib.sha256("\n".join(actions).encode()).hexdigest()[:16]
     return actions, digest
 
@@ -656,7 +707,8 @@ def cmd_plan(target: str | None, verb: str) -> int:
     in_vault = vault.list_agents()
     internals = _valid_internals()
     i_vault = vault.list_agents(INTERNAL_PREFIX)
-    actions, digest = compute_plan(agents, in_vault, target, verb, internals, i_vault)
+    grants = None if target else grants_to_set(vault, set(agents))
+    actions, digest = compute_plan(agents, in_vault, target, verb, internals, i_vault, grants)
     for a in actions:
         print(f"plan: {a}")
     if any(a.startswith("create ") for a in actions):
@@ -760,7 +812,8 @@ def cmd_sync(expect: str) -> int:
     in_vault = vault.list_agents()
     internals = _valid_internals()
     i_vault = vault.list_agents(INTERNAL_PREFIX)
-    actions, digest = compute_plan(agents, in_vault, None, "rotate", internals, i_vault)
+    grants = grants_to_set(vault, set(agents))
+    actions, digest = compute_plan(agents, in_vault, None, "rotate", internals, i_vault, grants)
     if digest != expect:
         raise Fail(f"the plan changed since it was approved (digest {digest}, approved {expect}). Run sync again.")
     cf = Cloudflare(*vault.cf_credentials())
@@ -785,7 +838,11 @@ def cmd_sync(expect: str) -> int:
     created = revoked = 0
     for a in actions:
         verb, name = a.split(" ", 1)
-        if verb == "create-internal":
+        if verb == "set-grants":
+            version = vault.write_grants(name)
+            print(f"audit: set Barrier grants {name} {_who()} Vault version {version}")
+            print("sync: deploy Barrier to apply the permission list (reflex deploy.yml with barrier set)")
+        elif verb == "create-internal":
             try:
                 version = _mint_internal(vault, name, internals[name]["owner"])
             except Fail:

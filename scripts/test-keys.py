@@ -26,6 +26,7 @@ import json
 import os
 import sys
 import tempfile
+from pathlib import Path
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 spec = importlib.util.spec_from_file_location("keys", os.path.join(HERE, "keys.py"))
@@ -50,6 +51,8 @@ class Fake:
         self.rotate_bodies: list[dict] = []
         self.create_bodies: list[dict] = []
         self.refreshes = 0
+        self.grants: str | None = None   # kv/services/barrier-grants
+        self.grants_code = 200           # 403 before the Vault policy is applied
         self.ivault: dict[str, dict] = {}  # internal keys, kv/callers/internal/<name>
 
     def __call__(self, method, url, headers, body, ctx):
@@ -58,6 +61,13 @@ class Fake:
         return self.cf_call(method, url, body)
 
     def vault_call(self, method, path, body):
+        if path == f"{keys.VAULT_MOUNT}/data/{keys.GRANTS_PATH}":
+            if self.grants_code != 200:
+                return self.grants_code, {}
+            if method == "POST":
+                self.grants = body["data"]["grants"]
+                return 200, {"data": {"version": 1}}
+            return (404, {}) if self.grants is None else (200, {"data": {"data": {"grants": self.grants}}})
         if f"/{keys.INTERNAL_PREFIX}" in path:
             return self.kv_call(self.ivault, method, path, body,
                                 f"{keys.VAULT_MOUNT}/metadata/{keys.INTERNAL_PREFIX}",
@@ -165,7 +175,12 @@ def callers(*agents: str, internals: tuple[str, ...] = (), consumer: str = "") -
     return f.name
 
 
-def run(fake: Fake, path: str, argv: list[str]) -> tuple[int, str]:
+REAL_GRANTS = keys.GRANTS
+
+
+def run(fake: Fake, path: str, argv: list[str], grants: str = "") -> tuple[int, str]:
+    # check reads the real list, as CI does. plan and sync leave it out unless a case names one.
+    keys.GRANTS = grants or (REAL_GRANTS if argv[0] == "check" else "")
     keys.CALLERS = path
     keys._request = fake
     out = io.StringIO()
@@ -458,7 +473,31 @@ def main() -> int:
     assert 0 < refused < len(shapes), refused
     passed += 1
 
-    print(f"test-keys: {passed} of 27 cases passed")
+    # 28. the permission list: skipped on 403, written once, and covered by the plan digest
+    keys.NO_CONSUMER.clear()  # an earlier case leaves a name behind; a real run is one process
+    fake, one = Fake(), callers("muse")
+    listed = tempfile.NamedTemporaryFile("w", suffix=".yml", delete=False)
+    listed.write("version: 1\nagents:\n  - name: muse\n    grants: {media: read, search: off}\n")
+    listed.close()
+    fake.grants_code = 403
+    rc, out = run(fake, one, ["plan"], listed.name)
+    assert rc == 0 and "not applied" in out and "set-grants" not in out, out
+    fake.grants_code = 200
+    rc, out = run(fake, one, ["plan"], listed.name)
+    want = '{"muse":{"media":"read","search":"off"}}'
+    assert rc == 0 and f"plan: set-grants {want}" in out, out
+    approved = out.rsplit("plan-digest ", 1)[1].strip()
+    Path(listed.name).write_text("version: 1\nagents:\n  - name: muse\n    grants: {media: off}\n")
+    rc, out = run(fake, one, ["sync", "--expect", approved], listed.name)
+    assert rc == 1 and fake.grants is None and not fake.vault, out
+    Path(listed.name).write_text("version: 1\nagents:\n  - name: muse\n    grants: {media: read, search: off}\n")
+    rc, out = run(fake, one, ["sync", "--expect", approved], listed.name)
+    assert rc == 0 and fake.grants == want and "revoked 0" in out, out
+    rc, out = run(fake, one, ["plan"], listed.name)
+    assert rc == 0 and "already matches" in out and "0 actions" in out, out
+    passed += 1
+
+    print(f"test-keys: {passed} of 28 cases passed")
     return 0 if passed == 27 else 1
 
 
