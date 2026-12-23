@@ -54,8 +54,14 @@ class Yielder:
 
     Checks, in order: a pause file, a Blender process on the card, free VRAM under `min_free_mb`
     (a loaded Qwen model fills the card; the hunt's own context is about 300 MB of what is used),
-    and GPU utilisation above `busy_pct` in 2 of 3 samples taken while this process is idle.
+    and GPU utilisation at or above `busy_pct` in at least 2 of `SAMPLES` samples taken `SAMPLE_GAP` seconds
+    apart while this process is idle. A short Qwen call lasts a second or two, so a window of about three
+    seconds catches the bursts that three samples 0.4 s apart missed (2026-12-22, laptop).
     """
+
+    SAMPLES = 12
+    SAMPLE_GAP = 0.25
+    MIN_HITS = 2
 
     def __init__(self, device, busy_pct=25, pause_file=None, enabled=True, min_free_mb=900):
         # `device` is what nvidia-smi --id accepts: an index or a GPU UUID.
@@ -81,14 +87,14 @@ class Yielder:
         if free and free.strip().split("\n")[0].strip().isdigit() and int(free.strip().split("\n")[0]) < self.min_free_mb:
             return f"low free VRAM ({free.strip().splitlines()[0]} MB < {self.min_free_mb} MB): a model holds the card"
         hits = 0
-        for _ in range(3):
+        for _ in range(self.SAMPLES):
             out = self._smi("--query-gpu=utilization.gpu", "--format=csv,noheader,nounits")
             if out is None:
                 return None  # no nvidia-smi: cannot tell, so do not block
             if out.strip().split("\n")[0].strip().isdigit() and int(out.strip().split("\n")[0]) >= self.busy_pct:
                 hits += 1
-            time.sleep(0.4)
-        return f"gpu busy ({hits}/3 samples >= {self.busy_pct}%)" if hits >= 2 else None
+            time.sleep(self.SAMPLE_GAP)
+        return f"gpu busy ({hits}/{self.SAMPLES} samples >= {self.busy_pct}%)" if hits >= self.MIN_HITS else None
 
     def wait(self, log, deadline=None, poll=20):
         """Block while the card is busy. Return False when the run deadline passes first."""
