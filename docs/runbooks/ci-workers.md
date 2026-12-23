@@ -9,10 +9,12 @@ Each worker is an LXC on pve03 (VMIDs 226 to 229, 2 cores, 2 GiB, 20 GiB).
 | Label | Runners | Takes |
 |---|---|---|
 | `homelab` | 232, 233 | Deploys, applies and lab actions. The Vault SSH roles accept these two addresses only. |
-| `ci` | 232, 233, workers | Private checks, through the `CI_RUNNER` variable. |
+| `ci` | workers | Private checks, through the `CI_RUNNER` variable. |
 | `plane` | 232, 233, workers, Pete-Pi | Plane jobs. |
 
 Never give a worker `homelab`: a deploy that lands there fails with `Permission denied`.
+Never give 232 or 233 `ci`: private PR code would run on the hosts that sign deploy certificates.
+With zero workers, private checks queue until you scale up.
 
 ## Before the first scale-up
 

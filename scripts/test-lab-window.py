@@ -213,6 +213,9 @@ check(refuses(lw.verify, "apps", rows, "nothing here"), "a log with no summary l
 check(refuses(lw.verify, "apps", rows, log_for("apps", unreach=1, rc=4)), "an unreachable node fails the batch")
 check(refuses(lw.verify, "apps", rows, log_for("apps").replace("Chosen: [", "Chosen: [9999] #[")),
       "a node that chose none of the batch fails")
+driver = log_for("apps").replace("playbook apply base/patch-guests.yml: 3 of 3 hosts", "patch window apps: 3 of 3 nodes").replace("(ansible exit", "(exit")
+check("9 of 9 chosen guests reported" in lw.verify("apps", rows, driver), "lab-patch-window.sh's summary line passes the same check (PET-1260)")
+check(refuses(lw.verify, "apps", rows, driver.replace("3 of 3 nodes", "2 of 3 nodes")), "a driver run that stopped before the last node fails")
 
 # ---------------------------------------------------------------- alert path
 print("== the rest batch is manual only")

@@ -134,7 +134,8 @@ def vmids(batch, rows):
 
 ROWS = re.compile(r"Rows by vmid: (\{.*\})")
 CHOSEN = re.compile(r"Chosen: \[([0-9, ]*)\]")
-SUMMARY = re.compile(r"^playbook apply base/patch-guests\.yml: (\d+) of (\d+) hosts, changed=(\d+), skipped=(\d+), failed=(\d+), unreachable=(\d+) \(ansible exit (\d+)\)", re.M)
+# The playbook's line, or scripts/lab-patch-window.sh's line in the same shape (PET-1260).
+SUMMARY = re.compile(r"^(?:playbook apply base/patch-guests\.yml|patch window [a-z0-9-]+): (\d+) of (\d+) (?:hosts|nodes), changed=(\d+), skipped=(\d+), failed=(\d+), unreachable=(\d+) \((?:ansible )?exit (\d+)\)", re.M)
 GATE = re.compile(r"GATE\|(ok|stale|skipped)\|([^\n\"]*)")
 
 

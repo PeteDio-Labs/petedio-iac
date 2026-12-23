@@ -56,9 +56,10 @@
     runner_home: "{{ runner_home_dir | default('/home/runner/actions-runner') }}"
     runner_org_url: https://github.com/PeteDio-Labs
     # `homelab` means "may deploy": the Vault SSH roles accept a certificate only from 232 and
-    # 233, so a CI worker never gets it (PET-692). `ci` and `plane` are work any of them can take.
+    # 233, so a CI worker never gets it (PET-692). `ci` runs private PR code, so 232 and 233 never
+    # get it. `plane` jobs run main's code only, so any runner can take them.
     runner_labels: >-
-      self-hosted,linux,x64,{{ '' if inventory_hostname is match('ci-worker-') else 'homelab,' }}ci,plane
+      self-hosted,linux,x64,{{ 'ci' if inventory_hostname is match('ci-worker-') else 'homelab' }},plane
     # Pinned (NOT 'latest') — supply-chain hygiene, mirrors PET-111. CONFIRM/bump to the
     # current actions/runner release before a rebuild run; leave runner_sha256 empty to
     # skip the checksum, or set it to the release's published x64 SHA-256 to verify.
