@@ -1,6 +1,5 @@
 {
   "queues": [
-    { "id": "tz-pve03-1", "change": "CHG-0023", "steps": [{ "target": "base/configure-timezone.yml", "pet": "PET-989" }] },
     { "id": "log-shipping-1", "change": "CHG-0032", "steps": [{ "target": "observability/configure-log-shipping.yml", "pet": "PET-1284" }] },
     { "id": "prune-runners-1", "change": "CHG-0020", "steps": [{ "target": "services/prune-runners.yml", "pet": "PET-1117" }] }
   ]
