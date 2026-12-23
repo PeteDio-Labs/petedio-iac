@@ -145,9 +145,30 @@
           - sudo
           - lsof
           - gh
+          # Checks that run on a GitHub machine find these there (PET-692).
+          - shellcheck
+          - python3-yaml
         state: present
         update_cache: true
         cache_valid_time: 3600
+
+    # The runner account has no sudo, so a job can't run `playwright install --with-deps`.
+    # The lists are Playwright 1.63's own for Chromium on each Debian release.
+    - name: Install the libraries and fonts Chromium needs
+      ansible.builtin.apt:
+        name: "{{ chromium_common + chromium_by_release[ansible_distribution_major_version] }}"
+        state: present
+      vars:
+        chromium_common:
+          [xvfb, fonts-noto-color-emoji, fonts-unifont, libfontconfig1, libfreetype6, xfonts-scalable,
+           fonts-liberation, fonts-ipafont-gothic, fonts-wqy-zenhei, fonts-tlwg-loma-otf,
+           fonts-freefont-ttf, libcairo2, libdbus-1-3, libdrm2, libgbm1, libnspr4, libnss3,
+           libpango-1.0-0, libx11-6, libxcb1, libxcomposite1, libxdamage1, libxext6, libxfixes3,
+           libxkbcommon0, libxrandr2]
+        chromium_by_release:
+          "12": [libasound2, libatk-bridge2.0-0, libatk1.0-0, libatspi2.0-0, libcups2, libglib2.0-0]
+          "13": [libasound2t64, libatk-bridge2.0-0t64, libatk1.0-0t64, libatspi2.0-0t64, libcups2t64,
+                 libglib2.0-0t64]
 
     - name: Ensure the unprivileged runner user exists
       ansible.builtin.user:
