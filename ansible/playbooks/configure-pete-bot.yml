@@ -210,6 +210,10 @@
     # off or on. on sends a morning brief DM at 7 AM ET, only when a lab read shows something that needs Pedro
     # (pete-bot#224). A quiet morning sends nothing. To turn it off, set it to off and redeploy pete-bot.
     lab_agent_skill_brief: "on"
+    # off or on. on serves the scene skill (reflex#304, PET-1137). Off until a `replay` run passes on main and a caller exists.
+    lab_agent_skill_scene: "off"
+    # off or on. on opens the render queue for the worker on Pete-AI (PET-1174). Off until the worker pulls from it.
+    lab_agent_render: "off"
     # off or on. on writes the overnight log digest note at 08:30 UTC (reflex#247, PET-1151, CHG-0004). Claude reviewed
     # Qwen's reading of real Loki samples on 2026-12-21. To turn it off, set it to off and redeploy pete-bot.
     lab_agent_log_digest: "on"
@@ -303,6 +307,9 @@
     # door_tokens, `name=token,...`). Thalamus refuses to start with a lane and no token, so the lane renders only with the tokens.
     llm_gateway_embed_lanes: "1660s=http://192.168.50.246:11435"
     llm_gateway_embed_model: qwen3-embedding:0.6b
+    # The Whisper door (thalamus#16, PET-1084): /v1/audio/transcriptions forwards to the CPU server on CT 246 (roles/whisper-service).
+    # It renders with the other doors, so it needs llm_gateway_door_tokens. Empty leaves the door off.
+    llm_gateway_whisper_url: http://192.168.50.246:8527
     # Prometheus metrics (PET-1079) on their own listener, so the API stays on loopback. It serves only /metrics:
     # counts, caller names and lane names, no text and no credential. The metrics host (240) scrapes it.
     llm_gateway_metrics_port: 9091

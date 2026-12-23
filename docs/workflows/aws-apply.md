@@ -4,7 +4,7 @@ Source: `.github/workflows/aws-apply.yml`
 
 | | |
 |---|---|
-| **Trigger** | `workflow_dispatch` with inputs `root` (`dashboard` or `portfolio`), `attach_domain`, `apply`, `pet`. |
+| **Trigger** | `workflow_dispatch` with inputs `root` (`dashboard`, `portfolio`, `authentik` or `collector`), `attach_domain`, `apply`, `pet`. |
 | **Runner** | Self-hosted runner on the LAN (LXC 232 or 233, label `[self-hosted, linux, x64, homelab]`) |
 | **Touches** | Terraform for `environments/<root>` in AWS account 847547470418, with state in MinIO. The `apply` job runs only when the `apply` input is true. |
 | **Vault** | Plan job: role `deploy-aws-plan`, reads `kv/services/aws-ci/<root>-plan` (MinIO key pair, read-only AWS key pair). Apply job: role `deploy-aws-apply`, reads `kv/services/aws-ci/<root>-apply`. |

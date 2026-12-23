@@ -8,12 +8,12 @@
     ssh_ca_present: "{{ ssh_ca_all | selectattr('state', 'eq', 'present') | list }}"
     ssh_ca_absent: "{{ ssh_ca_all | selectattr('state', 'eq', 'absent') | list }}"
   vars:
-    ssh_ca_all: "{{ [{'state': 'present', 'create': false}] | product(ssh_ca_users) | map('combine') | list }}"
+    ssh_ca_all: "{{ [{'state': 'present', 'create': false}] | product(ssh_ca_users + ssh_ca_extra_users) | map('combine') | list }}"
 
 - name: Check every user's state is present or absent
   ansible.builtin.assert:
-    that: (ssh_ca_present | length) + (ssh_ca_absent | length) == ssh_ca_users | length
-    fail_msg: "ssh_ca_users holds a state other than present or absent: {{ ssh_ca_users }}"
+    that: (ssh_ca_present | length) + (ssh_ca_absent | length) == (ssh_ca_users + ssh_ca_extra_users) | length
+    fail_msg: "ssh_ca_users or ssh_ca_extra_users holds a state other than present or absent: {{ ssh_ca_users + ssh_ca_extra_users }}"
 
 - name: Read the CA public key from Vault
   ansible.builtin.uri:

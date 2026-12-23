@@ -28,3 +28,11 @@
   become: true
   roles:
     - timezone
+
+# pve03 has its own inventory file too (pve03.yml), so neither play above reaches it. It holds
+# the arr stack and the platform tier (PET-989).
+- name: And on pve03
+  hosts: pve03
+  become: true
+  roles:
+    - timezone
