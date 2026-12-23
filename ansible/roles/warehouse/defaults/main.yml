@@ -9,16 +9,26 @@ warehouse_kafka_sha512: "c2063485f90312bba795052df3e49b8eea337adf97f1111b946c607
 warehouse_kafka_home: /opt/kafka
 warehouse_kafka_data: /var/lib/kafka
 warehouse_kafka_heap: "1g"
-# Kafka and ClickHouse listen on the loopback address until a caller credential exists.
+# ClickHouse listens on loopback only. Kafka's plain listener does too, and it takes no login: its clients
+# (the tap, ClickHouse and this role) run on this host.
 warehouse_kafka_listen: "127.0.0.1"
 warehouse_kafka_port: 9092
 warehouse_kafka_retention_hours: 168
 warehouse_kafka_retention_bytes: 10737418240
 
-# The two feeds. Retention is per topic so a stuck consumer cannot fill the disk.
+# The LAN listener is for emitters on other hosts. It takes only a SCRAM login, and each user may write
+# only the topics listed here. The role declares the listener and the ACLs. The password is placed by
+# scripts/seed-warehouse-kafka.sh, which Pedro runs, so no password passes through Ansible.
+warehouse_kafka_lan_address: "192.168.50.254"
+warehouse_kafka_lan_port: 9094
+warehouse_kafka_emitters:
+  - { user: thalamus, topic: llm.calls }
+
+# The feeds. Retention is per topic so a stuck consumer cannot fill the disk.
 warehouse_kafka_topics:
   - lab.logs
   - llm.calls
+  - lab.metrics
 
 # ClickHouse: the stable apt repository. The service listens on 127.0.0.1 only.
 warehouse_clickhouse_http_port: 8123

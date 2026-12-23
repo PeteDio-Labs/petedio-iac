@@ -577,7 +577,31 @@ check("a root privileged write pages inside the window after a root read from th
 pg, dg, st = windowed([(t0, [line("update", "sys/policies/acl/x", addr="192.168.50.4", **root)]),
                        (t0 + 1800, [line("update", "sys/policies/acl/y", addr="192.168.50.4", **root)])], RULES_W)
 check("a root privileged write to a different path pages inside the window", len(pg) == 2 and not dg, (pg, dg))
+# Repeat window for the findings a cut line makes (CHG-0014).
+RULES_U = dict(RULES_W, repeat_rules=["root-token", "unparsed"])
+broken = lambda n: [line("update", "auth/token/create", apply).replace('"path"', '"api_key":<redacted>,"path"')] + ['{broken%d,"type":"response"}' % i for i in range(n)]
+pg, dg, st = windowed([(t0, broken(1)), (t0 + 3600, broken(3))], RULES_U)
+check("unparsed pages once in the window and goes to the digest the second time, while the cut-line write pages both times", len(pg) == 2 and len(dg) == 1 and sum("- unparsed:" in p for p in pg) == 1 and "unreadable-line" in pg[1], (pg, dg))
+pg, dg, st = windowed([(t0, broken(1)), (t0 + 3600, broken(30))], RULES_U)
+check("ten times as many unparsed lines pages again inside the window", sum("- unparsed:" in p for p in pg) == 2, (pg, dg))
+pg, dg, st = windowed([(t0, broken(1)), (t0 + 3600, [line("update", "sys/policies/acl/x", apply)])], RULES_U)
+check("a write by a trusted caller still pages inside the window", any("sys/policies/acl/x" in p for p in pg), (pg, dg))
+check("an unparsed count in the same order of magnitude does not change the finding's key, ten times as many does", w.finding_key({"rule": "unparsed", "path": "2 audit lines did not parse, so they were not checked"}) == w.finding_key({"rule": "unparsed", "path": "4 audit lines did not parse, so they were not checked"}) != w.finding_key({"rule": "unparsed", "path": "40 audit lines did not parse, so they were not checked"}))
+check("a count in any other rule's path still changes its key", w.finding_key({"rule": "x", "path": "a 2"}) != w.finding_key({"rule": "x", "path": "a 4"}))
+check("repeats() takes a rule name or a rule:caller entry", w.repeats({"rule": "a", "caller": "b"}, ["a"]) and w.repeats({"rule": "a", "caller": "b"}, ["a:b"]) and not w.repeats({"rule": "a", "caller": "c"}, ["a:b"]) and not w.repeats({"rule": "a"}, ["b"]))
+check("the role defaults hold unparsed and not the cut-line write", "  - unparsed\n" in open(os.path.join(ROLE, "defaults", "main.yml")).read() and '  - "privileged-write:unreadable-line"' not in open(os.path.join(ROLE, "defaults", "main.yml")).read())
 check("the window state passes the state check", w.sound(st).get("paged") is not None or not st.get("paged"), st)
+# A page longer than the hub accepts is refused, the window stays pinned, and the watch stalls (2026-12-22).
+burst = [{"rule": "admin-apply", "caller": "role:vault-protected-apply", "op": "update", "path": "auth/jwt-github/role/deploy-some-longish-name-%d" % i, "addr": "192.168.50.250", "count": 2} for i in range(1667)]
+note = "vault-audit-watch: read 5841 lines from 17:00:00 to 18:10:00 UTC (100 not seen before, 4 of those unparsed; 1204 cut lines judged from their first part); judged 7196 requests, 806 privileged writes; 1667 findings; mode page"
+check("a page for a burst of findings fits the hub's 1800-character limit", all(len(w.dm_text(burst[:n], note + "x" * pad)) <= 1800 for n in (30, 200, 1667) for pad in range(0, 200, 7)))
+check("the watch's page limit is the hub's", w.MAX_DM == 1800)
+many = [line("update", "auth/jwt-github/role/r%03d" % i, "vault-protected-apply", addr="192.168.50.250") for i in range(40)]
+posts = []
+_, _, fl, _ = w.run(dict(RULES_A, announce=["role:vault-protected-apply"]), {}, 1_800_000_000.0, "page",
+                    read=reader(many + [line("update", "sys/policies/acl/zzz", "deploy-metrics")]),
+                    post_fn=lambda x: posts.append(x) or True, event_fn=lambda f, ts: True, digest_fn=lambda x: True)[:4]
+check("an unexpected write leads the findings and survives the DM cut behind a burst of receipts", fl[0]["rule"] == "privileged-write" and any("sys/policies/acl/zzz" in p for p in posts), [f["rule"] for f in fl][:3])
 check("the rules file carries the repeat window", "repeat_window_seconds:" in open(os.path.join(ROLE, "tasks", "main.yml")).read())
 check("the rules file carries the announce list", "announce:" in open(os.path.join(ROLE, "tasks", "main.yml")).read())
 

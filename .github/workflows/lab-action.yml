@@ -31,9 +31,11 @@
 # --diff to Ansible.
 name: lab-action
 
-# The run's title names the action and the target, so a caller that dispatched one can find its own run among
-# the others (Reflex's restart card does, PET-1069). Both values are validated by lab-action.sh before they act.
-run-name: lab-action ${{ inputs.action }} ${{ inputs.target }}${{ inputs.pet != '' && format(' ({0})', inputs.pet) || '' }}
+# The run's title names the action, the target, the change and the PET item, so a caller that dispatched one
+# can find its own run among the others, and the run list shows what each tap was for. lab-action.sh validates
+# the action and target before they act; the run-stamp step refuses a run whose change, PET key or request ID is
+# malformed. A caller that must find its own run (Reflex's restart card, PET-1069) passes request_id.
+run-name: lab-action ${{ inputs.action }} ${{ inputs.target }} [${{ inputs.change_id }} ${{ inputs.pet }}${{ inputs.request_id != '' && format(' {0}', inputs.request_id) || '' }}]
 
 on:
   workflow_dispatch:
@@ -59,12 +61,20 @@ on:
         type: string
         default: ""
       args:
-        description: "villain_strike: optional seed=N to replay a pick. lab_probe: key=value pairs, for example: unit=lab-agent since=2026-11-07T08:12:00 until=2026-11-07T08:16:00 mode=callers"
+        description: "playbook_check and playbook_apply of base/patch-guests.yml: batch=apps, batch=platform or batch=plex (an apply needs one; a whole-fleet apply does not fit the 28-minute job). villain_strike: optional seed=N to replay a pick. lab_probe: key=value pairs, for example: unit=lab-agent since=2026-11-07T08:12:00 until=2026-11-07T08:16:00 mode=callers"
         required: false
         type: string
         default: ""
+      change_id:
+        description: "The change that holds the PET item, for example CHG-0001, or solo when the item is on no open change. The run refuses to start without one."
+        required: true
+        type: string
       pet:
-        description: "The PET item this run answers, for example PET-861"
+        description: "The PET item on that change this run answers, for example PET-1032. The run refuses to start without one."
+        required: true
+        type: string
+      request_id:
+        description: "Optional. A caller's own ID for this dispatch, so it can find the run by its title: 1 to 40 of a-z, 0-9 and -"
         required: false
         type: string
         default: ""
@@ -90,6 +100,14 @@ jobs:
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
+
+      - name: Stamp the run with its change
+        uses: ./.github/actions/run-stamp
+        with:
+          change_id: ${{ inputs.change_id }}
+          pet: ${{ inputs.pet }}
+          purpose: ${{ format('{0} {1}', inputs.action, inputs.target) }}
+          request_id: ${{ inputs.request_id }}
 
       - name: Say what this run does
         shell: bash
@@ -120,6 +138,14 @@ jobs:
           jwtGithubAudience: https://github.com/PeteDio-Labs
           caCertificate: ${{ steps.vault_ca.outputs.b64 }}
           exportToken: true
+
+      - name: Stamp what the run holds
+        uses: ./.github/actions/run-stamp
+        with:
+          change_id: ${{ inputs.change_id }}
+          pet: ${{ inputs.pet }}
+          purpose: ${{ format('{0} {1}', inputs.action, inputs.target) }}
+          phase: credential
 
       - name: Run the action
         shell: bash
@@ -157,9 +183,20 @@ jobs:
       group: lab-write
       cancel-in-progress: false
     runs-on: [self-hosted, linux, x64, homelab]
-    timeout-minutes: 20
+    # 28 minutes, not 20: base/patch-guests.yml over every guest ran past 20 minutes on 2026-12-22 and the
+    # job was cancelled mid-pass. The lab-runner certificate lasts 30 minutes from the sign-in at the
+    # start of this job, so 28 is the most a run can use.
+    timeout-minutes: 28
     steps:
       - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
+
+      - name: Stamp the run with its change
+        uses: ./.github/actions/run-stamp
+        with:
+          change_id: ${{ inputs.change_id }}
+          pet: ${{ inputs.pet }}
+          purpose: ${{ format('{0} {1}', inputs.action, inputs.target) }}
+          request_id: ${{ inputs.request_id }}
 
       - name: Say what this run does
         shell: bash
@@ -191,13 +228,21 @@ jobs:
           caCertificate: ${{ steps.vault_ca.outputs.b64 }}
           exportToken: true
 
+      - name: Stamp what the run holds
+        uses: ./.github/actions/run-stamp
+        with:
+          change_id: ${{ inputs.change_id }}
+          pet: ${{ inputs.pet }}
+          purpose: ${{ format('{0} {1}', inputs.action, inputs.target) }}
+          phase: credential
+
       - name: Run the action
         id: act
         shell: bash
         env:
           ACTION: ${{ inputs.action }}
           TARGET: ${{ inputs.target }}
-          ARGS: ${{ inputs.action == 'villain_strike' && inputs.args || '' }}
+          ARGS: ${{ (inputs.action == 'villain_strike' || inputs.action == 'playbook_apply') && inputs.args || '' }}
           # A strike's hold reads this every 30 seconds. It cannot change during the job, so to end a
           # hold early, cancel the run: the steps below stop the play and put the decoys back.
           VILLAINS_SWITCH_SNAPSHOT: ${{ vars.VILLAINS_ENABLED }}

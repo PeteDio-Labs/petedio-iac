@@ -8,7 +8,7 @@
 #
 # MEDIA LOGS (PET-982). Media hosts also ship their app logs, labelled stack="media" and app="<name>",
 # so {stack="media"} reads the whole group. The table `media_log_sources` below names each host's files
-# and units. plex-gpu has one NIC on the .86 mesh and no route to Loki is proved, so its play block
+# and units. plex-home has one NIC on the .86 mesh and no route to Loki is proved, so its play block
 # tests the route first and skips the host with a message when Loki does not answer. plex-remote (244)
 # sits on an isolated bridge with no route to the lab, on purpose. It pushes to a relay that Alloy runs on
 # pve03's bridge address (10.244.0.1:3500), and pve03 forwards to Loki. A second play runs plex-remote after pve03.
@@ -82,8 +82,8 @@
         # Docker only; they join through the journald log driver in a later step (see the PR).
         files: [{ path: /opt/qbittorrent-vpn/qbittorrent/config/qBittorrent/logs/qbittorrent.log, app: qbittorrent, format: qbittorrent }]
       # Two Plex servers, named by role: plex-home (VM 236, the home server, Quick Sync) and plex-remote
-      # (CT 244). The inventory alias plex-gpu still names 236 until its guest is renamed.
-      plex-gpu:
+      # (CT 244). The inventory alias plex-home names 236 since PET-1020 renamed the guest (before: plex-gpu).
+      plex-home:
         files:
           - path: /var/lib/plexmediaserver/Library/Application Support/Plex Media Server/Logs/Plex Media Server.log
             app: plex-home
@@ -112,27 +112,27 @@
     alloy_journal_media_files: "{{ (media_log_sources[inventory_hostname] | default({})).files | default([]) }}"
     alloy_journal_media_units: "{{ (media_log_sources[inventory_hostname] | default({})).units | default([]) }}"
   pre_tasks:
-    # plex-gpu is on the .86 mesh only. Prove the route to Loki before Alloy lands, and skip the host with a
+    # plex-home is on the .86 mesh only. Prove the route to Loki before Alloy lands, and skip the host with a
     # reason when it fails, so a missing route reads as a named gap and not as a red play.
-    - name: Test the route from plex-gpu to Loki
+    - name: Test the route from plex-home to Loki
       ansible.builtin.uri:
         url: http://192.168.50.240:3100/ready
         timeout: 8
-      register: plex_gpu_loki_route
+      register: plex_home_loki_route
       failed_when: false
       changed_when: false
-      when: inventory_hostname == 'plex-gpu'
+      when: inventory_hostname == 'plex-home'
 
-    - name: Skip plex-gpu when Loki is out of reach
+    - name: Skip plex-home when Loki is out of reach
       ansible.builtin.debug:
         msg: >-
-          SKIPPED plex-gpu: no route to Loki (status {{ plex_gpu_loki_route.status | default('none') }}). Plex logs
+          SKIPPED plex-home: no route to Loki (status {{ plex_home_loki_route.status | default('none') }}). Plex logs
           wait on a route from the .86 mesh to 192.168.50.240:3100, or on a collector on the mesh.
-      when: inventory_hostname == 'plex-gpu' and plex_gpu_loki_route.status | default(-1) != 200
+      when: inventory_hostname == 'plex-home' and plex_home_loki_route.status | default(-1) != 200
 
-    - name: End the play for plex-gpu when Loki is out of reach
+    - name: End the play for plex-home when Loki is out of reach
       ansible.builtin.meta: end_host
-      when: inventory_hostname == 'plex-gpu' and plex_gpu_loki_route.status | default(-1) != 200
+      when: inventory_hostname == 'plex-home' and plex_home_loki_route.status | default(-1) != 200
   roles:
     - alloy-journal
 

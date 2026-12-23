@@ -109,8 +109,17 @@ vault_audit_watch_digest_rules: []
 # same rule, caller, operation, path and address keep arriving. A different address or path pages at
 # once. Root from one address kept the watch paging every 12 to 30 minutes for hours, and a watch that
 # does so gets muted. Every hit still reaches Loki, and the digest says it repeated.
+#
+# `unparsed` repeated about hourly on 2026-12-21 and 22 with two to four lines and no new information. It
+# pages once per window. Ten times as many lines is a different finding and pages at once. Every hit
+# still reaches Loki and the digest, and the watch's own `silence` and `overflow` notices are not in this
+# list. An entry is a rule name, or `rule:caller`.
+# `privileged-write:unreadable-line` is NOT here on purpose. A cut line has no caller, so a held write
+# would hide a real token mint by someone else for the whole window. It keeps paging until the cause of
+# the cut lines is found.
 vault_audit_watch_repeat_rules:
   - root-token
+  - unparsed
 vault_audit_watch_repeat_window_seconds: 14400
 
 # Root from these addresses, with no change ID, is a digest post and not a DM. Empty: all root pages.

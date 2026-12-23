@@ -244,6 +244,8 @@ class T(unittest.TestCase):
         self.assertEqual(cd(KV + "data/services/pete-bot", KV + "data/services/llm-gateway"), 0)
         self.assertEqual(cd(KV + "data/services/llm-gateway-coder"), 0)                       # the coder bearer, its own path (PET-1082)
         self.assertEqual(cd(KV + "data/services/llm-gateway-coder", caps='"read","update"'), 1)  # read only
+        self.assertEqual(cd(KV + "data/services/llm-gateway-mcp-lab"), 0)                      # the lab MCP's door bearer (PET-1077)
+        self.assertEqual(cd(KV + "data/services/llm-gateway-mcp-lab", caps='"read","update"'), 1)  # read only
         self.assertEqual(cd("ssh-client-signer/sign/deploy-pete-bot", caps='"update"'), 0)
         self.assertEqual(cd(KV + "data/services/synapse-bot"), 0)                            # the Synapse bot token (CHG-0014)
         self.assertEqual(cd(KV + "data/services/synapse-bot", caps='"read","update"'), 1)  # read only
@@ -633,6 +635,19 @@ class McpPortalSyncTests(unittest.TestCase):
         self.assertEqual(role({**base, "bound_claims": {**wf, "repository": other}}), 1)
         self.assertEqual(role({**base, "bound_claims": {**wf, "workflow_ref": other + "/.github/workflows/mcp-portal-sync.yml@refs/heads/main"}}), 1)
         self.assertEqual(role({**base, "bound_claims": {**wf, "ref": "refs/heads/x"}}), 1)
+
+    def test_claim_mappings_must_be_the_run_map(self):
+        # CHG-0029, PET-1261: the run's claims reach token metadata, and nothing else may.
+        run_map = dict(g.RUN_CLAIMS)
+        self.assertEqual(role({**DEPLOY, "claim_mappings": run_map}), 0)
+        self.assertEqual(role({**DEPLOY, "claim_mappings": run_map}, before={**DEPLOY}), 0)
+        self.assertEqual(role({**DEPLOY, "claim_mappings": {**run_map, "repository": "repository"}}), 1)
+        self.assertEqual(role({**DEPLOY, "claim_mappings": {**run_map, "run_id": "role"}}), 1)
+        self.assertEqual(role({**DEPLOY, "claim_mappings": {"actor": "policy"}}), 1)
+        self.assertEqual(role({**DEPLOY, "claim_mappings": {}}), 0)
+        # Once a role carries the stamp, an update may not take it off.
+        self.assertEqual(role({**DEPLOY}, before={**DEPLOY, "claim_mappings": run_map}), 1)
+        self.assertEqual(role({**DEPLOY, "claim_mappings": {}}, before={**DEPLOY, "claim_mappings": run_map}), 1)
 
 
 if __name__ == "__main__":

@@ -27,6 +27,15 @@ name: deploy-uptime-kuma
 
 on:
   workflow_dispatch:
+    inputs:
+      change_id:
+        description: "CHG-NNNN this run serves, or solo. Leave empty and the run ledger lists it as unstamped"
+        required: false
+        type: string
+      pet:
+        description: "The PET item this run answers, for example PET-1265"
+        required: false
+        type: string
 
 permissions:
   contents: read
@@ -59,6 +68,15 @@ jobs:
 
       - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
 
+      - name: Stamp the run with its change
+        # The ledger lists a run with no change_id as unstamped (PET-1265).
+        if: inputs.change_id != ''
+        uses: ./.github/actions/run-stamp
+        with:
+          change_id: ${{ inputs.change_id }}
+          pet: ${{ inputs.pet }}
+          purpose: ${{ 'deploy-uptime-kuma' }}
+
       - name: Encode Vault CA
         id: vault_ca
         working-directory: environments/homelab
@@ -77,6 +95,16 @@ jobs:
           jwtGithubAudience: https://github.com/PeteDio-Labs
           caCertificate: ${{ steps.vault_ca.outputs.b64 }}
           exportToken: true
+
+      - name: Stamp what the run holds
+        # The ledger lists a run with no change_id as unstamped (PET-1265).
+        if: inputs.change_id != ''
+        uses: ./.github/actions/run-stamp
+        with:
+          change_id: ${{ inputs.change_id }}
+          pet: ${{ inputs.pet }}
+          purpose: ${{ 'deploy-uptime-kuma' }}
+          phase: credential
 
       - name: Deploy uptime-kuma
         shell: bash

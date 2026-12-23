@@ -9,7 +9,7 @@
 # Discord bot API. It shares fate with the metrics host, which lab-watchdog does not watch: the
 # script posts when the store itself stops answering.
 
-# backup_hold: true keeps a page back while the pve03 backup job runs (02:40-03:20 ET, guests stop). The
+# backup_hold: true keeps a page back while the pve03 backup job runs (02:40-03:40 ET, guests stop). The
 # run after the window pages if the series still fires.
 # severity (default digest): page = its own DM now; digest = one DM per run, held in the quiet window
 # (02:30-03:30 ET, the backup window); log = the Loki event only. A series that resolved under six
@@ -203,20 +203,29 @@ metric_alerts_rules:
   # roles/vault-audit-watch runs every 2 minutes on this host. Nothing good for 20 minutes means
   # it is failing, killed or pinned behind a window it cannot read or deliver, so privileged
   # Vault writes go unwatched. The watch cannot say that itself, in observe mode above all.
+  # Both page (CHG-0014): an unwatched privileged write is something Pedro must hear about. On 2026-12-22 the
+  # watch stalled and this went to the digest only. `backup_hold` keeps the nightly stop from paging.
+  # `flap_hold: false`: a second stall inside six hours is a new unwatched gap, so it pages again.
   - name: vault-audit-watch-stale
+    severity: page
+    backup_hold: true
+    flap_hold: false
     summary: >-
       The Vault audit watch has not finished a good run in 20 minutes, so privileged Vault writes
       are unwatched. Read journalctl -u vault-audit-watch on metrics-240
     expr: 'time() - vault_audit_watch_last_ok_run_timestamp_seconds > 1200'
     for_runs: 2
   - name: vault-audit-watch-unread
+    severity: page
+    backup_hold: true
+    flap_hold: false
     summary: "The Vault audit watch reports no metrics, so nobody knows whether it runs"
     expr: 'absent(vault_audit_watch_last_ok_run_timestamp_seconds)'
     for_runs: 5
   # Service probes (PET-958), from roles/prometheus. probe_success is 0 when a target's probe fails.
   # core pages: Vault, Authentik on AWS and this host's own stores, none of which the pve03 backup
   # stops. minor goes to the digest, which the quiet window holds, because that job stops guests
-  # from 02:40 to 03:20 ET. `probe_from` names the side that ran the check; a second side adds its own series.
+  # from 02:40 to 03:40 ET. `probe_from` names the side that ran the check; a second side adds its own series.
   - name: service-down
     severity: page
     summary: "A core service fails its probe"

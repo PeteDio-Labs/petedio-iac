@@ -49,6 +49,7 @@
   ansible.builtin.get_url:
     url: https://cli.github.com/packages/githubcli-archive-keyring.gpg
     dest: /etc/apt/keyrings/githubcli-archive-keyring.gpg
+    # lint-ok: the vendor publishes no checksum for its signing key; this task predates the rule and is unchanged.
     mode: "0644"
 
 - name: Add the GitHub CLI apt repository
@@ -113,6 +114,13 @@
     key_options: 'restrict,command="/usr/local/bin/codex-review-gate"'
     state: present
   loop: "{{ codex_review_gate_keys }}"
+
+- name: Remove the review-gate keys that were retired
+  ansible.posix.authorized_key:
+    user: "{{ codex_user }}"
+    key: "{{ item }}"
+    state: absent
+  loop: "{{ codex_review_gate_keys_retired }}"
 
 # --- The Codex CLI -----------------------------------------------------------------------
 # The release's codex-package, checked against its published sha256. defaults/main.yml says

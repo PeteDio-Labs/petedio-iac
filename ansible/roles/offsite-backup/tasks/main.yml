@@ -5,10 +5,13 @@
 - name: Check the source is one the script knows
   ansible.builtin.assert:
     that:
-      - offsite_backup_source in ['pgdump', 'minio']
+      - offsite_backup_source in ['pgdump', 'minio', 'latest']
       - offsite_backup_name | length > 0
       - offsite_backup_source != 'minio' or offsite_backup_minio_bucket | length > 0
-    fail_msg: "Set offsite_backup_source (pgdump or minio), offsite_backup_name and, for minio, offsite_backup_minio_bucket in host_vars."
+      - offsite_backup_source != 'latest' or offsite_backup_latest_dir | length > 0
+    fail_msg: >-
+      Set offsite_backup_source (pgdump, minio or latest) and offsite_backup_name, plus
+      offsite_backup_minio_bucket for minio or offsite_backup_latest_dir for latest.
     quiet: true
 
 - name: Install curl, jq and zstd
@@ -32,7 +35,7 @@
 - name: Render the config
   ansible.builtin.template:
     src: config.env.j2
-    dest: "{{ offsite_backup_dir }}/config.env"
+    dest: "{{ offsite_backup_conf }}"
     owner: root
     group: root
     mode: "0600"
@@ -47,14 +50,14 @@
 
 - name: Install the service and timer
   ansible.builtin.template:
-    src: "{{ item }}.j2"
-    dest: "/etc/systemd/system/{{ item }}"
+    src: "offsite-backup.{{ item }}.j2"
+    dest: "/etc/systemd/system/{{ offsite_backup_unit }}.{{ item }}"
     owner: root
     group: root
     mode: "0644"
   loop:
-    - offsite-backup.service
-    - offsite-backup.timer
+    - service
+    - timer
   notify: Reload systemd (offsite-backup)
 
 - name: Reload systemd now, so the timer starts on this run
@@ -62,7 +65,7 @@
 
 - name: Enable the timer
   ansible.builtin.systemd:
-    name: offsite-backup.timer
+    name: "{{ offsite_backup_unit }}.timer"
     enabled: true
     state: started
 

@@ -10,7 +10,8 @@
 # The API has no authentication. It binds every interface so the bot host can query it, and an
 # nftables table (prometheus-allowlist) admits only loopback, this host's own address and
 # prometheus_query_sources. Pedro chose "bot host only" on 2026-12-06 for lab-agent's read-only
-# query_metrics tool. Add a source here only on his word.
+# query_metrics tool. On 2026-12-22 he also allowed warehouse-254, for the Medulla rollup feed
+# (PET-1254). Add a source here only on his word.
 
 prometheus_retention: 90d
 prometheus_listen: "0.0.0.0:9090"
@@ -20,6 +21,7 @@ prometheus_port: 9090
 # Addresses that may query the API from the LAN: pete-bot and lab-agent on 237.
 prometheus_query_sources:
   - 192.168.50.237
+  - 192.168.50.254
 prometheus_scrape_interval: 30s
 
 # Every host that runs roles/node-exporter, by the address the metrics host reaches. Addresses
@@ -60,6 +62,14 @@ prometheus_extra_jobs:
   # up with the gateway's env (llm_gateway_metrics_port in configure-pete-bot.yml), so run that play first.
   - { job: thalamus, targets: ["192.168.50.237:9091"] }
 
+# Optional jobs: { job, host, targets: [host:port] }. Each is scraped and counted, but the play does
+# not fail when one is down. The laptop is the case: PETE-AI can be off, and an off laptop is a quiet
+# state (roles/metric-alerts reads absent series as quiet, not a page). PET-1076: nvidia_gpu_exporter on
+# the RTX 5070 Ti, port 9835, firewalled to this host (192.168.50.240). It emits the same nvidia_smi_*
+# names the Cortex dashboard reads for the Linux guests.
+prometheus_optional_jobs:
+  - { job: gpu-laptop, host: pete-ai, targets: ["192.168.50.182:9835"] }
+
 # Service probes (PET-958). prometheus-blackbox-exporter, from the same Debian repository, runs on
 # loopback and Prometheus asks it to probe each target below. Every series carries probe_from=lab, the
 # side that ran the check, so a probe that cannot reach a target from AWS later reads as "unreachable
@@ -67,7 +77,7 @@ prometheus_extra_jobs:
 # requires that the exporter answers for every target.
 #
 # tier core pages (a rule in roles/metric-alerts). tier minor goes to the digest, which the quiet
-# window holds: the pve03 backup stops guests from 02:40 to 03:20 ET, and a nightly page for that is
+# window holds: the pve03 backup stops guests from 02:40 to 03:40 ET, and a nightly page for that is
 # noise. Core holds only what that job does not stop: Vault (excluded from it), Authentik on AWS, and
 # this host's own stores. Targets come from the Kuma monitors in roles/uptime-kuma; the mesh Plex
 # addresses (192.168.86.x) are left out until a route from 240 is proved. tracerr is left out too:

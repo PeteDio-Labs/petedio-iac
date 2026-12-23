@@ -6,6 +6,6 @@ Wants=network-online.target
 
 [Service]
 Type=oneshot
-ExecStart={{ offsite_backup_script }}
+ExecStart={{ offsite_backup_script }} {{ offsite_backup_conf }}
 Nice=10
 NoNewPrivileges=true

@@ -130,6 +130,11 @@ check("the mac-code-ide policy (mac-steps.tf, PET-1060) passes the protected app
       ok(pol("mac-code-ide", P(("kv" + "/data/coding-interview/deploy-key", ["read"])), actions=("create",))))
 check("the mac-llm-gateway-coder policy (mac-steps.tf, PET-1082) passes the protected apply",
       ok(pol("mac-llm-gateway-coder", P(("kv" + "/data/services/llm-gateway-coder", ["read"]), ("kv" + "/metadata/services/llm-gateway-coder", ["read"])), actions=("create",))))
+check("the otto-pete-ai policy (otto.tf, PET-1228) passes the protected apply",
+      ok(pol("otto-pete-ai", P(("kv" + "/data/services/llm-gateway-coder", ["read"]), ("kv" + "/metadata/services/llm-gateway-coder", ["read"]),
+                               ("kv" + "/data/callers/internal/llm-gateway-shared", ["read"]), ("kv" + "/metadata/callers/internal/llm-gateway-shared", ["read"])), actions=("create",))))
+check("a policy that adds kv/admin to the otto-pete-ai reads is refused",
+      no(pol("otto-pete-ai", P(("kv" + "/data/services/llm-gateway-coder", ["read"]), ("kv" + "/data/admin/probe", ["read"])), actions=("create",))))
 check("a new policy passes", ok(pol("new-thing", P(("kv" + "/data/services/new-thing", ["read"])), actions=("create",))))
 check("self-service token paths, a named signing path, a system read and a deny pass",
       ok(pol("media-ci", P(("auth/token/renew-self", ["update"]), ("auth/token/lookup-self", ["read"]),
@@ -550,5 +555,26 @@ check("the hippocampus deploy role bound to another workflow file may not gain t
       no(HC(bound_claims=dict(HC_JWT["bound_claims"], workflow_ref="PeteDio-Labs/hippocampus/.github/workflows/other.yml@refs/heads/main"))))
 check("the hippocampus deploy role with no token_max_ttl is refused", no(HC(token_max_ttl=None)))
 
+# The log tap's deploy identity (PET-1203): a signing policy and no kv path.
+MD_POL = P(("ssh-client-signer/sign/deploy-medulla", ["update"]))
+MD_JWT = dict(JWT, role_name="deploy-medulla", token_policies=["deploy-medulla"], token_ttl=900, token_max_ttl=900,
+              bound_claims={"repository": "PeteDio-Labs/medulla", "ref": "refs/heads/main", "event_name": "push,workflow_dispatch",
+                            "workflow_ref": "PeteDio-Labs/medulla/.github/workflows/deploy.yml@refs/heads/main"})
+MD = lambda **kw: [ssh(name="deploy-medulla", allowed_users="deploy-medulla", default_user="deploy-medulla"),
+                   pol("deploy-medulla", MD_POL, actions=("create",)),
+                   rc("vault_jwt_auth_backend_role.md", "vault_jwt_auth_backend_role", ["create"], dict(MD_JWT, **kw), None)]
+check("the medulla deploy identity (ssh role, policy, jwt role) passes the protected apply", ok(MD()))
+check("the medulla deploy role bound to another repository is refused", no(MD(bound_claims=dict(MD_JWT["bound_claims"], repository="PeteDio-Labs/other"))))
+check("the medulla deploy role bound to another workflow file may not gain the signing policy",
+      no(MD(bound_claims=dict(MD_JWT["bound_claims"], workflow_ref="PeteDio-Labs/medulla/.github/workflows/other.yml@refs/heads/main"))))
+check("the medulla deploy role with no token_max_ttl is refused", no(MD(token_max_ttl=None)))
+
+# CHG-0029, PET-1261: the run map is the one claim_mappings value the protected gate accepts.
+RM = dict(g.RUN_CLAIMS)
+check("a role update that adds the run claim map passes the protected apply", ok([jwt(claim_mappings=RM), held("terraform")]))
+check("a claim map with another source claim is refused", no([jwt(claim_mappings=dict(RM, repository="repository")), held("terraform")]))
+check("a claim map that renames a target key is refused", no([jwt(claim_mappings=dict(RM, sha="policy")), held("terraform")]))
+check("an update that drops the run claim map is refused", no([jwt(before=dict(JWT, claim_mappings=RM)), held("terraform")]))
+
 print("protected guard tests: ran %d checks, %d failed" % (ran, len(failures)))
-sys.exit(1 if failures or ran < 315 else 0)
+sys.exit(1 if failures or ran < 319 else 0)

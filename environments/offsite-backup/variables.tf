@@ -13,3 +13,13 @@ variable "retention_days" {
   type        = number
   default     = 35
 }
+
+variable "lock_days" {
+  description = "Days S3 Object Lock holds each object version (GOVERNANCE). Keep it under retention_days."
+  type        = number
+  default     = 14
+  validation {
+    condition     = var.lock_days >= 1 && var.lock_days < var.retention_days
+    error_message = "lock_days must be at least 1 and less than retention_days."
+  }
+}

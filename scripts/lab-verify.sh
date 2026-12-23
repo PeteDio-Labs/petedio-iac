@@ -198,7 +198,7 @@ radarr|http://192.168.50.16:7878/
 prowlarr|http://192.168.50.20:9696/
 qbittorrent|http://192.168.50.21:8080/
 seerr|http://192.168.50.33:5055/
-plex-gpu|http://192.168.86.253:32400/identity
+plex-home|http://192.168.86.253:32400/identity
 plex-remote|http://192.168.86.236:32400/identity
 authentik|https://auth.pdlab.dev/-/health/live/
 plane|http://192.168.50.235:8080/
@@ -288,7 +288,7 @@ fi
 # is how this check first went wrong (PET-333):
 #     104 sonarr    /mnt/media   /downloads
 #     109 prowlarr  /media       /downloads
-#     236 plex-gpu  /mnt/media   /mnt/downloads (ro)
+#     236 plex-home  /mnt/media   /mnt/downloads (ro)
 # In 104, `/mnt/downloads` is a stray empty directory on the 4 G rootfs -- writable,
 # and nothing to do with the pool. A check that touched it would pass while proving
 # the opposite of what it claims. The path is read from `pct config`'s mp= field.
@@ -323,7 +323,7 @@ else
   ok "plex-remote render node" "dev0 $DEV0 is the Iris Xe, with no pending change"
 fi
 
-for e in "104|sonarr" "105|radarr" "109|prowlarr" "110|qbittorrent" "236|plex-gpu"; do
+for e in "104|sonarr" "105|radarr" "109|prowlarr" "110|qbittorrent" "236|plex-home"; do
   IFS='|' read -r id nm <<< "$e"
   hostnode=$(node_for "$id")
   [ -z "$hostnode" ] && { bad "$nm library" "guest not found on any node"; continue; }

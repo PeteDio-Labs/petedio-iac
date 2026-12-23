@@ -1,0 +1,37 @@
+---
+# whisper-service role (PET-1084): an OpenAI-shaped speech-to-text server on CT 246, on the CPU.
+# Thalamus's Whisper door forwards POST /v1/audio/transcriptions here. The CPU path needs no CUDA
+# libraries and takes no VRAM from the embedder or the Qwen 4B on the GTX 1660 SUPER lane. To move it
+# to a GPU later, set whisper_device: cuda and install cuBLAS and cuDNN; nothing else changes.
+whisper_user: whisper
+whisper_group: whisper
+whisper_home: /opt/whisper
+whisper_port: 8527
+
+# Listen on the container's LAN address. ollama-allowlist.nft (configure-ollama-246.yml) accepts the
+# port from 192.168.50.0/24 and loopback only, so the bind and the allowlist agree.
+whisper_bind: 0.0.0.0
+
+# `small` is about 460 MB on disk and runs in int8 on the CPU. A larger model needs a re-measure of
+# the PET-1084 done-when: a 30 second clip in under 10 seconds.
+whisper_model: small
+whisper_compute_type: int8
+whisper_device: cpu
+# CT 246 has 10 cores. Two stay free for Ollama's host work and the allowlist.
+whisper_cpu_threads: 8
+whisper_max_audio_bytes: 26214400
+
+# Optional bearer. Blank accepts any caller the allowlist lets through, as Ollama on the same host does.
+# Thalamus sends LLM_WHISPER_TOKEN when it has one.
+whisper_token: ""
+
+# Pinned, because an unpinned pip install is how a rebuild changes behaviour silently.
+whisper_pip_packages:
+  - faster-whisper==1.2.1
+  - fastapi==0.168.4
+  - uvicorn==0.58.0
+  - python-multipart==0.0.37
+
+whisper_health_path: /health
+whisper_health_flags:
+  - model

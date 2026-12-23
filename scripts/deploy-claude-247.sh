@@ -19,10 +19,6 @@
 #     on petedio-iac, petedio-media-iac and petedio-workspace, because a session on 247
 #     pushes branches and opens pull requests there. No `workflows` permission. Absent, this
 #     script warns and the play leaves the three clones' git config as it found it.
-#   kv/services/claude-ops-github        -> app_id, installation_id, app_pem   (optional)
-#     The claude-ops identity (PET-531). contents, pull_requests AND workflows write on
-#     PeteDio-Labs, for Pedro's Remote Control sessions as claude-ops only — never Muse. Absent, this script warns and the play leaves claude-ops without GitHub
-#     access until it is seeded.
 #   kv/services/pete-bot                 -> notify_bearer_token               (optional)
 #     The notify-pedro token (PET-584). It opens pete-bot's /v1/notify alone, and every
 #     session user gets a copy. The workflow cannot read this path, so only this script
@@ -30,7 +26,7 @@
 #
 #   AppRole creds: $SECRETS_DIR/ansible.{role_id,secret_id} (gitignored .secrets/)
 #
-# ⚠ FOUR APPS, AND THEY MUST STAY FOUR. scripts/claude-247-extra-vars.sh refuses every
+# ⚠ THREE APPS, AND THEY MUST STAY THREE. scripts/claude-247-extra-vars.sh refuses every
 # mix-up by App id, and says why each one matters. This script reads the fields and hands
 # them to it.
 #
@@ -84,7 +80,7 @@ AN_TOKEN="$(applogin ansible)"
 kvget() { VAULT_TOKEN="$AN_TOKEN" vault kv get -field="$2" "$1" 2>/dev/null || true; }
 
 # EXPORTED, not passed: scripts/claude-247-extra-vars.sh takes every input from its
-# environment, because `ps` on a shared machine reads argv and four of these are App
+# environment, because `ps` on a shared machine reads argv and three of these are App
 # private keys. A field that is absent reads as empty, and the checks there decide what an
 # empty field means.
 MIRROR_APP_ID="$(kvget kv/services/claude-workspace-mirror app_id)"
@@ -96,27 +92,10 @@ VAULT_APP_PEM="$(kvget kv/services/claude-vault-push app_pem)"
 CODE_APP_ID="$(kvget kv/services/claude-code-push app_id)"
 CODE_INSTALL_ID="$(kvget kv/services/claude-code-push installation_id)"
 CODE_APP_PEM="$(kvget kv/services/claude-code-push app_pem)"
-# PET-531. claude-ops's own App, seeded by scripts/seed-claude-ops-app.sh into
-# kv/services/claude-ops-github. This deviates from the original PET-531 brief, which named
-# only the workflow path and the three new seed scripts for claude-ops — it did not say
-# whether the operator fallback script should also learn this identity. Reading it here
-# keeps this script's stated purpose ("resolve LXC 247's identities from Vault") true for all
-# of them, and keeps deploy-claude-247.sh usable as a full fallback for the workflow,
-# matching the file's own "THE PRIMARY PATH IS THE WORKFLOW, AND THIS SCRIPT IS THE FALLBACK"
-# claim above. Flagged for Pedro in the PR body as a self-directed addition.
-OPS_APP_ID="$(kvget kv/services/claude-ops-github app_id)"
-OPS_INSTALL_ID="$(kvget kv/services/claude-ops-github installation_id)"
-OPS_APP_PEM="$(kvget kv/services/claude-ops-github app_pem)"
-PVE_TOKEN_ID="$(kvget kv/services/claude-247-pve token_id)"
-PVE_TOKEN_SECRET="$(kvget kv/services/claude-247-pve secret)"
-PVE_ENDPOINT="$(kvget kv/services/claude-247-pve endpoint)"
-PVE_CA_PEM="$(kvget kv/services/claude-247-pve ca_pem)"
 NOTIFY_TOKEN="$(kvget kv/services/pete-bot notify_bearer_token)"
 export MIRROR_APP_ID MIRROR_INSTALL_ID MIRROR_APP_PEM \
   VAULT_APP_ID VAULT_INSTALL_ID VAULT_APP_PEM \
   CODE_APP_ID CODE_INSTALL_ID CODE_APP_PEM \
-  OPS_APP_ID OPS_INSTALL_ID OPS_APP_PEM \
-  PVE_TOKEN_ID PVE_TOKEN_SECRET PVE_ENDPOINT PVE_CA_PEM \
   NOTIFY_TOKEN
 
 # umask BEFORE the temp file exists, so the extra-vars never sit world-readable. mktemp -d
@@ -127,7 +106,7 @@ trap 'rm -rf "$TMP"' EXIT
 
 # The checks and the JSON writer. It prints its own ABORT and exits 1 on any refusal.
 "$SCRIPT_DIR/claude-247-extra-vars.sh" "$TMP/extra.json"
-unset MIRROR_APP_PEM VAULT_APP_PEM CODE_APP_PEM OPS_APP_PEM PVE_TOKEN_SECRET PVE_CA_PEM NOTIFY_TOKEN
+unset MIRROR_APP_PEM VAULT_APP_PEM CODE_APP_PEM NOTIFY_TOKEN
 
 step "Running services/configure-claude-code.yml (247's identities)"
 cd "$ANSIBLE_DIR"

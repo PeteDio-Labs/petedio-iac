@@ -54,14 +54,16 @@
     # The repo source (PET-745, PET-1023). The service clones each repository with the same
     # petedio-workspace-mirror App token as the vault, so the App's installation must include
     # every repository listed here, or the repo source fails each refresh and /freshz goes 503.
-    # The installation covers petedio-iac, petedio-workspace and, since Pedro's word on 2026-12-20,
-    # callosum, once petedio-pm (vault Systems/github-apps.md lists the 2026-09-30 read). petedio-pm is here so Recall
-    # indexes the change registry (PET-1097). Add pete-bot and docs only after they join the installation.
+    # The installation covers petedio-iac, petedio-workspace, callosum (the former petedio-pm, added on Pedro's word on
+    # 2026-12-20) and reflex (the former pete-bot). Bella read the list on 2026-12-22: reflex, petedio-iac, petedio-workspace,
+    # petedio-media-iac, petedio-vault, skills, callosum. callosum is here so Recall indexes the change registry (PET-1097).
+    # Add docs only after it joins the installation.
     # petedio-search's src/sources/repo.ts names the files it indexes per repository.
     search_repo_remotes:
       - "https://github.com/PeteDio-Labs/petedio-iac.git"
       - "https://github.com/PeteDio-Labs/petedio-workspace.git"
       - "https://github.com/PeteDio-Labs/callosum.git"
+      - "https://github.com/PeteDio-Labs/reflex.git"
     search_github_app_key_file: "{{ search_data }}/github-app.pem"
     search_plane_base_url: "http://192.168.50.235:8080"
     search_plane_workspace: petedio
@@ -83,6 +85,12 @@
     # Recall embedding straight from Ollama. 237 lets only 246 reach this port (llm_gateway_lan_sources).
     search_thalamus_url: "http://192.168.50.237:3100"
     search_thalamus_token: ""
+    # The reranker's bearer for the gateway's /v1/ask (kv/services/search-thalamus field ask_token, written by
+    # scripts/seed-llm-caller-tokens.sh recall). Blank leaves search with no reranker.
+    search_thalamus_ask_token: ""
+    search_rerank_lane: "3060ti"
+    # Score the reranker in the eval. One chat call per question, so only a dispatched run asks for it.
+    search_rerank_score: false
 
   pre_tasks:
     - name: Assert the bind is a real address
@@ -106,6 +114,7 @@
           - search_plane_api_key is match('\\A[A-Za-z0-9_-]*\\Z')
           - search_hippocampus_token is match('\\A[A-Za-z0-9_-]*\\Z')
           - search_thalamus_token is match('\\A[A-Za-z0-9_.~+/-]*\\Z')
+          - search_thalamus_ask_token is match('\\A[A-Za-z0-9_.~+/-]*\\Z')
         fail_msg: >-
           Missing or malformed secret extra-vars. Run scripts/deploy-search.sh, which
           resolves them from Vault (kv/services/search and
@@ -308,11 +317,15 @@
     # and a deploy must not roll back for a measurement. The rc and the summary line show it.
     - name: Measure recall against the live index
       ansible.builtin.command:
-        cmd: "runuser -u {{ search_user }} -- {{ search_bin }} eval --k 5"
+        cmd: "runuser -u {{ search_user }} -- {{ search_bin }} eval --k 5{{ ' --rerank' if search_rerank_score | bool else '' }}"
       environment:
         SEARCH_DATA_DIR: "{{ search_data }}"
         OLLAMA_URL: "{{ search_ollama_url }}"
         EMBED_MODEL: "{{ search_embed_model }}"
+        # Blank when there is no token: search then has no reranker.
+        THALAMUS_URL: "{{ search_thalamus_url if search_thalamus_ask_token | length > 0 else '' }}"
+        THALAMUS_ASK_TOKEN: "{{ search_thalamus_ask_token }}"
+        RERANK_LANE: "{{ search_rerank_lane }}"
       register: search_eval
       changed_when: false
       failed_when: false

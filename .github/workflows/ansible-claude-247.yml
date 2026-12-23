@@ -84,13 +84,6 @@ jobs:
             kv/data/services/claude-code-push app_id | CODE_APP_ID ;
             kv/data/services/claude-code-push installation_id | CODE_INSTALL_ID ;
             kv/data/services/claude-code-push app_pem | CODE_APP_PEM ;
-            kv/data/services/claude-ops-github app_id | OPS_APP_ID ;
-            kv/data/services/claude-ops-github installation_id | OPS_INSTALL_ID ;
-            kv/data/services/claude-ops-github app_pem | OPS_APP_PEM ;
-            kv/data/services/claude-247-pve token_id | PVE_TOKEN_ID ;
-            kv/data/services/claude-247-pve secret | PVE_TOKEN_SECRET ;
-            kv/data/services/claude-247-pve endpoint | PVE_ENDPOINT ;
-            kv/data/services/claude-247-pve ca_pem | PVE_CA_PEM ;
             kv/data/iac/lxc-ssh private_key | ANSIBLE_SSH_KEY
 
       - name: Check the identities, then apply services/configure-claude-code.yml (ansible in Docker)
@@ -123,7 +116,7 @@ jobs:
           fi
 
           scripts/claude-247-extra-vars.sh "$CI/extra.json"
-          unset MIRROR_APP_PEM VAULT_APP_PEM CODE_APP_PEM OPS_APP_PEM PVE_TOKEN_SECRET PVE_CA_PEM
+          unset MIRROR_APP_PEM VAULT_APP_PEM CODE_APP_PEM
           printf '%s\n' "$ANSIBLE_SSH_KEY" > "$CI/key"; chmod 600 "$CI/key"
 
           # ansible-core is pinned to ansible-validate.yml's version, so the play runs on the

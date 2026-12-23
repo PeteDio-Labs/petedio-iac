@@ -168,6 +168,11 @@ check(not ok_ and "104" in line, f"a guest whose newest archive is 80 hours old 
 ok_, line = backup_gate.judge(arch, 2, 30, [101, 999], set(), now)
 check(not ok_ and "999" in line, f"a guest with no archive fails and is named: {line}")
 check(backup_gate.judge(arch, 2, 30, [101, 223, 249], {223, 249}, now)[0], "exempt guests (Vault, staging) need no archive")
+arch244 = arch + [{"volid": "nfs:backup/vzdump-lxc-244-x.tar.zst", "vmid": 244, "ctime": now - 56 * H}]
+check(not backup_gate.judge(arch244, 2, 30, [101, 244], set(), now)[0], "a weekly guest 56 hours old fails the 30 hour default")
+check(backup_gate.judge(arch244, 2, 30, [101, 244], set(), now, {244: 192.0})[0], "a weekly guest 56 hours old passes its own 192 hour limit")
+check(not backup_gate.judge(arch244, 2, 30, [101, 244], set(), now, {244: 48.0})[0], "a per-guest limit still fails a guest past it")
+check(backup_gate.limits_from("244:192,101:48") == {244: 192.0, 101: 48.0}, "limits parse as vmid:hours")
 check(not backup_gate.judge(arch, 0, 30, [101], set(), now)[0], "no active backup storage read is stale, never ok")
 check(not backup_gate.judge([], 2, 30, [101], set(), now)[0], "no archive at all is stale")
 check(not backup_gate.judge(arch, 2, 30, [], set(), now)[0], "no chosen guest is not a pass")
@@ -210,6 +215,12 @@ check(refuses(lw.verify, "apps", rows, log_for("apps").replace("Chosen: [", "Cho
       "a node that chose none of the batch fails")
 
 # ---------------------------------------------------------------- alert path
+print("== the rest batch is manual only")
+only_r, known_r = lw.vmids("rest", lw.read_batches())
+check(only_r.split(",") == ["237", "247", "248", "251", "252", "253", "254", "224"], f"rest names the manual guests: {only_r}")
+check("210" in known_r.split(",") and "254" in known_r.split(","), "the known list holds the decoys and the newer guests, so the batch check passes")
+check(all(sl[3] != "rest" for sl in lw.SLOTS), "no window slot runs rest")
+check(refuses(lw.vmids, "skip", lw.read_batches()), "skip is not a batch")
 print("== the alert: exactly one message, no token")
 TOKEN = "tok-" + "x" * 40
 got = []

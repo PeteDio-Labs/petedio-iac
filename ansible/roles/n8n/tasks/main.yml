@@ -1,0 +1,50 @@
+---
+# n8n on LXC 224 (PET-1272). Docker needs nesting=1 and keyctl=1: roles/lxc-features declares them,
+# and the container restarts before this play.
+
+- name: Install Docker
+  ansible.builtin.apt:
+    name: docker.io
+    state: present
+    update_cache: true
+    cache_valid_time: 3600
+
+# The data directory holds the encryption key n8n generates on first start. Losing it loses every
+# stored credential, so nothing here deletes or recreates it.
+- name: Create the n8n data directory
+  ansible.builtin.file:
+    path: "{{ n8n_home }}/data"
+    state: directory
+    owner: "{{ n8n_data_uid }}"
+    group: "{{ n8n_data_uid }}"
+    mode: "0700"
+
+- name: Install the n8n unit
+  ansible.builtin.template:
+    src: unit.service.j2
+    dest: /etc/systemd/system/n8n.service
+    owner: root
+    group: root
+    mode: "0644"
+  notify: Restart n8n
+
+- name: Enable and start n8n
+  ansible.builtin.systemd:
+    name: n8n
+    enabled: true
+    state: started
+    daemon_reload: true
+
+- name: Run handlers before the health check
+  ansible.builtin.meta: flush_handlers
+
+# The first start pulls the image, so the wait is long.
+- name: Require the n8n health route to answer ok
+  ansible.builtin.uri:
+    url: "http://127.0.0.1:{{ n8n_port }}/healthz"
+    return_content: true
+  register: n8n_health
+  until: n8n_health.status == 200 and n8n_health.json.status | default('') == 'ok'
+  retries: 60
+  delay: 5
+  check_mode: false  # lab-action: read-only

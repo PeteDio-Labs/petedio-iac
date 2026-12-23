@@ -94,7 +94,7 @@ CD_POLICIES = {
         "kv/data/services/lab-agent-search", "kv/data/services/lab-agent-media",
         "kv/data/services/hippocampus",
         "kv/data/services/lab-agent-doctor", "kv/data/services/llm-gateway",
-        "kv/data/services/llm-gateway-coder",
+        "kv/data/services/llm-gateway-coder", "kv/data/services/llm-gateway-mcp-lab",
         "kv/data/services/claude-workspace-mirror", "kv/data/services/synapse-bot",
         "ssh-client-signer/sign/deploy-pete-bot",
     },
@@ -121,6 +121,7 @@ KV_READS = {
     "deploy-aws-plan": {"services/aws-ci/dashboard-plan", "services/aws-ci/portfolio-plan", "services/aws-ci/authentik-plan"},
     "deploy-offsite-watchdog": {"services/aws-watchdog", "services/aws-ci/offsite-watchdog-apply"},
     "deploy-aws-apply": {"services/aws-ci/dashboard-apply", "services/aws-ci/portfolio-apply", "services/aws-ci/authentik-apply"},
+    "deploy-medulla": set(),
 }
 # A role attaches the policy of its own name and no other, so a role cannot collect policies.
 # A role outside this table binds petedio-iac only, by repository, ref and one workflow file.
@@ -134,12 +135,14 @@ ROLE_PINS = {
     "deploy-media-plan": {"PeteDio-Labs/petedio-media-iac"},
     # pete-bot's own workflow syncs the MCP portal after each deploy, with no cross-repository token.
     "deploy-mcp-portal-sync-reflex": {"PeteDio-Labs/reflex"},
+    "deploy-medulla": {"PeteDio-Labs/medulla"},
 }
 # The policies that may sign the SSH role of their own name. A name alone earns no signing grant:
 # an SSH role of that name may already exist and open a host.
 SSH_SIGNERS_OWN = {
     "deploy-plane", "deploy-minio-data", "deploy-metrics", "deploy-lab-watchdog", "deploy-codex-248",
     "deploy-backup-store", "deploy-staging-249", "deploy-uptime-kuma", "deploy-hippocampus",
+    "deploy-medulla",
 }
 AUDIENCES = ["https://github.com/PeteDio-Labs"]
 # Claims that say who mints a role. An update may not change them: re-pointing a role at another
@@ -285,7 +288,23 @@ def seconds(v):
 
 JWT_READ = {"id", "backend", "role_name", "role_type", "user_claim", "token_policies", "bound_claims",
             "bound_claims_type", "bound_audiences", "token_ttl", "token_max_ttl", "token_no_default_policy",
-            "token_type"}
+            "token_type", "claim_mappings"}
+# claim_mappings copies claims of GitHub's signed token into the Vault token's metadata, so every audit line and SSH
+# sign names the run that made it (CHG-0029, PET-1261). The guard accepts exactly this map, or none. A mapping writes
+# alias metadata, which a templated policy could read, so no other source claim or target key may appear.
+RUN_CLAIMS = {"run_id": "run_id", "run_attempt": "run_attempt", "sha": "sha", "event_name": "event_name",
+              "environment": "environment", "workflow_ref": "workflow_ref"}
+
+
+def claim_mapping_problems(after, before=None):
+    m = after.get("claim_mappings")
+    if unset(m):
+        if (before or {}).get("claim_mappings") == RUN_CLAIMS:
+            return ["claim_mappings is removed; an update may not drop the run stamp from a role"]
+        return []
+    if m == RUN_CLAIMS:
+        return []
+    return [f"claim_mappings must be the run map {sorted(RUN_CLAIMS)} or unset, not {m!r}"]
 # allowed_user_key_config only narrows which keys a caller may present, so any value is safe.
 # port is read only to be ignored: Vault uses it for OTP and dynamic roles, and this guard requires key_type ca. The
 # provider cannot be made to plan it as known, because 0 is its own zero value for "not set" (run 50678516298).
@@ -313,7 +332,7 @@ def values(v):
 
 
 def role_problems(after, before=None, unknown=None):
-    p = unread_problems(after, JWT_READ, unknown)
+    p = unread_problems(after, JWT_READ, unknown) + claim_mapping_problems(after, before)
     name = str(after.get("role_name") or "")
     if not ROLE_NAME.match(name):
         p.append("role_name must be plane-ci, secrets-register or deploy-<name>")
@@ -423,7 +442,7 @@ def ssh_role_problems(after, unknown=None):
 # cannot judge it, and a hash of an unresolved value approves nothing.
 CHECKED = {
     "vault_policy": ("name", "policy"),
-    "vault_jwt_auth_backend_role": ("role_name", "backend", "role_type", "user_claim", "token_type", "token_policies", "bound_claims", "bound_claims_type", "bound_audiences", "token_ttl", "token_max_ttl"),
+    "vault_jwt_auth_backend_role": ("role_name", "backend", "role_type", "user_claim", "token_type", "token_policies", "bound_claims", "bound_claims_type", "bound_audiences", "token_ttl", "token_max_ttl", "claim_mappings"),
     "vault_ssh_secret_backend_role": ("name", "backend", "allowed_users", "default_user", "key_type", "allow_user_certificates",
                                       "default_critical_options", "allowed_critical_options", "allowed_extensions",
                                       "ttl", "max_ttl"),
@@ -554,6 +573,8 @@ ATTACH_GRANTS = {
     "lab-window": {"ssh-client-signer/sign/lab-runner": {"update"}},
     # Claude's home deploy signs one certificate, for the principal that opens LXC 253 only (PET-1152).
     "deploy-hippocampus": {"ssh-client-signer/sign/deploy-hippocampus": {"update"}},
+    # The log tap deploys from its own repository and signs one certificate, for the principal that opens LXC 254 (PET-1203).
+    "deploy-medulla": {"ssh-client-signer/sign/deploy-medulla": {"update"}},
 }
 # Who may gain such a policy: these JWT roles, each by name, with its exact claims. A name alone is
 # not enough, because the guard judges a policy by its name and would otherwise hand root signing to
@@ -575,6 +596,14 @@ ATTACH_ROLES = {
             "repository": "PeteDio-Labs/hippocampus",
             "ref": "refs/heads/main",
             "workflow_ref": "PeteDio-Labs/hippocampus/.github/workflows/deploy.yml@refs/heads/main",
+            "event_name": "push,workflow_dispatch",
+        }),
+    ],
+    "deploy-medulla": [
+        ("deploy-medulla", {
+            "repository": "PeteDio-Labs/medulla",
+            "ref": "refs/heads/main",
+            "workflow_ref": "PeteDio-Labs/medulla/.github/workflows/deploy.yml@refs/heads/main",
             "event_name": "push,workflow_dispatch",
         }),
     ],
@@ -863,7 +892,7 @@ def _nets(v):
 
 
 def protected_jwt_problems(after, before, unknown, create, texts):
-    p = unread_problems(after, JWT_P_READ, unknown)
+    p = unread_problems(after, JWT_P_READ, unknown) + claim_mapping_problems(after, before)
     for attr in JWT_P_READ - {"id"}:
         if has_unknown((unknown or {}).get(attr)):
             p.append(f"{attr} is unknown until apply, so the guard cannot read it")

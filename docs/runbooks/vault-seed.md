@@ -320,3 +320,27 @@ paths and who can read them:
   stored `secret_id`. The AppRole files above are for **local** Ansible/TF only.
 - **Proxmox API token rotation** — rotating the seeded `kv/iac/proxmox` token.
 - **Auto-unseal** — replacing the manual 3-share unseal at AWS graduation (PET-29).
+
+### Otto's read access on Pete-AI (PET-1228)
+
+Otto, the Claude session on Pete-AI (`192.168.50.182`), logs in as the `otto-pete-ai` AppRole. Its policy
+reads two bearers and their metadata: `kv/services/llm-gateway-coder` (the Qwen Code token) and
+`kv/callers/internal/llm-gateway-shared` (the gateway token). It has no write, no list and no
+`kv/admin/*`, and it leaves out `kv/services/llm-gateway`, which holds the gateway's own Vault login.
+Both CIDR lists pin the secret_id and its tokens to `192.168.50.182/32`.
+
+To place or rotate the files, run this on the Mac, on Pedro's word (PET-511), after the protected
+apply creates the role:
+
+```bash
+./scripts/seed-otto-approle.sh            # place, or confirm they log in
+./scripts/seed-otto-approle.sh --rotate   # replace the secret_id
+```
+
+The script delivers `otto.role_id` and `otto.secret_id` over ssh to `petedio/.secrets` on the laptop and runs
+the proof there. Otto reads a field with `scripts/windows/vault-read.ps1`, which needs no Vault CLI:
+
+```powershell
+.\scripts\windows\vault-read.ps1 -Proof
+.\scripts\windows\vault-read.ps1 -Path kv/services/llm-gateway-coder -Field token -EnvVar LLM_GATEWAY_TOKEN
+```

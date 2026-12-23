@@ -71,6 +71,7 @@ resource "vault_jwt_auth_backend_role" "keys_list" {
   role_name         = "keys-list"
   role_type         = "jwt"
   user_claim        = "actor"
+  claim_mappings    = local.github_run_claims
   bound_audiences   = [var.github_oidc_audience]
   bound_claims_type = "string"
   bound_claims = {
@@ -90,6 +91,7 @@ resource "vault_jwt_auth_backend_role" "keys_sync" {
   role_name         = "keys-sync"
   role_type         = "jwt"
   user_claim        = "actor"
+  claim_mappings    = local.github_run_claims
   bound_audiences   = [var.github_oidc_audience]
   bound_claims_type = "string"
   bound_claims = {
@@ -100,6 +102,51 @@ resource "vault_jwt_auth_backend_role" "keys_sync" {
     workflow_ref = "${var.github_repo}/.github/workflows/keys.yml@refs/heads/main"
   }
   token_policies = [vault_policy.keys_sync.name]
+  token_ttl      = 600
+  token_max_ttl  = 600
+}
+
+# callers-version-watch (CHG-0017, K4 of PET-999). A nightly job lists the version metadata under
+# kv/callers and checks each version against a tapped keys.yml or rotate-secret apply job. It reads
+# metadata only, never kv/data/callers, plus the one notify token the other watches use for their DM.
+resource "vault_policy" "keys_callers_watch" {
+  name = "keys-callers-watch"
+
+  policy = <<-EOT
+    path "kv/metadata/callers/edge" {
+      capabilities = ["list"]
+    }
+    path "kv/metadata/callers/edge/*" {
+      capabilities = ["read", "list"]
+    }
+    path "kv/metadata/callers/internal" {
+      capabilities = ["list"]
+    }
+    path "kv/metadata/callers/internal/*" {
+      capabilities = ["read", "list"]
+    }
+    path "kv/data/services/secrets-register" {
+      capabilities = ["read"]
+    }
+  EOT
+}
+
+# Bound to main, the schedule or a dispatch, and the one workflow file.
+resource "vault_jwt_auth_backend_role" "keys_callers_watch" {
+  backend           = vault_jwt_auth_backend.github.path
+  role_name         = "keys-callers-watch"
+  role_type         = "jwt"
+  user_claim        = "actor"
+  claim_mappings    = local.github_run_claims
+  bound_audiences   = [var.github_oidc_audience]
+  bound_claims_type = "string"
+  bound_claims = {
+    repository   = var.github_repo
+    ref          = "refs/heads/main"
+    event_name   = "schedule,workflow_dispatch"
+    workflow_ref = "${var.github_repo}/.github/workflows/callers-version-watch.yml@refs/heads/main"
+  }
+  token_policies = [vault_policy.keys_callers_watch.name]
   token_ttl      = 600
   token_max_ttl  = 600
 }

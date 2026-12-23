@@ -63,8 +63,10 @@ REGISTER = os.environ.get("SECRETS_REGISTER") or os.path.join(REPO_ROOT, "secret
 SCAN_DIRS = ["scripts", "ansible", "environments", "modules", ".github"]
 # vault-config holds policy grants and auth roles. A grant names a path, but it reads nothing.
 SKIP_PREFIXES = ("environments/homelab/vault-config/",)
-SKIP_FILES = {"scripts/secrets-register.py"}
-SKIP_SUFFIXES = (".lock", ".png", ".crt", ".pem", ".md")
+# callers-version-watch.ts lists kv/callers metadata (names and created times) and never reads a value,
+# so its path strings name no secret (CHG-0017, #1027 turned main red without this).
+SKIP_FILES = {"scripts/secrets-register.py", "scripts/callers-version-watch.ts"}
+SKIP_SUFFIXES = (".lock", ".png", ".crt", ".pem", ".md", ".test.ts")
 WARN_DAYS = 30
 # The nightly run alerts when an entry has exactly this many days left, and on every day once
 # DAILY_UNDER or fewer remain. A run missed on one of these days is covered by the next one.
@@ -625,7 +627,9 @@ def self_test() -> int:
     with open(REGISTER, encoding="utf-8") as fh:
         real = yaml.safe_load(fh)
     for e in real["secrets"]:
-        e["expiry"] = {"rule": "none"}
+        # A tracked entry must carry a date (tracked_error), so it gets one far enough out to never be due.
+        e["expiry"] = ({"rule": "date", "date": dt.date.today() + dt.timedelta(days=3650)}
+                       if e.get("kind") == "tracked" else {"rule": "none"})
         e.pop("superseded_by", None)
     soon_rule = {"rule": "date", "date": dt.date.today() + dt.timedelta(days=5)}
     for name, edits in (("none due", {}), ("two due", {0: soon_rule, 1: {"rule": "date", "date": dt.date.today() - dt.timedelta(days=2)}}),

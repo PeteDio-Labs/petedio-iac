@@ -30,6 +30,10 @@ run-name: "keys ${{ inputs.action }} [${{ inputs.request_id }}]"
 on:
   workflow_dispatch:
     inputs:
+      change_id:
+        description: "CHG-NNNN this run serves, or solo. Leave empty and the run ledger lists it as unstamped"
+        required: false
+        type: string
       action:
         description: "list, sync, rotate, renew or reissue"
         required: true
@@ -85,6 +89,15 @@ jobs:
         with:
           persist-credentials: false
 
+      - name: Stamp the run with its change
+        # The ledger lists a run with no change_id as unstamped (PET-1265).
+        if: inputs.change_id != ''
+        uses: ./.github/actions/run-stamp
+        with:
+          change_id: ${{ inputs.change_id }}
+          pet: ${{ inputs.pet }}
+          purpose: ${{ format('keys {0}', inputs.action) }}
+
       - name: Say what this run does
         env:
           ACTION: ${{ inputs.action }}
@@ -121,6 +134,18 @@ jobs:
           jwtGithubAudience: https://github.com/PeteDio-Labs
           caCertificate: ${{ steps.vault_ca.outputs.b64 }}
           exportToken: true
+
+      - name: Stamp what the run holds
+        # The ledger lists a run with no change_id as unstamped (PET-1265).
+        if: inputs.change_id != ''
+        uses: ./.github/actions/run-stamp
+        env:
+          VAULT_CACERT: ${{ github.workspace }}/environments/homelab/vault-ca.crt
+        with:
+          change_id: ${{ inputs.change_id }}
+          pet: ${{ inputs.pet }}
+          purpose: ${{ format('keys {0}', inputs.action) }}
+          phase: credential
 
       # The runner has no pip, so the script runs in an official Python image with the repository
       # mounted read-only, as secrets-register.yml does. The Vault token passes by name.
@@ -174,6 +199,15 @@ jobs:
         with:
           persist-credentials: false
 
+      - name: Stamp the run with its change
+        # The ledger lists a run with no change_id as unstamped (PET-1265).
+        if: inputs.change_id != ''
+        uses: ./.github/actions/run-stamp
+        with:
+          change_id: ${{ inputs.change_id }}
+          pet: ${{ inputs.pet }}
+          purpose: ${{ format('keys {0}', inputs.action) }}
+
       - name: Encode Vault CA
         id: vault_ca
         run: echo "b64=$(base64 -w0 environments/homelab/vault-ca.crt)" >> "$GITHUB_OUTPUT"
@@ -188,6 +222,18 @@ jobs:
           jwtGithubAudience: https://github.com/PeteDio-Labs
           caCertificate: ${{ steps.vault_ca.outputs.b64 }}
           exportToken: true
+
+      - name: Stamp what the run holds
+        # The ledger lists a run with no change_id as unstamped (PET-1265).
+        if: inputs.change_id != ''
+        uses: ./.github/actions/run-stamp
+        env:
+          VAULT_CACERT: ${{ github.workspace }}/environments/homelab/vault-ca.crt
+        with:
+          change_id: ${{ inputs.change_id }}
+          pet: ${{ inputs.pet }}
+          purpose: ${{ format('keys {0}', inputs.action) }}
+          phase: credential
 
       - name: Apply the approved plan
         env:
