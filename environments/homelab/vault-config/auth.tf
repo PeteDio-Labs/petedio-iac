@@ -203,6 +203,7 @@ resource "vault_jwt_auth_backend_role" "pete_bot_cd" {
   }
   token_policies = [vault_policy.pete_bot_cd.name]
   token_ttl      = 900
+  token_max_ttl  = 900
 }
 
 # media-updates role → media-updates policy (PET-395). pete-bot's /update dispatches
@@ -229,6 +230,7 @@ resource "vault_jwt_auth_backend_role" "media_updates" {
   }
   token_policies = [vault_policy.media_updates.name]
   token_ttl      = 900
+  token_max_ttl  = 900
 }
 
 resource "vault_jwt_auth_backend_role" "media_dash_cd" {
@@ -248,6 +250,7 @@ resource "vault_jwt_auth_backend_role" "media_dash_cd" {
   }
   token_policies = [vault_policy.media_dash_cd.name]
   token_ttl      = 900
+  token_max_ttl  = 900
 }
 
 # search-cd role → search-cd policy. petedio-search's deploy.yml compiles the binary on the
@@ -271,6 +274,7 @@ resource "vault_jwt_auth_backend_role" "search_cd" {
   }
   token_policies = [vault_policy.search_cd.name]
   token_ttl      = 900
+  token_max_ttl  = 900
 }
 
 # vault-snapshot role → vault-snapshot policy (PET-109). The raft-snapshot systemd timer

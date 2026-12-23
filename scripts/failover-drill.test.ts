@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { analyze, verdict, type Sample } from "./failover-drill";
+import { analyze, sideOf, verdict, type Sample } from "./failover-drill";
 
 const s = (t: number, ok: boolean, side: string | null): Sample => ({ t, ok, side });
 
@@ -34,4 +34,11 @@ test("never seeing the before side fails", () => {
 test("no recovery fails", () => {
   const r = analyze([s(0, true, "lab"), s(2000, false, null), s(4000, false, null)], "lab", "aws");
   expect(verdict(r).line).toContain("no stable answer");
+});
+
+test("reads the side from a body field or a header", async () => {
+  const body = () => new Response(JSON.stringify({ source: "aws" }), { headers: { "x-served-by": "lab" } });
+  expect(await sideOf(body(), { field: "source" })).toBe("aws");
+  expect(await sideOf(body(), { header: "x-served-by" })).toBe("lab");
+  expect(await sideOf(new Response("<html>"), { field: "source" })).toBeNull();
 });

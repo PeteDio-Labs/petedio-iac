@@ -118,9 +118,10 @@ KV_READS = {
     "deploy-hippocampus": {"services/hippocampus"},
     "deploy-mcp-portal-sync": {"services/mcp-portal-sync"},
     "deploy-mcp-portal-sync-reflex": {"services/mcp-portal-sync"},
-    "deploy-aws-plan": {"services/aws-ci/dashboard-plan", "services/aws-ci/portfolio-plan", "services/aws-ci/authentik-plan"},
+    "deploy-aws-plan": {"services/aws-ci/dashboard-plan", "services/aws-ci/portfolio-plan", "services/aws-ci/authentik-plan", "services/aws-ci/collector-plan"},
     "deploy-offsite-watchdog": {"services/aws-watchdog", "services/aws-ci/offsite-watchdog-apply"},
-    "deploy-aws-apply": {"services/aws-ci/dashboard-apply", "services/aws-ci/portfolio-apply", "services/aws-ci/authentik-apply"},
+    "deploy-aws-apply": {"services/aws-ci/dashboard-apply", "services/aws-ci/portfolio-apply", "services/aws-ci/authentik-apply", "services/aws-ci/collector-apply"},
+    "deploy-barrier": {"services/barrier"},
     "deploy-medulla": set(),
 }
 # A role attaches the policy of its own name and no other, so a role cannot collect policies.
@@ -136,6 +137,7 @@ ROLE_PINS = {
     # pete-bot's own workflow syncs the MCP portal after each deploy, with no cross-repository token.
     "deploy-mcp-portal-sync-reflex": {"PeteDio-Labs/reflex"},
     "deploy-medulla": {"PeteDio-Labs/medulla"},
+    "deploy-barrier": {"PeteDio-Labs/reflex"},
 }
 # The policies that may sign the SSH role of their own name. A name alone earns no signing grant:
 # an SSH role of that name may already exist and open a host.
@@ -143,6 +145,7 @@ SSH_SIGNERS_OWN = {
     "deploy-plane", "deploy-minio-data", "deploy-metrics", "deploy-lab-watchdog", "deploy-codex-248",
     "deploy-backup-store", "deploy-staging-249", "deploy-uptime-kuma", "deploy-hippocampus",
     "deploy-medulla",
+    "deploy-barrier",
 }
 AUDIENCES = ["https://github.com/PeteDio-Labs"]
 # Claims that say who mints a role. An update may not change them: re-pointing a role at another

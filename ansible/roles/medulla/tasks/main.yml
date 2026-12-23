@@ -128,3 +128,23 @@
     fail_msg: "Health route flag {{ item }} is not true: {{ medulla_health.json | to_json }}"
     quiet: true
   loop: "{{ medulla_health_flags }}"
+
+# After the health check, so it runs only on a tap that works. It reads Loki and writes Kafka, and never
+# moves the live cursor. It exits 1 on an empty read, which fails the play and leaves no marker.
+- name: Copy the log history once
+  ansible.builtin.shell: |
+    set -euo pipefail
+    set -a
+    . {{ medulla_home }}/medulla.env
+    set +a
+    runuser -u {{ medulla_user }} -- {{ medulla_exec_start }} backfill {{ medulla_backfill_hours }}
+    touch {{ medulla_home }}/data/backfill-{{ medulla_backfill_hours }}.done
+  args:
+    executable: /bin/bash
+    creates: "{{ medulla_home }}/data/backfill-{{ medulla_backfill_hours }}.done"
+  register: medulla_backfill
+  when: medulla_backfill_hours | int > 0
+
+- name: Say what the history copy read
+  ansible.builtin.debug:
+    msg: "{{ medulla_backfill.stdout_lines | default(['already copied, or skipped']) }}"

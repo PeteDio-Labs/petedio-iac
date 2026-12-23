@@ -1,0 +1,315 @@
+---
+# barrier role. Scaffolded by scripts/new-service.py. Barrier is the read-only door for an agent's key
+# (PET-1280). It listens on 127.0.0.1, and every request needs the key.
+
+- name: Create the barrier group
+  ansible.builtin.group:
+    name: "{{ barrier_group }}"
+    system: true
+
+- name: Create the barrier user
+  ansible.builtin.user:
+    name: "{{ barrier_user }}"
+    group: "{{ barrier_group }}"
+    system: true
+    shell: /usr/sbin/nologin
+    home: "{{ barrier_home }}"
+    create_home: false
+
+# Root owns the directory and the binary. The service writes only to data/.
+- name: Create the barrier directory
+  ansible.builtin.file:
+    path: "{{ barrier_home }}"
+    state: directory
+    owner: root
+    group: "{{ barrier_group }}"
+    mode: "0750"
+
+- name: Create the barrier data directory
+  ansible.builtin.file:
+    path: "{{ barrier_home }}/data"
+    state: directory
+    owner: "{{ barrier_user }}"
+    group: "{{ barrier_group }}"
+    mode: "0750"
+
+# The app repo's deploy.yml builds the binary on the runner and passes its path. Without it the
+# play expects the binary already there.
+- name: Place the barrier binary
+  ansible.builtin.copy:
+    src: "{{ barrier_binary_src }}"
+    dest: "{{ barrier_exec_start }}"
+    owner: root
+    group: root
+    mode: "0755"
+  when: barrier_binary_src | length > 0
+  notify: Restart barrier
+
+# Name the missing piece instead of failing on a unit that cannot start.
+- name: Read the barrier binary
+  ansible.builtin.stat:
+    path: "{{ barrier_exec_start }}"
+  register: barrier_binary
+
+- name: Require the barrier binary
+  ansible.builtin.assert:
+    that: barrier_binary.stat.exists
+    fail_msg: "{{ barrier_exec_start }} is missing. Deploy the barrier repo's binary first."
+    quiet: true
+
+- name: Require the secrets from kv/services/barrier
+  ansible.builtin.assert:
+    that:
+      - barrier_muse_token is defined and barrier_muse_token | length >= 32
+      - barrier_mtrace_token is defined and barrier_mtrace_token | length >= 32
+      - barrier_grants is defined and barrier_grants | length > 0
+    fail_msg: "A Barrier secret is missing or short. Run scripts/seed-barrier.sh, then deploy again."
+    quiet: true
+  no_log: true
+
+- name: Require a whole Proxmox login or none
+  ansible.builtin.assert:
+    that: barrier_pve_url | length > 0 and barrier_pve_token_id | length > 0 and barrier_pve_ca_pem | length > 0
+    fail_msg: "The Proxmox login in kv/services/barrier is incomplete. Run scripts/seed-barrier.sh add-reads again."
+    quiet: true
+  when: barrier_pve_token_secret | length > 0
+
+# The certificate is public. It lets Barrier verify the Proxmox API.
+- name: Write the Proxmox CA certificate
+  ansible.builtin.copy:
+    content: "{{ barrier_pve_ca_pem }}\n"
+    dest: "{{ barrier_home }}/pve-root-ca.pem"
+    owner: root
+    group: root
+    mode: "0644"
+  when: barrier_pve_token_secret | length > 0
+  notify: Restart barrier
+
+# Barrier refuses to start with a grant whose login is missing, and that would take the working services
+# down with it. Stop before the settings change.
+- name: Require a login for every granted service
+  vars:
+    barrier_logins:
+      health: "{{ barrier_pve_token_secret }}"
+      media: "{{ barrier_mtrace_token }}"
+      search: "{{ barrier_search_token }}"
+      plane: "{{ barrier_plane_token }}"
+      journal: "{{ barrier_journal_token }}"
+    barrier_grant_map: "{{ barrier_grants if barrier_grants is mapping else barrier_grants | from_json }}"
+    barrier_missing: >-
+      {%- set out = [] -%}
+      {%- for services in barrier_grant_map.values() -%}
+      {%- for service, level in services.items() if level != 'off' and barrier_logins.get(service, '') | length == 0 -%}
+      {%- set _ = out.append(service) -%}
+      {%- endfor -%}
+      {%- endfor -%}
+      {{ out | unique | join(', ') }}
+  ansible.builtin.assert:
+    that: barrier_missing | trim | length == 0
+    fail_msg: >-
+      The permission list grants {{ barrier_missing }}, and this deploy passed no login for it. Nothing
+      changed. Run scripts/seed-barrier.sh add-reads, or deploy from a branch that passes the logins.
+    quiet: true
+
+# systemd reads this as root before it drops to the service user, so only root can read the file.
+- name: Write the barrier settings
+  ansible.builtin.template:
+    src: barrier.env.j2
+    dest: /etc/barrier.env
+    owner: root
+    group: root
+    mode: "0600"
+  no_log: true
+  diff: false
+  notify: Restart barrier
+
+# The unit has no ProtectSystem, PrivateTmp or ReadWritePaths: they need nesting=1, and converging
+# that feature is a restart. Root owns the binary, and the service user can write only data/.
+- name: Install the barrier unit
+  ansible.builtin.template:
+    src: unit.service.j2
+    dest: /etc/systemd/system/barrier.service
+    owner: root
+    group: root
+    mode: "0644"
+  notify: Restart barrier
+
+# Handlers run only on a change. Start the unit here so a converged host with a stopped
+# service does not pass the health check by luck.
+- name: Enable and start barrier
+  ansible.builtin.systemd:
+    name: barrier
+    enabled: true
+    state: started
+    daemon_reload: true
+
+- name: Run handlers before the health check
+  ansible.builtin.meta: flush_handlers
+
+- name: Read the barrier health route
+  ansible.builtin.uri:
+    url: "http://127.0.0.1:{{ barrier_port }}/health"
+    return_content: true
+  register: barrier_health
+  until: barrier_health.status == 200
+  retries: 10
+  delay: 3
+  check_mode: false  # lab-action: read-only
+
+# /health says only that the process is up. This proves the key and the permission list loaded.
+- name: List the tools the muse key is granted
+  ansible.builtin.uri:
+    url: "http://127.0.0.1:{{ barrier_port }}/api/tools"
+    headers:
+      Authorization: "Bearer {{ barrier_muse_token }}"
+    return_content: true
+  register: barrier_listed
+  no_log: true
+  check_mode: false  # lab-action: read-only
+
+- name: Report how many tools the muse key reaches
+  ansible.builtin.debug:
+    msg: "muse reaches {{ barrier_listed.json.tools | length }} tools through services {{ barrier_listed.json.services | join(', ') }}"
+
+# The list above never contacts a backend. One real read proves tracerr's token and allowlist.
+- name: Read the download queue through Barrier
+  ansible.builtin.uri:
+    url: "http://127.0.0.1:{{ barrier_port }}/api/tool/list_queue"
+    method: POST
+    headers:
+      Authorization: "Bearer {{ barrier_muse_token }}"
+    body_format: json
+    body: {}
+  register: barrier_queue
+  no_log: true
+  check_mode: false  # lab-action: read-only
+  failed_when: false
+  when: "'media' in barrier_listed.json.services"
+
+- name: Require that the media read worked
+  ansible.builtin.assert:
+    that: barrier_queue.status == 200
+    fail_msg: >-
+      Barrier cannot read tracerr (HTTP {{ barrier_queue.status | default('none') }}). Redeploy tracerr so it
+      accepts caller barrier from this host: docs/runbooks/barrier.md, step 4.
+    quiet: true
+  when: barrier_queue is not skipped
+
+# The same proof for every other granted service: one real read each, with no write.
+- name: Read each other granted service through Barrier
+  ansible.builtin.uri:
+    url: "http://127.0.0.1:{{ barrier_port }}/api/tool/{{ item.tool }}"
+    method: POST
+    headers:
+      Authorization: "Bearer {{ barrier_muse_token }}"
+    body_format: json
+    body: "{{ item.body }}"
+  register: barrier_reads
+  no_log: true
+  check_mode: false  # lab-action: read-only
+  failed_when: false
+  when: item.service in barrier_listed.json.services
+  loop:
+    - { service: health, tool: list_guests, body: {} }
+    - { service: health, tool: check_monitors, body: {} }
+    - { service: search, tool: search_knowledge, body: { query: barrier, source: vault } }
+    - { service: plane, tool: list_plane_projects, body: {} }
+    - { service: journal, tool: read_messages, body: {} }
+  loop_control:
+    label: "{{ item.service }} {{ item.tool }}"
+
+# One assert with no loop: a looped result carries the request, and the request carries the key.
+- name: Require that each granted read worked
+  vars:
+    barrier_failed_reads: >-
+      {{ barrier_reads.results | rejectattr('skipped', 'defined') | rejectattr('status', 'equalto', 200)
+         | map(attribute='item.tool') | list }}
+  ansible.builtin.assert:
+    that: barrier_failed_reads | length == 0
+    fail_msg: "Barrier cannot run {{ barrier_failed_reads | join(', ') }}. journalctl -u barrier on this host names each call."
+    quiet: true
+
+# --------------------------------------------------------------------------- the tailnet
+# Userspace tailscaled also forwards any tailnet connection to the same port on 127.0.0.1, so port
+# 3021 and sshd answer on the tailnet address too, as far as the tailnet policy allows.
+# Userspace networking needs no /dev/net/tun in the container, so it needs no passthrough and no
+# restart. Joining the tailnet is Pedro's step (docs/runbooks/barrier.md): no auth key is stored.
+# Written before the package, so the first start is already in userspace mode. apt keeps this file.
+- name: Run tailscaled with userspace networking
+  ansible.builtin.copy:
+    content: |
+      PORT="41641"
+      FLAGS="--tun=userspace-networking"
+    dest: /etc/default/tailscaled
+    owner: root
+    group: root
+    mode: "0644"
+  notify: Restart tailscaled
+
+- name: Trust the Tailscale apt key
+  ansible.builtin.get_url:
+    url: https://pkgs.tailscale.com/stable/debian/trixie.noarmor.gpg
+    dest: /usr/share/keyrings/tailscale-archive-keyring.gpg
+    # lint-ok: the vendor publishes no checksum for its signing key, and apt verifies every package against it.
+    owner: root
+    group: root
+    mode: "0644"
+
+- name: Add the Tailscale apt source
+  ansible.builtin.copy:
+    content: |
+      deb [signed-by=/usr/share/keyrings/tailscale-archive-keyring.gpg] https://pkgs.tailscale.com/stable/debian trixie main
+    dest: /etc/apt/sources.list.d/tailscale.list
+    owner: root
+    group: root
+    mode: "0644"
+
+- name: Install Tailscale
+  ansible.builtin.apt:
+    name: tailscale
+    state: present
+    update_cache: true
+
+- name: Enable and start tailscaled
+  ansible.builtin.systemd:
+    name: tailscaled
+    enabled: true
+    state: started
+
+- name: Restart tailscaled before reading it
+  ansible.builtin.meta: flush_handlers
+
+- name: Read the tailnet state
+  ansible.builtin.command: tailscale status --json
+  register: barrier_tailnet
+  changed_when: false
+  failed_when: false
+  check_mode: false  # lab-action: read-only
+
+- name: Say whether this host has joined the tailnet
+  ansible.builtin.set_fact:
+    barrier_joined: >-
+      {{ barrier_tailnet.rc == 0 and (barrier_tailnet.stdout | from_json).BackendState == 'Running' }}
+
+- name: Read what tailscale serve publishes
+  ansible.builtin.command: tailscale serve status
+  register: barrier_serve
+  changed_when: false
+  failed_when: false
+  check_mode: false  # lab-action: read-only
+
+- name: Put Barrier behind tailscale serve once the host has joined
+  ansible.builtin.command:
+    argv: [tailscale, serve, --bg, "http://127.0.0.1:{{ barrier_port }}"]
+  when:
+    - barrier_joined | bool
+    - (barrier_port | string) not in barrier_serve.stdout
+  changed_when: true
+  timeout: 60
+
+- name: Report whether the tailnet can reach Barrier
+  ansible.builtin.debug:
+    msg: >-
+      {{ 'Joined the tailnet; tailscale serve fronts port ' ~ barrier_port
+         if barrier_joined | bool
+         else 'NOT on the tailnet yet, so nothing outside this host can reach Barrier. See docs/runbooks/barrier.md.' }}
