@@ -83,7 +83,7 @@ unset STORED
 step "The ClickHouse user"
 HASH="$(PW="$PW" python3 -c 'import hashlib, os; print(hashlib.sha256(os.environ["PW"].encode()).hexdigest())')"
 # readonly=2 lets the plugin set query settings and still refuses every write.
-cat <<XML | on254 "pct exec 254 -- bash -c 'umask 027; f=/etc/clickhouse-server/users.d/grafana.xml; cat >\$f && chown root:clickhouse \$f && chmod 0640 \$f'" || die "could not write the user on 254."
+cat <<XML | on254 "pct exec 254 -- bash -c 'umask 077; f=/etc/clickhouse-server/users.d/grafana.xml; cat >\$f && chown root:clickhouse \$f && chmod 0640 \$f'" || die "could not write the user on 254."
 <!-- Written by scripts/seed-warehouse-grafana.sh. -->
 <clickhouse>
   <profiles>
@@ -121,7 +121,7 @@ echo "  grafana: present"
 
 step "Grafana"
 printf 'CLICKHOUSE_GRAFANA_PASSWORD=%s\n' "$PW" \
-  | on240 "pct exec 240 -- bash -c 'umask 027; f=/etc/grafana/clickhouse.env; cat >\$f && chown root:grafana \$f && chmod 0640 \$f && systemctl restart grafana-server'" \
+  | on240 "pct exec 240 -- bash -c 'umask 077; f=/etc/grafana/clickhouse.env; cat >\$f && chown root:grafana \$f && chmod 0640 \$f && systemctl restart grafana-server'" \
   || die "could not write the password on 240."
 unset PW
 # The admin password stays on 240: curl reads it from stdin there, never from argv.
