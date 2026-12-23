@@ -91,6 +91,10 @@ cat <<XML | on254 "pct exec 254 -- bash -c 'umask 027; f=/etc/clickhouse-server/
       <readonly>2</readonly>
       <max_execution_time>60</max_execution_time>
       <max_memory_usage>1000000000</max_memory_usage>
+      <constraints>
+        <max_execution_time><max>60</max><min>1</min></max_execution_time>
+        <max_memory_usage><max>1000000000</max><min>1</min></max_memory_usage>
+      </constraints>
     </grafana_ro>
   </profiles>
   <users>
@@ -127,6 +131,15 @@ printf '  %s\n' "${HEALTH:0:300}"
 case "$HEALTH" in
   *'"status":"OK"'*) ;;
   *) die "the datasource is not healthy. The answer is above." ;;
+esac
+# The health check only connects. A query on a mart proves the grant and that dbt built it.
+QUERY='{"queries":[{"refId":"A","datasource":{"uid":"medulla-clickhouse"},"editorType":"sql","queryType":"table","format":1,"rawSql":"SELECT count() AS n FROM analytics.errors_per_host_week"}],"from":"now-1h","to":"now"}'
+ANSWER="$(printf '%s' "$QUERY" | on240 "pct exec 240 -- bash -c 'f=\$(mktemp); trap \"rm -f \$f\" EXIT; cat >\$f; printf \"user = \\\"admin:%s\\\"\\n\" \"\$(cat /etc/grafana/admin-password)\" | curl -sS -m 60 -K - -H \"Content-Type: application/json\" --data-binary @\$f http://127.0.0.1:3000/api/ds/query'")" \
+  || die "Grafana did not answer the mart query."
+case "$ANSWER" in
+  *'"error"'*) die "the mart query failed: ${ANSWER:0:300}" ;;
+  *'"frames"'*) echo "  a mart query returned data frames" ;;
+  *) die "the mart query gave an unexpected answer: ${ANSWER:0:300}" ;;
 esac
 
 step "Done"

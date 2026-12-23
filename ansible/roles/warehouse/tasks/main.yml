@@ -270,6 +270,27 @@
     group: root
     mode: "0644"
 
+# Without this, ClickHouse would still start at boot if the rules failed to load.
+- name: Create the ClickHouse unit's drop-in directory
+  ansible.builtin.file:
+    path: /etc/systemd/system/clickhouse-server.service.d
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: Make ClickHouse require its firewall
+  ansible.builtin.copy:
+    content: |
+      # Managed by Ansible (roles/warehouse).
+      [Unit]
+      Requires=warehouse-firewall.service
+      After=warehouse-firewall.service
+    dest: /etc/systemd/system/clickhouse-server.service.d/10-firewall.conf
+    owner: root
+    group: root
+    mode: "0644"
+
 - name: Enable the ClickHouse firewall
   ansible.builtin.systemd:
     name: warehouse-firewall
