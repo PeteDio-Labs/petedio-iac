@@ -166,11 +166,15 @@ resource "vault_jwt_auth_backend_role" "media_ci" {
   claim_mappings    = local.github_run_claims
   bound_audiences   = [var.github_oidc_audience]
   bound_claims_type = "string"
+  # workflow_ref pins terraform.yml, the only workflow in petedio-media-iac that mints this
+  # role, so no other workflow on main can read its secrets (PET-724).
   bound_claims = {
-    sub = "repo:${var.media_repo}:ref:refs/heads/main"
+    sub          = "repo:${var.media_repo}:ref:refs/heads/main"
+    workflow_ref = "${var.media_repo}/.github/workflows/terraform.yml@refs/heads/main"
   }
   token_policies = [vault_policy.media_ci.name]
   token_ttl      = 900
+  token_max_ttl  = 900
 }
 
 
