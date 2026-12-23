@@ -84,7 +84,8 @@
     - name: Replace the old registration
       when: not pi_runner_config.stat.exists
       block:
-        - name: Find where the old unit runs from
+        # The systemd module has no read-only property query.
+        - name: Find where the old unit runs from # noqa: command-instead-of-module
           ansible.builtin.command: systemctl show {{ runner_unit }} -p WorkingDirectory --value
           register: pi_runner_old
           changed_when: false
