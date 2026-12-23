@@ -68,7 +68,7 @@ jobs:
     # access can dispatch.
     if: ${{ github.event_name != 'pull_request_target' || github.event.pull_request.head.repo.full_name == github.repository }}
     # Self-hosted because Plane is LAN-only — a GitHub-hosted runner cannot reach it.
-    runs-on: [self-hosted, linux, x64, homelab]
+    runs-on: [self-hosted, plane]
     permissions:
       contents: read
       id-token: write # mint the OIDC token vault-action exchanges for a Vault token
