@@ -59,5 +59,4 @@
   ansible.builtin.set_fact:
     n8n_public_url: >-
       {%- if n8n_tailnet.rc == 0 and (n8n_tailnet.stdout | from_json).BackendState == 'Running' -%}
-      https://{{ (n8n_tailnet.stdout | from_json).Self.DNSName | regex_replace('\.$', '') }}
-      {%- endif -%}
+      https://{{ (n8n_tailnet.stdout | from_json).Self.DNSName | regex_replace('\.$', '') }}{%- endif -%}
