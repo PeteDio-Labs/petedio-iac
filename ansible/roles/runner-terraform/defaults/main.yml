@@ -1,0 +1,8 @@
+---
+# The version the self-hosted workflows ask for. Bump it with them; a runner that lags downloads
+# the release in the job and warns.
+runner_terraform_version: "1.16.3"
+# https://releases.hashicorp.com/terraform/<version>/terraform_<version>_SHA256SUMS, linux_amd64.
+runner_terraform_sha256: 093b6ae9a2228af5029c41606bc96eb583553528aad1bfe7e0b4d62fc91e25d8
+# .github/actions/setup-terraform looks here.
+runner_terraform_root: /opt/runner-tools

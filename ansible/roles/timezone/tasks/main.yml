@@ -1,4 +1,27 @@
 ---
+# A check skips `pct set` below, so it cannot see Proxmox refuse the zone name. These two tasks do run
+# in a check, so a bad name fails before anyone approves the apply (PET-893, run 51293874049). The rule
+# is Proxmox's own (PVE::JSONSchema::pve_verify_timezone): a name in zone.tab, or `UTC` or `host`.
+- name: Read the zone names Proxmox accepts
+  ansible.builtin.slurp:
+    src: /usr/share/zoneinfo/zone.tab
+  register: timezone_zone_tab
+  when: timezone_include_guests | bool
+
+- name: Refuse a zone name Proxmox's guest timezone key does not accept
+  when: timezone_include_guests | bool
+  vars:
+    timezone_key: "{{ timezone_pct_name | default(timezone_name) }}"
+    # The third tab-separated column of each line that is not a comment.
+    timezone_zones: >-
+      {{ timezone_zone_tab.content | b64decode | regex_findall('(?m)^[^#\t\n]+\t[^\t\n]+\t([^\t\n]+)') }}
+  ansible.builtin.assert:
+    that: timezone_key in ['UTC', 'host'] or timezone_key in timezone_zones
+    fail_msg: >-
+      Proxmox refuses `pct set --timezone {{ timezone_key }}`: it takes a name in zone.tab, UTC or host.
+      Nothing changed.
+    success_msg: "Proxmox accepts {{ timezone_key }} ({{ timezone_zones | length }} zone names read)."
+
 - name: Set the timezone on the node itself
   community.general.timezone:
     name: "{{ timezone_name }}"
@@ -89,6 +112,7 @@
 # Plex reads TZ once at start, so until it restarts it keeps scheduling against
 # the old offset — which is the actual bug this role exists to fix. Restarting
 # drops any in-flight stream, so never do it to someone who is watching.
+# A session list the server does not return is not an empty one, so it fails the play.
 - name: Find Plex guests that need restarting to pick up the change
   when: timezone_include_guests | bool
   ansible.builtin.shell: |
@@ -112,7 +136,10 @@
       | sed 's/.*="//;s/"//')
     N=$(pct exec {{ item }} -- curl -s --max-time 8 -H "X-Plex-Token: $TOK" \
       http://127.0.0.1:32400/status/sessions | grep -oE 'size="[0-9]+"' | head -1 | grep -oE '[0-9]+')
-    if [ "${N:-0}" -gt 0 ] && [ "{{ timezone_force_restart }}" != "True" ]; then
+    if [ -z "$N" ] && [ "{{ timezone_force_restart }}" != "True" ]; then
+      echo "cannot tell whether anyone is watching on {{ item }}; Plex was not restarted" >&2
+      exit 1
+    elif [ "${N:-0}" -gt 0 ] && [ "{{ timezone_force_restart }}" != "True" ]; then
       echo "SKIPPED: ${N} active stream(s) on {{ item }}"
     else
       pct exec {{ item }} -- systemctl restart plexmediaserver && echo "restarted {{ item }}"

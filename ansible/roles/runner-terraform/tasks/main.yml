@@ -1,0 +1,55 @@
+---
+- name: Install unzip, which unarchive needs
+  ansible.builtin.apt:
+    name: unzip
+    state: present
+    update_cache: true
+    cache_valid_time: 3600
+
+- name: Create the runner tool directories
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+  loop:
+    - "{{ runner_terraform_root }}"
+    - "{{ runner_terraform_root }}/terraform-{{ runner_terraform_version }}"
+
+# get_url refuses a download whose checksum differs.
+- name: Download the pinned terraform release
+  ansible.builtin.get_url:
+    url: >-
+      https://releases.hashicorp.com/terraform/{{ runner_terraform_version }}/terraform_{{
+      runner_terraform_version }}_linux_amd64.zip
+    dest: "{{ runner_terraform_root }}/terraform_{{ runner_terraform_version }}_linux_amd64.zip"
+    checksum: "sha256:{{ runner_terraform_sha256 }}"
+    owner: root
+    group: root
+    mode: "0644"
+
+- name: Unpack terraform
+  ansible.builtin.unarchive:
+    src: "{{ runner_terraform_root }}/terraform_{{ runner_terraform_version }}_linux_amd64.zip"
+    dest: "{{ runner_terraform_root }}/terraform-{{ runner_terraform_version }}"
+    remote_src: true
+    owner: root
+    group: root
+    creates: "{{ runner_terraform_root }}/terraform-{{ runner_terraform_version }}/terraform"
+  when: not ansible_check_mode
+
+- name: Read the installed terraform version
+  ansible.builtin.command:
+    cmd: "{{ runner_terraform_root }}/terraform-{{ runner_terraform_version }}/terraform version -json"
+  environment:
+    CHECKPOINT_DISABLE: "1"
+  register: runner_terraform_installed
+  changed_when: false
+  when: not ansible_check_mode
+
+- name: Require the pinned version
+  ansible.builtin.assert:
+    that: (runner_terraform_installed.stdout | from_json).terraform_version == runner_terraform_version
+    success_msg: "terraform {{ runner_terraform_version }} installed"
+  when: not ansible_check_mode

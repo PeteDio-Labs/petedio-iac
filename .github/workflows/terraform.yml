@@ -173,6 +173,7 @@ jobs:
           python3 scripts/test-villain-scorecard.py
           python3 scripts/test-villain-node.py
           scripts/test-lab-villain-action.sh
+          scripts/test-lab-check-only.sh
           python3 scripts/test-lab-guest-bounce.py
           python3 scripts/test-lab-guest-restart.py
           scripts/test-authentik-sync.sh
@@ -346,10 +347,9 @@ jobs:
           source: push
 
 
-      - uses: hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e # v4.0.1
+      - uses: ./.github/actions/setup-terraform
         with:
           terraform_version: 1.16.3 # same pin as the first job (PET-362); bump all of them together
-          terraform_wrapper: false
 
       - name: Encode Vault CA
         id: vault_ca
@@ -511,10 +511,9 @@ jobs:
           source: push
 
 
-      - uses: hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e # v4.0.1
+      - uses: ./.github/actions/setup-terraform
         with:
           terraform_version: 1.16.3 # same pin as the first job (PET-362); bump all of them together
-          terraform_wrapper: false
 
       # vault-action's `caCertificate` input wants BASE64-encoded PEM content, and a `with:`
       # value can't read a file — so emit the committed self-signed CA (relative to
