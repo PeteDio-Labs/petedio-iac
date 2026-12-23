@@ -63,6 +63,11 @@
       # PET-1028: the protected apply. Its token can write most policies, so it belongs on this
       # box for the same reason the first one does.
       - "{{ runner_repo }}/.github/workflows/vault-config-protected-apply.yml@refs/heads/main"
+      # PET-998: the two tapped Terraform applies that need no Docker, no Ansible and no SSH
+      # certificate pinned to 232 or 233. Merge and run this play BEFORE their `runs-on` moves
+      # here, or the gate refuses the job.
+      - "{{ runner_repo }}/.github/workflows/aws-apply.yml@refs/heads/main"
+      - "{{ runner_repo }}/.github/workflows/deploy-offsite-watchdog.yml@refs/heads/main"
 
   tasks:
     - name: Check whether this box is already registered
