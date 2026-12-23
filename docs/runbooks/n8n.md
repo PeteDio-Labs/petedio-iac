@@ -19,6 +19,15 @@ n8n: triggers the GPU proposal flow, on `n8n-224` (LXC 224, `192.168.50.224`, pv
 4. Run `ansible-playbook playbooks/services/configure-n8n.yml`. Run it again and read `changed=0`.
 5. Open `http://192.168.50.224:5678` at once and create the owner account. Until then, anyone on the LAN can claim it.
 
+## Tailnet address
+
+n8n is published as `https://n8n.<tailnet>.ts.net` on the tailnet only, with no Funnel.
+
+1. Create the owner account first. The play does not publish the setup page.
+2. Run the play, then on `n8n-224` run `tailscale up --hostname=n8n` and open the login URL it prints.
+3. Run the play again. It sets the n8n URL settings and runs `tailscale serve`.
+4. In the Tailscale admin console, check that HTTPS certificates are on, and disable key expiry for `n8n`.
+
 ## Operate
 
 - To restart, run `systemctl restart n8n`. To read logs, run `journalctl -u n8n`.
