@@ -669,6 +669,11 @@ S=$(date +%s%N)
 echo "top_unit_query=$(ch 'SELECT unit, count() AS n FROM raw.lab_logs GROUP BY unit ORDER BY n DESC LIMIT 1' | tr '\t' ' ')"
 echo "top_unit_query_ms=$(( ($(date +%s%N) - S) / 1000000 ))"
 echo "tap_health=$(curl -sS -m 10 http://127.0.0.1:8531/health 2>&1 | head -c 200)"
+echo "dagster=$(systemctl is-active medulla-dagster 2>&1 | head -c 40)"
+echo "dagster_last_runs=$(/usr/bin/python3 -c 'import sqlite3; c=sqlite3.connect("file:/opt/medulla/data/dagster/history/runs.db?mode=ro", uri=True); print(", ".join(f"{s} {t}" for s,t in c.execute("select status, create_timestamp from runs order by id desc limit 3")) or "none")' 2>&1 | tail -1 | head -c 200)"
+for m in errors_per_host_week noisy_units llm_cost_per_gpu_lane_day ci_jobs_per_day merge_desk_decisions_per_day uptime_per_target_day; do
+  echo "mart_$m=$(ch "SELECT count() FROM analytics.$m" | tr '\n' ' ' | head -c 80)"
+done
 # Why rows stop: the tap's own journal lines hold counts and error names only. ClickHouse errors print a name and a count, never a message.
 echo "--- tap journal (last 12 lines)"
 journalctl -u medulla --no-pager -n 12 -o cat 2>&1 | cut -c1-200
