@@ -29,6 +29,7 @@ warehouse_kafka_topics:
   - lab.logs
   - llm.calls
   - lab.metrics
+  - lab.events
 
 # ClickHouse: the stable apt repository. The service listens on 127.0.0.1 only.
 warehouse_clickhouse_http_port: 8123
