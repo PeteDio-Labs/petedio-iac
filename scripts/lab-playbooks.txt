@@ -96,3 +96,5 @@ services/prune-runners.yml
 base/configure-hashicorp-apt.yml
 # Barrier's unit, directories, binary and tailnet settings. Check only: see scripts/lab-check-only.txt (PET-893).
 services/configure-barrier.yml
+# Turns off SSH password logins on the guests, through their nodes, only where key login is proven (PET-1318).
+access/configure-ssh-no-password.yml
