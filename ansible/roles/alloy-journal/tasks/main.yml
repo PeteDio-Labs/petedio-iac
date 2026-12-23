@@ -185,9 +185,9 @@
     that:
       - alloy_journal_standby_client_id | length > 0
       - alloy_journal_standby_client_secret | length > 0
-    fail_msg: alloy_journal_standby_url is set, but the service token id or secret is empty.
+    fail_msg: A standby URL is set, but the service token id or secret is empty.
     quiet: true
-  when: alloy_journal_standby_url | length > 0
+  when: (alloy_journal_standby_url ~ alloy_journal_standby_metrics_url) | length > 0
   no_log: true
 
 - name: Land the Alloy config
@@ -202,7 +202,7 @@
   # The file holds the standby token when that endpoint is on, so no diff or output shows it.
   # diff stays off always: lab-playbook-guard.py refuses any other value in a playbook it can run.
   diff: false
-  no_log: "{{ alloy_journal_standby_url | length > 0 }}"
+  no_log: "{{ (alloy_journal_standby_url ~ alloy_journal_standby_metrics_url) | length > 0 }}"
 
 - name: Keep Alloy's HTTP port on loopback
   ansible.builtin.lineinfile:

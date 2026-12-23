@@ -66,7 +66,7 @@ Plane uses a copy of lab-agent's key, so the two share its limit of 120 calls a 
 |---|---|
 | Give the agent its key | `vault kv get -field=muse_token kv/services/barrier \| pbcopy` |
 | See the permission list | `scripts/seed-barrier.sh show` |
-| Change one permission | `scripts/seed-barrier.sh grant <service> <read\|off>`, then deploy. `journal` also takes `write`. |
+| Change one permission | `scripts/seed-barrier.sh grant <service> <read\|off>`, then deploy. `journal` also takes `write`. Change `secrets/barrier-grants.yml` to match; `keys.py check` reads that file, and Barrier does not yet (PET-1282). |
 | Replace the key | `scripts/seed-barrier.sh rotate`, then deploy. Move the `kv/services/barrier` expiry date in `secrets/register.yml` 90 days on. |
 | Prove the old key is dead | After the deploy, a call with the old key returns 401. |
 | Key age warning | The nightly secrets register run warns 30 days before the recorded date. Barrier itself keeps accepting the key. |

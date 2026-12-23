@@ -16,6 +16,15 @@ alloy_journal_standby_url: ""
 alloy_journal_standby_client_id: ""
 alloy_journal_standby_client_secret: ""
 
+# Metrics for the standby collector. Set the URL on the metrics host only (240), to
+# https://prom-aws.pdlab.dev/api/v1/write, with the same token.
+# Alloy reads the lab Prometheus on loopback through /federate and remote-writes the result.
+# Prometheus's own remote_write is not used: its status API prints headers, so the token would be
+# readable by every host that may query it. Off while the URL is empty.
+alloy_journal_standby_metrics_url: ""
+alloy_journal_standby_metrics_source: "127.0.0.1:9090"
+alloy_journal_standby_metrics_match: ['{job=~"node|blackbox"}']
+
 # Units whose every line ships. Match on the journal's unit name.
 alloy_journal_always_units:
   - vault.service
