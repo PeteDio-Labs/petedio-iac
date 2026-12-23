@@ -1,5 +1,7 @@
 # Managed by Ansible (roles/ollama-proxy, PET-965).
 # A request passes only with a bearer token that the map lists. An empty map refuses all.
+# `Bearer ` plus 64 hex characters is too long for the default bucket, and nginx then refuses to load.
+map_hash_bucket_size 128;
 map $http_authorization $ollama_proxy_ok {
     default 0;
     include {{ ollama_proxy_token_map }};

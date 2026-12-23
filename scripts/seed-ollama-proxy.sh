@@ -63,7 +63,14 @@ fi
 TOKEN="$(vault kv get -field=token "$KV_PATH")"
 [[ "$TOKEN" =~ ^[0-9a-f]{64}$ ]] || die "the token read back is not 64 hex characters."
 
-printf '"Bearer %s" 1;\n' "$TOKEN" | on_host 'umask 077 && cat > /etc/ollama-proxy/token.map.new && mv /etc/ollama-proxy/token.map.new /etc/ollama-proxy/token.map && nginx -t && systemctl reload nginx' \
+# If nginx refuses the new map, the old one goes back, so a later reload or reboot still starts.
+printf '"Bearer %s" 1;\n' "$TOKEN" | on_host 'set -e; umask 077; cd /etc/ollama-proxy
+  cat > token.map.new
+  cp -p token.map token.map.old
+  mv token.map.new token.map
+  if ! nginx -t; then mv token.map.old token.map; exit 1; fi
+  rm token.map.old
+  systemctl reload nginx' \
   || die "could not place the token on $HOST."
 
 # Prove both sides of the door. The header goes to curl on stdin, never in argv.
