@@ -61,7 +61,7 @@
   notify: Restart alloy
 
 # An app that resets its log to owner-only cannot be read by Alloy, and granting Alloy a capability would let it read
-# every file on the host. A root service copies that one file into a directory the alloy group can read instead.
+# every file on the host. A service running as the log's owner copies that one file into a directory the alloy group can read instead.
 - name: Create the directory for copied logs
   ansible.builtin.file:
     path: "{{ alloy_journal_copy_dir }}"
@@ -69,7 +69,7 @@
     owner: root
     group: alloy
     mode: "2750"
-  when: alloy_journal_root_copies | length > 0
+  when: alloy_journal_log_copies | length > 0
 
 - name: Install the log copy services
   ansible.builtin.copy:
@@ -83,13 +83,15 @@
       After=local-fs.target
 
       [Service]
+      # Runs as the log's owner, never as root. tail follows symlinks, so a compromised app can point its log at
+      # another file, and the copy then reads only what the app's own user can already read.
+      User={{ item.user }}
       UMask=0027
       ExecStart=/usr/bin/tail -F -n 0 {{ item.src }}
       StandardOutput=append:{{ item.dst }}
       Restart=always
       RestartSec=5
-      CapabilityBoundingSet=CAP_DAC_READ_SEARCH
-      AmbientCapabilities=CAP_DAC_READ_SEARCH
+      CapabilityBoundingSet=
       NoNewPrivileges=true
       ProtectSystem=strict
       ProtectHome=true
@@ -98,7 +100,7 @@
 
       [Install]
       WantedBy=multi-user.target
-  loop: "{{ alloy_journal_root_copies }}"
+  loop: "{{ alloy_journal_log_copies }}"
   loop_control:
     label: "{{ item.app }}"
   register: alloy_copy_units
@@ -118,7 +120,7 @@
         notifempty
         copytruncate
       }
-  when: alloy_journal_root_copies | length > 0
+  when: alloy_journal_log_copies | length > 0
 
 - name: Start the log copy services
   ansible.builtin.systemd:
@@ -129,14 +131,14 @@
   loop: "{{ alloy_copy_units.results | default([]) }}"
   loop_control:
     label: "{{ item.item.app }}"
-  when: not ansible_check_mode and alloy_journal_root_copies | length > 0
+  when: not ansible_check_mode and alloy_journal_log_copies | length > 0
 
 # The copy fills only after the app writes a line. Wait for the file, so the read below proves the path.
 - name: Wait for each copied log to exist
   ansible.builtin.wait_for:
     path: "{{ item.dst }}"
     timeout: 30
-  loop: "{{ alloy_journal_root_copies }}"
+  loop: "{{ alloy_journal_log_copies }}"
   loop_control:
     label: "{{ item.app }}"
   when: not ansible_check_mode
