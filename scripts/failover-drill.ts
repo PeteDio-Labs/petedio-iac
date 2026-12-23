@@ -3,8 +3,12 @@
 // switch took, measured from the first failed or changed answer to the first stable answer from
 // the other side. It changes nothing: you cause the outage, this reads it.
 //
-//   bun scripts/failover-drill.ts --url https://dash.failover.pdlab.dev/api/health \
-//     --side-header x-served-by --expect-before lab --expect-after aws --duration 300
+//   DRILL_BEARER=<viewer JWT> bun scripts/failover-drill.ts \
+//     --url https://dash.failover.pdlab.dev/api/dashboard \
+//     --side-field source --expect-before lab --expect-after aws --duration 300
+//
+// The side is read from a JSON body field (--side-field) or a response header (--side-header).
+// The dashboard API names it in `source`. A sign-in token comes from DRILL_BEARER, never argv.
 //
 // Exit 1 when the run read no answers, never saw the "before" side, or never reached a stable
 // "after" side. A run that examined nothing must not read as a pass.
@@ -61,11 +65,30 @@ export function verdict(r: Result): { pass: boolean; line: string } {
   return { pass: true, line: `PASS: ${read}; switched in ${r.switchSeconds.toFixed(1)} s` };
 }
 
-async function probe(url: string, sideHeader: string, timeoutMs: number): Promise<Sample> {
+export type SideFrom = { header: string } | { field: string };
+
+export async function sideOf(res: Response, from: SideFrom): Promise<string | null> {
+  if ("header" in from) return res.headers.get(from.header);
+  try {
+    const body = (await res.json()) as Record<string, unknown> | null;
+    const v = body?.[from.field];
+    return typeof v === "string" ? v : null;
+  } catch {
+    return null;
+  }
+}
+
+async function probe(url: string, from: SideFrom, timeoutMs: number, bearer?: string): Promise<Sample> {
   const t = Date.now();
   try {
-    const res = await fetch(url, { signal: AbortSignal.timeout(timeoutMs), redirect: "manual" });
-    return { t, ok: res.status === 200, side: res.headers.get(sideHeader) };
+    const res = await fetch(url, {
+      signal: AbortSignal.timeout(timeoutMs),
+      redirect: "manual",
+      headers: bearer ? { authorization: `Bearer ${bearer}` } : {},
+    });
+    const side = await sideOf(res, from);
+    // A 200 that names no side proves nothing about which copy answered.
+    return { t, ok: res.status === 200 && side !== null, side };
   } catch {
     return { t, ok: false, side: null };
   }
@@ -83,7 +106,10 @@ function arg(name: string, fallback?: string): string {
 
 if (import.meta.main) {
   const url = arg("url");
-  const sideHeader = arg("side-header", "x-served-by");
+  const from: SideFrom = process.argv.includes("--side-header")
+    ? { header: arg("side-header") }
+    : { field: arg("side-field", "source") };
+  const bearer = process.env.DRILL_BEARER;
   const before = arg("expect-before");
   const after = arg("expect-after");
   const duration = Number(arg("duration", "300"));
@@ -91,7 +117,7 @@ if (import.meta.main) {
   const samples: Sample[] = [];
   const end = Date.now() + duration * 1000;
   while (Date.now() < end) {
-    samples.push(await probe(url, sideHeader, 5000));
+    samples.push(await probe(url, from, 5000, bearer));
     await Bun.sleep(every * 1000);
   }
   const { pass, line } = verdict(analyze(samples, before, after));

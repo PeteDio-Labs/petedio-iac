@@ -29,7 +29,16 @@ warehouse_kafka_topics:
   - lab.logs
   - llm.calls
   - lab.metrics
+  - lab.events
 
-# ClickHouse: the stable apt repository. The service listens on 127.0.0.1 only.
+# ClickHouse: the stable apt repository. It listens on loopback and, for Grafana on metrics-240, on the LAN
+# address (PET-1206, Pedro's decision 2026-12-22). Two locks guard the LAN address: the `default` user, which
+# has no password, is limited to this host, and nftables admits only the readers below, on the native port.
+# The `grafana` user and its password are placed by scripts/seed-warehouse-grafana.sh, not by Ansible.
+warehouse_clickhouse_lan_address: "192.168.50.254"
+warehouse_clickhouse_readers: ["192.168.50.240"]
+warehouse_clickhouse_native_port: 9000
+# Every other port ClickHouse opens by default. No other host reaches them.
+warehouse_clickhouse_closed_ports: [8123, 9004, 9005, 9009]
 warehouse_clickhouse_http_port: 8123
 warehouse_clickhouse_max_memory_bytes: 3221225472

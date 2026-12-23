@@ -9,7 +9,7 @@
 # the users would still need these keys placed in Vault, and a key made by Terraform sits in its
 # state, so the script keeps users, policies and keys together, as seed-aws-portfolio-plan.sh does.
 #
-# Per root (dashboard, portfolio, authentik) it creates:
+# Per root (dashboard, portfolio, authentik, collector) it creates:
 #   petedio-ci-<root>-plan    ReadOnlyAccess. Key -> kv/services/aws-ci/<root>-plan
 #   petedio-ci-<root>-apply   a managed policy of the same name that names that root's resources.
 #                             Key -> kv/services/aws-ci/<root>-apply
@@ -189,6 +189,20 @@ cat > "$TMP/authentik-apply.json" <<JSON
 ]}
 JSON
 
+# The standby log collector (PET-1029) has the authentik root's shape, so its apply policy is the
+# same text with its own names. Its boundary is tighter: the host reads config/ and writes nothing.
+CBND="arn:aws:iam::$ACCT:policy/petedio-collector-boundary"
+sed -e 's/petedio-authentik/petedio-collector/g' "$TMP/authentik-apply.json" > "$TMP/collector-apply.json"
+grep -q 'petedio-authentik' "$TMP/collector-apply.json" && die "the collector apply policy still names authentik."
+cat > "$TMP/collector-boundary.json" <<JSON
+{"Version":"2012-10-17","Statement":[
+ {"Effect":"Allow","Action":["ssm:GetParameter","ssm:GetParameters","ssm:GetParametersByPath"],"Resource":"arn:aws:ssm:us-east-2:$ACCT:parameter/petedio-collector/*"},
+ {"Effect":"Allow","Action":"kms:Decrypt","Resource":"*","Condition":{"StringEquals":{"kms:ViaService":"ssm.us-east-2.amazonaws.com"}}},
+ {"Effect":"Allow","Action":["s3:ListBucket","s3:GetObject"],"Resource":["arn:aws:s3:::petedio-collector-$ACCT","arn:aws:s3:::petedio-collector-$ACCT/*"]},
+ {"Effect":"Allow","Action":["ssm:UpdateInstanceInformation","ssm:ListInstanceAssociations","ssm:ListAssociations","ssm:DescribeAssociation","ssm:GetDocument","ssm:DescribeDocument","ssm:UpdateInstanceAssociationStatus","ssm:PutInventory","ssmmessages:*","ec2messages:*"],"Resource":"*"}
+]}
+JSON
+
 # The portfolio deploy user seeds and reads the case-study table. The grant is placed here, in trusted bootstrap,
 # and not by the portfolio apply user: a key that could write policies on the deploy user could grant it anything.
 step "Case-study table policy on petedio-portfolio-deploy"
@@ -206,6 +220,16 @@ if aws_ iam get-policy --policy-arn "$ABND" >/dev/null 2>&1; then
   echo "  updated"
 else
   aws_ iam create-policy --policy-name petedio-authentik-boundary --policy-document "file://$TMP/authentik-boundary.json" >/dev/null
+  echo "  created"
+fi
+
+step "Boundary policy petedio-collector-boundary"
+if aws_ iam get-policy --policy-arn "$CBND" >/dev/null 2>&1; then
+  for v in $(aws_ iam list-policy-versions --policy-arn "$CBND" --query 'Versions[?!IsDefaultVersion].VersionId' --output text); do aws_ iam delete-policy-version --policy-arn "$CBND" --version-id "$v"; done
+  aws_ iam create-policy-version --policy-arn "$CBND" --policy-document "file://$TMP/collector-boundary.json" --set-as-default >/dev/null
+  echo "  updated"
+else
+  aws_ iam create-policy --policy-name petedio-collector-boundary --policy-document "file://$TMP/collector-boundary.json" >/dev/null
   echo "  created"
 fi
 
@@ -266,9 +290,9 @@ mint(){ # $1 root, $2 kind (plan|apply)
   if [ -n "$oldm" ] && [ "$oldm" != "$macc" ]; then m admin user svcacct rm adm "$oldm" >/dev/null 2>&1 || echo "  could not remove the old MinIO service account $oldm; remove it by hand"; fi
   rm -f "$TMP/key.json" "$TMP/data.json" "$TMP/minio-key.json"
 }
-for root in dashboard portfolio authentik; do mint "$root" plan; mint "$root" apply; done
+for root in dashboard portfolio authentik collector; do mint "$root" plan; mint "$root" apply; done
 
 step "Done"
-echo "  6 IAM users (plan and apply for dashboard, portfolio and authentik), their MinIO service accounts and"
-echo "  the petedio-dashboard-boundary and petedio-authentik-boundary policies exist. Vault holds an entry per user under kv/services/aws-ci/."
+echo "  8 IAM users (plan and apply for dashboard, portfolio, authentik and collector), their MinIO service accounts and"
+echo "  the dashboard, authentik and collector boundary policies exist. Vault holds an entry per user under kv/services/aws-ci/."
 echo "  Tell the thread: seed finished. No value was printed."

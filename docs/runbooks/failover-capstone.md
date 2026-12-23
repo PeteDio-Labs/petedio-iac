@@ -57,12 +57,15 @@ per-root users do not already give. `docs/workflows/aws-apply.md` has the gates.
 first failed or changed answer to the first stable answer from the other side:
 
 ```bash
-bun scripts/failover-drill.ts --url https://dash.failover.pdlab.dev/api/health \
-  --side-header x-served-by --expect-before lab --expect-after aws --duration 300
+DRILL_BEARER=<viewer JWT> bun scripts/failover-drill.ts \
+  --url https://dash.failover.pdlab.dev/api/dashboard \
+  --side-field source --expect-before lab --expect-after aws --duration 300
 ```
 
 It exits 1 when it read no answers, never saw the before side, or never reached a stable after
-side. The health route must send a header that names the serving side. If it sends none, add one
-in the app before you drill. The drill does not cause the outage and does not write to the
-dashboard. Run it from a host that reaches the public name, and post the printed line on the PET
+side. The dashboard API names the serving side in the `source` field: `lab`, `aws`, or `pete-bot`
+when CloudFront falls back to 237. `/api/health` is answered by AWS only, so it cannot show a
+switch. The route needs a signed-in viewer's token, which you pass in `DRILL_BEARER` and never on
+the command line. The drill does not cause the outage and does not write to the dashboard.
+Run it from a host that reaches the public name, and post the printed line on the PET
 item.

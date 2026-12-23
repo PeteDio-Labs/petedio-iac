@@ -17,3 +17,23 @@ barrier_mtrace_url: http://192.168.50.237:8237
 # The three secrets come from kv/services/barrier, which scripts/seed-barrier.sh writes. No default
 # on purpose: a deploy without them stops. barrier_grants is the permission list, as JSON.
 #   barrier_muse_token, barrier_mtrace_token, barrier_grants
+
+# The other services Barrier can grant (PET-1283, PET-1286). Each login is optional: blank leaves the
+# service's settings out, and Barrier then refuses to start if the permission list still grants it.
+# `scripts/seed-barrier.sh add-reads` copies the logins into kv/services/barrier.
+barrier_pve_url: ""
+barrier_pve_token_id: ""
+barrier_pve_token_secret: ""
+barrier_pve_ca_pem: ""
+barrier_search_token: ""
+barrier_plane_token: ""
+barrier_journal_token: ""
+
+# Addresses, not secrets.
+barrier_kuma_url: http://192.168.50.4:3001
+barrier_kuma_slug: fault-study
+barrier_search_url: http://192.168.50.246:8526
+barrier_plane_url: http://192.168.50.235:8080
+barrier_plane_workspace: petedio
+barrier_plane_projects: PET,MED
+barrier_journal_url: http://192.168.50.253:8530
