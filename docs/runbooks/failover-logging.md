@@ -31,6 +31,8 @@ is dropped.
 2. The seed script for the service token. Pedro runs it (`PET-511`).
 3. The Cloudflare tunnel and Access policy in `environments/homelab`.
 4. The Alloy dual-write in `ansible/roles/alloy-journal`, behind a variable that is off. The role takes `alloy_journal_standby_url` and the two halves of the service token. No playbook passes them yet.
+   Metrics take the same token: set `alloy_journal_standby_metrics_url` on the metrics host, and Alloy
+   there reads the lab Prometheus through `/federate` and remote-writes to the collector.
 5. The watchdog alarm: `collector_instance_id` in `environments/offsite-watchdog`. It checks the
    instance, not Loki. `lab_dark` in the same root already pages when the lab goes quiet.
 6. A game-day flip that proves log lines and a page arrive on the AWS side. This is the same game
@@ -40,7 +42,5 @@ Each step is its own pull request. Steps 2, 3 and the apply of step 1 need Pedro
 
 ## Open questions
 
-- Does Prometheus take remote write from the lab, or does the collector scrape through the
-  tunnel? Remote write needs less inbound trust.
 - Which retention fits the credit budget? Loki on a 30 GB volume holds about two weeks of the
   current lab volume. Measure it on 240 before you set it.

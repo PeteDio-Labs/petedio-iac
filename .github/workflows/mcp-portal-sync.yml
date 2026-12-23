@@ -64,7 +64,7 @@ jobs:
   sync:
     # The Vault binding is the gate. This line stops main's copy running on another ref.
     if: github.ref == 'refs/heads/main'
-    runs-on: [self-hosted, linux, x64, homelab]
+    runs-on: [self-hosted, linux, x64, iac]
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3

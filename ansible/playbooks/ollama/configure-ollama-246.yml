@@ -22,7 +22,8 @@
     ollama_allow_ports: >-
       {{ [ollama_port | default(11434)] + (ollama_extra_instances | map(attribute='port') | list)
          + ([8526] if ollama_allow_search | default(true) | bool else [])
-         + ([whisper_port | default(8527)] if ollama_allow_whisper | default(false) | bool else []) }}
+         + ([whisper_port | default(8527)] if ollama_allow_whisper | default(false) | bool else [])
+         + (ollama_proxy_ports | default([])) }}
     ollama_allow_subnet: 192.168.50.0/24
     # Every unit that listens on one of those ports. Each gets a drop-in that requires the
     # allowlist, so none can start while the table is missing.
@@ -30,7 +31,8 @@
       {{ [(ollama_service_name | default('ollama')) ~ '.service']
          + (ollama_extra_instances | map(attribute='name') | map('regex_replace', '$', '.service') | list)
          + (['petedio-search.service'] if ollama_allow_search | default(true) | bool else [])
-         + (['whisper.service'] if ollama_allow_whisper | default(false) | bool else []) }}
+         + (['whisper.service'] if ollama_allow_whisper | default(false) | bool else [])
+         + (['nginx.service'] if ollama_proxy_ports | default([]) | length > 0 else []) }}
   handlers:
     # reloaded, not restarted: a restart propagates through Requires= to every guarded
     # service. See the unit's header.
@@ -80,12 +82,35 @@
       register: ollama_allow_ruleset_task
       notify: Reload the allowlist
 
+    - name: Look for an allowlist unit from an earlier apply
+      ansible.builtin.stat:
+        path: /etc/systemd/system/ollama-allowlist.service
+      register: ollama_allow_unit_before
+
     - name: Install the allowlist unit
       ansible.builtin.template:
         src: "{{ playbook_dir | dirname }}/templates/ollama-allowlist.service.j2"
         dest: /etc/systemd/system/ollama-allowlist.service
         mode: "0644"
       notify: Reload the allowlist
+
+    # A check writes no unit, so on a guest that was never applied every later step would fail for a
+    # thing only the apply creates. The check stops here for that host and says so (run 51445543651).
+    - name: Decide whether this is a check of a guest that was never applied
+      ansible.builtin.set_fact:
+        ollama_fresh_check: "{{ ansible_check_mode and not ollama_allow_unit_before.stat.exists }}"
+
+    - name: Say what a check of a new guest does not examine
+      ansible.builtin.debug:
+        msg: >-
+          NOT examined: the live allowlist, the drop-ins, the NVIDIA userspace, the Ollama service,
+          the models and the read-back. {{ inventory_hostname }} has no allowlist unit yet, so only
+          an apply can prove them.
+      when: ollama_fresh_check | bool
+
+    - name: End a check of a new guest here
+      ansible.builtin.meta: end_host
+      when: ollama_fresh_check | bool
 
     - name: Enable and start the allowlist
       ansible.builtin.systemd_service:
@@ -158,6 +183,10 @@
 - name: Prove every installed guarded service requires the allowlist
   hosts: "{{ ollama_target | default('ollama') }}"
   become: true
+  pre_tasks:
+    - name: End a check of a new guest here
+      ansible.builtin.meta: end_host
+      when: ollama_fresh_check | default(false) | bool
   tasks:
     # noqa reason: systemd_service fails on a unit that isn't installed, and
     # petedio-search.service may not be. `systemctl show` reads LoadState=not-found instead.

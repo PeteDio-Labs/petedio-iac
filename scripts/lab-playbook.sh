@@ -95,6 +95,12 @@ if [ -n "${LAB_PATCH_ONLY:-}${LAB_PATCH_KNOWN:-}" ]; then
   EXTRA="{\"security_patch_only_vmids\":[${LAB_PATCH_ONLY:-}],\"security_patch_known_vmids\":[${LAB_PATCH_KNOWN:-}],\"security_patch_require_fresh_backup\":true}"
 fi
 
+# CVE INVENTORY (PET-1052). This run is always limited, so it tells the play to accept that and to
+# list the hosts it did not read. Constants only.
+if [ "$NAME" = observability/collect-cve-inventory.yml ]; then
+  EXTRA='{"cve_lab_run":true,"cve_allow_partial":true}'
+fi
+
 # VILLAIN VARIABLES (PET-954). Only lab-action.sh's villain_strike and villain_undo set LAB_VILLAIN,
 # and only for a villain playbook. A villain playbook in any other apply is refused, so
 # playbook_apply cannot run one. The seed is digits only. In check mode a strike gets only its seed,

@@ -54,12 +54,15 @@
     # A host sets runner_home_dir when its install lives elsewhere. Without it, a run would
     # register a second copy over the live one.
     runner_home: "{{ runner_home_dir | default('/home/runner/actions-runner') }}"
-    runner_org_url: https://github.com/PeteDio-Labs
+    # PET-889: a host that sets runner_repo registers with that repository, not the org, and takes
+    # the `iac` label. petedio-iac's jobs ask for it.
+    runner_url: "https://github.com/{{ runner_repo | default('PeteDio-Labs') }}"
+    runner_token_api: "{{ ('repos/' + runner_repo) if runner_repo is defined else 'orgs/PeteDio-Labs' }}"
     # `homelab` means "may deploy": the Vault SSH roles accept a certificate only from 232 and
     # 233, so a CI worker never gets it (PET-692). `ci` runs private PR code, so 232 and 233 never
     # get it. `plane` jobs run main's code only, so any runner can take them.
     runner_labels: >-
-      self-hosted,linux,x64,{{ 'ci' if inventory_hostname is match('ci-worker-') else 'homelab' }},plane
+      self-hosted,linux,x64,{{ 'ci' if inventory_hostname is match('ci-worker-') else 'homelab' }},plane{{ ',iac' if runner_repo is defined else '' }}
     # Pinned (NOT 'latest') — supply-chain hygiene, mirrors PET-111. CONFIRM/bump to the
     # current actions/runner release before a rebuild run; leave runner_sha256 empty to
     # skip the checksum, or set it to the release's published x64 SHA-256 to verify.
@@ -234,9 +237,9 @@
     # Mint a SHORT-LIVED org registration token at runtime from the PAT. no_log: the token
     # (and the PAT in the Authorization header) must never hit the log. Only needed when we
     # are about to (re)configure — skipped on a converged box.
-    - name: Mint an org runner registration token
+    - name: Mint a runner registration token
       ansible.builtin.uri:
-        url: https://api.github.com/orgs/PeteDio-Labs/actions/runners/registration-token
+        url: https://api.github.com/{{ runner_token_api }}/actions/runners/registration-token
         method: POST
         headers:
           Authorization: "Bearer {{ github_runner_pat }}"
@@ -274,12 +277,12 @@
     # running, and never registered: PET-128 read Done, the container was up, and the org
     # API reported total_count 1 for weeks. Dropping privileges with `su` from the root
     # connection reaches the same end state without the unprivileged-become machinery.
-    - name: Configure (register) the runner with the org
+    - name: Configure (register) the runner
       ansible.builtin.command:
         cmd: >-
           su {{ runner_user }} -s /bin/bash -c
           './config.sh --unattended --replace
-          --url {{ runner_org_url }}
+          --url {{ runner_url }}
           --token {{ runner_registration_token }}
           --name {{ inventory_hostname }}
           --labels {{ runner_labels }}'
@@ -306,20 +309,43 @@
           whatever the preceding task reported. That task is no_log (it carries the token),
           so reproduce it by hand on {{ inventory_hostname }} to see the real error:
           cd {{ runner_home }} && su {{ runner_user }} -s /bin/bash -c
-          './config.sh --unattended --replace --url {{ runner_org_url }} --token <fresh> ...'
+          './config.sh --unattended --replace --url {{ runner_url }} --token <fresh> ...'
           Mint <fresh> with:
-          gh api -X POST /orgs/PeteDio-Labs/actions/runners/registration-token --jq .token
+          gh api -X POST /{{ runner_token_api }}/actions/runners/registration-token --jq .token
         success_msg: "registered — {{ runner_home }}/.runner present"
+
+    # config.sh leaves a registered box alone, so a scope change needs a removal first. Fail rather
+    # than report a converged runner that other repositories can still use.
+    - name: Read which scope the runner is registered with
+      ansible.builtin.slurp:
+        src: "{{ runner_home }}/.runner"
+      register: runner_registration
+      when: runner_repo is defined
+
+    - name: Fail when a repository runner is still registered with another scope
+      ansible.builtin.assert:
+        that: (runner_registration.content | b64decode) is search('"' + runner_url + '/?"')
+        fail_msg: >-
+          {{ inventory_hostname }} is not registered with {{ runner_url }}. Remove its registration
+          first (docs/runbooks/iac-only-runner.md), then run this play again.
+        quiet: true
+      when: runner_repo is defined
 
     - name: Install the runner systemd service (svc.sh install)
       ansible.builtin.command:
         cmd: "./svc.sh install {{ runner_user }}"
         chdir: "{{ runner_home }}"
-        creates: "/etc/systemd/system/actions.runner.PeteDio-Labs.{{ inventory_hostname }}.service"
+        creates: "{{ runner_home }}/.service"
+
+    # svc.sh names the unit after the scope, so read the name it chose.
+    - name: Read the runner unit name
+      ansible.builtin.slurp:
+        src: "{{ runner_home }}/.service"
+      register: runner_unit_file
 
     - name: Ensure the runner service is started and enabled
       ansible.builtin.systemd:
-        name: "actions.runner.PeteDio-Labs.{{ inventory_hostname }}.service"
+        name: "{{ runner_unit_file.content | b64decode | trim }}"
         state: started
         enabled: true
 

@@ -32,6 +32,8 @@ ollama_manage_host: false
 ollama_firewall_enabled: false
 # Whisper (PET-1084, roles/whisper-service) listens on 8527 behind the same allowlist.
 ollama_allow_whisper: true
+# The token door (PET-965, roles/ollama-proxy) listens on these, behind the same allowlist.
+ollama_proxy_ports: [11444, 11445]
 search_manage_ufw: false
 
 # ── Resume builder inference layout (Resume Builder P1) ───────────────────────

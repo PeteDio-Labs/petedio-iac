@@ -9,5 +9,10 @@
 - name: Deploy Ollama base models
   hosts: "{{ ollama_target | default('ollama') }}"
   become: true
+  # Set by configure-ollama-246.yml on a check of a guest that was never applied.
+  pre_tasks:
+    - name: End a check of a new guest here
+      ansible.builtin.meta: end_host
+      when: ollama_fresh_check | default(false) | bool
   roles:
     - ollama-models

@@ -466,6 +466,100 @@ uptime_kuma_monitors:
     port: 10213
     description: "Lab Villains decoy (marvel). Throwaway container that chaos tests may stop."
 
+  # -- the guests no monitor watched (PET-889's coverage check, CHG-0035) ----------
+  # Each waits six checks, a minute apart, so a reboot or a deploy does not page. A port 22 check says
+  # only that the guest is up: the apps on 224 and 225 serve on loopback and the tailnet, which Pi1 cannot reach.
+  # 249 staging stays unmonitored, because it is off whenever no staging build is up.
+
+  - name: n8n-224
+    type: port
+    hostname: "192.168.50.224"
+    port: 22
+    interval: 60
+    max_retries: 5
+    retry_interval: 60
+    description: "Guest 224 is up. The workflow app listens on loopback and the tailnet only."
+
+  - name: barrier-225
+    type: port
+    hostname: "192.168.50.225"
+    port: 22
+    interval: 60
+    max_retries: 5
+    retry_interval: 60
+    description: "Guest 225 is up. Barrier listens on loopback and the tailnet only, so this does not test it. DOWN means Muse has no access to the lab."
+
+  - name: ci-worker-226
+    type: port
+    hostname: "192.168.50.226"
+    port: 22
+    interval: 60
+    max_retries: 5
+    retry_interval: 60
+    description: "CI worker 226 is up. DOWN means CI runs slower; start the guest."
+
+  - name: ci-worker-227
+    type: port
+    hostname: "192.168.50.227"
+    port: 22
+    interval: 60
+    max_retries: 5
+    retry_interval: 60
+    description: "CI worker 227 is up. DOWN means CI runs slower; start the guest."
+
+  - name: ci-worker-228
+    type: port
+    hostname: "192.168.50.228"
+    port: 22
+    interval: 60
+    max_retries: 5
+    retry_interval: 60
+    description: "CI worker 228 is up. DOWN means CI runs slower; start the guest."
+
+  - name: codex-248
+    type: port
+    hostname: "192.168.50.248"
+    port: 22
+    interval: 60
+    max_retries: 5
+    retry_interval: 60
+    description: "Codex worker 248 is up. Its firewall admits SSH only."
+
+  - name: runner-write-250
+    type: port
+    hostname: "192.168.50.250"
+    port: 22
+    interval: 60
+    max_retries: 5
+    retry_interval: 60
+    description: "The lab-write runner is up. DOWN means a tapped apply waits for ever."
+
+  - name: ollama-252
+    type: port
+    hostname: "192.168.50.252"
+    port: 22
+    interval: 60
+    max_retries: 5
+    retry_interval: 60
+    description: "Guest 252 is up. It does not test Ollama."
+
+  - name: hippocampus-253
+    type: http
+    url: "http://192.168.50.253:8530/health"
+    interval: 60
+    max_retries: 5
+    retry_interval: 60
+    description: "Hippocampus on 253: Claude's journal and notes."
+
+  - name: warehouse-254
+    type: port
+    hostname: "192.168.50.254"
+    port: 9094
+    interval: 60
+    max_retries: 5
+    retry_interval: 60
+    description: "Kafka on the log store on 254 answers. DOWN means lab logs and model calls stop being stored."
+
 # ------------------------------------------------------ push monitors (PET-529) --
 # One push monitor per Proxmox node. roles/backup-store installs a daily check on each
 # node that pushes its verdict here: up when the night's archives landed, down with
@@ -530,6 +624,16 @@ uptime_kuma_maintenances:
       - plane          # 235
       - tracerr        # 237
       - thalamus       # 237
+      - n8n-224        # 224
+      - barrier-225    # 225
+      - ci-worker-226  # 226
+      - ci-worker-227  # 227
+      - ci-worker-228  # 228
+      - codex-248      # 248
+      - runner-write-250 # 250
+      - ollama-252     # 252
+      - hippocampus-253 # 253
+      - warehouse-254  # 254
       - media-stack    # reads prowlarr and the arrs, which stop here
       - minio-data     # 245
       - decoy-dc-215  # 215, a Lab Villains decoy
