@@ -58,4 +58,8 @@ check("refuses a guest the cluster does not list", refused(["runner"], live=LIVE
 check("refuses a stopped guest", refused(["runner"], live=[dict(LIVE[0], status="stopped"), LIVE[1]]))
 check("refuses a QEMU guest", refused(["runner"], live=[dict(LIVE[0], type="qemu"), LIVE[1]]))
 check("refuses a guest on a node with no address", refused(["runner"], live=[dict(LIVE[0], node="pve09"), LIVE[1]]))
+named = [dict(LIVE[0], vmid=301, name="odd")]
+ov2, n2 = lgi.build(INV, ["odd"], named, "/k")
+check("a name with no suffix matches the one guest that holds it", n2 == 1 and ov2["all"]["hosts"]["odd"]["proxmox_vmid"] == 301)
+check("refuses a name two guests hold", refused(["odd"], live=named + [dict(named[0], vmid=302)]))
 sys.exit(1 if fails else 0)
