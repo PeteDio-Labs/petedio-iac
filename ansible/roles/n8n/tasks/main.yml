@@ -53,6 +53,7 @@
     enabled: true
     state: started
     daemon_reload: true
+  when: not ansible_check_mode  # a check on a host without the unit cannot start it
 
 - name: Install the n8n unit
   ansible.builtin.template:

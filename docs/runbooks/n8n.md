@@ -30,7 +30,7 @@ n8n is published as `https://n8n.<tailnet>.ts.net` on the tailnet only, with no 
 
 ## What n8n can reach
 
-Anyone with a login can send requests from this host, so `n8n-egress.service` closes the home network to the container. The internet, DNS and `n8n_egress_allow` stay open. To open one more address, add it there and run the play.
+Anyone with a login can send requests from this host, so `n8n-egress.service` closes the home network to the container. The internet, DNS and `n8n_egress_allow` stay open. To open one more address, add it there and run the play. The fence filters private addresses only: a public name or the home's public address stays reachable. Do not run `nft flush ruleset` there; if you do, restart `n8n-egress`.
 
 ## Review a workflow
 
