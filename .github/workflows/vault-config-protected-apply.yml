@@ -62,10 +62,9 @@ jobs:
           pet: ${{ inputs.pet }}
           purpose: ${{ 'vault-config-protected-apply' }}
 
-      - uses: hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e # v4.0.1
+      - uses: ./.github/actions/setup-terraform
         with:
           terraform_version: 1.16.3 # same pin as terraform.yml; bump together
-          terraform_wrapper: false
       # GitHub creates an environment that a job names and that does not exist, with no reviewer.
       # Vault would then mint the apply token with no tap. Both jobs stop here unless the
       # environment has a required reviewer, and this runs before any token is minted.
@@ -133,10 +132,9 @@ jobs:
           pet: ${{ inputs.pet }}
           purpose: ${{ 'vault-config-protected-apply' }}
 
-      - uses: hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e # v4.0.1
+      - uses: ./.github/actions/setup-terraform
         with:
           terraform_version: 1.16.3
-          terraform_wrapper: false
       # GitHub creates an environment that a job names and that does not exist, with no reviewer.
       # Vault would then mint the apply token with no tap. Both jobs stop here unless the
       # environment has a required reviewer, and this runs before any token is minted.

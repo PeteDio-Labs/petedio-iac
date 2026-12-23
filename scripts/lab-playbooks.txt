@@ -12,6 +12,9 @@
 # mode. Most guest steps here run through `pct exec`, so read a check's skipped count, not only
 # its changed count, before you approve an apply.
 # archive/configure-media-share.yml stays off: it is superseded ("DO NOT RUN") and would mount pve03's own address on the nodes (PET-893).
+# The rest of archive/ stays off too: each is a finished one-off. proxmox/schedule-node-upgrade.yml stays off
+# because an apply schedules an unattended dist-upgrade. ollama/ollama-service.yml needs no line of its own:
+# ollama/configure-ollama-246.yml imports it (PET-893).
 # observability/configure-journald.yml and observability/configure-node-exporter.yml stay off this list: their roles read
 # the result of a command or uri task that check mode skips, so a check fails before it reports.
 base/apt-hygiene.yml
@@ -84,3 +87,5 @@ access/configure-lab-read.yml
 services/prune-runners.yml
 # HashiCorp's apt key and source on the vault and runner guests (PET-893). Its tasks are get_url, copy, file and apt, which check mode runs.
 base/configure-hashicorp-apt.yml
+# Barrier's unit, directories, binary and tailnet settings. Check only: see scripts/lab-check-only.txt (PET-893).
+services/configure-barrier.yml

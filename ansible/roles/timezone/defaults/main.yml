@@ -20,6 +20,8 @@
 # 02:00-05:00 ET is 07:00-10:00 UTC, so set ButlerStartHour 7 and ButlerEndHour 10 on both
 # Plex servers.
 timezone_name: Etc/UTC
+# The same zone as Proxmox's guest `timezone:` key accepts it.
+timezone_pct_name: "{{ 'UTC' if timezone_name == 'Etc/UTC' else timezone_name }}"
 
 # Guests are reached through the node rather than over SSH on purpose: they are
 # split across two repos' inventories and several are in neither, so iterating

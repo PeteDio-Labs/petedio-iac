@@ -28,6 +28,8 @@ whisper_token: ""
 # Pinned, because an unpinned pip install is how a rebuild changes behaviour silently.
 whisper_pip_packages:
   - faster-whisper==1.2.1
+  # faster-whisper 1.2.1 passes av.open() an argument that av 19 removed, so every request failed with it.
+  - av==18.1.1
   - fastapi==0.168.4
   - uvicorn==0.58.0
   - python-multipart==0.0.37

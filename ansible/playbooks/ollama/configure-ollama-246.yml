@@ -77,6 +77,7 @@
         dest: /etc/ollama-allowlist/allowlist.nft
         mode: "0644"
         validate: nft -c -f %s
+      register: ollama_allow_ruleset_task
       notify: Reload the allowlist
 
     - name: Install the allowlist unit
@@ -106,6 +107,7 @@
         dest: "/etc/systemd/system/{{ item }}.d/10-ollama-allowlist.conf"
         mode: "0644"
       loop: "{{ ollama_allow_guarded_units }}"
+      register: ollama_allow_dropins
       notify: Load the drop-ins
 
     - name: Flush handlers so the allowlist is live before any service binds
@@ -117,7 +119,19 @@
       changed_when: false
       check_mode: false  # lab-action: read-only
 
+    # A check writes nothing, so a pending ruleset change leaves the live table behind the declared
+    # ports. Failing there would block the apply that loads the change (run 51238326229).
+    - name: Say that a check skips the allowlist assert while a ruleset change is pending
+      ansible.builtin.debug:
+        msg: >-
+          NOT examined: the ruleset file would change, so the live table is not compared with the
+          declared ports. The apply loads the file and then asserts it.
+      when:
+        - ansible_check_mode
+        - ollama_allow_ruleset_task is changed
+
     - name: Assert the allowlist guards every port
+      when: not (ansible_check_mode and ollama_allow_ruleset_task is changed)
       ansible.builtin.assert:
         that:
           - ollama_allow_live.stdout is search('ip saddr ' ~ (ollama_allow_subnet | regex_escape) ~ ' accept')
@@ -154,13 +168,22 @@
       changed_when: false
       check_mode: false  # lab-action: read-only
 
+    # As above: in a check, a unit whose drop-in would change cannot show it yet.
+    - name: List the units a check cannot judge
+      ansible.builtin.set_fact:
+        ollama_allow_pending: >-
+          {{ (ollama_allow_dropins.results | selectattr('changed') | map(attribute='item') | list)
+             if ansible_check_mode else [] }}
+
     - name: Assert each loaded unit requires and follows the allowlist
       ansible.builtin.assert:
         that:
           - item.stdout is search('(?m)^Requires=.*\\bollama-allowlist\\.service\\b')
           - item.stdout is search('(?m)^After=.*\\bollama-allowlist\\.service\\b')
         fail_msg: "{{ item.item }} does not require and follow ollama-allowlist.service: {{ item.stdout_lines }}"
-      loop: "{{ ollama_allow_deps.results | selectattr('stdout', 'search', 'LoadState=loaded') | list }}"
+      loop: >-
+        {{ ollama_allow_deps.results | selectattr('stdout', 'search', 'LoadState=loaded')
+           | rejectattr('item', 'in', ollama_allow_pending) | list }}
       loop_control:
         label: "{{ item.item }}"
 
@@ -168,5 +191,6 @@
       ansible.builtin.debug:
         msg: >-
           Checked {{ ollama_allow_deps.results | selectattr('stdout', 'search', 'LoadState=loaded') | list | length }}
-          of {{ ollama_allow_guarded | length }} guarded units. Not installed yet:
+          of {{ ollama_allow_guarded | length }} guarded units, less any pending in a check:
+          {{ ollama_allow_pending }}. Not installed yet:
           {{ ollama_allow_deps.results | rejectattr('stdout', 'search', 'LoadState=loaded') | map(attribute='item') | list }}.

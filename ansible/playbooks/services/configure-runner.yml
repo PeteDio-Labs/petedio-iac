@@ -95,6 +95,11 @@
           @file extra-var. See this play's header.
         quiet: true
 
+    # The pinned terraform .github/actions/setup-terraform looks for, so a job does not download it.
+    - name: Install the pinned terraform
+      ansible.builtin.include_role:
+        name: runner-terraform
+
     # The HashiCorp source and key (PET-829). runner-233 carried a hand-placed source whose key
     # HashiCorp has since rotated, which broke `apt-get update` there.
     - name: Declare the HashiCorp apt key and source

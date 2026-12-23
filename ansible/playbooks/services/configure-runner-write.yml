@@ -70,6 +70,12 @@
       - "{{ runner_repo }}/.github/workflows/deploy-offsite-watchdog.yml@refs/heads/main"
 
   tasks:
+    # The pinned terraform .github/actions/setup-terraform looks for. Root owns it, so a job
+    # cannot replace it (PET-724).
+    - name: Install the pinned terraform
+      ansible.builtin.include_role:
+        name: runner-terraform
+
     - name: Check whether this box is already registered
       ansible.builtin.stat:
         path: "{{ runner_home }}/.runner"
