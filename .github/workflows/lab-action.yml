@@ -154,6 +154,7 @@ jobs:
           # villain actions keep their name: in this job lab-action.sh runs them in check mode, which
           # strikes nothing, with the same seed. With a seed, the check's pick is the strike's pick.
           ACTION: ${{ inputs.action == 'playbook_apply' && 'playbook_check' || inputs.action }}
+          LAB_REQUESTED: ${{ inputs.action }}
           TARGET: ${{ inputs.target }}
           PROBE_ARGS: ${{ inputs.args }}
           # repo_vars prints only the names in scripts/lab-repo-vars.txt. Variables are not secrets.

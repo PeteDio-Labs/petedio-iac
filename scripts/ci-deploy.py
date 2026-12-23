@@ -39,7 +39,8 @@ import urllib.request
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 VAULT = os.environ.get("VAULT_ADDR", "https://192.168.50.223:8200").rstrip("/")
 CA = os.environ.get("VAULT_CACERT", str(ROOT / "environments/homelab/vault-ca.crt"))
-ANSIBLE_IMAGE = "python:3.12-slim"
+# The digest scripts/lab-playbook.sh pins: this container holds the deploy certificate (PET-927).
+ANSIBLE_IMAGE = "python:3.12-slim@sha256:4840d514c583a4d3d8cad3940e68dee6f0f6f3635c12fcd0a3d74c21a5b93a54"
 ANSIBLE_CORE = "2.20.4"  # the version ansible-validate.yml lints against
 NODE_KNOWN_HOSTS = "/etc/ssh/lab-node-known-hosts"  # pinned by lab-playbook.sh on each runner
 

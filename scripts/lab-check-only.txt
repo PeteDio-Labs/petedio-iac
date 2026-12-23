@@ -1,0 +1,4 @@
+# Playbooks that lab-action.yml checks and never applies, one name per line. Each name is also in
+# scripts/lab-playbooks.txt. scripts/lab-action.sh refuses a playbook_apply before the lab-write tap.
+# Barrier's secrets reach only its deploy job (reflex), so a check skips the steps that need them.
+services/configure-barrier.yml
