@@ -161,12 +161,12 @@ check("an all-up run posts nothing", len(r.posts()) == 0)
 check("an all-up run prints how many targets it examined", "examined" in res.stdout and "answering" in res.stdout, res.stdout)
 
 # 6b. A DOWN post waits inside the quiet window and goes out after it.
-r = Rig(TARGETS, quiet="0230")
-r.now = "0245"
+r = Rig(TARGETS, quiet="0730")
+r.now = "0745"
 for _ in range(4):
     r.run(DOWN)
 check("a DOWN post is held in the quiet window", len(r.posts()) == 0)
-r.now = "0335"
+r.now = "0835"
 r.run(DOWN)
 check("the held DOWN post goes out after the window", len(r.posts()) >= 1, str(r.posts()))
 
