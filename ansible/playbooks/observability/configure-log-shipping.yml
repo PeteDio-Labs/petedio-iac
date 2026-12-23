@@ -80,9 +80,15 @@
       seerr:
         units: [{ unit: seerr.service, app: seerr }]
       qbittorrent-vpn:
-        # qBittorrent's own log, in the compose config volume. gluetun and the port-sync container log to
-        # Docker only; they join through the journald log driver in a later step (see the PR).
-        files: [{ path: /opt/qbittorrent-vpn/qbittorrent/config/qBittorrent/logs/qbittorrent.log, app: qbittorrent, format: qbittorrent }]
+        # qBittorrent's own log, in the compose config volume. qBittorrent resets it to owner-only each time it opens
+        # it, which an ACL does not survive, so a root service copies it and Alloy reads the copy (no capability for
+        # Alloy). gluetun and the port-sync container log to Docker only; they join through the journald log driver
+        # in a later step.
+        copies:
+          - src: /opt/qbittorrent-vpn/qbittorrent/config/qBittorrent/logs/qbittorrent.log
+            dst: /var/log/alloy-media/qbittorrent.log
+            app: qbittorrent
+        files: [{ path: /var/log/alloy-media/qbittorrent.log, app: qbittorrent, format: qbittorrent }]
       # Two Plex servers, named by role: plex-home (VM 236, the home server, Quick Sync) and plex-remote
       # (CT 244). The inventory alias plex-home names 236 since PET-1020 renamed the guest (before: plex-gpu).
       plex-home:
@@ -112,6 +118,7 @@
     alloy_journal_relay_address: "{{ (alloy_host_overrides[inventory_hostname] | default({})).alloy_journal_relay_address | default('') }}"
     alloy_journal_relay_host: "{{ (alloy_host_overrides[inventory_hostname] | default({})).alloy_journal_relay_host | default('') }}"
     alloy_journal_media_files: "{{ (media_log_sources[inventory_hostname] | default({})).files | default([]) }}"
+    alloy_journal_root_copies: "{{ (media_log_sources[inventory_hostname] | default({})).copies | default([]) }}"
     alloy_journal_media_units: "{{ (media_log_sources[inventory_hostname] | default({})).units | default([]) }}"
   pre_tasks:
     # plex-home is on the .86 mesh only. Prove the route to Loki before Alloy lands, and skip the host with a

@@ -43,6 +43,13 @@ alloy_journal_media_units: []        # [{ unit: seerr.service, app: seerr }]
 # Debug, trace and verbose lines are dropped, and credential-shaped values are redacted before a line leaves.
 alloy_journal_media_files: []        # [{ path: /var/lib/sonarr/logs/sonarr.txt, app: sonarr, format: arr }]
 
+# A file the alloy user may not read, copied by a small root service so Alloy never needs a capability (PET-982).
+# Use it for an app that resets its log to owner-only each time it opens it, which an ACL cannot survive.
+# The service runs `tail -F` on src and appends to dst, and dst must also appear in alloy_journal_media_files.
+# Alloy reads only the copy, in a directory it owns the group of; the service holds CAP_DAC_READ_SEARCH and nothing else.
+alloy_journal_root_copies: []        # [{ src: /opt/app/logs/app.log, dst: /var/log/alloy-media/app.log, app: app }]
+alloy_journal_copy_dir: /var/log/alloy-media
+
 # Where this play asks Loki whether the canary arrived. It differs from the push URL on a host that
 # pushes through a relay, because that host has no route to Loki.
 alloy_journal_query_url: "http://192.168.50.240:3100/loki/api/v1/query_range"
