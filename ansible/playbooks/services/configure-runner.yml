@@ -51,11 +51,14 @@
 
   vars:
     runner_user: runner
-    runner_home: /home/runner/actions-runner
+    # A host sets runner_home_dir when its install lives elsewhere. Without it, a run would
+    # register a second copy over the live one.
+    runner_home: "{{ runner_home_dir | default('/home/runner/actions-runner') }}"
     runner_org_url: https://github.com/PeteDio-Labs
-    # `plane` is the lane for the Plane jobs: Pete-Pi-1, and these x64 runners as backup (PET-692).
+    # `homelab` means "may deploy": the Vault SSH roles accept a certificate only from 232 and
+    # 233, so a CI worker never gets it (PET-692). `ci` and `plane` are work any of them can take.
     runner_labels: >-
-      self-hosted,linux,x64,homelab{{ ',plane' if inventory_hostname is match('(runner-23[23]|ci-worker-)') else '' }}
+      self-hosted,linux,x64,{{ '' if inventory_hostname is match('ci-worker-') else 'homelab,' }}ci,plane
     # Pinned (NOT 'latest') — supply-chain hygiene, mirrors PET-111. CONFIRM/bump to the
     # current actions/runner release before a rebuild run; leave runner_sha256 empty to
     # skip the checksum, or set it to the release's published x64 SHA-256 to verify.

@@ -2,8 +2,17 @@
 
 You change one number, from 0 to 4: the default of `ci_worker_count` in
 `environments/homelab/ci-workers.tf`.
-Each worker is an LXC on pve03 (VMIDs 226 to 229, 2 cores, 2 GiB, 20 GiB) with the labels of
-runner-232 and runner-233.
+Each worker is an LXC on pve03 (VMIDs 226 to 229, 2 cores, 2 GiB, 20 GiB).
+
+## Labels
+
+| Label | Runners | Takes |
+|---|---|---|
+| `homelab` | 232, 233 | Deploys, applies and lab actions. The Vault SSH roles accept these two addresses only. |
+| `ci` | 232, 233, workers | Private checks, through the `CI_RUNNER` variable. |
+| `plane` | 232, 233, workers, Pete-Pi | Plane jobs. |
+
+Never give a worker `homelab`: a deploy that lands there fails with `Permission denied`.
 
 ## Before the first scale-up
 
@@ -27,6 +36,5 @@ runner-232 and runner-233.
 - Workers do not register at boot. That needs an organization runner credential in the lab,
   and none is stored (`kv/iac/github-runner-pat` is empty).
 - Workers are long-lived, like 232 and 233. A job leaves files behind for the next job.
-- They take only `[self-hosted, linux, x64, homelab]` jobs. They do nothing for GitHub-hosted
-  `ubuntu-latest` or `macos-latest` queues.
+- They do nothing for GitHub-hosted `ubuntu-latest` or `macos-latest` queues.
 - A concurrency group still runs one job at a time (`lab-write`, `tf-homelab-apply`, the desk drain).
