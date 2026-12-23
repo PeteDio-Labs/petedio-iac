@@ -128,7 +128,9 @@
     that:
       - medulla_dagster_active.stdout == 'active'
       - medulla_dagster_before.stdout == medulla_dagster_after.stdout
-    fail_msg: "medulla-dagster is not steady: {{ medulla_dagster_active.stdout }}, restarts {{ medulla_dagster_before.stdout }} then {{ medulla_dagster_after.stdout }}. Read journalctl -u medulla-dagster on the host."
+    fail_msg: >-
+      medulla-dagster is not steady: {{ medulla_dagster_active.stdout }}, restarts {{ medulla_dagster_before.stdout }}
+      then {{ medulla_dagster_after.stdout }}. Read journalctl -u medulla-dagster on the host.
 
 # LXC 254 has no sudo, so runuser drops to the service user.
 - name: Load the Dagster definitions as the service user
