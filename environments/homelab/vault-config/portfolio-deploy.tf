@@ -9,8 +9,8 @@
 # by scripts/seed-portfolio-aws-vault.ts, so the key never enters Terraform state.
 #
 # HOW IT APPLIES. A secrets mount is a Mac step (scripts/vault-config-guard.py ALLOWED_TYPES), so Pedro runs
-# scripts/apply-vault-config.sh with TF_VAR_portfolio_bucket and TF_VAR_portfolio_distribution_id set to the
-# pdlabs-portfolio repository variables BUCKET and DISTRIBUTION_ID.
+# scripts/apply-vault-config.sh. The bucket and distribution defaults below match the pdlabs-portfolio repository
+# variables BUCKET and DISTRIBUTION_ID.
 
 variable "portfolio_repo" {
   description = "owner/repo whose deploy.yml mints the deploy-portfolio JWT role (PET-823)."
@@ -32,6 +32,7 @@ variable "portfolio_bucket" {
 variable "portfolio_distribution_id" {
   description = "The portfolio's CloudFront distribution id (the DISTRIBUTION_ID repository variable in pdlabs-portfolio)."
   type        = string
+  default     = "E25ENGYDXKWRS6" # AWS assigns it; read from the portfolio account
 
   validation {
     condition     = can(regex("^E[A-Z0-9]{8,20}$", var.portfolio_distribution_id))
