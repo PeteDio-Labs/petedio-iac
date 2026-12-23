@@ -78,6 +78,16 @@
   when: alloy_journal_relay_address | length > 0
   notify: Restart alloy
 
+- name: Require the whole standby credential before any config is written
+  ansible.builtin.assert:
+    that:
+      - alloy_journal_standby_client_id | length > 0
+      - alloy_journal_standby_client_secret | length > 0
+    fail_msg: alloy_journal_standby_url is set, but the service token id or secret is empty.
+    quiet: true
+  when: alloy_journal_standby_url | length > 0
+  no_log: true
+
 - name: Land the Alloy config
   ansible.builtin.template:
     src: config.alloy.j2
@@ -87,6 +97,9 @@
     mode: "0640"
     validate: /usr/bin/alloy fmt %s
   notify: Restart alloy
+  # The file holds the standby token when that endpoint is on, so no diff or output shows it.
+  diff: "{{ alloy_journal_standby_url | length == 0 }}"
+  no_log: "{{ alloy_journal_standby_url | length > 0 }}"
 
 - name: Keep Alloy's HTTP port on loopback
   ansible.builtin.lineinfile:

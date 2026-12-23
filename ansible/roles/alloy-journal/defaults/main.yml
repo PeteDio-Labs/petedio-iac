@@ -7,6 +7,15 @@
 alloy_journal_apt_key_url: https://apt.grafana.com/gpg.key
 alloy_journal_loki_url: "http://192.168.50.240:3100/loki/api/v1/push"
 
+# A second copy of every line for the standby collector on AWS (PET-1029,
+# docs/runbooks/failover-logging.md). Off while the URL is empty. When you set it to
+# https://loki-aws.pdlab.dev/loki/api/v1/push, also pass the Access service token from
+# kv/services/collector/push. Never write the token in the inventory.
+# The standby queue drops lines when it is full, so an unreachable collector never blocks the lab.
+alloy_journal_standby_url: ""
+alloy_journal_standby_client_id: ""
+alloy_journal_standby_client_secret: ""
+
 # Units whose every line ships. Match on the journal's unit name.
 alloy_journal_always_units:
   - vault.service
