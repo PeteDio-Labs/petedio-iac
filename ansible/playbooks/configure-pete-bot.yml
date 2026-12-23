@@ -96,6 +96,8 @@
     # silent for two hours, tier 0 merges on CI and tier 1 on CI plus a clean Qwen review from
     # this Ollama. A Qwen answer can only hold a PR. Tier 2 never falls back. Empty turns it off.
     pete_bot_desk_qwen_url: http://192.168.50.246:11434
+    # CHG-0027: Qwen also reads every open head through llm-gateway and only records its verdict.
+    pete_bot_desk_qwen_shadow: "on"
     # The Hippocampus box the review ledger writes to (CHG-0024). The token arrives as pete_bot_ledger_token.
     pete_bot_ledger_url: http://192.168.50.253:8530
     # Repos that run no PR validation, by decision. Only there may a head with no check merge
@@ -173,6 +175,8 @@
     # /health fails when the model is missing: `ollama pull qwen3:8b` on :11434.
     lab_agent_ollama_url: http://192.168.50.246:11434
     lab_agent_search_url: http://192.168.50.246:8526
+    # search_knowledge reranks by default (CHG-0031). "off" turns it back; then deploy lab-agent from reflex.
+    lab_agent_search_rerank: "on"
     lab_agent_hippocampus_url: http://192.168.50.253:8530
     lab_agent_ollama_model: qwen3:8b
     # The template reads this. lab-agent refuses gateway at startup (PET-744), so the assert below stops it first.

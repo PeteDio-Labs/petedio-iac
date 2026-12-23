@@ -1,0 +1,168 @@
+---
+# services/configure-pi-runner.yml: move the Pete-Pi-1 runner to its own account (PET-692).
+#
+# WHY. The runner ran as `pedro`, who has passwordless sudo. The same Pi holds a copy of the
+# Vault recovery key, Uptime Kuma's data, qnetd and the tailnet route, so any job on it could read
+# or change all of them. The new account has no sudo and is not in the docker group, and the
+# unit is capped so a job can't starve Kuma.
+#
+# SECRET. An org runner registration token, about one hour of life, from a 0600 file:
+#
+#   umask 077
+#   gh api -X POST orgs/PeteDio-Labs/actions/runners/registration-token \
+#     --jq '{github_runner_reg_token: .token}' > /tmp/pi-runner-secret.json
+#   ansible-playbook playbooks/services/configure-pi-runner.yml -e @/tmp/pi-runner-secret.json
+#   rm -P /tmp/pi-runner-secret.json
+#
+# A converged Pi needs no token: registration runs only when the new `.runner` is absent.
+- name: Run the Pete-Pi runner as its own unprivileged account
+  hosts: pete_pi
+  become: true
+
+  vars:
+    runner_user: ghrunner
+    runner_home: /home/ghrunner/actions-runner
+    runner_name: pete-pi-1
+    runner_unit: actions.runner.PeteDio-Labs.pete-pi-1.service
+    runner_labels: plane
+    runner_version: "2.338.2"
+    runner_sha256: "670adb2f268fe21dcbb58b3db0e0aa9d5b3bddfe2c651481336e561ff86de945"
+
+  tasks:
+    - name: Install what the light jobs call
+      ansible.builtin.apt:
+        name: [curl, git, jq, python3]
+        state: present
+        update_cache: true
+        cache_valid_time: 3600
+
+    - name: Create the runner account with no extra group
+      ansible.builtin.user:
+        name: "{{ runner_user }}"
+        create_home: true
+        shell: /bin/bash
+        groups: []
+        append: false
+
+    - name: Check whether the new account is registered
+      ansible.builtin.stat:
+        path: "{{ runner_home }}/.runner"
+      register: pi_runner_config
+
+    - name: Require a registration token before touching the old runner
+      ansible.builtin.assert:
+        that: github_runner_reg_token | default('') | length > 0
+        fail_msg: Pass github_runner_reg_token. See this play's header.
+        quiet: true
+      when: not pi_runner_config.stat.exists
+
+    - name: Create the install directory
+      ansible.builtin.file:
+        path: "{{ runner_home }}"
+        state: directory
+        follow: false
+        owner: "{{ runner_user }}"
+        group: "{{ runner_user }}"
+        mode: "0750"
+
+    - name: Download and verify the pinned runner
+      ansible.builtin.get_url:
+        url: "https://github.com/actions/runner/releases/download/v{{ runner_version }}/actions-runner-linux-arm64-{{ runner_version }}.tar.gz"
+        dest: "/tmp/actions-runner-arm64-{{ runner_version }}.tar.gz"
+        checksum: "sha256:{{ runner_sha256 }}"
+        mode: "0644"
+
+    - name: Extract the runner
+      ansible.builtin.unarchive:
+        src: "/tmp/actions-runner-arm64-{{ runner_version }}.tar.gz"
+        dest: "{{ runner_home }}"
+        remote_src: true
+        owner: "{{ runner_user }}"
+        group: "{{ runner_user }}"
+        creates: "{{ runner_home }}/config.sh"
+
+    - name: Replace the old registration
+      when: not pi_runner_config.stat.exists
+      block:
+        # The systemd module has no read-only property query.
+        - name: Find where the old unit runs from # noqa: command-instead-of-module
+          ansible.builtin.command: systemctl show {{ runner_unit }} -p WorkingDirectory --value
+          register: pi_runner_old
+          changed_when: false
+
+        - name: Remove the old service
+          ansible.builtin.command:
+            cmd: ./svc.sh {{ item }}
+            chdir: "{{ pi_runner_old.stdout }}"
+          loop: [stop, uninstall]
+          changed_when: true
+          when: pi_runner_old.stdout | length > 0 and pi_runner_old.stdout != runner_home
+
+        - name: Register under the new account
+          ansible.builtin.command:
+            cmd: >-
+              su {{ runner_user }} -s /bin/bash -c
+              './config.sh --unattended --replace
+              --url https://github.com/PeteDio-Labs
+              --token {{ github_runner_reg_token }}
+              --name {{ runner_name }}
+              --labels {{ runner_labels }}'
+            chdir: "{{ runner_home }}"
+          no_log: true
+          changed_when: true
+
+        - name: Delete the old account's runner credentials
+          ansible.builtin.file:
+            path: "{{ pi_runner_old.stdout }}/{{ item }}"
+            state: absent
+          loop: [.runner, .credentials, .credentials_rsaparams]
+          when: pi_runner_old.stdout | length > 0 and pi_runner_old.stdout != runner_home
+
+    - name: Install the service
+      ansible.builtin.command:
+        cmd: ./svc.sh install {{ runner_user }}
+        chdir: "{{ runner_home }}"
+        creates: "/etc/systemd/system/{{ runner_unit }}"
+
+    - name: Create the drop-in directory
+      ansible.builtin.file:
+        path: "/etc/systemd/system/{{ runner_unit }}.d"
+        state: directory
+        mode: "0755"
+
+    - name: Cap the runner so Kuma and qnetd keep their share
+      ansible.builtin.copy:
+        dest: "/etc/systemd/system/{{ runner_unit }}.d/limits.conf"
+        content: |
+          [Service]
+          MemoryMax=1G
+          CPUQuota=150%
+          Nice=5
+          NoNewPrivileges=true
+          ProtectHome=read-only
+          ReadWritePaths={{ '/home/' ~ runner_user }}
+        mode: "0644"
+      register: pi_runner_limits
+
+    - name: Start the service
+      ansible.builtin.systemd:
+        name: "{{ runner_unit }}"
+        state: "{{ 'restarted' if pi_runner_limits.changed else 'started' }}"
+        enabled: true
+        daemon_reload: true
+
+    # The control for the next task: if `su` itself failed, every denial below would pass.
+    - name: Prove the account can run the tools its jobs call
+      ansible.builtin.command: su {{ runner_user }} -s /bin/sh -c 'git --version && jq --version && python3 --version'
+      changed_when: false
+
+    # Each command must FAIL as the runner account. A success is a finding.
+    - name: Prove the account can't become root or read the recovery key
+      ansible.builtin.command: su {{ runner_user }} -s /bin/sh -c '{{ item }}'
+      loop:
+        - sudo -n true
+        - cat /etc/vault-unseal/unseal-key
+        - docker ps
+      register: pi_runner_denied
+      changed_when: false
+      failed_when: pi_runner_denied.rc == 0

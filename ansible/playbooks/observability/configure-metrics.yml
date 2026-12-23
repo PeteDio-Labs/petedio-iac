@@ -22,3 +22,5 @@
     # Reads Vault's audit lines from Loki on this host. It needs the loki role, which
     # observability/configure-logs.yml applies here.
     - vault-audit-watch
+    # The log warehouse panels (PET-1206). Last, so a plugin download that fails blocks nothing above.
+    - grafana-warehouse

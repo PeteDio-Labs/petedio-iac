@@ -1,0 +1,49 @@
+#!/usr/bin/env bash
+# lab-patch — the fixed steps of the weekly guest patch window, for the lab-patch principal (PET-1260).
+#
+#   lab-patch guests                                   pct list
+#   lab-patch gate <max_h> <ids> <exempt> <overrides>  the backup gate, read-only
+#   lab-patch patch <plan|apply> <vmid>                security-patch.sh inside one running guest
+#
+# WHY. lab-window.yml runs on a schedule with no tap and signed lab-runner, which is root on every
+# node (CHG-0030). A certificate for lab-patch reaches only this script, through the same forced
+# command and sudo entry as lab-read. The worst a stolen one does is install pending security
+# updates in a guest, with security-patch.sh's hold list, and read the backup archives' times.
+# Both helper scripts are installed from ansible/playbooks/files, the same files the playbook used.
+set -euo pipefail
+export PATH=/usr/sbin:/usr/bin:/sbin:/bin
+umask 077
+LIB=/usr/local/lib/lab-patch
+
+refuse() { logger -t lab-patch "refused: $*" 2>/dev/null || true; printf 'lab-patch: refused: %s\n' "$*" >&2; exit 2; }
+note() { logger -t lab-patch "ok: $*" 2>/dev/null || true; }
+IDS_RE='^[0-9]{3,9}(,[0-9]{3,9}){0,63}$'
+
+VERB="${1:-}"
+[ $# -ge 1 ] || refuse "no verb"
+shift
+case "$VERB" in
+  guests)
+    [ $# -eq 0 ] || refuse "guests takes no arguments"
+    note guests; exec pct list ;;
+  gate)
+    [ $# -eq 4 ] || refuse "gate takes a max age, the guests, the exempt guests and the overrides"
+    [[ "$1" =~ ^[0-9]{1,4}$ ]] || refuse "the max age must be 1 to 4 digits of hours"
+    [[ "$2" =~ $IDS_RE ]] || refuse "the guests must be a comma list of 3 to 9 digit ids"
+    [ "$3" = - ] || [[ "$3" =~ $IDS_RE ]] || refuse "the exempt guests must be - or a comma list of ids"
+    [ "$4" = - ] || [[ "$4" =~ ^[0-9]{3,9}:[0-9]{1,4}(,[0-9]{3,9}:[0-9]{1,4}){0,63}$ ]] || refuse "the overrides must be - or vmid:hours pairs"
+    ex="$3"; [ "$ex" != - ] || ex=""
+    ov="$4"; [ "$ov" != - ] || ov=""
+    note "gate $2"; exec python3 "$LIB/backup-gate.py" "$(hostname -s)" "$1" "$2" "$ex" "" "$ov" ;;
+  patch)
+    [ $# -eq 2 ] || refuse "patch takes a mode and a guest"
+    [[ "$1" =~ ^(plan|apply)$ ]] || refuse "the mode must be plan or apply"
+    [[ "$2" =~ ^[0-9]{3,9}$ ]] || refuse "the guest must be a 3 to 9 digit id"
+    # Only a running container on this node. pct exec into a stopped guest would fail anyway; the
+    # check gives a clear message and keeps a VM id from reaching pct.
+    grep -qx 'status: running' <<<"$(pct status "$2" 2>/dev/null)" || refuse "guest $2 is not a running container on this node"
+    # A pipe, not a redirect: a redirect would hand the guest a descriptor to the host's root-owned
+    # script, which guest root in a privileged container could reopen for writing.
+    note "patch $1 $2"; cat "$LIB/security-patch.sh" | pct exec "$2" -- sh -s "$1" ;;
+  *) refuse "'$VERB' is not a lab-patch verb" ;;
+esac

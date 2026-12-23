@@ -65,6 +65,11 @@ if plan.get("output_changes") and any(o["actions"] not in (["no-op"], ["read"]) 
 for c in changes:
     if c["change"]["actions"] not in (["no-op"], ["read"]):
         print("  change: %s %s" % (red(c["address"]), "+".join(c["change"]["actions"])))
+# Name what drifted, so a refusal can be read from this log. Attribute names only, never values.
+for d in plan.get("resource_drift") or []:
+    b, a = d["change"].get("before") or {}, d["change"].get("after") or {}
+    keys_changed = sorted(k for k in set(b) | set(a) if b.get(k) != a.get(k))
+    print("  drift: %s %s [%s]" % (red(d["address"]), "+".join(d["change"]["actions"]), ", ".join(keys_changed)))
 print("guard: examined %d resource change(s), %d with a change, %d refused" % (examined, todo, len(bad)))
 for b in bad:
     print("  refused: " + b)
