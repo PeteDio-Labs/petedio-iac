@@ -165,9 +165,9 @@ case "$ACTION" in
   # A read-only probe inside LXC 237 (PET-878, PET-879). scripts/lab-probe.sh validates each value against a
   # strict pattern and reads lab-agent's own token inside 237; nothing is placed.
   lab_probe)
-    [[ "$TARGET" =~ ^(journal|mtrace|media_ask|guests|health|backup_jobs|vzdump_log|node_tasks|ollama_ps|prometheus|guest_unit|schedule|gateway|vault_audit|loki_hosts|loki_top|hippocampus|warehouse)$ ]] || { echo "REFUSED: '$TARGET' is not a probe (journal, mtrace, media_ask, guests, health, backup_jobs, vzdump_log, node_tasks, ollama_ps, prometheus, guest_unit, schedule, gateway, vault_audit, loki_hosts, loki_top, hippocampus, warehouse)." >&2; exit 2; }
+    [[ "$TARGET" =~ ^(journal|mtrace|media_ask|guests|health|backup_jobs|vzdump_log|node_tasks|ollama_ps|prometheus|guest_unit|schedule|gateway|vault_audit|loki_hosts|loki_top|hippocampus|warehouse|warehouse_errors)$ ]] || { echo "REFUSED: '$TARGET' is not a probe (journal, mtrace, media_ask, guests, health, backup_jobs, vzdump_log, node_tasks, ollama_ps, prometheus, guest_unit, schedule, gateway, vault_audit, loki_hosts, loki_top, hippocampus, warehouse, warehouse_errors)." >&2; exit 2; }
     CMD=("$REPO_ROOT/scripts/lab-probe.sh" "$TARGET" "$PROBE_ARGS")
-    SUMMARY='^probe (journal|mtrace|media_ask|guests|health|backup_jobs|vzdump_log|node_tasks|ollama_ps|prometheus|guest_unit|schedule|gateway|vault_audit|loki_hosts|loki_top|hippocampus|warehouse):' ;;
+    SUMMARY='^probe (journal|mtrace|media_ask|guests|health|backup_jobs|vzdump_log|node_tasks|ollama_ps|prometheus|guest_unit|schedule|gateway|vault_audit|loki_hosts|loki_top|hippocampus|warehouse|warehouse_errors):' ;;
   *) echo "REFUSED: '$ACTION' is not an allowlisted action (lab_verify, lab_updates, lab_probe, repo_vars, playbook_check, playbook_apply, villain_strike, villain_undo, guest_bounce, guest_restart)." >&2; exit 2 ;;
 esac
 

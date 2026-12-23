@@ -695,46 +695,59 @@ REMOTE
     [[ "${ROWS:-}" =~ ^[0-9]+$ ]] || { echo "FAILED: ClickHouse on 254 did not return a row count, so nothing was examined." >&2; exit 1; } ;;
 
   warehouse_errors)
-    # Error and warning counts from the warehouse view on LXC 254 (CHG-0013), by host and Eastern hour, for the lab
-    # problem timeline. The run log is public, so no line text is selected: hosts, units, counts and fixed labels only.
+    # Error and warning counts from the log warehouse on LXC 254 (CHG-0013), by host and Eastern hour, for the lab
+    # problem timeline. The run log is public, so no line text is selected: hosts, units, counts and fixed labels
+    # only. It reads raw.lab_logs inside the window and keeps one row per id, because the staging view dedupes all
+    # 90 days before it can filter. Newest days print first, and a section that reaches its cap fails the probe.
     only
     OUT="$(ssh -o ConnectTimeout=8 -o BatchMode=yes "$NODE" "pct exec 254 -- bash -s" <<'REMOTE'
 set -euo pipefail
-ch() { curl -sS --fail -m 90 --data-binary @- http://127.0.0.1:8123/; }
-V="analytics.stg_lab_logs"
+ch() { curl -sS --fail -m 90 --data-binary @- "http://127.0.0.1:8123/?max_execution_time=80&max_memory_usage=1500000000"; }
 TZ_="'America/New_York'"
 H="replaceRegexpAll(substring(host, 1, 40), '[^A-Za-z0-9._-]', '_')"
 U="replaceRegexpAll(substring(if(unit = '', app, unit), 1, 60), '[^A-Za-z0-9@._-]', '_')"
-W="level IN ('error', 'warning') AND ts > now() - INTERVAL 8 DAY"
-echo "view=$(echo "SELECT count(), min(ts), max(ts) FROM $V FORMAT TSV" | ch | tr '\t' ' ')"
-echo "--- hours: host day level total, then 24 counts from 00 to 23 Eastern"
-ch <<SQL
-SELECT $H AS h, toDate(ts, $TZ_) AS d, level, count() AS n,
+L="multiIf(lower(level) IN ('error','err','crit','critical','alert','emerg','fatal'), 'error', lower(level) IN ('warn','warning'), 'warning', 'other')"
+IN_WINDOW="ts > now() - INTERVAL 8 DAY"
+src() { echo "(SELECT ts, host, unit, app, $L AS lvl$1 FROM raw.lab_logs WHERE $IN_WINDOW LIMIT 1 BY id)"; }
+echo "window=$(echo "SELECT count(), min(ts), max(ts) FROM $(src '') FORMAT TSV" | ch | tr '\t' ' ')"
+section() { # name cap, query on stdin
+  local out n
+  out="$(ch)"
+  n="$(printf '%s' "$out" | grep -c '' || true)"
+  echo "--- $1"
+  printf '%s\n' "$out"
+  echo "rows_$1=$n"
+  [ "$n" -lt "$2" ] || echo "capped=$1"
+}
+# host, day, level, total, then 24 counts from 00 to 23 Eastern
+section hours 800 <<SQL
+SELECT $H AS h, toDate(ts, $TZ_) AS d, lvl, count() AS n,
   arrayStringConcat(arrayMap(x -> toString(x), sumForEach(arrayMap(i -> toUInt8(i = toHour(ts, $TZ_)), range(24)))), ',')
-FROM $V WHERE $W GROUP BY h, d, level ORDER BY h, d, level LIMIT 600 FORMAT TSV
+FROM $(src '') WHERE lvl != 'other' GROUP BY h, d, lvl ORDER BY d DESC, h, lvl LIMIT 800 FORMAT TSV
 SQL
-echo "--- units: day host level unit count, top 4 per host, day and level"
-ch <<SQL
-SELECT toDate(ts, $TZ_) AS d, $H AS h, level, $U AS u, count() AS n
-FROM $V WHERE $W GROUP BY d, h, level, u ORDER BY d, h, level, n DESC LIMIT 4 BY d, h, level LIMIT 900 FORMAT TSV
+# day, host, level, unit, count: the top 3 per host, day and level
+section units 1500 <<SQL
+SELECT toDate(ts, $TZ_) AS d, $H AS h, lvl, $U AS u, count() AS n
+FROM $(src '') WHERE lvl != 'other' GROUP BY d, h, lvl, u ORDER BY d DESC, h, lvl, n DESC LIMIT 3 BY d, h, lvl LIMIT 1500 FORMAT TSV
 SQL
-echo "--- phrases: day host phrase count first last"
-ch <<SQL
+# day, host, phrase, count, first and last Eastern time
+section phrases 1200 <<SQL
 SELECT toDate(ts, $TZ_) AS d, $H AS h, p, count() AS n,
   formatDateTime(min(ts), '%H:%i', $TZ_), formatDateTime(max(ts), '%H:%i', $TZ_)
-FROM $V
+FROM $(src ', line')
 ARRAY JOIN arrayFilter((label, re) -> match(line, re),
-  ['disk_full', 'io_error', 'out_of_memory', 'usb_disconnect', 'zfs_suspended', 'not_mounted', 'missing_volume', 'service_failed', 'timed_out', 'refused', 'unreachable', 'auth_denied', 'segfault', 'sealed'],
-  ['(?i)no space left', '(?i)I/O error', '(?i)out of memory|oom-kill|NV_ERR_NO_MEMORY', '(?i)USB disconnect', '(?i)pool.*suspended|suspended.*pool', '(?i)is not mounted', '(?i)no such logical volume', 'Failed to start|Failed with result', '(?i)timed out|timeout', '(?i)connection refused|ECONNREFUSED', '(?i)no route to host|EHOSTUNREACH|unreachable', '(?i)permission denied|unauthorized', '(?i)segfault', '(?i)vault is sealed']) AS p
-WHERE ts > now() - INTERVAL 8 DAY GROUP BY d, h, p ORDER BY d, h, n DESC LIMIT 600 FORMAT TSV
+  ['disk_full', 'io_error', 'out_of_memory', 'usb_disconnect', 'zfs_suspended', 'not_mounted', 'missing_volume', 'service_failed', 'timed_out', 'refused', 'unreachable', 'segfault'],
+  ['(?i)no space left', '(?i)I/O error', '(?i)out of memory|oom-kill|NV_ERR_NO_MEMORY', '(?i)USB disconnect', '(?i)pool.*suspended|suspended.*pool', '(?i)is not mounted', '(?i)no such logical volume', 'Failed to start|Failed with result', '(?i)timed out|timeout', '(?i)connection refused|ECONNREFUSED', '(?i)no route to host|EHOSTUNREACH|unreachable', '(?i)segfault']) AS p
+GROUP BY d, h, p ORDER BY d DESC, h, n DESC LIMIT 1200 FORMAT TSV
 SQL
 echo "done=1"
 REMOTE
 )" || OUT=""
     printf '%s\n' "$OUT" | cut -c1-300
-    N="$(printf '%s\n' "$OUT" | sed -n 's/^view=\([0-9]*\) .*/\1/p' | head -1)"
-    echo "probe warehouse_errors: read ${N:-no} rows in the view on 254, printed $(printf '%s\n' "$OUT" | grep -c "$(printf '\t')" || true) result lines"
-    [[ "${N:-}" =~ ^[1-9][0-9]*$ ]] && printf '%s\n' "$OUT" | grep -qx 'done=1' || { echo "FAILED: the warehouse read on 254 was empty or incomplete, so the week was not examined." >&2; exit 1; } ;;
+    N="$(printf '%s\n' "$OUT" | sed -n 's/^window=\([0-9]*\) .*/\1/p' | head -1)"
+    echo "probe warehouse_errors: read ${N:-no} rows from the last 8 days on 254, printed $(printf '%s\n' "$OUT" | grep -c "$(printf '\t')" || true) result lines"
+    [[ "${N:-}" =~ ^[1-9][0-9]*$ ]] && printf '%s\n' "$OUT" | grep -qx 'done=1' || { echo "FAILED: the warehouse read on 254 was empty or incomplete, so the week was not examined." >&2; exit 1; }
+    ! printf '%s\n' "$OUT" | grep -q '^capped=' || { echo "FAILED: a section reached its row cap, so its oldest days are missing." >&2; exit 1; } ;;
 
   gateway)
     only hours
