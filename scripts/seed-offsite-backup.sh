@@ -4,7 +4,7 @@
 #
 # WHAT IT DOES. Makes one access key for the IAM user petedio-offsite-backup-writer (Terraform made the
 # user, with a PutObject-only policy), proves what the key can and cannot do, then writes
-# /etc/offsite-backup/aws.env (mode 0600) in LXC 231, 245 and 221. It stores nothing in Vault: the
+# /etc/offsite-backup/aws.env (mode 0600) in LXC 231, 245, 221 and 223. It stores nothing in Vault: the
 # offsite copy has to survive Vault, which lives in the lab it protects. The key can only write, so a
 # copy on a lab host leaks nothing readable. No value reaches argv or the screen.
 #
@@ -29,10 +29,10 @@ done
 
 ACCT="847547470418"; REGION="us-east-2"
 BUCKET="petedio-offsite-backup-$ACCT"; USER_NAME="petedio-offsite-backup-writer"
-PVE03="${PVE03_HOST:-root@192.168.50.10}"   # runs `pct exec` for 231, 245 and 221
+PVE03="${PVE03_HOST:-root@192.168.50.10}"   # runs `pct exec` for 231, 245, 221 and 223
 PVE_SSH_KEY="${PVE_SSH_KEY:-$HOME/.ssh/id_ed25519_proxmox_pedro}"
 # vmid:state. Edit only if a guest moves; the script checks each one answers.
-TARGETS="231 245 221"
+TARGETS="231 245 221 223"
 
 step(){ printf '\n\033[1;36m== %s ==\033[0m\n' "$*"; }
 die(){ printf '\033[1;31mABORT: %s\033[0m\n' "$*" >&2; exit 1; }
