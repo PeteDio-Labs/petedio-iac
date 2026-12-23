@@ -6,3 +6,4 @@ self-hosted-runner:
     - homelab
     - lab-write
     - plane
+    - iac # runner-232, registered with petedio-iac alone (PET-889)

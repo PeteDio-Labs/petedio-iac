@@ -96,7 +96,7 @@ jobs:
     # branch carries its own copy of this file, so a writer who dispatches a branch can run steps
     # on a runner, as any self-hosted job can. Vault refuses that run, because ref is not main.
     if: github.ref == 'refs/heads/main'
-    runs-on: [self-hosted, linux, x64, homelab]
+    runs-on: [self-hosted, linux, x64, iac]
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
@@ -183,7 +183,7 @@ jobs:
     concurrency:
       group: lab-write
       cancel-in-progress: false
-    runs-on: [self-hosted, linux, x64, homelab]
+    runs-on: [self-hosted, linux, x64, iac]
     # 28 minutes, not 20: base/patch-guests.yml over every guest ran past 20 minutes on 2026-12-22 and the
     # job was cancelled mid-pass. The lab-runner certificate lasts 30 minutes from the sign-in at the
     # start of this job, so 28 is the most a run can use.

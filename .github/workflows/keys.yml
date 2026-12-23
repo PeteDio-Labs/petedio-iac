@@ -77,7 +77,7 @@ jobs:
   plan:
     # The Vault binding is the gate; this line only stops main's copy running on another ref.
     if: github.ref == 'refs/heads/main'
-    runs-on: [self-hosted, linux, x64, homelab]
+    runs-on: [self-hosted, linux, x64, iac]
     permissions:
       contents: read
       id-token: write # the OIDC token vault-action exchanges for keys-list
@@ -188,7 +188,7 @@ jobs:
     concurrency:
       group: keys
       cancel-in-progress: false
-    runs-on: [self-hosted, linux, x64, homelab]
+    runs-on: [self-hosted, linux, x64, iac]
     permissions:
       contents: read
       id-token: write # the OIDC token vault-action exchanges for keys-sync
