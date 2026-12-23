@@ -1,0 +1,14 @@
+# Guests that no Prometheus target or Kuma monitor watches, each with the reason. scripts/test-guest-coverage.ts
+# reads this file. A line here is a gap or a choice, so remove it when the guest gets a monitor. Do not add a
+# new guest here to get a PR through: add its monitor.
+224 gap on 2026-12-23: n8n has no monitor
+225 gap on 2026-12-23: Barrier has no monitor
+226 gap on 2026-12-23: CI worker has no monitor
+227 gap on 2026-12-23: CI worker has no monitor
+228 gap on 2026-12-23: CI worker has no monitor
+248 gap on 2026-12-23: codex-248 has no monitor
+249 powered off when no staging build is up, so a monitor would read down by design
+250 gap on 2026-12-23: runner-write-250 has no monitor
+252 gap on 2026-12-23: ollama-252 has no monitor
+253 gap on 2026-12-23: hippocampus-253 has no monitor
+254 gap on 2026-12-23: warehouse-254 has no monitor
