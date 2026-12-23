@@ -32,6 +32,9 @@ services/upgrade-authentik.yml
 services/configure-authentik-standby.yml
 proxmox/restart-guests.yml
 proxmox/configure-storage-nodes.yml
+# The package inventory pete-bot's CVE report reads (PET-1052). It reads every reachable host and
+# writes one snapshot file on 237, behind the tap. Every check_mode: false task in it only reads.
+observability/collect-cve-inventory.yml
 # pve02's pools, the auto-clear and the enclosure's USB power setting (PET-914).
 media/configure-media-storage.yml
 # The on-demand staging command on pve03 (staging-power.yml).

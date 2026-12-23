@@ -114,9 +114,9 @@ jobs:
           secrets: |
             kv/data/services/plane api_key | PLANE_API_KEY
 
-      # Every PR merged in the window should have left its work item in Done. Re-run
+      # Every PR merged in the window should have left its work item in In Review or Done. Re-run
       # the same script per PR — it is idempotent and no-ops when the state matches,
-      # so a quiet night produces "already Done" lines and nothing else.
+      # so a quiet night produces "already In Review" or "is Done; refused" lines and nothing else.
       - name: Reconcile merged PRs
         run: |
           set -uo pipefail

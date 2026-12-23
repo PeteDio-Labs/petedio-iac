@@ -28,7 +28,7 @@ scripts/                # operational helpers, lab-verify.sh among them
    workflow run still holds no credentials (PET-104/163).
 3. **On merge to `main` (squash):** `terraform plan`, then `apply`, on the self-hosted
    runner. The apply log is the authoritative plan; the other one is your local run.
-4. `plane-sync` moves the Plane item on PR events — draft → In Progress, ready → In Review, merged → Done. It is advisory: open the item and look.
+4. `plane-sync` moves the Plane item on PR events — draft → In Progress, ready → In Review, merged → In Review (Done needs proof, set through petedio-pm). It is advisory: open the item and look.
 
 State in MinIO S3 with S3-native locking (`use_lockfile`, PET-105) and a
 `tf-homelab` CI concurrency group serializing plans/applies; bucket versioning is
