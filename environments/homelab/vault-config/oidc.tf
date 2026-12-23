@@ -36,7 +36,7 @@ resource "vault_jwt_auth_backend_role" "pedro_oidc" {
   # application is recreated, run scripts/seed-vault-oidc.sh and change this line in the same step,
   # or every Authentik sign-in fails. The root token and the break-glass login are unaffected.
   bound_audiences = ["u6nzk6slL0FU2oZZZAI4KEAt9uDCf6cJ5Q8Imk3D"]
-  oidc_scopes  = ["openid", "email", "profile"]
+  oidc_scopes     = ["openid", "email", "profile"]
 
   allowed_redirect_uris = [
     "https://192.168.50.223:8200/ui/vault/auth/oidc/oidc/callback",
