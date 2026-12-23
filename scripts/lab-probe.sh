@@ -20,6 +20,7 @@
 #   scripts/lab-probe.sh health [service=pete-bot|lab-agent|llm-gateway]   # GET /health on 237; all three when none is named
 #   scripts/lab-probe.sh hippocampus   # GET /health on LXC 253 from 237 (CHG-0005): ok, journal and notes must all be true
 #   scripts/lab-probe.sh warehouse   # the log warehouse on LXC 254 (CHG-0013): row counts, newest and oldest line, dead letters, one timed query, the tap's health
+#   scripts/lab-probe.sh warehouse_errors   # a week of the warehouse by Eastern day: errors and warnings per host per hour, top units, and counts of fixed problem phrases. No line text
 #   scripts/lab-probe.sh gateway [hours=1..72]   # llm-gateway on 237: unit state and its llm_call audit lines by caller, provider, result and error text (PET-964)
 #
 # WHAT RUNS. Each probe is a fixed command. The caller supplies values, never commands: every value
@@ -693,6 +694,48 @@ REMOTE
     echo "probe warehouse: read $N counters on 254, lab_logs rows ${ROWS:-none}"
     [[ "${ROWS:-}" =~ ^[0-9]+$ ]] || { echo "FAILED: ClickHouse on 254 did not return a row count, so nothing was examined." >&2; exit 1; } ;;
 
+  warehouse_errors)
+    # Error and warning counts from the warehouse view on LXC 254 (CHG-0013), by host and Eastern hour, for the lab
+    # problem timeline. The run log is public, so no line text is selected: hosts, units, counts and fixed labels only.
+    only
+    OUT="$(ssh -o ConnectTimeout=8 -o BatchMode=yes "$NODE" "pct exec 254 -- bash -s" <<'REMOTE'
+set -euo pipefail
+ch() { curl -sS --fail -m 90 --data-binary @- http://127.0.0.1:8123/; }
+V="analytics.stg_lab_logs"
+TZ_="'America/New_York'"
+H="replaceRegexpAll(substring(host, 1, 40), '[^A-Za-z0-9._-]', '_')"
+U="replaceRegexpAll(substring(if(unit = '', app, unit), 1, 60), '[^A-Za-z0-9@._-]', '_')"
+W="level IN ('error', 'warning') AND ts > now() - INTERVAL 8 DAY"
+echo "view=$(echo "SELECT count(), min(ts), max(ts) FROM $V FORMAT TSV" | ch | tr '\t' ' ')"
+echo "--- hours: host day level total, then 24 counts from 00 to 23 Eastern"
+ch <<SQL
+SELECT $H AS h, toDate(ts, $TZ_) AS d, level, count() AS n,
+  arrayStringConcat(arrayMap(x -> toString(x), sumForEach(arrayMap(i -> toUInt8(i = toHour(ts, $TZ_)), range(24)))), ',')
+FROM $V WHERE $W GROUP BY h, d, level ORDER BY h, d, level LIMIT 600 FORMAT TSV
+SQL
+echo "--- units: day host level unit count, top 4 per host, day and level"
+ch <<SQL
+SELECT toDate(ts, $TZ_) AS d, $H AS h, level, $U AS u, count() AS n
+FROM $V WHERE $W GROUP BY d, h, level, u ORDER BY d, h, level, n DESC LIMIT 4 BY d, h, level LIMIT 900 FORMAT TSV
+SQL
+echo "--- phrases: day host phrase count first last"
+ch <<SQL
+SELECT toDate(ts, $TZ_) AS d, $H AS h, p, count() AS n,
+  formatDateTime(min(ts), '%H:%i', $TZ_), formatDateTime(max(ts), '%H:%i', $TZ_)
+FROM $V
+ARRAY JOIN arrayFilter((label, re) -> match(line, re),
+  ['disk_full', 'io_error', 'out_of_memory', 'usb_disconnect', 'zfs_suspended', 'not_mounted', 'missing_volume', 'service_failed', 'timed_out', 'refused', 'unreachable', 'auth_denied', 'segfault', 'sealed'],
+  ['(?i)no space left', '(?i)I/O error', '(?i)out of memory|oom-kill|NV_ERR_NO_MEMORY', '(?i)USB disconnect', '(?i)pool.*suspended|suspended.*pool', '(?i)is not mounted', '(?i)no such logical volume', 'Failed to start|Failed with result', '(?i)timed out|timeout', '(?i)connection refused|ECONNREFUSED', '(?i)no route to host|EHOSTUNREACH|unreachable', '(?i)permission denied|unauthorized', '(?i)segfault', '(?i)vault is sealed']) AS p
+WHERE ts > now() - INTERVAL 8 DAY GROUP BY d, h, p ORDER BY d, h, n DESC LIMIT 600 FORMAT TSV
+SQL
+echo "done=1"
+REMOTE
+)" || OUT=""
+    printf '%s\n' "$OUT" | cut -c1-300
+    N="$(printf '%s\n' "$OUT" | sed -n 's/^view=\([0-9]*\) .*/\1/p' | head -1)"
+    echo "probe warehouse_errors: read ${N:-no} rows in the view on 254, printed $(printf '%s\n' "$OUT" | grep -c "$(printf '\t')" || true) result lines"
+    [[ "${N:-}" =~ ^[1-9][0-9]*$ ]] && printf '%s\n' "$OUT" | grep -qx 'done=1' || { echo "FAILED: the warehouse read on 254 was empty or incomplete, so the week was not examined." >&2; exit 1; } ;;
+
   gateway)
     only hours
     HRS="${KV[hours]:-24}"
@@ -748,5 +791,5 @@ REMOTE
     echo "probe schedule: env on=$ON, $RUNS run record(s) shown"
     [ "$ON" = 1 ] || exit 1 ;;
 
-  *) die "'$PROBE' is not a probe (journal, mtrace, media_ask, guests, health, backup_jobs, vzdump_log, node_tasks, ollama_ps, prometheus, guest_unit, schedule, gateway, vault_audit, loki_hosts, loki_top, hippocampus, warehouse)" ;;
+  *) die "'$PROBE' is not a probe (journal, mtrace, media_ask, guests, health, backup_jobs, vzdump_log, node_tasks, ollama_ps, prometheus, guest_unit, schedule, gateway, vault_audit, loki_hosts, loki_top, hippocampus, warehouse, warehouse_errors)" ;;
 esac

@@ -5,7 +5,7 @@
 #   scripts/lab-action.sh lab_updates   # scripts/lab-updates.sh
 #   scripts/lab-action.sh playbook_check <playbook.yml>   # scripts/lab-playbook.sh check
 #   scripts/lab-action.sh playbook_apply <playbook.yml>   # only in the lab-write job
-#   scripts/lab-action.sh lab_probe <journal|mtrace|media_ask|guests|health|backup_jobs|vzdump_log|node_tasks|ollama_ps|prometheus|guest_unit|schedule|gateway|vault_audit|loki_hosts|loki_top|hippocampus> "<key=value ...>"   # read-only, on 237
+#   scripts/lab-action.sh lab_probe <journal|mtrace|media_ask|guests|health|backup_jobs|vzdump_log|node_tasks|ollama_ps|prometheus|guest_unit|schedule|gateway|vault_audit|loki_hosts|loki_top|hippocampus|warehouse|warehouse_errors> "<key=value ...>"   # read-only, on 237
 #   scripts/lab-action.sh villain_strike <joker|thanos|bane|ultron> ["seed=N"]   # check in the run job, strike in the lab-write job
 #   scripts/lab-action.sh guest_bounce 222                          # check in the run job, bounce in the lab-write job
 #   scripts/lab-action.sh villain_undo <joker|thanos|bane|ultron>                # check in the run job, undo in the lab-write job
