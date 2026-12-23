@@ -101,30 +101,40 @@
 - name: Restart what changed before the check
   ansible.builtin.meta: flush_handlers
 
-# A daemon that cannot load its code exits or loops. Read it after it has had time to fail.
-- name: Wait for the Dagster daemon to settle
-  ansible.builtin.pause:
-    seconds: 20
-
+# A daemon that cannot load its code exits or loops. Count restarts across one RestartSec, so an old
+# restart does not fail a later deploy.
 # The systemd module reports no restart count, and a looping daemon reads active between restarts.
-- name: Read the Dagster daemon state  # noqa: command-instead-of-module
-  ansible.builtin.command: systemctl show medulla-dagster --property=ActiveState,NRestarts --value
-  register: medulla_dagster_state
+- name: Read the Dagster restart count  # noqa: command-instead-of-module
+  ansible.builtin.command: systemctl show medulla-dagster --property=NRestarts --value
+  register: medulla_dagster_before
   changed_when: false
 
-- name: Require a running daemon that has not restarted
+- name: Wait longer than the restart delay
+  ansible.builtin.pause:
+    seconds: 45
+
+- name: Read the Dagster restart count again  # noqa: command-instead-of-module
+  ansible.builtin.command: systemctl show medulla-dagster --property=NRestarts --value
+  register: medulla_dagster_after
+  changed_when: false
+
+- name: Read whether the daemon is active  # noqa: command-instead-of-module
+  ansible.builtin.command: systemctl show medulla-dagster --property=ActiveState --value
+  register: medulla_dagster_active
+  changed_when: false
+
+- name: Require a running daemon that did not restart
   ansible.builtin.assert:
     that:
-      - "'active' in medulla_dagster_state.stdout_lines"
-      - "'0' in medulla_dagster_state.stdout_lines"
-    fail_msg: "medulla-dagster is not steady: {{ medulla_dagster_state.stdout_lines }}. Read journalctl -u medulla-dagster on the host."
+      - medulla_dagster_active.stdout == 'active'
+      - medulla_dagster_before.stdout == medulla_dagster_after.stdout
+    fail_msg: "medulla-dagster is not steady: {{ medulla_dagster_active.stdout }}, restarts {{ medulla_dagster_before.stdout }} then {{ medulla_dagster_after.stdout }}. Read journalctl -u medulla-dagster on the host."
 
+# LXC 254 has no sudo, so runuser drops to the service user.
 - name: Load the Dagster definitions as the service user
   ansible.builtin.command:
-    cmd: "{{ medulla_venv }}/bin/dagster schedule list -m medulla_dagster"
+    cmd: "runuser -u {{ medulla_user }} -- {{ medulla_venv }}/bin/dagster schedule list -m medulla_dagster"
     chdir: "{{ medulla_analytics_home }}/dagster"
-  become: true
-  become_user: "{{ medulla_user }}"
   environment:
     DAGSTER_HOME: "{{ medulla_dagster_home }}"
     PYTHONDONTWRITEBYTECODE: "1"
