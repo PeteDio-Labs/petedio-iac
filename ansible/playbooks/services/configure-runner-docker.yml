@@ -25,7 +25,7 @@
 # Inventory: the `runner` group → 192.168.50.232, root over the TF-installed key.
 
 - name: Install Docker on the GitHub Actions runner (LXC 232)
-  hosts: runner
+  hosts: "{{ runner_hosts | default('runner') }}"
   become: true
 
   vars:

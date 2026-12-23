@@ -72,6 +72,8 @@ locals {
     # Lab Villains decoys (PET-954) join through pool_decoy_members below.
   } : {}
 
+  pool_ci_worker_members = var.manage_resource_pool ? { for k, m in module.ci_worker : k => m.vm_id } : {}
+
   pool_decoy_members = var.manage_resource_pool ? merge({ for m in module.decoy_gw : "decoy_gw" => m.vm_id }, { for k, m in module.decoy : "decoy_${k}" => m.vm_id }) : {}
 
   # LXCs that exist on the cluster but have NO Terraform module here, so there is
@@ -103,7 +105,7 @@ locals {
 # proxmox_pool_membership (NOT the deprecated _virtual_environment_ alias). `type` is
 # read-only — the provider infers lxc vs qemu from the vm_id — so only pool_id + vm_id are set.
 resource "proxmox_pool_membership" "lxc" {
-  for_each = merge(local.pool_lxc_members, local.pool_decoy_members, local.pool_unmanaged_members)
+  for_each = merge(local.pool_lxc_members, local.pool_ci_worker_members, local.pool_decoy_members, local.pool_unmanaged_members)
 
   pool_id = proxmox_virtual_environment_pool.homelab[0].pool_id
   vm_id   = each.value

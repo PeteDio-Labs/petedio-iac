@@ -1,0 +1,38 @@
+---
+# services/configure-ci-workers.yml — converge and register the bulk CI runners (PET-692).
+# scripts/runner-fleet.ts runs it and passes `ci_worker_names` and the registration token.
+# The hosts exist only for this run, so `count: 0` leaves no dead inventory entry.
+- name: Add the counted workers to this run
+  hosts: localhost
+  gather_facts: false
+  connection: local
+  become: false
+  tasks:
+    - name: Require a list of workers
+      ansible.builtin.assert:
+        that: ci_worker_names | default([]) | length > 0
+        fail_msg: Pass ci_worker_names. Run scripts/runner-fleet.ts instead of this play.
+
+    - name: Add each worker
+      ansible.builtin.add_host:
+        name: "{{ item }}"
+        groups: ci_worker
+        ansible_host: "192.168.50.{{ item | regex_replace('^ci-worker-', '') }}"
+        ansible_user: root
+        ansible_ssh_private_key_file: ~/.ssh/id_ed25519_ansible
+      loop: "{{ ci_worker_names }}"
+      changed_when: false
+
+- name: Wait for the workers to answer after their restart
+  hosts: ci_worker
+  gather_facts: false
+  become: false
+  tasks:
+    - name: Wait for SSH
+      ansible.builtin.wait_for_connection:
+        timeout: 120
+
+- name: Provision and register the workers
+  import_playbook: configure-runner.yml
+  vars:
+    runner_hosts: ci_worker
