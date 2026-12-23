@@ -82,3 +82,5 @@ access/ssh-ca-barrier-225.yml
 access/configure-lab-read.yml
 # The runners' disk report and daily prune (PET-1117). Each check_mode: false task only reads.
 services/prune-runners.yml
+# HashiCorp's apt key and source on the vault and runner guests (PET-893). Its tasks are get_url, copy, file and apt, which check mode runs.
+base/configure-hashicorp-apt.yml
