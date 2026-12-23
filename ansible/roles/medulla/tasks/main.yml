@@ -86,6 +86,24 @@
     state: started
     daemon_reload: true
 
+# dbt and the Dagster schedule (PET-1204, PET-1205). A deploy with no source says so and changes nothing here.
+- name: Read whether the analytics source is mounted
+  ansible.builtin.stat:
+    path: "{{ medulla_analytics_src }}/dagster/requirements.lock"
+  register: medulla_analytics_lock
+  delegate_to: localhost
+  become: false
+  when: medulla_analytics_src | length > 0
+
+- name: Deploy dbt and Dagster
+  when: medulla_analytics_lock.stat.exists | default(false)
+  ansible.builtin.include_tasks: analytics.yml
+
+- name: Say that dbt and Dagster were not deployed
+  when: not (medulla_analytics_lock.stat.exists | default(false))
+  ansible.builtin.debug:
+    msg: "NOT EXAMINED: no dagster/requirements.lock beside the binary source, so dbt and Dagster were left as they are."
+
 # Anything that handles a secret goes above this line with `no_log: true`, and never on argv.
 
 - name: Run handlers before the health check
