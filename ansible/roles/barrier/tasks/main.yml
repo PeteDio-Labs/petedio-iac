@@ -1,6 +1,6 @@
 ---
 # barrier role. Scaffolded by scripts/new-service.py. Barrier is the read-only door for an agent's key
-# (PET-1280). It listens on 127.0.0.1, and `tailscale serve` is the only way in from outside the host.
+# (PET-1280). It listens on 127.0.0.1, and every request needs the key.
 
 - name: Create the barrier group
   ansible.builtin.group:
@@ -127,9 +127,47 @@
   ansible.builtin.debug:
     msg: "muse reaches {{ barrier_listed.json.tools | length }} tools through services {{ barrier_listed.json.services | join(', ') }}"
 
+# The list above never contacts a backend. One real read proves tracerr's token and allowlist.
+- name: Read the download queue through Barrier
+  ansible.builtin.uri:
+    url: "http://127.0.0.1:{{ barrier_port }}/api/tool/list_queue"
+    method: POST
+    headers:
+      Authorization: "Bearer {{ barrier_muse_token }}"
+    body_format: json
+    body: {}
+  register: barrier_queue
+  no_log: true
+  check_mode: false  # lab-action: read-only
+  failed_when: false
+  when: "'media' in barrier_listed.json.services"
+
+- name: Require that the media read worked
+  ansible.builtin.assert:
+    that: barrier_queue.status == 200
+    fail_msg: >-
+      Barrier cannot read tracerr (HTTP {{ barrier_queue.status | default('none') }}). Redeploy tracerr so it
+      accepts caller barrier from this host: docs/runbooks/barrier.md, step 4.
+    quiet: true
+  when: barrier_queue is not skipped
+
 # --------------------------------------------------------------------------- the tailnet
+# Userspace tailscaled also forwards any tailnet connection to the same port on 127.0.0.1, so port
+# 3021 and sshd answer on the tailnet address too, as far as the tailnet policy allows.
 # Userspace networking needs no /dev/net/tun in the container, so it needs no passthrough and no
 # restart. Joining the tailnet is Pedro's step (docs/runbooks/barrier.md): no auth key is stored.
+# Written before the package, so the first start is already in userspace mode. apt keeps this file.
+- name: Run tailscaled with userspace networking
+  ansible.builtin.copy:
+    content: |
+      PORT="41641"
+      FLAGS="--tun=userspace-networking"
+    dest: /etc/default/tailscaled
+    owner: root
+    group: root
+    mode: "0644"
+  notify: Restart tailscaled
+
 - name: Trust the Tailscale apt key
   ansible.builtin.get_url:
     url: https://pkgs.tailscale.com/stable/debian/trixie.noarmor.gpg
@@ -152,17 +190,6 @@
     name: tailscale
     state: present
     update_cache: true
-
-- name: Run tailscaled with userspace networking
-  ansible.builtin.copy:
-    content: |
-      PORT="41641"
-      FLAGS="--tun=userspace-networking"
-    dest: /etc/default/tailscaled
-    owner: root
-    group: root
-    mode: "0644"
-  notify: Restart tailscaled
 
 - name: Enable and start tailscaled
   ansible.builtin.systemd:

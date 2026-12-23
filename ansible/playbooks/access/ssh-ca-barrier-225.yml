@@ -7,9 +7,9 @@
 # WHY NOT roles/ssh-ca. That role connects to the guest over SSH, and barrier-225 trusts no CA
 # yet, so only the shared kv/iac/lxc-ssh key opens it. This play reaches the guest the way the
 # lab-runner certificate already reaches pve03: it logs in to the node as root and runs
-# `pct exec 253`. It writes the same three files roles/ssh-ca writes, with the same content, so a
+# `pct exec 225`. It writes the same three files roles/ssh-ca writes, with the same content, so a
 # later run of access/configure-ssh-ca.yml (ssh_ca_targets=barrier-225) finds nothing to change except
-# what host_vars/barrier-225.yml adds. After this play, the Claude-home deploy job signs a
+# what host_vars/barrier-225.yml adds. After this play, Barrier's deploy job signs a
 # `deploy-barrier` certificate and connects to the guest directly.
 #
 # WHAT IT CHANGES on barrier-225: /etc/ssh/trusted-user-ca-keys.pem, /etc/ssh/auth_principals/root

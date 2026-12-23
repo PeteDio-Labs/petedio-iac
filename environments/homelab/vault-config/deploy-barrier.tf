@@ -36,6 +36,7 @@ resource "vault_jwt_auth_backend_role" "deploy_barrier" {
   role_name         = "deploy-barrier"
   role_type         = "jwt"
   user_claim        = "actor"
+  claim_mappings    = local.github_run_claims
   bound_audiences   = [var.github_oidc_audience]
   bound_claims_type = "string"
   bound_claims = {
