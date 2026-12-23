@@ -36,13 +36,14 @@ on:
           - dashboard
           - portfolio
           - authentik
+          - collector
       attach_domain:
         description: "Dashboard only. Phase 2: attach dash.failover.pdlab.dev, after the NS delegation is merged."
         required: false
         type: boolean
         default: false
       first_apply:
-        description: "Authentik only. The root has no state yet, so a plan that reads 0 resources is expected."
+        description: "Authentik and collector only. The root has no state yet, so a plan that reads 0 resources is expected."
         required: false
         type: boolean
         default: false
