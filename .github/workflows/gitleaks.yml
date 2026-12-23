@@ -40,7 +40,9 @@ env:
 
 jobs:
   scan:
-    runs-on: ubuntu-latest
+    # `vars` is the caller's. A private repo that sets CI_RUNNER scans on the lab runners, which
+    # cost no GitHub minutes. A repo without it, and this public one, stays on GitHub (PET-692).
+    runs-on: ${{ fromJSON(vars.CI_RUNNER || '["ubuntu-latest"]') }}
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
