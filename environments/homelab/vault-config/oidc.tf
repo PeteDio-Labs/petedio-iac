@@ -30,7 +30,13 @@ resource "vault_jwt_auth_backend_role" "pedro_oidc" {
 
   user_claim   = "email"
   bound_claims = { email = "pedelgadillo@gmail.com" }
-  oidc_scopes  = ["openid", "email", "profile"]
+
+  # The id_token must be issued for Vault's own Authentik client (PET-1015). The value is the
+  # public client ID of the "vault" application, as Vault's auth_url endpoint returns it. If that
+  # application is recreated, run scripts/seed-vault-oidc.sh and change this line in the same step,
+  # or every Authentik sign-in fails. The root token and the break-glass login are unaffected.
+  bound_audiences = ["u6nzk6slL0FU2oZZZAI4KEAt9uDCf6cJ5Q8Imk3D"]
+  oidc_scopes     = ["openid", "email", "profile"]
 
   allowed_redirect_uris = [
     "https://192.168.50.223:8200/ui/vault/auth/oidc/oidc/callback",
