@@ -1,0 +1,52 @@
+---
+- name: Install nginx
+  ansible.builtin.apt:
+    name: nginx
+    state: present
+    update_cache: true
+    cache_valid_time: 3600
+
+# The stock site listens on :80 and serves nothing here.
+- name: Remove the stock nginx site
+  ansible.builtin.file:
+    path: /etc/nginx/sites-enabled/default
+    state: absent
+  notify: Reload nginx
+
+- name: Create the token directory
+  ansible.builtin.file:
+    path: "{{ ollama_proxy_token_map | dirname }}"
+    state: directory
+    owner: root
+    group: root
+    mode: "0700"
+
+# force: false, so a run never replaces the token the seed script wrote.
+- name: Create an empty token map, which refuses every request
+  ansible.builtin.copy:
+    content: "# scripts/seed-ollama-proxy.sh writes this file (PET-965).\n"
+    dest: "{{ ollama_proxy_token_map }}"
+    owner: root
+    group: root
+    mode: "0600"
+    force: false
+
+- name: Install the proxy site
+  ansible.builtin.template:
+    src: ollama-proxy.conf.j2
+    dest: /etc/nginx/conf.d/ollama-proxy.conf
+    owner: root
+    group: root
+    mode: "0644"
+  notify: Reload nginx
+
+- name: Check the nginx configuration
+  ansible.builtin.command: nginx -t
+  changed_when: false
+
+- name: Enable and start nginx
+  ansible.builtin.systemd_service:
+    name: nginx
+    enabled: true
+    state: started
+  when: not ansible_check_mode

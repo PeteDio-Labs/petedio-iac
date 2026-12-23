@@ -1,0 +1,9 @@
+---
+# A bearer-token door in front of the Ollama lanes on CT 246 (PET-965). Ollama has no login of its own.
+# It is additive: the lanes keep :11434 and :11435 until every consumer has moved.
+ollama_proxy_lanes:
+  - {listen: 11444, upstream: 11434}
+  - {listen: 11445, upstream: 11435}
+# The accepted tokens. This role only creates it empty, which refuses every request.
+# scripts/seed-ollama-proxy.sh writes the token, so no playbook and no runner holds it.
+ollama_proxy_token_map: /etc/ollama-proxy/token.map

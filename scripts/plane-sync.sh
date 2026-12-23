@@ -63,6 +63,8 @@ done
 
 # The key goes to curl in a file, so it never shows in a process listing.
 HEADERS=$(mktemp) || { warn "mktemp failed — $ITEM_KEY left as-is"; exit 0; }
+LOOKUP_BODY=""
+trap 'rm -f "$LOOKUP_BODY" "$HEADERS"' EXIT
 printf 'X-API-Key: %s\n' "$PLANE_API_KEY" >"$HEADERS"
 CURL=(curl -sS --max-time 15 -H "@$HEADERS" -H "Content-Type: application/json")
 
@@ -85,7 +87,6 @@ esac
 # used; an item from another project is warned about and left alone.
 LOOKUP_URL="${PLANE_BASE_URL%/}/api/v1/workspaces/${PLANE_WORKSPACE}/work-items/${ITEM_KEY}/"
 LOOKUP_BODY=$(mktemp) || { warn "mktemp failed — $ITEM_KEY left as-is"; exit 0; }
-trap 'rm -f "$LOOKUP_BODY" "$HEADERS"' EXIT
 
 LOOKUP_CODE=$("${CURL[@]}" -o "$LOOKUP_BODY" -w '%{http_code}' "$LOOKUP_URL" 2>/dev/null)
 LOOKUP_RC=$?
