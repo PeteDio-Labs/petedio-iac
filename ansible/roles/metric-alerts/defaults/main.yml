@@ -306,6 +306,23 @@ metric_alerts_rules:
     expr: 'up{job="blackbox"} == 0 or absent(probe_success{job="blackbox"})'
     for_runs: 2
 
+  # Log error rate (PET-958). `source: loki` runs the expr as a LogQL metric query against the Loki on this
+  # host. The volume read on 2026-12-23 was 147 `error` lines in 24 h across all hosts (pve02 the most, 50),
+  # so 100 lines from one host in an hour is far outside a quiet day. Digest only until the noise is known.
+  - name: log-errors-high
+    source: loki
+    summary: "A host has logged over 100 error lines in an hour. Read them with query_logs"
+    expr: 'sum by (host) (count_over_time({job=~".+", level=~"emerg|alert|crit|err|error"}[1h])) > 100'
+    for_runs: 2
+  # Without this, a Loki with no shippers reads green: no lines, no offenders.
+  # Digest, not page: a gap in logs is missing data, and Pedro is paged only when he must act.
+  - name: logs-unread
+    source: loki
+    backup_hold: true
+    summary: "Loki has received no log line from any host in 30 minutes, so log-errors-high reads green over nothing"
+    expr: 'absent_over_time({job=~".+"}[30m])'
+    for_runs: 3
+
 # Absent by default. The deploy script passes them from kv/services/lab-watchdog, fields
 # discord_bot_token and discord_dm_channel_id. A run without both leaves the file on the host as
 # it is, and the timer stays off.

@@ -123,13 +123,13 @@ vault token lookup >/dev/null 2>&1 || die "Vault rejected the token, or $VAULT_A
 
 step "Checking this App id against the other Apps"
 # A failed read dies with that fact. A sealed Vault must never read as "no conflict found".
-# Vault's "No value found" is the one failure that means absent: kv/services/claude-ops-github
+# Vault's "No value found" and "No data found" (a soft-deleted path) are the failures that mean absent: kv/services/claude-ops-github
 # was unseeded on 2026-10-01, and an App with no key in Vault cannot be this one.
 for entry in "${OTHER_APPS[@]}"; do
   path="${entry%%|*}" owner="${entry#*|}"
   if ! other_id="$(vault kv get -field=app_id "$path" 2>&1)"; then
     case "$other_id" in
-      "No value found at "*) echo "  $path is not seeded ($owner), so it cannot conflict."; continue ;;
+      "No value found at "*|"No data found at "*) echo "  $path is not seeded ($owner), so it cannot conflict."; continue ;;
     esac
     die "Could not read $path to compare its app_id. Vault said:
   $other_id
