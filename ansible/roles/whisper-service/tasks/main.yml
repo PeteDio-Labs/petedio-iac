@@ -56,6 +56,14 @@
     mode: "0644"
   notify: Restart whisper
 
+- name: Install the transcription self-test
+  ansible.builtin.copy:
+    src: selftest.py
+    dest: "{{ whisper_home }}/selftest.py"
+    owner: root
+    group: "{{ whisper_group }}"
+    mode: "0644"
+
 - name: Install the environment file
   ansible.builtin.template:
     src: whisper.env.j2
@@ -125,4 +133,25 @@
       - whisper_health.json[item] | default(false) | bool
     fail_msg: "whisper /health flag {{ item }} is not true: {{ whisper_health.json | default({}) }}"
   loop: "{{ whisper_health_flags }}"
+  when: not ansible_check_mode
+
+- name: Transcribe a sample, so a model that loads and cannot transcribe fails the play
+  ansible.builtin.command:
+    argv:
+      - runuser
+      - -u
+      - "{{ whisper_user }}"
+      - --
+      - "{{ whisper_home }}/venv/bin/python"
+      - "{{ whisper_home }}/selftest.py"
+      - "{{ whisper_model }}"
+      - "{{ whisper_device }}"
+      - "{{ whisper_compute_type }}"
+      - "{{ whisper_home }}/models"
+    chdir: "{{ whisper_home }}"
+  environment:
+    HF_HOME: "{{ whisper_home }}/models"
+  register: whisper_selftest
+  changed_when: false
+  failed_when: whisper_selftest.rc != 0 or 'selftest: transcribed' not in whisper_selftest.stdout
   when: not ansible_check_mode
