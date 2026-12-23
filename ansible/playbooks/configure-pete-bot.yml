@@ -208,6 +208,8 @@
     lab_agent_skill_brief: "on"
     # off or on. on serves the scene skill (reflex#304, PET-1137). Off until a `replay` run passes on main and a caller exists.
     lab_agent_skill_scene: "off"
+    # off or on. on opens the render queue for the worker on Pete-AI (PET-1174). Off until the worker pulls from it.
+    lab_agent_render: "off"
     # off or on. on writes the overnight log digest note at 08:30 UTC (reflex#247, PET-1151, CHG-0004). Claude reviewed
     # Qwen's reading of real Loki samples on 2026-12-21. To turn it off, set it to off and redeploy pete-bot.
     lab_agent_log_digest: "on"
