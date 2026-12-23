@@ -315,9 +315,9 @@ metric_alerts_rules:
     expr: 'sum by (host) (count_over_time({job=~".+", level=~"emerg|alert|crit|err|error"}[1h])) > 100'
     for_runs: 2
   # Without this, a Loki with no shippers reads green: no lines, no offenders.
+  # Digest, not page: a gap in logs is missing data, and Pedro is paged only when he must act.
   - name: logs-unread
     source: loki
-    severity: page
     backup_hold: true
     summary: "Loki has received no log line from any host in 30 minutes, so log-errors-high reads green over nothing"
     expr: 'absent_over_time({job=~".+"}[30m])'
