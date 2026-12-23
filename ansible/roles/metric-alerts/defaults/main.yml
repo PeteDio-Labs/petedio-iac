@@ -9,10 +9,10 @@
 # Discord bot API. It shares fate with the metrics host, which lab-watchdog does not watch: the
 # script posts when the store itself stops answering.
 
-# backup_hold: true keeps a page back while the pve03 backup job runs (02:40-03:40 ET, guests stop). The
+# backup_hold: true keeps a page back while the pve03 backup job runs (07:40-08:40 UTC, guests stop). The
 # run after the window pages if the series still fires.
 # severity (default digest): page = its own DM now; digest = one DM per run, held in the quiet window
-# (02:30-03:30 ET, the backup window); log = the Loki event only. A series that resolved under six
+# (07:30-08:45 UTC, the backup window); log = the Loki event only. A series that resolved under six
 # hours ago does not notify again when it fires. See the "Alert digest" mock, option B (PET digest).
 metric_alerts_interval: "5min"
 

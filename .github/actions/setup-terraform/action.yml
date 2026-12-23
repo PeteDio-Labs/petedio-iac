@@ -1,0 +1,45 @@
+# The pinned terraform for a self-hosted job. ansible/roles/runner-terraform installs it on the
+# runners, checked against its sha256, so a job does not download it each time. Two plan jobs
+# failed on that download on 2026-12-23 (PET-724). A runner without the binary downloads it as
+# before and says so in a warning.
+#
+# Check out the repository before you call this.
+name: setup-terraform
+description: Use the runner's pinned terraform, or download it when the runner has none.
+
+inputs:
+  terraform_version:
+    description: "Exact version, such as 1.16.3"
+    required: true
+
+runs:
+  using: composite
+  steps:
+    - name: Look for the runner's terraform
+      id: local
+      shell: bash
+      env:
+        WANT: ${{ inputs.terraform_version }}
+        CHECKPOINT_DISABLE: "1"
+      run: |
+        dir="/opt/runner-tools/terraform-$WANT"
+        have=""
+        # Root must own the binary, so the runner user cannot replace it.
+        if [ -x "$dir/terraform" ] && [ "$(stat -c %u "$dir/terraform")" = 0 ]; then
+          have=$("$dir/terraform" version -json | python3 -c 'import json,sys; print(json.load(sys.stdin)["terraform_version"])') || have=""
+        fi
+        if [ "$have" = "$WANT" ]; then
+          echo "$dir" >> "$GITHUB_PATH"
+          echo "found=true" >> "$GITHUB_OUTPUT"
+          echo "terraform $have from $dir"
+        else
+          echo "found=false" >> "$GITHUB_OUTPUT"
+          echo "::warning::no root-owned terraform $WANT in $dir, so this job downloads it. Run ansible/playbooks/services/configure-runner-terraform.yml."
+        fi
+
+    - name: Download terraform
+      if: steps.local.outputs.found != 'true'
+      uses: hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e # v4.0.1
+      with:
+        terraform_version: ${{ inputs.terraform_version }}
+        terraform_wrapper: false
