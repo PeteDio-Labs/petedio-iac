@@ -1,0 +1,11 @@
+---
+- name: Restart barrier
+  ansible.builtin.systemd:
+    name: barrier
+    state: restarted
+    daemon_reload: true
+
+- name: Restart tailscaled
+  ansible.builtin.systemd:
+    name: tailscaled
+    state: restarted

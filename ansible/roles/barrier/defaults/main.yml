@@ -1,0 +1,19 @@
+---
+# barrier role defaults. Scaffolded by scripts/new-service.py.
+barrier_user: barrier
+barrier_group: barrier
+barrier_home: /opt/barrier
+barrier_port: 3021
+
+# The unit starts this command. reflex builds it (`bun run build:barrier-binary`).
+barrier_exec_start: /opt/barrier/barrier
+
+# The deploy workflow passes the compiled binary's path here. Empty means the binary is already in place.
+barrier_binary_src: ""
+
+# Where Barrier reads media. The nftables allowlist on 237 names this host (configure-media-dash.yml).
+barrier_mtrace_url: http://192.168.50.237:8237
+
+# The three secrets come from kv/services/barrier, which scripts/seed-barrier.sh writes. No default
+# on purpose: a deploy without them stops. barrier_grants is the permission list, as JSON.
+#   barrier_muse_token, barrier_mtrace_token, barrier_grants
