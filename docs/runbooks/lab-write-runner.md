@@ -81,3 +81,18 @@ the box that holds the apply token, so treat a change to that list as a trust-bo
 A green canary means an unlisted job ran on this box. Do not approve a gated apply. Run the play
 again, read its proof tasks, and run the canary again. If a job you cannot account for ran here,
 rebuild the container: destroy and recreate it through Terraform, then start at step 2.
+
+## Terraform on the runners
+
+`ansible/roles/runner-terraform` installs the pinned terraform in `/opt/runner-tools` on
+runner-232, runner-233 and runner-write-250. `.github/actions/setup-terraform` uses that binary.
+A runner without it downloads the release in the job and logs a warning.
+
+To install or update it, run this from the Mac, in `ansible/`:
+
+```bash
+ansible-playbook playbooks/services/configure-runner-terraform.yml
+```
+
+To change the version, change `runner_terraform_version` and `runner_terraform_sha256` in the
+role, and `terraform_version` in the workflows.
