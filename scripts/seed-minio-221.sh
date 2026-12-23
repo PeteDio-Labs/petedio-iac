@@ -73,8 +73,6 @@ if { [ -z "$MROOT_U" ] || [ -z "$MROOT_P" ]; } && [ -f "$MINIO_CREDS_FILE" ]; th
   [ -n "$MROOT_U" ] || MROOT_U="$(cred ROOT_USER)"
   [ -n "$MROOT_P" ] || MROOT_P="$(cred ROOT_PASSWORD)"
 fi
-. "$SCRIPT_DIR/minio-root-vault.sh"
-minio_root_from_vault
 [ -n "$MROOT_U" ] && [ -n "$MROOT_P" ] \
   || die "no MinIO root credential. Export MINIO_ROOT_USER and MINIO_ROOT_PASSWORD, or write them to $MINIO_CREDS_FILE."
 MCCFG="$(mktemp -d)"; trap 'rm -rf "$MCCFG"' EXIT

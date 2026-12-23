@@ -157,7 +157,6 @@ jobs:
           python3 scripts/test-pr-touch.py
           python3 scripts/test-lab-events-sender.py
           python3 scripts/test-vault-release-watch.py
-          scripts/test-move-minio-221-secret.sh
           scripts/test-flags-tfvars.sh
           scripts/test-lab-repo-vars.sh
           scripts/test-lab-loki-top.sh
