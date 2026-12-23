@@ -21,6 +21,10 @@ services/configure-warehouse.yml warehouse
 ollama/configure-gpu-metrics-246.yml ollama
 ollama/configure-whisper-246.yml ollama
 ollama/configure-ollama-246.yml ollama
+ollama/configure-ollama-252.yml ollama_pve03
+ollama/configure-ollama-proxy-246.yml ollama
 services/prune-runners.yml runner
 base/configure-hashicorp-apt.yml vault:runner
 services/configure-barrier.yml barrier
+# Every guest group but staging, which powers itself off and would refuse the whole run (PET-1052).
+observability/collect-cve-inventory.yml authentik:barrier:claude:code_ide:codex:decoy_gw:hippocampus:media_dash:media_log_only:media_read:media_remote_logs:metrics:minio:minio_data:n8n:ollama:ollama_pve03:plane:postgres:runner:runner_write:vault:warehouse

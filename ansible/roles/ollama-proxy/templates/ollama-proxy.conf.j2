@@ -1,0 +1,31 @@
+# Managed by Ansible (roles/ollama-proxy, PET-965).
+# A request passes only with a bearer token that the map lists. An empty map refuses all.
+# `Bearer ` plus 64 hex characters is too long for the default bucket, and nginx then refuses to load.
+map_hash_bucket_size 128;
+map $http_authorization $ollama_proxy_ok {
+    default 0;
+    include {{ ollama_proxy_token_map }};
+}
+{% for lane in ollama_proxy_lanes %}
+
+server {
+    listen {{ lane.listen }};
+    client_max_body_size 32m;
+
+    location / {
+        if ($ollama_proxy_ok = 0) {
+            return 401;
+        }
+        proxy_pass http://127.0.0.1:{{ lane.upstream }};
+        # Ollama refuses a Host it does not know.
+        proxy_set_header Host 127.0.0.1:{{ lane.upstream }};
+        proxy_set_header Authorization "";
+        proxy_http_version 1.1;
+        proxy_set_header Connection "";
+        # Replies stream, and a model can take minutes to load.
+        proxy_buffering off;
+        proxy_read_timeout 600s;
+        proxy_send_timeout 600s;
+    }
+}
+{% endfor %}

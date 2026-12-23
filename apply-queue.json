@@ -2,6 +2,9 @@
   "queues": [
     { "id": "log-shipping-1", "change": "CHG-0032", "steps": [{ "target": "observability/configure-log-shipping.yml", "pet": "PET-1284" }] },
     { "id": "prune-runners-1", "change": "CHG-0020", "steps": [{ "target": "services/prune-runners.yml", "pet": "PET-1117" }] },
-    { "id": "lab-read-1", "change": "CHG-0030", "steps": [{ "target": "access/configure-lab-read.yml", "pet": "PET-1258" }] }
+    { "id": "lab-read-1", "change": "CHG-0030", "steps": [{ "target": "access/configure-lab-read.yml", "pet": "PET-1258" }] },
+    { "id": "cve-scan-1", "change": "CHG-0019", "steps": [{ "target": "observability/collect-cve-inventory.yml", "pet": "PET-1052" }] },
+    { "id": "ollama-token-1", "change": "CHG-0019", "steps": [{ "target": "ollama/configure-ollama-246.yml", "pet": "PET-965" }, { "target": "ollama/configure-ollama-proxy-246.yml", "pet": "PET-965" }] },
+    { "id": "ollama-252-1", "change": "CHG-0002", "steps": [{ "target": "ollama/configure-ollama-252.yml", "pet": "PET-1085" }] }
   ]
 }

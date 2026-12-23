@@ -1,0 +1,34 @@
+---
+# One villain.start or villain.end event on the Loki stream job=events, so time to detect has a
+# recorded start (PET-959). The caller sets villain_event_kind. A failed push never fails the run:
+# a strike or an undo matters more than its record, so the task says what it could not write.
+- name: Write the villain event to Loki
+  ansible.builtin.uri:
+    url: "{{ villain_loki_url }}/loki/api/v1/push"
+    method: POST
+    body_format: json
+    body:
+      streams:
+        - stream: {job: events, kind: "{{ villain_event_kind }}", source: villain, env: lab}
+          values:
+            - - "{{ '%d000000000' | format(now().timestamp() | int) }}"
+              - "{{ villain_event_line | to_json }}"
+    status_code: 204
+    timeout: 10
+  vars:
+    villain_event_line:
+      kind: "{{ villain_event_kind }}"
+      villain: "{{ villain_name }}"
+      run_id: "{{ villain_run_id }}"
+      victims: "{{ villain_victims | map(attribute='vmid') | map('int') | list }}"
+  delegate_to: localhost
+  run_once: true
+  register: villain_event
+  failed_when: false
+
+- name: Say whether the event was written
+  ansible.builtin.debug:
+    msg: >-
+      {{ villain_event_kind }} {{ 'written to Loki' if villain_event.status | default(0) == 204
+         else 'NOT written to Loki (status ' ~ villain_event.status | default('none') ~ ')' }}.
+  run_once: true

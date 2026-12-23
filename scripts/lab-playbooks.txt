@@ -32,6 +32,9 @@ services/upgrade-authentik.yml
 services/configure-authentik-standby.yml
 proxmox/restart-guests.yml
 proxmox/configure-storage-nodes.yml
+# The package inventory pete-bot's CVE report reads (PET-1052). It reads every reachable host and
+# writes one snapshot file on 237, behind the tap. Every check_mode: false task in it only reads.
+observability/collect-cve-inventory.yml
 # pve02's pools, the auto-clear and the enclosure's USB power setting (PET-914).
 media/configure-media-storage.yml
 # The on-demand staging command on pve03 (staging-power.yml).
@@ -65,6 +68,8 @@ proxmox/configure-pve03-gpu.yml
 # LXC 253 trusts the Vault SSH CA so the hippocampus repo deploy can log in (PET-1152). Installs sshd, writes the CA and one principal.
 access/ssh-ca-hippocampus-253.yml
 ollama/ollama-models.yml
+# nginx with a bearer token in front of the Ollama lanes on 246 (PET-965). It places no credential.
+ollama/configure-ollama-proxy-246.yml
 # Ships each host's journal to Loki (PET-709, PET-1175 adds Pulse). An apply reaches the nodes, media_dash and barrier only (the group in lab-guest-playbooks.txt); each host proves its path with a canary warning.
 observability/configure-log-shipping.yml
 # Masks cups on pve03. Its one command task only reads and is marked.
@@ -77,6 +82,8 @@ ollama/configure-gpu-metrics-246.yml
 # Whisper speech-to-text on CT 246, CPU (PET-1084). It runs after configure-ollama-246.yml opens the port on the allowlist. It places no credential.
 ollama/configure-whisper-246.yml
 ollama/configure-ollama-246.yml
+# The same plays against CT 252 on pve03, the RTX 3050 (PET-1085). It needs nesting on 252 first. It places no credential.
+ollama/configure-ollama-252.yml
 # LXC 254 trusts the Vault SSH CA so medulla's own repo can deploy (PET-1203). Installs sshd, writes the CA and one principal.
 access/ssh-ca-medulla-254.yml
 # LXC 225 trusts the Vault SSH CA so barrier's own repo can deploy (PET-1280). Installs sshd, writes the CA and one principal.
