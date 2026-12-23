@@ -92,3 +92,14 @@ variable "extra_alarm_action_arns" {
   type        = list(string)
   default     = []
 }
+
+variable "collector_instance_id" {
+  description = "EC2 instance id of the standby log collector (environments/collector output instance_id). Empty makes no alarm, so set it after that root is applied."
+  type        = string
+  default     = ""
+
+  validation {
+    condition     = var.collector_instance_id == "" || can(regex("^i-[0-9a-f]{8,17}$", var.collector_instance_id))
+    error_message = "collector_instance_id is empty or an instance id such as i-0123456789abcdef0."
+  }
+}
