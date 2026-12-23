@@ -201,6 +201,9 @@ esac
 
 read_back
 case "$ACTION" in
+  seed|rotate) echo "Set kv/services/barrier's expiry date in secrets/register.yml to 90 days from today." ;;
+esac
+case "$ACTION" in
   seed) echo "Next: redeploy tracerr (scripts/deploy-media-dash.sh), then deploy Barrier." ;;
   *) echo "Next: deploy Barrier again. The change is live only after that." ;;
 esac

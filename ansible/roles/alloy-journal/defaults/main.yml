@@ -15,6 +15,8 @@ alloy_journal_always_units:
   - lab-agent.service
   # The model gateway's audit lines (PET-964) are stdout at info priority, so they ship only from here.
   - llm-gateway.service
+  # Barrier's call log (PET-1284): caller, tool and result on every request. It logs no key and no message text.
+  - barrier.service
   - lab-watchdog.service
   - metric-alerts.service
   - github-runner.service

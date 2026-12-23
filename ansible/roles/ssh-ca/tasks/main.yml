@@ -25,6 +25,9 @@
   delegate_to: localhost
   become: false
   run_once: true
+  # uri skips itself in check mode, so the assert below read an empty result and every check run
+  # failed (PET-1258, run 51289364590). This is a GET of a public key and changes nothing.
+  check_mode: false  # lab-action: read-only
 
 # A sealed Vault answers 503 and fails the task above. An empty or HTML body must fail too, or
 # every host would trust nothing and the play would still read as a success.
@@ -142,6 +145,8 @@
     fail_msg: >-
       {{ inventory_hostname }}: missing principals files for
       {{ ssh_ca_present_files.results | rejectattr('stat.exists') | map(attribute='item.name') | join(', ') }}.
+  # In --check the copy writes nothing, so a user the run would add has no file yet.
+  when: not ansible_check_mode
 
 # The drop-in goes live only with a config sshd accepts. A bad file left in place would stop the
 # next sshd start, including the one after the nightly `mode: stop` backup.
@@ -264,6 +269,8 @@
       - ('trustedusercakeys ' ~ ssh_ca_trusted_keys_path) in ssh_ca_effective.stdout_lines
       - ('authorizedprincipalsfile ' ~ ssh_ca_principals_dir ~ '/%u') in ssh_ca_effective.stdout_lines
     fail_msg: "{{ inventory_hostname }}: sshd -T reports {{ ssh_ca_effective.stdout_lines }}"
+  # In --check the read above is skipped and the drop-in may not exist yet, as in revoke.yml.
+  when: not ansible_check_mode
 
 # This proves the files and the config sshd parses, not that the running daemon holds them: only
 # a certificate login proves that (docs/runbooks/ssh-ca.md, phase 1 step 4).
