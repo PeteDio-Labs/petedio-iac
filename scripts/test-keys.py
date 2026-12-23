@@ -52,6 +52,7 @@ class Fake:
         self.create_bodies: list[dict] = []
         self.refreshes = 0
         self.grants: str | None = None   # kv/services/barrier-grants
+        self.grants_version = 0
         self.grants_code = 200           # 403 before the Vault policy is applied
         self.ivault: dict[str, dict] = {}  # internal keys, kv/callers/internal/<name>
 
@@ -65,9 +66,13 @@ class Fake:
             if self.grants_code != 200:
                 return self.grants_code, {}
             if method == "POST":
-                self.grants = body["data"]["grants"]
-                return 200, {"data": {"version": 1}}
-            return (404, {}) if self.grants is None else (200, {"data": {"data": {"grants": self.grants}}})
+                if body["options"]["cas"] != self.grants_version:
+                    return 400, {}
+                self.grants, self.grants_version = body["data"]["grants"], self.grants_version + 1
+                return 200, {"data": {"version": self.grants_version}}
+            if self.grants is None:
+                return 404, {}
+            return 200, {"data": {"data": {"grants": self.grants}, "metadata": {"version": self.grants_version}}}
         if f"/{keys.INTERNAL_PREFIX}" in path:
             return self.kv_call(self.ivault, method, path, body,
                                 f"{keys.VAULT_MOUNT}/metadata/{keys.INTERNAL_PREFIX}",
@@ -485,7 +490,7 @@ def main() -> int:
     fake.grants_code = 200
     rc, out = run(fake, one, ["plan"], listed.name)
     want = '{"muse":{"media":"read","search":"off"}}'
-    assert rc == 0 and f"plan: set-grants {want}" in out, out
+    assert rc == 0 and f"plan: set-grants 0 {want}" in out, out
     approved = out.rsplit("plan-digest ", 1)[1].strip()
     Path(listed.name).write_text("version: 1\nagents:\n  - name: muse\n    grants: {media: off}\n")
     rc, out = run(fake, one, ["sync", "--expect", approved], listed.name)
@@ -495,10 +500,14 @@ def main() -> int:
     assert rc == 0 and fake.grants == want and "revoked 0" in out, out
     rc, out = run(fake, one, ["plan"], listed.name)
     assert rc == 0 and "already matches" in out and "0 actions" in out, out
+    # An approval made before a later sync no longer applies, even for the same file content.
+    fake.grants, fake.grants_version = '{"muse":{"media":"off"}}', 2
+    rc, out = run(fake, one, ["sync", "--expect", approved], listed.name)
+    assert rc == 1 and fake.grants_version == 2, out
     passed += 1
 
     print(f"test-keys: {passed} of 28 cases passed")
-    return 0 if passed == 27 else 1
+    return 0 if passed == 28 else 1
 
 
 if __name__ == "__main__":

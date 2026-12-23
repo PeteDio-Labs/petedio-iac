@@ -166,6 +166,9 @@ case "$ACTION" in
     ;;
   grant)
     has_data || die "$SECRET_PATH does not exist. Run seed first."
+    if vault kv metadata get kv/services/barrier-grants >/dev/null 2>&1; then
+      die "the permission list is synced from secrets/barrier-grants.yml (PET-1282). Edit that file and run keys.yml sync; grant has no effect."
+    fi
     if [ "$3" != off ]; then
       printf '%s' "$EXISTING" | jq -e --arg f "$(login_field "$2")" '.data.data | has($f)' >/dev/null \
         || die "$2 has no login in $SECRET_PATH yet. Run add-reads first."

@@ -227,6 +227,9 @@ GRANT_SERVICES = ("health", "media", "search", "plane", "journal")
 WRITABLE_SERVICES = ("journal",)
 # Where sync puts the list for Barrier's deploy (PET-1282). It holds levels only, no secret.
 GRANTS_PATH = "services/barrier-grants"
+# The callers Barrier has a key for (ansible/roles/barrier/templates/barrier.env.j2). Barrier refuses
+# to start when the list misses one or names another, so check refuses both.
+BARRIER_CALLERS = ("muse",)
 
 
 def load_grants(path: str) -> dict:
@@ -266,15 +269,16 @@ def grants_to_set(vault: "Vault", agent_names: set[str]) -> str | None:
     want = wanted_grants(agent_names)
     if want is None:
         return None
-    have = vault.read_grants()
+    have, version = vault.read_grants()
     if have is None:
-        print(f"grants: kv/{GRANTS_PATH} refused the read, so the Vault policy for PET-1282 is not applied. "
+        print(f"::warning title=keys::kv/{GRANTS_PATH} refused the read, so the Vault policy for PET-1282 is not applied. "
               "The permission list was not compared and will not be written.")
         return None
     if have == want:
         print(f"grants: kv/{GRANTS_PATH} already matches barrier-grants.yml")
         return None
-    return want
+    # The version Vault holds is part of the action, so an approval of an older state no longer applies.
+    return f"{version} {want}"
 
 
 def validate_grants(data: dict, agent_names: set[str]) -> tuple[list[str], int]:
@@ -308,6 +312,8 @@ def validate_grants(data: dict, agent_names: set[str]) -> tuple[list[str], int]:
                 problems.append(f"barrier grants: {n} names no such service: {service!r}")
             elif level not in ("off", "read") and not (level == "write" and service in WRITABLE_SERVICES):
                 problems.append(f"barrier grants: {n}.{service} cannot be {level!r}")
+    for n in sorted(seen ^ set(BARRIER_CALLERS)):
+        problems.append(f"barrier grants: {n} " + ("has no Barrier key" if n in seen else "is missing"))
     return problems, count
 
 
@@ -471,19 +477,22 @@ class Vault:
         if code not in (200, 204):
             raise Fail(f"Vault delete for {name} returned {code}")
 
-    def read_grants(self) -> str | None:
-        """The synced permission list, "" when none exists, None when the token may not read the path."""
+    def read_grants(self) -> tuple[str | None, int]:
+        """(list, KV version). The list is "" when none exists and None when the token may not read."""
         code, j = self._call("GET", f"{VAULT_MOUNT}/data/{GRANTS_PATH}")
         if code == 403:
-            return None
+            return None, 0
         if code == 404:
-            return ""
+            # A deleted version also answers 404, with the version that cas must name.
+            return "", int(((j.get("data") or {}).get("metadata") or {}).get("version", 0))
         if code != 200:
             raise Fail(f"Vault read of kv/{GRANTS_PATH} returned {code}")
-        return str(j.get("data", {}).get("data", {}).get("grants", ""))
+        data = j.get("data", {})
+        return str(data.get("data", {}).get("grants", "")), int(data.get("metadata", {}).get("version", 0))
 
-    def write_grants(self, grants: str) -> int:
-        code, j = self._call("POST", f"{VAULT_MOUNT}/data/{GRANTS_PATH}", {"data": {"grants": grants}})
+    def write_grants(self, grants: str, cas: int) -> int:
+        code, j = self._call("POST", f"{VAULT_MOUNT}/data/{GRANTS_PATH}",
+                             {"options": {"cas": cas}, "data": {"grants": grants}})
         if code not in (200, 204):
             raise Fail(f"Vault write of kv/{GRANTS_PATH} returned {code}")
         return j.get("data", {}).get("version", 0)
@@ -839,8 +848,9 @@ def cmd_sync(expect: str) -> int:
     for a in actions:
         verb, name = a.split(" ", 1)
         if verb == "set-grants":
-            version = vault.write_grants(name)
-            print(f"audit: set Barrier grants {name} {_who()} Vault version {version}")
+            cas, listed = name.split(" ", 1)
+            version = vault.write_grants(listed, int(cas))
+            print(f"audit: set Barrier grants {listed} {_who()} Vault version {version}")
             print("sync: deploy Barrier to apply the permission list (reflex deploy.yml with barrier set)")
         elif verb == "create-internal":
             try:

@@ -80,13 +80,13 @@ After the first deploy, record the host in `vault/Hosts/hosts-inventory.md` and 
 
 `secrets/barrier-grants.yml` is what each agent may do. `keys.yml action=sync` writes it to `kv/services/barrier-grants` after your tap (PET-1282). Barrier reads it at deploy, so deploy after a sync. The plan shows the whole list as a `set-grants` line.
 
-Until the first sync writes that path, Barrier uses the `grants` field in `kv/services/barrier`, which `scripts/seed-barrier.sh grant` sets. After the first sync, `grant` has no effect.
+Until the first sync writes that path, Barrier uses the `grants` field in `kv/services/barrier`, which `scripts/seed-barrier.sh grant` sets. After the first sync, `grant` refuses, and the `grants` field that `show` prints is not the live list.
 
 Steps to turn it on, once, in order:
 
 | Step | What | Who |
 |---|---|---|
-| 1 | Apply `environments/homelab/vault-config` with `scripts/apply-vault-config.sh`. It changes `keys-list`, `keys-sync` and `deploy-barrier`. | Pedro, or the Mac |
+| 1 | Right after the merge, run `vault-config-protected-apply.yml` and approve it. It changes `keys-list`, `keys-sync` and `deploy-barrier`. Until then, the other Vault apply path refuses its plan. | A thread, with Pedro's tap |
 | 2 | Merge the `reflex` change that reads the new path. A Barrier deploy before step 1 fails closed on a refused read. | A thread |
 | 3 | Run `keys.yml` `action=sync`, approve it, then deploy Barrier. | A thread, with Pedro's tap |
 
