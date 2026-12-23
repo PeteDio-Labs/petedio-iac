@@ -17,9 +17,9 @@ lab_watchdog_interval: "2min"
 lab_watchdog_fail_threshold: 2
 # A DOWN post waits while the local clock in lab_watchdog_quiet_tz is inside this window (HHMM).
 # It matches the nightly backup, which seals Vault. An empty start turns the window off.
-lab_watchdog_quiet_start: "0230"
-lab_watchdog_quiet_end: "0330"
-lab_watchdog_quiet_tz: "America/New_York"
+lab_watchdog_quiet_start: "0730"
+lab_watchdog_quiet_end: "0830"
+lab_watchdog_quiet_tz: "Etc/UTC"
 
 # name -> url and the HTTP status codes that count as up. TLS is not verified for Vault:
 # this is a liveness probe, and Vault answers 200 only when unsealed and active, so a sealed

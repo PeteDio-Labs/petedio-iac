@@ -2,7 +2,7 @@
 # backup/configure-backup-plex-remote.yml — move plex-remote (244) from pve03's nightly backup to
 # the weekly job in environments/homelab/backup.tf (MED-11).
 #
-# pve03's 02:45 job is hand-made and covers all guests except 247. This play adds 244 to that
+# pve03's 07:45 UTC job is hand-made and covers all guests except 247. This play adds 244 to that
 # job's exclude list. It finds the job by node and schedule, never by id, and it changes
 # nothing when 244 is already excluded. It fails when it finds no job or more than one, so
 # a changed schedule cannot make it edit the wrong job.
@@ -18,7 +18,7 @@
   gather_facts: false
 
   vars:
-    nightly_schedule: "02:45"
+    nightly_schedule: "07:45"
     plex_remote_vmid: "244"
     weekly_job_id: plex-remote-weekly
 
