@@ -13,6 +13,7 @@
   ansible.builtin.get_url:
     url: "{{ alloy_journal_apt_key_url }}"
     dest: /etc/apt/keyrings/grafana.asc
+    # lint-ok: the vendor publishes no checksum for its signing key, and apt verifies every package against it.
     owner: root
     group: root
     mode: "0644"
