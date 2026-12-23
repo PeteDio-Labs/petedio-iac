@@ -179,6 +179,16 @@ case "$ACTION" in
   *) echo "REFUSED: '$ACTION' is not an allowlisted action (lab_verify, lab_updates, lab_probe, repo_vars, playbook_check, playbook_apply, villain_strike, villain_undo, guest_bounce, guest_restart)." >&2; exit 2 ;;
 esac
 
+# Which principal this run signs (PET-1258). A probe that reads the nodes only through roles/lab-read's
+# fixed verbs signs lab-read: the nodes run nothing else for it, as a non-root account. Every other
+# action still signs lab-runner, which is root, until it has a verb.
+PRINCIPAL=lab-runner
+NODE_USER=root
+if [ "$ACTION" = lab_probe ] && [[ " guests backup_jobs vzdump_log node_tasks " == *" $TARGET "* ]]; then
+  PRINCIPAL=lab-read
+  NODE_USER=lab-read
+fi
+
 for v in VAULT_ADDR VAULT_CACERT VAULT_TOKEN; do
   [ -n "${!v:-}" ] || { echo "ABORT: $v is not set; the job did not log in to Vault." >&2; exit 1; }
 done
@@ -210,14 +220,15 @@ python3 -c 'import json,sys; print(json.dumps({"public_key": open(sys.argv[1]).r
 printf 'X-Vault-Token: %s\n' "$VAULT_TOKEN" > "$WORK/vault.hdr"
 if ! curl -sS --fail-with-body --cacert "$VAULT_CACERT" -m 15 \
     -H @"$WORK/vault.hdr" -X POST --data @"$WORK/sign.json" \
-    "$VAULT_ADDR/v1/ssh-client-signer/sign/lab-runner" > "$WORK/signed.json"; then  # lint-ok: a POST to the lab's own Vault for a signed cert, not an artifact download
-  echo "ABORT: Vault refused to sign the lab-runner key: $(head -c 300 "$WORK/signed.json")" >&2
+    "$VAULT_ADDR/v1/ssh-client-signer/sign/$PRINCIPAL" > "$WORK/signed.json"; then  # lint-ok: a POST to the lab's own Vault for a signed cert, not an artifact download
+  echo "ABORT: Vault refused to sign the $PRINCIPAL key: $(head -c 300 "$WORK/signed.json")" >&2
   exit 1
 fi
 python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["data"]["signed_key"].strip())' \
   "$WORK/signed.json" > "$HOME/.ssh/lab_runner-cert.pub"
-ssh-keygen -L -f "$HOME/.ssh/lab_runner-cert.pub" | grep -q '^ *lab-runner$' \
-  || { echo "ABORT: the signed certificate does not name the lab-runner principal." >&2; exit 1; }
+grep -qx " *$PRINCIPAL" <<<"$(ssh-keygen -L -f "$HOME/.ssh/lab_runner-cert.pub")" \
+  || { echo "ABORT: the signed certificate does not name the $PRINCIPAL principal." >&2; exit 1; }
+echo "lab-action: signed $PRINCIPAL; the nodes see user $NODE_USER"
 # lab_verify compares the policy and role names Vault holds with the names vault-config declares
 # (PET-894). Read them now, while the token lives. A refused or failed listing is written as null,
 # which the check reports as unread, never as an empty list.
@@ -255,7 +266,7 @@ Host pve02
 Host pve03
   HostName 192.168.50.10
 Host pve02 pve03 192.168.50.10 192.168.50.11 192.168.50.12
-  User root
+  User $NODE_USER
   IdentityFile $HOME/.ssh/lab_runner
   CertificateFile $HOME/.ssh/lab_runner-cert.pub
   IdentitiesOnly yes

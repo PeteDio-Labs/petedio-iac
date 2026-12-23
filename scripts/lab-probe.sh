@@ -68,12 +68,14 @@ parse
 need() { [ -n "${KV[$1]:-}" ] || die "$PROBE needs $1=..."; }
 only() { local k; for k in "${!KV[@]}"; do [[ " $* " == *" $k "* ]] || die "$PROBE takes no '$k'"; done; }
 
+# guests, backup_jobs, vzdump_log and node_tasks read the nodes through roles/lab-read's fixed verbs, so
+# lab-action signs the non-root lab-read principal for them (PET-1258).
 # guests needs no 237: it asks the first node that answers for the cluster's guest list and prints
 # vmid, node and status only (no names, no addresses), as the vault staleness check reads it.
 if [ "$PROBE" = guests ]; then
   [ -z "$ARGS" ] || die "guests takes no args"
   for n in 192.168.50.10 192.168.50.11 192.168.50.12; do
-    if J="$(ssh -n -o ConnectTimeout=8 -o BatchMode=yes "$n" 'pvesh get /cluster/resources --type vm --output-format json' 2>/dev/null)" && [ -n "$J" ]; then
+    if J="$(ssh -n -o ConnectTimeout=8 -o BatchMode=yes "$n" 'lab-read cluster-resources' 2>/dev/null)" && [ -n "$J" ]; then
       OUT="$(printf '%s' "$J" | python3 -c 'import json,sys; g=[{"vmid":r["vmid"],"node":r["node"],"status":r["status"]} for r in json.load(sys.stdin) if "vmid" in r]; print(json.dumps({"data":{"guests":g}}, separators=(",",":")))' 2>/dev/null)" || continue
       N="$(printf '%s' "$OUT" | python3 -c 'import json,sys; print(len(json.load(sys.stdin)["data"]["guests"]))')"
       [ "$N" -gt 0 ] || continue
@@ -98,7 +100,7 @@ if [ "$PROBE" = vzdump_log ]; then
   [[ "$TASK_IDX" =~ ^[0-2]$ ]] || die "task must be 0, 1 or 2 (0 is the newest)"
   NODE_NAME="${KV[node]:-pve02}"
   case "$NODE_NAME" in pve01) NIP=192.168.50.12 ;; pve02) NIP=192.168.50.11 ;; pve03) NIP=192.168.50.10 ;; *) die "node must be pve01, pve02 or pve03" ;; esac
-  TASKS="$(ssh -n -o ConnectTimeout=8 -o BatchMode=yes "$NIP" "pvesh get /nodes/$NODE_NAME/tasks --typefilter vzdump --limit 3 --output-format json" 2>/dev/null)" \
+  TASKS="$(ssh -n -o ConnectTimeout=8 -o BatchMode=yes "$NIP" "lab-read node-tasks $NODE_NAME vzdump 3" 2>/dev/null)" \
     && [ -n "$TASKS" ] || { echo "FAILED: $NODE_NAME did not answer for its vzdump tasks, so nothing was examined." >&2; exit 1; }
   printf '%s' "$TASKS" | python3 -c '
 import json, sys, time
@@ -109,7 +111,7 @@ for x in json.load(sys.stdin):
   NTASKS="$(printf '%s' "$TASKS" | python3 -c 'import json,sys; print(len(json.load(sys.stdin)))')"
   [ -n "$UPID" ] || { echo "probe vzdump_log: read 0 vzdump tasks on $NODE_NAME, so no run was examined"; exit 1; }
   [[ "$UPID" =~ ^UPID:[A-Za-z0-9:@._-]+$ ]] || die "the task id from $NODE_NAME has an unexpected shape"
-  LOG="$(ssh -n -o ConnectTimeout=8 -o BatchMode=yes "$NIP" "pvesh get /nodes/$NODE_NAME/tasks/$UPID/log --limit 5000 --output-format json" 2>/dev/null)" \
+  LOG="$(ssh -n -o ConnectTimeout=8 -o BatchMode=yes "$NIP" "lab-read task-log $NODE_NAME $UPID" 2>/dev/null)" \
     && [ -n "$LOG" ] || { echo "FAILED: $NODE_NAME did not answer for the newest task's log, so the run was not examined." >&2; exit 1; }
   printf '%s' "$LOG" | python3 -c '
 import json, re, sys
@@ -131,7 +133,7 @@ fi
 if [ "$PROBE" = backup_jobs ]; then
   [ -z "$ARGS" ] || die "backup_jobs takes no args"
   for n in 192.168.50.10 192.168.50.11 192.168.50.12; do
-    if J="$(ssh -n -o ConnectTimeout=8 -o BatchMode=yes "$n" 'pvesh get /cluster/backup --output-format json' 2>/dev/null)" && [ -n "$J" ]; then
+    if J="$(ssh -n -o ConnectTimeout=8 -o BatchMode=yes "$n" 'lab-read cluster-backup' 2>/dev/null)" && [ -n "$J" ]; then
       printf '%s' "$J" | python3 -c '
 import json, sys
 jobs = json.load(sys.stdin)
@@ -167,7 +169,7 @@ if [ "$PROBE" = node_tasks ]; then
   [[ "$LIMIT" =~ ^([1-9]|1[0-9]|20)$ ]] || die "limit must be 1 to 20"
   NODE_NAME="${KV[node]:-pve03}"
   case "$NODE_NAME" in pve01) NIP=192.168.50.12 ;; pve02) NIP=192.168.50.11 ;; pve03) NIP=192.168.50.10 ;; *) die "node must be pve01, pve02 or pve03" ;; esac
-  TASKS="$(ssh -n -o ConnectTimeout=8 -o BatchMode=yes "$NIP" "pvesh get /nodes/$NODE_NAME/tasks --vmid ${KV[vmid]} --limit $LIMIT --output-format json" 2>/dev/null)" \
+  TASKS="$(ssh -n -o ConnectTimeout=8 -o BatchMode=yes "$NIP" "lab-read node-tasks $NODE_NAME vmid ${KV[vmid]} $LIMIT" 2>/dev/null)" \
     && [ -n "$TASKS" ] || { echo "FAILED: $NODE_NAME did not answer for the task log of ${KV[vmid]}, so nothing was examined." >&2; exit 1; }
   printf '%s' "$TASKS" | python3 -c '
 import json, re, sys, time
