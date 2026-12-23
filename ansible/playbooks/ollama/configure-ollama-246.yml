@@ -77,7 +77,7 @@
         dest: /etc/ollama-allowlist/allowlist.nft
         mode: "0644"
         validate: nft -c -f %s
-      register: ollama_allow_ruleset
+      register: ollama_allow_ruleset_task
       notify: Reload the allowlist
 
     - name: Install the allowlist unit
@@ -128,10 +128,10 @@
           declared ports. The apply loads the file and then asserts it.
       when:
         - ansible_check_mode
-        - ollama_allow_ruleset is changed
+        - ollama_allow_ruleset_task is changed
 
     - name: Assert the allowlist guards every port
-      when: not (ansible_check_mode and ollama_allow_ruleset is changed)
+      when: not (ansible_check_mode and ollama_allow_ruleset_task is changed)
       ansible.builtin.assert:
         that:
           - ollama_allow_live.stdout is search('ip saddr ' ~ (ollama_allow_subnet | regex_escape) ~ ' accept')

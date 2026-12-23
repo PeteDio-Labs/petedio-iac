@@ -30,6 +30,10 @@ Rules:
             environment before runuser starts, so `$HOME` became `/root` (iac#931). `# lint-ok: <reason>`
             on the task's first line waives it.
 
+  clobber   A task registers a result under a name that a template reads as an optional input
+            (`{{ name | default(...) }}`). The result replaces the input, so the template renders the
+            whole result dictionary (iac#1125). `# lint-ok: <reason>` on the register line waives it.
+
 Every rule above that reads changed files covers the Codex findings tallied in docs/codex-findings.md.
 
 Run:  python3 scripts/lint-repeat-bugs.py [--root DIR] [--changed-from REF]
@@ -440,6 +444,25 @@ def rule_expandvars(root):
     return examined, found
 
 
+def rule_clobber(root):
+    """Flag a `register:` name that a template reads with a default, which the result would replace."""
+    top = os.path.join(root, "ansible")
+    inputs, examined = {}, 0
+    for path in walk(top, (".j2",)):
+        examined += 1
+        # A name after `.` or `]` is an attribute, such as `result.stdout | default('')`.
+        for m in re.finditer(r"(?<![.\w\]\)])([A-Za-z_]\w*)\s*\|\s*default\(", read(path)):
+            inputs.setdefault(m.group(1), os.path.relpath(path, root))
+    found = []
+    for path in walk(top, (".yml", ".yaml")):
+        for number, line in enumerate(read(path).splitlines(), 1):
+            m = re.match(r"\s*register:\s*([A-Za-z_]\w*)", line)
+            if m and m.group(1) in inputs and "lint-ok:" not in line:
+                found.append(f"{os.path.relpath(path, root)}:{number}: `register: {m.group(1)}` replaces the input that "
+                             f"{inputs[m.group(1)]} reads with a default; rename the registered result")
+    return examined, found
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--root", default=os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
@@ -452,7 +475,7 @@ def main():
              ("argv", rule_argv(root, a.changed_from, a.changed_to)),
              ("download", rule_download(root, a.changed_from, a.changed_to)),
              ("secretfile", rule_secretfile(root, a.changed_from, a.changed_to)),
-             ("expandvars", rule_expandvars(root))]
+             ("expandvars", rule_expandvars(root)), ("clobber", rule_clobber(root))]
     bad = False
     for name, res in rules:
         if res is None:
@@ -462,7 +485,7 @@ def main():
         print(f"{name}: examined {examined}, found {len(found)}")
         for f in found:
             print(f"::error::{f}")
-        if found or (examined == 0 and name not in ("pipefail", "argv", "download", "secretfile")):
+        if found or (examined == 0 and name not in ("pipefail", "argv", "download", "secretfile", "clobber")):
             bad = True
             if examined == 0:
                 print(f"::error::{name} examined nothing, so its pass would mean nothing")
