@@ -316,11 +316,12 @@ metric_alerts_rules:
     for_runs: 2
   # Without this, a Loki with no shippers reads green: no lines, no offenders.
   # Digest, not page: a gap in logs is missing data, and Pedro is paged only when he must act.
+  # metrics-240 ships its own journal, the evaluator's runs included, so its lines do not count (PET-931).
   - name: logs-unread
     source: loki
     backup_hold: true
-    summary: "Loki has received no log line from any host in 30 minutes, so log-errors-high reads green over nothing"
-    expr: 'absent_over_time({job=~".+"}[30m])'
+    summary: "Loki has received no log line from any other host in 30 minutes, so log-errors-high reads green over nothing"
+    expr: 'absent_over_time({job=~".+", host!="metrics-240"}[30m])'
     for_runs: 3
 
 # Absent by default. The deploy script passes them from kv/services/lab-watchdog, fields
