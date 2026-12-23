@@ -83,4 +83,3 @@ access/configure-lab-read.yml
 # HashiCorp's apt key and source on the vault and runner guests (PET-893). Its tasks are get_url, copy, file and apt, which check mode runs.
 base/configure-hashicorp-apt.yml
 # Barrier on LXC 225 (PET-893). Every check_mode: false task in its tree only reads: its health and queue reads and two tailscale status reads, each marked.
-services/configure-barrier.yml
