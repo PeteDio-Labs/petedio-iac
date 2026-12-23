@@ -304,8 +304,9 @@ check("the run after the window pages the same series", len(posts) == 1 and st["
 posts.clear()
 rc, lines, st = run_b({}, True, [dict(HOLD[0], backup_hold=False)])
 check("a page without backup_hold still goes out in the window", len(posts) == 1, str(posts))
-check("window parser reads 02:40-03:20 ET", m.in_window(__import__("calendar").timegm((2026, 12, 12, 7, 50, 0)), "02:40-03:20")
-      and not m.in_window(__import__("calendar").timegm((2026, 12, 12, 8, 30, 0)), "02:40-03:20"))
+check("window parser reads 07:40-08:20 UTC", m.in_window(__import__("calendar").timegm((2026, 12, 12, 7, 50, 0)), "07:40-08:20")
+      and not m.in_window(__import__("calendar").timegm((2026, 12, 12, 8, 30, 0)), "07:40-08:20"))
+check("the backup hold covers a summer run at 07:45 UTC too", m.in_window(__import__("calendar").timegm((2027, 7, 12, 7, 45, 0)), m.BACKUP))
 check("host-down and coverage carry backup_hold",
       all([r for r in rules_yaml if r["name"] == n][0].get("backup_hold") for n in ("host-down", "coverage")))
 

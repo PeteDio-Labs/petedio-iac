@@ -347,10 +347,9 @@ jobs:
           source: push
 
 
-      - uses: hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e # v4.0.1
+      - uses: ./.github/actions/setup-terraform
         with:
           terraform_version: 1.16.3 # same pin as the first job (PET-362); bump all of them together
-          terraform_wrapper: false
 
       - name: Encode Vault CA
         id: vault_ca
@@ -512,10 +511,9 @@ jobs:
           source: push
 
 
-      - uses: hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e # v4.0.1
+      - uses: ./.github/actions/setup-terraform
         with:
           terraform_version: 1.16.3 # same pin as the first job (PET-362); bump all of them together
-          terraform_wrapper: false
 
       # vault-action's `caCertificate` input wants BASE64-encoded PEM content, and a `with:`
       # value can't read a file — so emit the committed self-signed CA (relative to

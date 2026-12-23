@@ -115,12 +115,16 @@ backup_store_tmpdir_vg: pve
 # One nightly job per node, staggered so they do not contend for the single NFS
 # target. `mode` is dictated by the node's storage, not by taste — see the long
 # note in tasks/jobs.yml for the measurements behind each value.
+#
+# ⚠ THE SCHEDULES ARE IN UTC (PET-989). Proxmox reads a schedule in the node's own clock, and every node
+# runs UTC. "07:45" is 2:45 AM Eastern in winter and 3:45 AM in summer. Before PET-989 these read 02:30,
+# 02:45 and 03:15 Eastern; left alone, they would fire at 9:30 to 10:15 PM Eastern.
 backup_store_jobs:
   - node: pve02
-    schedule: "02:30"
+    schedule: "07:30"
     mode: snapshot   # guests on local-lvm; block snapshot, no downtime
   - node: pve03
-    schedule: "02:45"
+    schedule: "07:45"
     mode: stop       # guests on a directory store; snapshot would rsync forever
     # ⚠ EXCLUSION IS "NO BACKUP AT ALL", NOT "BACKED UP DIFFERENTLY". vzdump's mode is
     # per JOB, so on a directory store there is no way to spare one guest the stop —
@@ -153,8 +157,8 @@ backup_store_jobs:
     #
     exclude: [210, 211, 212, 213, 214, 215, 216, 217, 218, 223, 244, 247, 249]
     # The longest the job may run, in minutes. Uptime Kuma silences pve03's guests from
-    # 02:40 to 03:40 (uptime_kuma_maintenances in roles/uptime-kuma, PET-635). The
-    # 06:00 backup-health run fails when a run took longer than this, which leaves a
+    # 07:40 to 08:40 UTC (uptime_kuma_maintenances in roles/uptime-kuma, PET-635). The
+    # 11:00 backup-health run fails when a run took longer than this, which leaves a
     # 10-minute margin before the window's end. The warning comes the morning after a
     # run that grew into the margin, not during the run. To widen the window, change
     # both values. A job without this key is not timed.
@@ -162,9 +166,9 @@ backup_store_jobs:
 
 # --------------------------------------------------------- backup-health ----
 # A daily check on each node that the night's archives landed on the share (PET-529).
-# It runs after both jobs finish (pve03's ends near 02:50) and pushes its verdict to an
+# It runs after both jobs finish (pve03's ends near 07:50 UTC) and pushes its verdict to an
 # Uptime Kuma push monitor, which alerts through pete-bot. See files/backup-health.
-backup_store_health_oncalendar: "*-*-* 06:00:00"
+backup_store_health_oncalendar: "*-*-* 11:00:00"
 backup_store_health_max_age_h: 26
 backup_store_health_root_max_pct: 85
 # Per-node Kuma push tokens, keyed by node name. scripts/deploy-backup-store.sh reads
