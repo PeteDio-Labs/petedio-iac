@@ -22,6 +22,38 @@
     group: "{{ n8n_data_uid }}"
     mode: "0700"
 
+# Before n8n starts, so no workflow ever runs without the fence.
+- name: Install nftables
+  ansible.builtin.apt:
+    name: nftables
+    state: present
+
+- name: Write the n8n egress rules
+  ansible.builtin.template:
+    src: egress.nft.j2
+    dest: /etc/n8n-egress.nft
+    owner: root
+    group: root
+    mode: "0644"
+    validate: /usr/sbin/nft -c -f %s
+  notify: Restart n8n egress
+
+- name: Install the n8n egress unit
+  ansible.builtin.template:
+    src: egress.service.j2
+    dest: /etc/systemd/system/n8n-egress.service
+    owner: root
+    group: root
+    mode: "0644"
+  notify: Restart n8n egress
+
+- name: Enable and start the n8n egress rules
+  ansible.builtin.systemd:
+    name: n8n-egress
+    enabled: true
+    state: started
+    daemon_reload: true
+
 - name: Install the n8n unit
   ansible.builtin.template:
     src: unit.service.j2

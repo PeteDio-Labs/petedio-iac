@@ -28,6 +28,18 @@ n8n is published as `https://n8n.<tailnet>.ts.net` on the tailnet only, with no 
 3. Run the play again. It sets the n8n URL settings and runs `tailscale serve`.
 4. In the Tailscale admin console, check that HTTPS certificates are on, and disable key expiry for `n8n`.
 
+## What n8n can reach
+
+Anyone with a login can send requests from this host, so `n8n-egress.service` closes the home network to the container. The internet, DNS and `n8n_egress_allow` stay open. To open one more address, add it there and run the play.
+
+## Review a workflow
+
+n8n's community edition cannot require a review: a member can publish their own workflows. The rule is agreed, not enforced.
+
+1. Build the workflow and leave it unpublished.
+2. Send its JSON (menu, **Download**) to a Claude thread. It holds credential names, not values.
+3. Publish only after the reply says so. Send it again after a change.
+
 ## Operate
 
 - To restart, run `systemctl restart n8n`. To read logs, run `journalctl -u n8n`.

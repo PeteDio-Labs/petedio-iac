@@ -7,3 +7,7 @@ n8n_image: docker.io/n8nio/n8n:2.49.9
 # The image runs as `node`, uid 1000, and writes its database and encryption key under /home/node/.n8n.
 n8n_data_uid: 1000
 n8n_timezone: America/New_York
+# Home network addresses the container may still reach. Everything else private is rejected; the internet stays open.
+# Thalamus: the proposal batch workflow (PET-1268).
+n8n_egress_allow:
+  - { host: 192.168.50.237, port: 3100 }

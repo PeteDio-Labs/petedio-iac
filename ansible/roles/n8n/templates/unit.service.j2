@@ -1,8 +1,8 @@
 # Managed by Ansible (roles/n8n).
 [Unit]
 Description=n8n
-After=docker.service network-online.target
-Requires=docker.service
+After=docker.service network-online.target n8n-egress.service
+Requires=docker.service n8n-egress.service
 Wants=network-online.target
 
 [Service]
