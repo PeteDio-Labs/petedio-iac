@@ -156,7 +156,7 @@
     # The lists are Playwright 1.63's own for Chromium on each Debian release.
     - name: Install the libraries and fonts Chromium needs
       ansible.builtin.apt:
-        name: "{{ chromium_common + chromium_by_release[ansible_distribution_major_version] }}"
+        name: "{{ chromium_common + chromium_by_release[ansible_facts['distribution_major_version']] }}"
         state: present
       vars:
         chromium_common:
