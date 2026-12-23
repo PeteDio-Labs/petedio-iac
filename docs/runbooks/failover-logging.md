@@ -31,7 +31,8 @@ is dropped.
 2. The seed script for the service token. Pedro runs it (`PET-511`).
 3. The Cloudflare tunnel and Access policy in `environments/homelab`.
 4. The Alloy dual-write in `ansible/roles/alloy-journal`, behind a variable that is off. The role takes `alloy_journal_standby_url` and the two halves of the service token. No playbook passes them yet.
-5. The watchdog alarm.
+5. The watchdog alarm: `collector_instance_id` in `environments/offsite-watchdog`. It checks the
+   instance, not Loki. `lab_dark` in the same root already pages when the lab goes quiet.
 6. A game-day flip that proves log lines and a page arrive on the AWS side. This is the same game
    day as `PET-933`.
 

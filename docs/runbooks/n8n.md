@@ -19,6 +19,27 @@ n8n: triggers the GPU proposal flow, on `n8n-224` (LXC 224, `192.168.50.224`, pv
 4. Run `ansible-playbook playbooks/services/configure-n8n.yml`. Run it again and read `changed=0`.
 5. Open `http://192.168.50.224:5678` at once and create the owner account. Until then, anyone on the LAN can claim it.
 
+## Tailnet address
+
+n8n is published as `https://n8n.<tailnet>.ts.net` on the tailnet only, with no Funnel.
+
+1. Create the owner account before you join the tailnet. Once joined, ports 5678 and 22 answer on the node's tailnet address, as far as the tailnet policy allows, even without `tailscale serve`.
+2. Run the play, then on `n8n-224` run `tailscale up --hostname=n8n --accept-dns=false` and open the login URL it prints.
+3. Run the play again. It sets the n8n URL settings and runs `tailscale serve`.
+4. In the Tailscale admin console, check that HTTPS certificates are on, and disable key expiry for `n8n`.
+
+## What n8n can reach
+
+Anyone with a login can send requests from this host, so `n8n-egress.service` closes the home network to the container. The internet, DNS and `n8n_egress_allow` stay open. To open one more address, add it there and run the play. The fence filters private addresses only: a public name or the home's public address stays reachable. Do not run `nft flush ruleset` there; if you do, restart `n8n-egress`.
+
+## Review a workflow
+
+n8n's community edition cannot require a review: a member can publish their own workflows. The rule is agreed, not enforced.
+
+1. Build the workflow and leave it unpublished.
+2. Send its JSON (menu, **Download**) to a Claude thread. It holds credential names, not values.
+3. Publish only after the reply says so. Send it again after a change.
+
 ## Operate
 
 - To restart, run `systemctl restart n8n`. To read logs, run `journalctl -u n8n`.

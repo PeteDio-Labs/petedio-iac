@@ -1,0 +1,51 @@
+---
+# See defaults/main.yml for why this exists.
+# Proxmox VE ships without sudo.
+- name: Install sudo
+  ansible.builtin.apt:
+    name: sudo
+    state: present
+    update_cache: true
+    cache_valid_time: 3600
+
+- name: Install lab-read, lab-patch and their forced command
+  ansible.builtin.copy:
+    src: "{{ item }}"
+    dest: "/usr/local/sbin/{{ item }}"
+    owner: root
+    group: root
+    mode: "0755"
+  loop:
+    - lab-read
+    - lab-patch
+    - lab-read-ssh
+
+# lab-patch runs the playbook's own helpers, so the window and a manual playbook run share one copy.
+- name: Create the lab-patch helper directory
+  ansible.builtin.file:
+    path: /usr/local/lib/lab-patch
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: Install the backup gate and the patch script lab-patch runs
+  ansible.builtin.copy:
+    src: "{{ role_path }}/../../playbooks/files/{{ item }}"
+    dest: "/usr/local/lib/lab-patch/{{ item }}"
+    owner: root
+    group: root
+    mode: "0644"
+  loop:
+    - backup-gate.py
+    - security-patch.sh
+
+# visudo checks the file before it lands, so a bad entry never reaches /etc/sudoers.d.
+- name: Allow each account to run its own tool as root, and nothing else
+  ansible.builtin.template:
+    src: lab-read.sudoers.j2
+    dest: /etc/sudoers.d/lab-read
+    owner: root
+    group: root
+    mode: "0440"
+    validate: /usr/sbin/visudo -cf %s

@@ -1,0 +1,7 @@
+# {{ ansible_managed }}
+# roles/lab-read (PET-1258, PET-1260): each account may run its one script as root, and nothing
+# else. Each script refuses any verb or argument outside its fixed list.
+Defaults:{{ lab_read_user }} !requiretty, env_reset, secure_path="/usr/sbin:/usr/bin:/sbin:/bin"
+Defaults:{{ lab_patch_user }} !requiretty, env_reset, secure_path="/usr/sbin:/usr/bin:/sbin:/bin"
+{{ lab_read_user }} ALL=(root) NOPASSWD: /usr/local/sbin/lab-read
+{{ lab_patch_user }} ALL=(root) NOPASSWD: /usr/local/sbin/lab-patch
