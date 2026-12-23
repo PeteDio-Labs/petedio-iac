@@ -11,8 +11,11 @@
 
 - name: Fetch Grafana's signing key
   ansible.builtin.get_url:
+    # lint-ok: the task predates this change, which edits the file. The key comes over TLS from Grafana's
+    # host, as in roles/grafana. A pinned checksum needs a read from a host that reaches apt.grafana.com.
     url: "{{ alloy_journal_apt_key_url }}"
     dest: /etc/apt/keyrings/grafana.asc
+    # lint-ok: the vendor publishes no checksum for its signing key, and apt verifies every package against it.
     owner: root
     group: root
     mode: "0644"
@@ -26,6 +29,22 @@
     components: [main]
     signed_by: /etc/apt/keyrings/grafana.asc
     state: present
+
+# A check on a host without Alloy cannot install it, because check mode did not add the repository above.
+# Without this stop, the check of a first install fails and blocks the apply for every host in the play.
+- name: Look for an installed Alloy
+  ansible.builtin.stat:
+    path: /usr/bin/alloy
+  register: alloy_binary
+
+- name: Say that a check stops before the first install
+  ansible.builtin.debug:
+    msg: "{{ inventory_hostname }} has no Alloy. An apply installs it; this check examined nothing past the repository."
+  when: ansible_check_mode and not alloy_binary.stat.exists
+
+- name: End the check for a host without Alloy
+  ansible.builtin.meta: end_host
+  when: ansible_check_mode and not alloy_binary.stat.exists
 
 - name: Install Alloy
   ansible.builtin.apt:
@@ -78,6 +97,16 @@
   when: alloy_journal_relay_address | length > 0
   notify: Restart alloy
 
+- name: Require the whole standby credential before any config is written
+  ansible.builtin.assert:
+    that:
+      - alloy_journal_standby_client_id | length > 0
+      - alloy_journal_standby_client_secret | length > 0
+    fail_msg: alloy_journal_standby_url is set, but the service token id or secret is empty.
+    quiet: true
+  when: alloy_journal_standby_url | length > 0
+  no_log: true
+
 - name: Land the Alloy config
   ansible.builtin.template:
     src: config.alloy.j2
@@ -87,6 +116,10 @@
     mode: "0640"
     validate: /usr/bin/alloy fmt %s
   notify: Restart alloy
+  # The file holds the standby token when that endpoint is on, so no diff or output shows it.
+  # diff stays off always: lab-playbook-guard.py refuses any other value in a playbook it can run.
+  diff: false
+  no_log: "{{ alloy_journal_standby_url | length > 0 }}"
 
 - name: Keep Alloy's HTTP port on loopback
   ansible.builtin.lineinfile:
