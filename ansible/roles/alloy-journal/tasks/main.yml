@@ -100,7 +100,8 @@
     validate: /usr/bin/alloy fmt %s
   notify: Restart alloy
   # The file holds the standby token when that endpoint is on, so no diff or output shows it.
-  diff: "{{ alloy_journal_standby_url | length == 0 }}"
+  # diff stays off always: lab-playbook-guard.py refuses any other value in a playbook it can run.
+  diff: false
   no_log: "{{ alloy_journal_standby_url | length > 0 }}"
 
 - name: Keep Alloy's HTTP port on loopback
