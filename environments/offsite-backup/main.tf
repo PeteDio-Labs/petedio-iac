@@ -5,7 +5,7 @@
 # Apply by hand from the Mac or 247 with the admin profile (README.md). Nothing here runs from CI:
 # the aws-apply keys name each root's resources, and this root creates an IAM user.
 #
-# WRITE-ONLY. The lab hosts hold a key that can put objects under three prefixes and nothing
+# WRITE-ONLY. The lab hosts hold a key that can put objects under the named prefixes and nothing
 # else: no read, no list, no delete. A burnt lab host cannot read or erase the offsite copy.
 # Restores read with the admin profile, from the Mac (scripts/offsite-restore-test.sh).
 #
@@ -21,7 +21,7 @@ data "aws_caller_identity" "current" {}
 
 locals {
   bucket   = "petedio-offsite-backup-${data.aws_caller_identity.current.account_id}"
-  prefixes = ["plane-db", "plane-files", "tfstate", "vault-snapshot", "status"]
+  prefixes = ["plane-db", "plane-files", "tfstate", "vault-snapshot", "vzdump-112", "vzdump-119", "vzdump-221", "vzdump-231", "status"]
 }
 
 resource "aws_s3_bucket" "this" {
