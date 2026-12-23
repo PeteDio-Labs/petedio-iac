@@ -141,6 +141,11 @@ APP_PROFILES = {
         ("src/hosts.ts", "changes which hosts are reached"),
         ("src/writes.ts", "changes what the service may write or delete"),
         ("src/clients/**", "changes calls made with service credentials"),
+        ("src/partial.ts", "builds shell commands that run on hosts"),
+        ("src/mounts.ts", "builds shell commands that run on hosts"),
+        ("src/pool.ts", "builds shell commands that run on hosts"),
+        ("src/schedule.ts", "writes to the media apps on a timer"),
+        ("src/names.ts", "changes which titles a write scope covers"),
     ],
     "petedio-search": [
         ("src/auth*", "changes who may call the service"),
@@ -149,6 +154,9 @@ APP_PROFILES = {
         ("src/github-app.ts", "changes how a GitHub token is minted"),
         ("src/sources/**", "changes what is indexed, and the exclusions"),
         ("src/refresh.ts", "changes what is indexed, and the exclusions"),
+        ("src/cli.ts", "holds the refusal to serve with open auth"),
+        ("src/embed.ts", "sends a token and indexed text to the gateway"),
+        ("test/**", "runs on the lab runner during a deploy"),
     ],
 }
 APP_TIER1_PATTERNS = [

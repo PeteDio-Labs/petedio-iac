@@ -252,6 +252,10 @@ apptier 2 "app writes stay tier-2" "$M" src/writes.ts
 apptier 2 "app service clients stay tier-2" "$M" src/clients/arr.ts
 apptier 2 "app dependencies stay tier-2" "$M" bun.lock
 apptier 2 "app workflow stays tier-2" "$M" .github/workflows/deploy.yml
+apptier 2 "app shell builder stays tier-2" "$M" src/partial.ts
+apptier 2 "app timer writes stay tier-2" "$M" src/schedule.ts
+apptier 2 "search auth refusal stays tier-2" "$S" src/cli.ts
+apptier 2 "search tests run on the runner" "$S" test/search.test.ts
 apptier 2 "search sources stay tier-2" "$S" src/sources/vault.ts
 apptier 2 "an unknown path in an app repo still fails closed" "$S" infra/thing.tf
 apptier 2 "a repo with no profile keeps the default" PeteDio-Labs/reflex src/render.ts
