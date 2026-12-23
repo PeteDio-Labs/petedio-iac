@@ -1,0 +1,30 @@
+---
+# See defaults/main.yml for why this exists.
+# Proxmox VE ships without sudo.
+- name: Install sudo
+  ansible.builtin.apt:
+    name: sudo
+    state: present
+    update_cache: true
+    cache_valid_time: 3600
+
+- name: Install lab-read and its forced command
+  ansible.builtin.copy:
+    src: "{{ item }}"
+    dest: "/usr/local/sbin/{{ item }}"
+    owner: root
+    group: root
+    mode: "0755"
+  loop:
+    - lab-read
+    - lab-read-ssh
+
+# visudo checks the file before it lands, so a bad entry never reaches /etc/sudoers.d.
+- name: Allow the lab-read account to run lab-read as root, and nothing else
+  ansible.builtin.template:
+    src: lab-read.sudoers.j2
+    dest: /etc/sudoers.d/lab-read
+    owner: root
+    group: root
+    mode: "0440"
+    validate: /usr/sbin/visudo -cf %s

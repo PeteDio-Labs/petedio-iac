@@ -1,0 +1,8 @@
+---
+# lab-read (PET-1258): a node account that runs only the fixed Proxmox reads in files/lab-read.
+#
+# The account and its principals file belong to roles/ssh-ca (ssh_ca_extra_users in the node
+# group_vars), so ssh-ca's revocation never removes them. This role adds the two scripts and the
+# sudoers entry. Until environments/homelab/vault-config signs the lab-read principal, nothing
+# can log in as it.
+lab_read_user: lab-read

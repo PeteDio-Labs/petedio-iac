@@ -1,0 +1,5 @@
+# {{ ansible_managed }}
+# roles/lab-read (PET-1258): the lab-read account may run this one script as root, and nothing
+# else. The script refuses any verb or argument outside its fixed list.
+Defaults:{{ lab_read_user }} !requiretty, env_reset, secure_path="/usr/sbin:/usr/bin:/sbin:/bin"
+{{ lab_read_user }} ALL=(root) NOPASSWD: /usr/local/sbin/lab-read

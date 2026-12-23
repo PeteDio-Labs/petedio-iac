@@ -6,3 +6,13 @@
 # deploy-backup-store is the Vault SSH role that deploy-backup-store.yml signs per run (PET-771).
 # staging-power is the Vault SSH role whose certificate may only run /usr/local/sbin/staging-power (staging-249 on or off).
 ssh_ca_root_extra_principals: [lab-runner, deploy-backup-store, staging-power]
+
+# lab-read (PET-1258, CHG-0030): lab-action.yml's read actions log in as this account, not root.
+# The principals line forces lab-read-ssh, which runs only the fixed reads in roles/lab-read
+# through sudo. access/configure-lab-read.yml installs both. The same entry sits in proxmox.yml,
+# pve_new.yml and pve_gpu.yml, because each node is in one of the three groups.
+ssh_ca_extra_users:
+  - name: lab-read
+    create: true
+    principals:
+      - 'command="/usr/local/sbin/lab-read-ssh",no-agent-forwarding,no-port-forwarding,no-pty,no-user-rc,no-X11-forwarding lab-read'

@@ -162,6 +162,41 @@ resource "vault_ssh_secret_backend_role" "lab_runner" {
   }
 }
 
+# lab-read (PET-1258, CHG-0030): the read actions of lab-action.yml log in to the nodes as the lab-read
+# account, not as root. The certificate forces /usr/local/sbin/lab-read-ssh, which runs only the
+# fixed Proxmox reads in ansible/roles/lab-read, so a stolen certificate cannot run a shell or write.
+# The principals file on each node forces the same command (inventory group_vars). source-address and
+# the TTL match lab-runner. lab-runner stays signable by lab-action-read until every read action has
+# moved here; scripts/lab-action.sh lists which ones have.
+resource "vault_ssh_secret_backend_role" "lab_read" {
+  backend  = vault_mount.ssh_client_signer.path
+  name     = "lab-read"
+  key_type = "ca"
+
+  allow_user_certificates = true
+  allowed_users           = "lab-read"
+  default_user            = "lab-read"
+  allow_user_key_ids      = false
+
+  allowed_extensions = ""
+  default_extensions = {}
+
+  # The same sentinel as lab-runner: no request can drop or replace the defaults.
+  allowed_critical_options = "petedio-no-overrides"
+  default_critical_options = {
+    "source-address" = "192.168.50.232/32,192.168.50.233/32"
+    "force-command"  = "/usr/local/sbin/lab-read-ssh"
+  }
+
+  ttl     = "1800"
+  max_ttl = "1800"
+
+  allowed_user_key_config {
+    type    = "ed25519"
+    lengths = [0]
+  }
+}
+
 # search-deploy (PET-526): the petedio-search deploy.yml job on runner 232 or 233 signs a fresh key per
 # run and connects to ollama-246 as root with it, so the deploy no longer reads the shared
 # kv/iac/lxc-ssh key that opens root on every Terraform LXC (audit H6). Only ollama-246 lists this
@@ -245,7 +280,7 @@ resource "vault_policy" "ssh_sign_inventory_read" {
   EOT
 }
 
-# Signs lab-runner, and lists policy and role NAMES for the drift check in lab-verify.sh (PET-894).
+# Signs lab-runner and lab-read (PET-1258), and lists policy and role NAMES for the drift check in lab-verify.sh (PET-894).
 # The lists return names only: reading a policy body or a role needs a separate grant this policy
 # lacks. The lab-action-read JWT role (auth.tf) carries it.
 resource "vault_policy" "lab_action_read" {
@@ -253,6 +288,10 @@ resource "vault_policy" "lab_action_read" {
 
   policy = <<-EOT
     path "${vault_mount.ssh_client_signer.path}/sign/${vault_ssh_secret_backend_role.lab_runner.name}" {
+      capabilities = ["update"]
+    }
+
+    path "${vault_mount.ssh_client_signer.path}/sign/${vault_ssh_secret_backend_role.lab_read.name}" {
       capabilities = ["update"]
     }
 

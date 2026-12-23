@@ -1,0 +1,21 @@
+#!/usr/bin/env bash
+# lab-read-ssh — the forced command of the lab-read principal (PET-1258).
+#
+# sshd runs this in place of whatever the caller asked for, and puts the request in
+# SSH_ORIGINAL_COMMAND. It splits that text into words with no shell, no globbing and no quotes,
+# drops a leading "lab-read", and hands the words to lab-read through sudo. lab-read checks each
+# word against its verb's pattern. A request with any character outside the set below is refused
+# here, before sudo runs.
+set -euo pipefail
+set -f
+export PATH=/usr/sbin:/usr/bin:/sbin:/bin
+REQ="${SSH_ORIGINAL_COMMAND:-}"
+if [ -z "$REQ" ] || [ "${#REQ}" -gt 300 ] || [[ ! "$REQ" =~ ^[A-Za-z0-9:@._!\ -]+$ ]]; then
+  logger -t lab-read "refused at the gate: a request of ${#REQ} characters" 2>/dev/null || true
+  echo "lab-read: refused: send 'lab-read <verb> [args]' with letters, digits and :@._!- only" >&2
+  exit 2
+fi
+read -r -a WORDS <<<"$REQ"
+[ "${WORDS[0]}" != lab-read ] || WORDS=("${WORDS[@]:1}")
+[ "${#WORDS[@]}" -gt 0 ] || { echo "lab-read: refused: no verb" >&2; exit 2; }
+exec sudo -n /usr/local/sbin/lab-read "${WORDS[@]}"
