@@ -13,6 +13,7 @@
 # sits on an isolated bridge with no route to the lab, on purpose. It pushes to a relay that Alloy runs on
 # pve03's bridge address (10.244.0.1:3500), and pve03 forwards to Loki. A second play runs plex-remote after pve03.
 # pve01 joins in a later step.
+# barrier (PET-1284) joins for its call log: who called which tool and whether it worked.
 # Add a group to `hosts:` to widen it, and widen it one group at a time: each host gains an apt
 # repository and a service.
 #
@@ -33,7 +34,7 @@
   vars:
     log_shipping_groups:
       [vault, runner, postgres, minio, plane, media_dash, authentik, ollama, claude, proxmox,
-       media_read, media_log_only, media_remote_logs, pve_new]
+       media_read, media_log_only, media_remote_logs, pve_new, barrier]
   tasks:
     - name: Assert each group is in the inventory and not empty
       ansible.builtin.assert:
@@ -60,6 +61,7 @@
     - media_read
     - media_log_only
     - pve_new
+    - barrier
   become: true
   gather_facts: true
   vars: &log_vars
