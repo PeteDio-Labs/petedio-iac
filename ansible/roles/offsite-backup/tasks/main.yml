@@ -5,10 +5,11 @@
 - name: Check the source is one the script knows
   ansible.builtin.assert:
     that:
-      - offsite_backup_source in ['pgdump', 'minio']
+      - offsite_backup_source in ['pgdump', 'minio', 'latest']
       - offsite_backup_name | length > 0
       - offsite_backup_source != 'minio' or offsite_backup_minio_bucket | length > 0
-    fail_msg: "Set offsite_backup_source (pgdump or minio), offsite_backup_name and, for minio, offsite_backup_minio_bucket in host_vars."
+      - offsite_backup_source != 'latest' or offsite_backup_latest_dir | length > 0
+    fail_msg: "Set offsite_backup_source (pgdump, minio or latest), offsite_backup_name and, for minio, offsite_backup_minio_bucket or, for latest, offsite_backup_latest_dir in host_vars."
     quiet: true
 
 - name: Install curl, jq and zstd
