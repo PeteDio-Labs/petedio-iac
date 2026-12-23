@@ -1,0 +1,118 @@
+---
+# runuser keeps the plugin files owned by grafana. The CLI picks the newest release this Grafana supports,
+# once: `creates` leaves an installed plugin alone.
+- name: Install the ClickHouse datasource plugin  # noqa: command-instead-of-module
+  ansible.builtin.command:
+    cmd: >-
+      runuser -u grafana -- grafana cli --homepath /usr/share/grafana --pluginsDir {{ grafana_warehouse_plugin_dir }}
+      plugins install {{ grafana_warehouse_plugin }}
+    chdir: /usr/share/grafana
+    creates: "{{ grafana_warehouse_plugin_dir }}/{{ grafana_warehouse_plugin }}"
+  notify: Restart grafana for the warehouse
+
+- name: Let the unit read the warehouse password when it exists
+  ansible.builtin.copy:
+    content: |
+      # Managed by Ansible (roles/grafana-warehouse). scripts/seed-warehouse-grafana.sh writes the file.
+      [Service]
+      EnvironmentFile=-/etc/grafana/clickhouse.env
+    dest: /etc/systemd/system/grafana-server.service.d/20-warehouse.conf
+    owner: root
+    group: root
+    mode: "0644"
+  notify: Restart grafana for the warehouse
+
+- name: Provision the warehouse datasource
+  ansible.builtin.copy:
+    content: |
+      # Managed by Ansible (roles/grafana-warehouse).
+      apiVersion: 1
+      datasources:
+        - name: Warehouse
+          uid: medulla-clickhouse
+          type: {{ grafana_warehouse_plugin }}
+          access: proxy
+          jsonData:
+            host: {{ grafana_warehouse_host }}
+            port: {{ grafana_warehouse_port }}
+            protocol: native
+            defaultDatabase: analytics
+            username: grafana
+          secureJsonData:
+            password: $__env{CLICKHOUSE_GRAFANA_PASSWORD}
+    dest: /etc/grafana/provisioning/datasources/warehouse.yml
+    owner: root
+    group: grafana
+    mode: "0640"
+  notify: Restart grafana for the warehouse
+
+- name: Provision the warehouse dashboard folder
+  ansible.builtin.copy:
+    content: |
+      # Managed by Ansible (roles/grafana-warehouse).
+      apiVersion: 1
+      providers:
+        - name: warehouse
+          folder: Warehouse
+          type: file
+          allowUiUpdates: false
+          options:
+            path: /var/lib/grafana/warehouse-dashboards
+    dest: /etc/grafana/provisioning/dashboards/warehouse.yml
+    owner: root
+    group: grafana
+    mode: "0640"
+  notify: Restart grafana for the warehouse
+
+- name: Create the warehouse dashboard directory
+  ansible.builtin.file:
+    path: /var/lib/grafana/warehouse-dashboards
+    state: directory
+    owner: grafana
+    group: grafana
+    mode: "0755"
+
+- name: Land the warehouse dashboards
+  ansible.builtin.copy:
+    src: "{{ item }}"
+    dest: "/var/lib/grafana/warehouse-dashboards/{{ item }}"
+    owner: grafana
+    group: grafana
+    mode: "0644"
+  loop:
+    - warehouse-errors.json
+    - warehouse-llm.json
+  notify: Restart grafana for the warehouse
+
+- name: Apply a pending Grafana restart now
+  ansible.builtin.meta: flush_handlers
+
+- name: Wait until Grafana answers again
+  ansible.builtin.uri:
+    url: "http://127.0.0.1:{{ grafana_port }}/api/health"
+  register: grafana_warehouse_health
+  until: grafana_warehouse_health.status == 200
+  retries: 20
+  delay: 3
+  when: not ansible_check_mode
+
+- name: Read the admin password
+  ansible.builtin.slurp:
+    src: "{{ grafana_admin_password_file }}"
+  register: grafana_warehouse_admin
+  no_log: true
+  when: not ansible_check_mode
+
+# The data itself is read by the seed script, which is where the password arrives.
+- name: Read back the warehouse datasource and dashboards
+  ansible.builtin.uri:
+    url: "http://127.0.0.1:{{ grafana_port }}{{ item }}"
+    url_username: admin
+    url_password: "{{ grafana_warehouse_admin.content | b64decode | trim }}"
+    force_basic_auth: true
+  loop:
+    - /api/datasources/uid/medulla-clickhouse
+    - /api/dashboards/uid/medulla-llm
+    - /api/dashboards/uid/medulla-errors
+  no_log: true
+  when: not ansible_check_mode

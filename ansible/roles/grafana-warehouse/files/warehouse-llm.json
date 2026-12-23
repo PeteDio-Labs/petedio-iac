@@ -1,0 +1,61 @@
+{
+  "uid": "medulla-llm",
+  "title": "LLM cost by GPU lane",
+  "description": "Qwen calls, tokens and cost per GPU lane per day.",
+  "schemaVersion": 39,
+  "version": 1,
+  "time": {
+    "from": "now-90d",
+    "to": "now"
+  },
+  "panels": [
+    {
+      "id": 1,
+      "type": "timeseries",
+      "title": "Cost per GPU lane per day",
+      "gridPos": {
+        "x": 0,
+        "y": 0,
+        "w": 24,
+        "h": 9
+      },
+      "datasource": {
+        "type": "grafana-clickhouse-datasource",
+        "uid": "medulla-clickhouse"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "editorType": "sql",
+          "format": 0,
+          "rawSql": "SELECT toDateTime(day) AS time, gpu_lane, sum(cost) AS cost FROM analytics.llm_cost_per_gpu_lane_day WHERE $__timeFilter(toDateTime(day)) GROUP BY time, gpu_lane ORDER BY time",
+          "queryType": "timeseries"
+        }
+      ]
+    },
+    {
+      "id": 2,
+      "type": "table",
+      "title": "Calls, failures and p95 latency",
+      "gridPos": {
+        "x": 0,
+        "y": 9,
+        "w": 24,
+        "h": 10
+      },
+      "datasource": {
+        "type": "grafana-clickhouse-datasource",
+        "uid": "medulla-clickhouse"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "editorType": "sql",
+          "format": 1,
+          "rawSql": "SELECT day, gpu_lane, model, calls, failed_calls, p95_latency_ms FROM analytics.llm_cost_per_gpu_lane_day ORDER BY day DESC LIMIT 200",
+          "queryType": "table"
+        }
+      ]
+    }
+  ]
+}
