@@ -4,11 +4,13 @@
     name: nfs-common
     state: present
 
-- name: Create the mount points
+# No mode here (PET-449). Once a pool is mounted, this path is the server's folder, and a
+# mode on it rewrites the folder on pve02. `0755` removed setgid and group write, which
+# media-storage sets to 02775. A missing mount point still gets the umask default.
+- name: Create the mount points  # noqa: risky-file-permissions
   ansible.builtin.file:
     path: "{{ item }}"
     state: directory
-    mode: "0755"
   loop: "{{ media_mount_paths }}"
 
 - name: Mount the exported pools

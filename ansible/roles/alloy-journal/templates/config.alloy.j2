@@ -155,4 +155,19 @@ loki.write "lab" {
   endpoint {
     url = "{{ alloy_journal_loki_url }}"
   }
+{% if alloy_journal_standby_url | length > 0 %}
+  // The standby collector on AWS (PET-1029). Entries fan out to endpoints in turn, so this queue
+  // drops on overflow: the collector being down must never stall shipping to the lab.
+  endpoint {
+    name    = "standby"
+    url     = "{{ alloy_journal_standby_url }}"
+    headers = {
+      "CF-Access-Client-Id"     = {{ alloy_journal_standby_client_id | to_json }},
+      "CF-Access-Client-Secret" = {{ alloy_journal_standby_client_secret | to_json }},
+    }
+    queue_config {
+      block_on_overflow = false
+    }
+  }
+{% endif %}
 }
