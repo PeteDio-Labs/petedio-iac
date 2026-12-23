@@ -106,7 +106,8 @@
   ansible.builtin.pause:
     seconds: 20
 
-- name: Read the Dagster daemon state
+# The systemd module reports no restart count, and a looping daemon reads active between restarts.
+- name: Read the Dagster daemon state  # noqa: command-instead-of-module
   ansible.builtin.command: systemctl show medulla-dagster --property=ActiveState,NRestarts --value
   register: medulla_dagster_state
   changed_when: false
