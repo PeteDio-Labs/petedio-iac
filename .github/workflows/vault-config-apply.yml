@@ -55,10 +55,9 @@ jobs:
           pet: ${{ inputs.pet }}
           purpose: ${{ 'vault-config-apply' }}
 
-      - uses: hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e # v4.0.1
+      - uses: ./.github/actions/setup-terraform
         with:
           terraform_version: 1.16.3 # same pin as terraform.yml; bump together
-          terraform_wrapper: false
       - name: Encode Vault CA
         id: vault_ca
         run: echo "b64=$(base64 -w0 environments/homelab/vault-ca.crt)" >> "$GITHUB_OUTPUT"
@@ -117,10 +116,9 @@ jobs:
           pet: ${{ inputs.pet }}
           purpose: ${{ 'vault-config-apply' }}
 
-      - uses: hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e # v4.0.1
+      - uses: ./.github/actions/setup-terraform
         with:
           terraform_version: 1.16.3
-          terraform_wrapper: false
       - name: Encode Vault CA
         id: vault_ca
         run: echo "b64=$(base64 -w0 environments/homelab/vault-ca.crt)" >> "$GITHUB_OUTPUT"

@@ -1,0 +1,14 @@
+---
+# services/configure-runner-terraform.yml: put the pinned terraform on the self-hosted runners
+# (runner-232, runner-233 and runner-write-250), so no plan or apply job downloads it (PET-724).
+# It needs no secret and registers nothing. The lab-runner certificate opens no guest, so run it
+# from the Mac:
+#
+#   ansible-playbook playbooks/services/configure-runner-terraform.yml
+- name: Install the pinned terraform on the self-hosted runners
+  hosts: runner:runner_write
+  become: true
+  tasks:
+    - name: Install terraform
+      ansible.builtin.include_role:
+        name: runner-terraform
