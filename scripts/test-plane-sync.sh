@@ -62,7 +62,7 @@ case "$method $url" in
       garbage) emit 200 '<html>not json</html>' ;;
       error)   emit 500 '{"error": "Internal Server Error"}' ;;
       down)    [ -z "$fmt" ] || printf '000'
-               echo "curl: (7) Failed to connect to plane.test port 80: Connection refused" >&2
+               echo "curl: (7) Failed to connect to plane.test port 80: Connection refused" >&2 # lint-ok: a stubbed curl error message, nothing is downloaded
                exit 7 ;;
     esac ;;
   *) emit 404 "{\"error\": \"unexpected url $url\"}" ;;

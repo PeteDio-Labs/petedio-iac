@@ -11,3 +11,4 @@
 250 gap on 2026-12-23: runner-write-250 has no monitor
 252 gap on 2026-12-23: ollama-252 has no monitor
 253 gap on 2026-12-23: hippocampus-253 has no monitor
+254 gap on 2026-12-23: warehouse-254 has no monitor

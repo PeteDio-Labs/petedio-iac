@@ -24,6 +24,13 @@ export function declared(tf: string): number[] {
   return [...ids].sort((a, b) => a - b);
 }
 
+/**
+ * Only the lines that watch something: a target's address or url, a Kuma hostname, or a decoy monitor's name.
+ * An allowlist such as `prometheus_query_sources` also holds addresses, and it watches nothing.
+ */
+export const watched = (s: string) =>
+  uncommented(s).split("\n").filter((l) => /\b(address|url|hostname|targets)\s*:|name:\s*decoy-/.test(l)).join("\n");
+
 /** The text with whole-line comments removed, so a commented-out monitor does not count. */
 export const uncommented = (s: string) => s.replace(/^\s*#.*$/gm, "");
 
@@ -54,7 +61,7 @@ if (import.meta.main) {
   const root = resolve(import.meta.dir, "..");
   const env = join(root, "environments/homelab");
   const tf = readdirSync(env).filter((f) => f.endsWith(".tf")).map((f) => readFileSync(join(env, f), "utf8")).join("\n");
-  const monitors = uncommented(["prometheus", "uptime-kuma"].map((r) => readFileSync(join(root, `ansible/roles/${r}/defaults/main.yml`), "utf8")).join("\n"));
+  const monitors = watched(["prometheus", "uptime-kuma"].map((r) => readFileSync(join(root, `ansible/roles/${r}/defaults/main.yml`), "utf8")).join("\n"));
   const exempt = parseExempt(readFileSync(join(root, "scripts/guest-monitoring-exempt.txt"), "utf8"));
   const ids = declared(tf);
   if (ids.length < 20) {
