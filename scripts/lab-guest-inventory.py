@@ -11,7 +11,8 @@ only connection variables, so every other variable the inventory holds for the g
 applies, and a host variable beats the group variable that names the old SSH key.
 
 A guest's VMID is the number after the last hyphen of its inventory name (`runner-233`), and the
-live guest list must agree that the VMID is a running LXC. A name with no such suffix, a VMID
+live guest list must agree that the VMID is a running LXC. A name with no suffix (`sonarr`) must be
+the name of exactly one live guest. A name that matches neither, a VMID
 the cluster does not list, a stopped guest or a QEMU VM stops the run with a message that names
 the host. Nothing is skipped quietly, because a skipped guest would show as a play that ran
 on fewer hosts.
@@ -77,9 +78,14 @@ def build(inv: dict, groups: list[str], live: list[dict], key: str) -> tuple[dic
         if name in node_hosts:
             die(f"'{name}' is a node, not a guest.")
         m = VMID_RE.search(name)
-        if not m:
-            die(f"'{name}' has no VMID suffix, so its guest cannot be found.")
-        vmid = int(m.group(1))
+        if m:
+            vmid = int(m.group(1))
+        else:
+            # The media hosts are named as their guests are. Exactly one live guest must hold the name.
+            named = [v for v, r in guests.items() if r.get("name") == name]
+            if len(named) != 1:
+                die(f"'{name}' has no VMID suffix, and {len(named)} live guests hold that name, so its guest cannot be found.")
+            vmid = named[0]
         row = guests.get(vmid)
         if row is None:
             die(f"'{name}': the cluster lists no guest {vmid}.")
