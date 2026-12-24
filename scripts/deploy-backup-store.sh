@@ -6,7 +6,7 @@
 # and each node's check fails its push step until a run through here supplies one.
 #
 # CREDENTIAL FLOW
-#   kv/services/backup-health  pve02 / pve03, minted by scripts/seed-backup-health-vault.sh.
+#   kv/services/backup-health  one field per node, minted by scripts/seed-backup-health-vault.sh.
 #   READ here under the ansible AppRole. Passed to Ansible in a 0600 file with -e @file,
 #   never as -e key=value, because argv shows in `ps`. The file is removed on exit.
 #

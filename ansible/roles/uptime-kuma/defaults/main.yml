@@ -572,6 +572,9 @@ uptime_kuma_monitors:
 # mints them. The same tokens reach the nodes through scripts/deploy-backup-store.sh.
 uptime_kuma_backup_push_tokens: {}
 uptime_kuma_backup_push_monitors:
+  - name: backups-pve01
+    node: pve01
+    description: "Daily backup-health push from pve01: archives landed, root below 85%, no locks."
   - name: backups-pve02
     node: pve02
     description: "Daily backup-health push from pve02: archives landed, root below 85%, no locks."

@@ -21,6 +21,8 @@
 # comes from /etc/backup-health.env, which is root-only because the URL is the token.
 #   BACKUP_HEALTH_STORE       Proxmox storage ID            (ollama-backups)
 #   BACKUP_HEALTH_MNT         where that storage mounts     (/mnt/ollama-backups)
+#   BACKUP_HEALTH_BIND_LV     set only on the node that holds the store: the volume MNT
+#                             must be bound to. Unset, MNT must be an NFS mount.
 #   BACKUP_HEALTH_MAX_AGE_H   newest archive age limit for a daily job (26). A job that runs
 #                             less often gets its longest gap plus the 2 h of slack (PET-960).
 #   BACKUP_HEALTH_ROOT_MAX    root disk use limit, percent  (85)
@@ -44,6 +46,7 @@ import urllib.request
 
 STORE = os.environ.get("BACKUP_HEALTH_STORE", "ollama-backups")
 MNT = os.environ.get("BACKUP_HEALTH_MNT", "/mnt/ollama-backups")
+BIND_LV = os.environ.get("BACKUP_HEALTH_BIND_LV", "").strip()
 MAX_AGE_H = float(os.environ.get("BACKUP_HEALTH_MAX_AGE_H", "26"))
 ROOT_MAX = float(os.environ.get("BACKUP_HEALTH_ROOT_MAX", "85"))
 MIN_GUESTS = int(os.environ.get("BACKUP_HEALTH_MIN_GUESTS", "1"))
@@ -86,8 +89,16 @@ def check_mount():
         capture_output=True, text=True,
     )
     parts = out.stdout.split()
-    if out.returncode == 0 and parts and parts[0].startswith("nfs"):
-        ok(f"{MNT} is mounted ({parts[0]} from {parts[1] if len(parts) > 1 else '?'})")
+    source = parts[1] if len(parts) > 1 else "?"
+    if BIND_LV:
+        # The store's own node serves it from a local volume, bound onto MNT. findmnt names
+        # the device behind a bind as /dev/mapper/<vg>-<lv>[/], with each - in a name doubled.
+        if out.returncode == 0 and source.split("[")[0].endswith("-" + BIND_LV.replace("-", "--")):
+            ok(f"{MNT} is bound to the backup volume ({source})")
+        else:
+            fail(f"{MNT} is not on the {BIND_LV} volume, so backups would land on the root disk")
+    elif out.returncode == 0 and parts and parts[0].startswith("nfs"):
+        ok(f"{MNT} is mounted ({parts[0]} from {source})")
     else:
         fail(f"{MNT} is not an NFS mount, so backups would land on the root disk")
     try:

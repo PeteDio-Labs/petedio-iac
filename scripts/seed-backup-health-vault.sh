@@ -33,7 +33,7 @@ done
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
 PATH_KV="kv/services/backup-health"
-NODES=(pve02 pve03)
+NODES=(pve01 pve02 pve03)
 
 export VAULT_ADDR="${VAULT_ADDR:-https://192.168.50.223:8200}"
 export VAULT_CACERT="${VAULT_CACERT:-$REPO_ROOT/environments/homelab/vault-ca.crt}"
@@ -98,7 +98,7 @@ sys.exit(1 if bad else 0)
 
 step "Next"
 cat <<'EOF'
-  1. ./scripts/deploy-uptime-kuma.sh     declares backups-pve02 and backups-pve03
+  1. ./scripts/deploy-uptime-kuma.sh     declares one backups-<node> monitor per node
   2. ./scripts/deploy-backup-store.sh    gives each node its push URL
   Then run the check once on a node: systemctl start backup-health.service
 EOF
