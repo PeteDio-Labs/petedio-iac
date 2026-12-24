@@ -37,6 +37,7 @@ proxmox/configure-storage-nodes.yml
 observability/collect-cve-inventory.yml
 # pve02's pools, the auto-clear and the enclosure's USB power setting (PET-914).
 media/configure-media-storage.yml
+media/configure-tiktok-backup.yml
 # The on-demand staging command on pve03 (staging-power.yml).
 services/configure-staging-power.yml
 # tracerr's jump to plex-remote 244 (MED-21). Reads the public key from 237; places no secret.
