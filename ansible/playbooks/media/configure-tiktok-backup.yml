@@ -1,0 +1,81 @@
+---
+# media/configure-tiktok-backup.yml — a place on pve02 for the Mac's copy of its video recordings (PET-1308).
+#
+#   ansible-playbook playbooks/media/configure-tiktok-backup.yml --check   # first
+#   ansible-playbook playbooks/media/configure-tiktok-backup.yml
+#
+# Makes the ZFS dataset media/tiktok at /mnt/tiktok and the user `tiktok-backup`. The dataset sits
+# outside /mnt/media, so Plex does not scan it and the NFS export does not carry it.
+#
+# It places no key. petedio-workspace `tiktok/mac/make-backup-key.sh` does that, with a forced
+# `rrsync -wo -no-del` command, when the owner says so. Until then the user cannot log in.
+#
+# The pool is a second copy, not a backup of record: its USB enclosure drops out (PET-914).
+
+- name: A write-only backup folder for video recordings
+  hosts: media_storage
+  become: true
+  vars:
+    tiktok_backup_dataset: media/tiktok
+    tiktok_backup_mount: /mnt/tiktok
+    # A ceiling, so recordings cannot fill the pool that holds the library.
+    tiktok_backup_quota: 200G
+  tasks:
+    - name: Read the pool's health
+      ansible.builtin.command: zpool list -H -o health media
+      register: tiktok_backup_health
+      changed_when: false
+      check_mode: false  # lab-action: read-only
+
+    - name: Require a healthy pool before anything is made on it
+      ansible.builtin.assert:
+        that: tiktok_backup_health.stdout | trim == 'ONLINE'
+        fail_msg: "pool media is {{ tiktok_backup_health.stdout | trim }}"
+
+    - name: Read which datasets exist
+      ansible.builtin.command: zfs list -H -o name -r media
+      register: tiktok_backup_datasets
+      changed_when: false
+      check_mode: false  # lab-action: read-only
+
+    - name: Create the dataset
+      ansible.builtin.command: >-
+        zfs create -o mountpoint={{ tiktok_backup_mount }}
+        -o quota={{ tiktok_backup_quota }} {{ tiktok_backup_dataset }}
+      changed_when: true
+      when: tiktok_backup_dataset not in tiktok_backup_datasets.stdout_lines
+
+    - name: Install rsync, which ships rrsync
+      ansible.builtin.apt:
+        name: rsync
+        state: present
+
+    - name: Create the user that may only receive recordings
+      ansible.builtin.user:
+        name: tiktok-backup
+        system: true
+        shell: /bin/sh # sshd runs the key's forced command through it
+        home: /var/lib/tiktok-backup
+        password: "*" # no password logs in
+
+    - name: Read where the folder is mounted
+      ansible.builtin.command: "zfs get -H -o value mounted {{ tiktok_backup_dataset }}"
+      register: tiktok_backup_mounted
+      changed_when: false
+      when: not ansible_check_mode
+
+    # An unmounted dataset leaves a plain directory on the root disk. Refuse to hand that to the user.
+    - name: Require the dataset to be mounted
+      ansible.builtin.assert:
+        that: tiktok_backup_mounted.stdout | trim == 'yes'
+        fail_msg: "{{ tiktok_backup_dataset }} is not mounted"
+      when: not ansible_check_mode
+
+    - name: Let the user write the folder, and nobody else read it
+      ansible.builtin.file:
+        path: "{{ tiktok_backup_mount }}"
+        state: directory
+        owner: tiktok-backup
+        group: tiktok-backup
+        mode: "0700"
+      when: not ansible_check_mode
