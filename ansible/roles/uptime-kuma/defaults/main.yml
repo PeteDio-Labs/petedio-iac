@@ -89,6 +89,27 @@ uptime_kuma_admin_password: ""
 uptime_kuma_pete_bot_url: "http://192.168.50.237:3015/v1/alert"
 uptime_kuma_pete_bot_bearer: ""
 
+# A second path that does not pass through pete-bot (PET-926): email, sent by Kuma on the Pi through
+# Gmail. Off while the password is empty. The three values come from kv/services/uptime-kuma
+# (smtp_user, smtp_password, email_to); scripts/seed-kuma-email.sh writes them. Only the monitors
+# below email, because they cover the pete-bot path itself: tracerr runs on 237 with pete-bot,
+# pve03 holds 237, and a sealed Vault stops it. Every monitor still posts to pete-bot.
+uptime_kuma_smtp_user: ""
+uptime_kuma_smtp_password: ""
+uptime_kuma_email_to: ""
+uptime_kuma_email_monitors: [tracerr, pve03, vault]
+uptime_kuma_email_channel:
+  name: email
+  type: smtp
+  monitors: "{{ uptime_kuma_email_monitors }}"
+  smtpHost: smtp.gmail.com
+  smtpPort: 465
+  smtpSecure: true
+  smtpUsername: "{{ uptime_kuma_smtp_user }}"
+  smtpPassword: "{{ uptime_kuma_smtp_password }}"
+  smtpFrom: "{{ uptime_kuma_smtp_user }}"
+  smtpTo: "{{ uptime_kuma_email_to }}"
+
 uptime_kuma_notifications: >-
   {{
     ([{"name": "pete-bot",
@@ -98,6 +119,7 @@ uptime_kuma_notifications: >-
        "webhookAdditionalHeaders":
          ('{"Authorization": "Bearer ' ~ uptime_kuma_pete_bot_bearer ~ '"}')}]
      if uptime_kuma_pete_bot_bearer | length > 0 else [])
+    + ([uptime_kuma_email_channel] if uptime_kuma_smtp_password | length > 0 else [])
   }}
 
 # Monitors to DELETE from Kuma. The provisioner adds and edits declared monitors but never
