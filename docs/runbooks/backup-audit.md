@@ -1,7 +1,8 @@
 # Audit backups and test a restore
 
-`lab-verify.sh` reads the 06:00 `backup-health` verdict on pve02 and pve03. That verdict does not
-cover pve01, a guest with no archive, or Vault's snapshot. Two playbooks cover the rest (PET-834).
+`lab-verify.sh` reads the 06:00 `backup-health` verdict on pve02 and pve03. pve01 pushes the same verdict
+to the `backups-pve01` monitor, and `lab-verify.sh` does not read it. No verdict covers a guest with no
+archive, or Vault's snapshot. Two playbooks cover the rest (PET-834).
 Both run through `lab-action.yml` on a runner, so no session needs a Mac prompt.
 
 ## Audit: are backups happening and recent?

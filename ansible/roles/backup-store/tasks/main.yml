@@ -18,6 +18,6 @@
   when: inventory_hostname != backup_store_server
   tags: [vzdump-hook]
 
+# Every node, the store's own included: pve01 runs a nightly job too (PET-834).
 - name: Check each morning that the night's backups landed
   ansible.builtin.include_tasks: health.yml
-  when: inventory_hostname != backup_store_server
