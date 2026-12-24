@@ -1,0 +1,34 @@
+---
+# ollama/configure-gpu-metrics-252.yml: node exporter and the RTX 3050's temperature, VRAM and power on CT 252 (PET-1076).
+#
+# Run it after ollama/configure-ollama-252.yml, which installs nvidia-smi in the container. From ansible/:
+#
+#   ansible-playbook playbooks/ollama/configure-gpu-metrics-252.yml
+#
+# Add ollama-252 to prometheus_node_targets only after this has applied, or Prometheus scrapes a closed port.
+
+- name: Install the node exporter and write NVIDIA GPU metrics on CT 252
+  hosts: ollama_pve03
+  become: true
+  vars:
+    node_exporter_include_guests: false
+  pre_tasks:
+    - name: Look for the node exporter from an earlier apply
+      ansible.builtin.stat:
+        path: /usr/bin/prometheus-node-exporter
+      register: gpu_metrics_exporter_before
+
+    # A check installs no package, so the service and the textfile directory cannot exist yet.
+    - name: Say what a check of a new guest does not examine
+      ansible.builtin.debug:
+        msg: >-
+          NOT examined: the exporter service and the GPU writer. {{ inventory_hostname }} has no node exporter
+          yet, so only an apply can prove them.
+      when: ansible_check_mode and not gpu_metrics_exporter_before.stat.exists
+
+    - name: End a check of a new guest here
+      ansible.builtin.meta: end_host
+      when: ansible_check_mode and not gpu_metrics_exporter_before.stat.exists
+  roles:
+    - node-exporter
+    - nvidia-gpu-metrics
