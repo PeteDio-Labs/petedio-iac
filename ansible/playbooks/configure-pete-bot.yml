@@ -293,6 +293,19 @@
     # name=token pairs for POST /v1/ask, /v1/chat, /v1/batch and /v1/mode (thalamus#11, PET-1080), from kv/services/llm-gateway
     # caller_tokens. Empty leaves the shared ask token as the only bearer.
     llm_gateway_caller_tokens: ""
+    # Each service sends its own entry from llm_gateway_caller_tokens, and the shared ask token until it has one.
+    # `reflex` is pete-bot and `pulse` is lab-agent. A token may also record under these job names (thalamus#46).
+    llm_gateway_reflex_jobs: [desk-review, kuma-triage, codex-review, review-replay, weekly-report]
+    llm_gateway_pulse_jobs: [lab-agent, mcp-ask-claude, mcp-claude-batch, mcp-ask-qwen, incident-explain, hippocampus-tidy, log-digest]
+    llm_gateway_reflex_own_token: >-
+      {{ llm_gateway_caller_tokens | default('') | trim | split(',') | select('match', '^reflex=') | map('regex_replace', '^reflex=', '') | join }}
+    llm_gateway_pulse_own_token: >-
+      {{ llm_gateway_caller_tokens | default('') | trim | split(',') | select('match', '^pulse=') | map('regex_replace', '^pulse=', '') | join }}
+    llm_gateway_reflex_token: "{{ llm_gateway_reflex_own_token | default(llm_gateway_ask_token, true) }}"
+    llm_gateway_pulse_token: "{{ llm_gateway_pulse_own_token | default(llm_gateway_ask_token, true) }}"
+    llm_gateway_caller_aliases: >-
+      {{ ((llm_gateway_reflex_jobs | map('regex_replace', '$', '=reflex') | list) if llm_gateway_reflex_own_token else [])
+         + ((llm_gateway_pulse_jobs | map('regex_replace', '$', '=pulse') | list) if llm_gateway_pulse_own_token else []) }}
     # n8n=<token> for POST /v1/proposals (CHG-0031, PET-1272), from kv/services/llm-gateway proposal_tokens
     # (scripts/seed-llm-proposal-token.sh). The route reads Recall with lab-agent's search token. Either one empty leaves it off.
     llm_gateway_proposal_tokens: ""
