@@ -6,6 +6,10 @@
 # of aws_lambda_function.fn whose only differing attributes are the code hash and the zip path
 # fields. A create, delete, replace, IAM change or any other resource makes the script stop before
 # the apply, with the reason. The script prints what it examined and each changed address.
+# LAMBDA_ONLY=true (PET-1004) is for a stack that differs elsewhere, such as an alert address Vault
+# holds differently from the live one. The full plan still runs and the guard's report on it is
+# printed, then the script plans `-target=aws_lambda_function.fn` and applies that saved plan only
+# when the same guard passes it. Nothing outside the target and its dependencies can change.
 # The guard reads the plan, not the configuration: a provider block, a provisioner or a -var edit
 # on main is for the pull request review and the tap to catch.
 #
@@ -13,6 +17,7 @@
 # (the root's Vault provider reads kv/services/aws-watchdog), TF_VAR_budget_alert_emails (the root
 # declares it with no default; the workflow reads it from Vault), run from environments/offsite-watchdog.
 set -euo pipefail
+LAMBDA_ONLY="${LAMBDA_ONLY:-false}"
 : "${AWS_ACCESS_KEY_ID:?}" "${AWS_SECRET_ACCESS_KEY:?}" "${VAULT_TOKEN:?}" "${BOUNDARY_ARN:?}" "${TF_VAR_budget_alert_emails:?}"
 MODE="${1:-run}"   # run | guard-test <plan.json>
 ALLOWED_ADDR='aws_lambda_function.fn'
@@ -92,8 +97,19 @@ terraform plan -input=false -no-color -detailed-exitcode -out="$T/plan" -var "pe
 [ "$rc" -ne 1 ] || fail "terraform plan failed (exit 1)."
 terraform show -json "$T/plan" >"$T/plan.json" 2>"$T/show.err" || fail "terraform show failed."
 if [ "$rc" -eq 0 ]; then echo "offsite-watchdog: no changes, the deployed function matches main."; guard "$T/plan.json" || { echo "ABORT: the plan has no change but the guard refused it. Nothing was applied."; exit 1; }; exit 0; fi
+SCOPE=()
+if [ "$LAMBDA_ONLY" = true ]; then
+  echo "offsite-watchdog: lambda-only. The report below covers the full plan, and none of it is applied from here."
+  guard "$T/plan.json" || echo "offsite-watchdog: the full stack differs from main beyond the function. That stays unapplied."
+  SCOPE=(-target="$ALLOWED_ADDR")
+  echo "offsite-watchdog: planning $ALLOWED_ADDR alone."
+  terraform plan -input=false -no-color -detailed-exitcode "${SCOPE[@]}" -out="$T/plan" -var "permissions_boundary_arn=$BOUNDARY_ARN" >"$T/plan.txt" 2>&1 && rc=0 || rc=$?
+  [ "$rc" -ne 1 ] || fail "the targeted terraform plan failed (exit 1)."
+  terraform show -json "$T/plan" >"$T/plan.json" 2>"$T/show.err" || fail "terraform show failed."
+  if [ "$rc" -eq 0 ]; then echo "offsite-watchdog: the function already matches main. Nothing was applied."; guard "$T/plan.json" || exit 1; exit 0; fi
+fi
 guard "$T/plan.json" || { echo "ABORT: the plan is more than a Lambda code update. Nothing was applied."; exit 1; }
 terraform apply -input=false -no-color "$T/plan" >"$T/apply.txt" 2>&1 && arc=0 || arc=$?
 redact < "$T/apply.txt"
 [ "$arc" -eq 0 ] || { echo "ABORT: terraform apply failed (exit $arc)."; exit 1; }
-terraform plan -input=false -no-color -detailed-exitcode -var "permissions_boundary_arn=$BOUNDARY_ARN" >"$T/after.txt" 2>&1 && echo "offsite-watchdog: applied, and a fresh plan shows no changes." || { echo "ABORT: a plan after the apply still shows changes or failed."; exit 1; }
+terraform plan -input=false -no-color -detailed-exitcode ${SCOPE[@]+"${SCOPE[@]}"} -var "permissions_boundary_arn=$BOUNDARY_ARN" >"$T/after.txt" 2>&1 && echo "offsite-watchdog: applied, and a fresh plan $([ "$LAMBDA_ONLY" = true ] && echo "of the function ")shows no changes." || { echo "ABORT: a plan after the apply still shows changes or failed."; exit 1; }
