@@ -686,6 +686,14 @@ echo "--- rows per five minutes, newest 8"
 ch "SELECT toStartOfFiveMinutes(ts) AS t, count() FROM raw.lab_logs GROUP BY t ORDER BY t DESC LIMIT 8 FORMAT TSV"
 echo "--- topic end offsets"
 /opt/kafka/bin/kafka-get-offsets.sh --bootstrap-server 127.0.0.1:9092 --topic lab.logs 2>&1 | cut -c1-120 | head -3
+# Domain events (PET-1246): how many of each kind the topic holds, over its 7 day retention. Kinds and counts only.
+echo "--- lab.events end offsets and count by kind"
+/opt/kafka/bin/kafka-get-offsets.sh --bootstrap-server 127.0.0.1:9092 --topic lab.events 2>&1 | cut -c1-120 | head -3
+EV="$(timeout 60 /opt/kafka/bin/kafka-console-consumer.sh --bootstrap-server 127.0.0.1:9092 --topic lab.events --from-beginning --timeout-ms 10000 2>/dev/null)"
+echo "lab_events_read=$(printf '%s' "$EV" | grep -c '"kind":"')"
+for k in ChangeOpened ApplyQueued ApplyWaiting ApplyTapped ApplyFinished AlertFired ModelCalled; do
+  echo "lab_events_$k=$(printf '%s' "$EV" | grep -c "\"kind\":\"$k\"")"
+done
 REMOTE
 )" || OUT=""
     printf '%s\n' "$OUT" | cut -c1-300
