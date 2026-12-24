@@ -686,21 +686,33 @@ echo "--- rows per five minutes, newest 8"
 ch "SELECT toStartOfFiveMinutes(ts) AS t, count() FROM raw.lab_logs GROUP BY t ORDER BY t DESC LIMIT 8 FORMAT TSV"
 echo "--- topic end offsets"
 /opt/kafka/bin/kafka-get-offsets.sh --bootstrap-server 127.0.0.1:9092 --topic lab.logs 2>&1 | cut -c1-120 | head -3
-# Domain events (PET-1246): how many of each kind the topic holds, over its 7 day retention. Kinds and counts only.
-echo "--- lab.events end offsets and count by kind"
-/opt/kafka/bin/kafka-get-offsets.sh --bootstrap-server 127.0.0.1:9092 --topic lab.events 2>&1 | cut -c1-120 | head -3
+# Domain events (PET-1246): how many of each kind the topic holds. Kinds and counts only. Deletion is by whole
+# segment, so a count can reach back past the 7 day retention.
+echo "--- lab.events count by kind"
+offsets() { /opt/kafka/bin/kafka-get-offsets.sh --bootstrap-server 127.0.0.1:9092 --topic lab.events "$@" 2>/dev/null | awk -F: 'NF==3 && $3 ~ /^[0-9]+$/ {n+=$3; seen=1} END {if (seen) print n}'; }
+END_N="$(offsets)"
+BEGIN_N="$(offsets --time -2)"
 EV="$(timeout 60 /opt/kafka/bin/kafka-console-consumer.sh --bootstrap-server 127.0.0.1:9092 --topic lab.events --from-beginning --timeout-ms 10000 2>/dev/null)"
-echo "lab_events_read=$(printf '%s' "$EV" | grep -c '"kind":"')"
-for k in ChangeOpened ApplyQueued ApplyWaiting ApplyTapped ApplyFinished AlertFired ModelCalled; do
-  echo "lab_events_$k=$(printf '%s' "$EV" | grep -c "\"kind\":\"$k\"")"
-done
+READ_N="$(printf '%s' "$EV" | grep -c '"kind":"')"
+# A short read must not look like zero events: compare what arrived with what the offsets say is there.
+if [ -z "$END_N" ] || [ -z "$BEGIN_N" ] || [ "$READ_N" -lt "$((END_N - BEGIN_N))" ]; then
+  echo "lab_events=FAILED read $READ_N, offsets ${BEGIN_N:-unknown} to ${END_N:-unknown}"
+else
+  echo "lab_events_read=$READ_N"
+  # One per event id: a repeat of an id is the same event.
+  IDS="$(printf '%s\n' "$EV" | sed -n 's/.*"id":"\([^"]*\)".*"kind":"\([A-Za-z]*\)".*/\2 \1/p' | sort -u)"
+  for k in ChangeOpened ApplyQueued ApplyWaiting ApplyTapped ApplyFinished AlertFired; do
+    echo "lab_events_$k=$(printf '%s\n' "$IDS" | grep -c "^$k ")"
+  done
+fi
 REMOTE
 )" || OUT=""
     printf '%s\n' "$OUT" | cut -c1-300
     ROWS="$(printf '%s\n' "$OUT" | sed -n 's/^lab_logs_rows=//p' | head -1)"
     N="$(printf '%s\n' "$OUT" | grep -c '=' || true)"
     echo "probe warehouse: read $N counters on 254, lab_logs rows ${ROWS:-none}"
-    [[ "${ROWS:-}" =~ ^[0-9]+$ ]] || { echo "FAILED: ClickHouse on 254 did not return a row count, so nothing was examined." >&2; exit 1; } ;;
+    [[ "${ROWS:-}" =~ ^[0-9]+$ ]] || { echo "FAILED: ClickHouse on 254 did not return a row count, so nothing was examined." >&2; exit 1; }
+    [[ "$OUT" == *"lab_events_read="* ]] || { echo "FAILED: lab.events was not read in full, so its counts were not examined." >&2; exit 1; } ;;
 
   warehouse_errors)
     # Error and warning counts from the log warehouse on LXC 254 (CHG-0013), by host and Eastern hour, for the lab
