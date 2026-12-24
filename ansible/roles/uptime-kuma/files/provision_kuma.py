@@ -265,7 +265,10 @@ def main():
             # Provider fields (discordWebhookUrl, ntfyserverurl, …) come through
             # verbatim. Kuma names them inconsistently and the declaration is the
             # place that knows which; this only strips its own control keys.
-            fields = {k: v for k, v in spec.items() if k not in ("name", "type")}
+            fields = {k: v for k, v in spec.items() if k not in ("name", "type", "monitors")}
+            # A channel with a "monitors" list is scoped: it attaches to those monitors only, so
+            # it must not become the default or apply itself to the rest.
+            everywhere = "monitors" not in spec
             missing = [k for k, v in fields.items() if v in (None, "")]
             if missing:
                 # Fail rather than warn. A channel declared without its secret is
@@ -279,8 +282,8 @@ def main():
                     api.add_notification(
                         name=name,
                         type=getattr(NotificationType, ntype.upper()),
-                        isDefault=True,
-                        applyExisting=True,
+                        isDefault=everywhere,
+                        applyExisting=everywhere,
                         **fields,
                     )
                     result["notifications_created"].append(name)
@@ -289,8 +292,8 @@ def main():
                         by_notif[name]["id"],
                         name=name,
                         type=getattr(NotificationType, ntype.upper()),
-                        isDefault=True,
-                        applyExisting=True,
+                        isDefault=everywhere,
+                        applyExisting=everywhere,
                         **fields,
                     )
                     result["notifications_updated"].append(name)
@@ -376,9 +379,20 @@ def main():
         # is the only thing that actually binds them, so do that and let the check below
         # confirm it rather than trusting either mechanism.
         if cfg.get("notifications"):
-            declared = {spec["name"] for spec in cfg["notifications"]}
-            wanted = {n["id"] for n in api.get_notifications() if n["name"] in declared}
-            for mon in api.get_monitors():
+            ids = {n["name"]: n["id"] for n in api.get_notifications()}
+            monitors = api.get_monitors()
+            names = {m["name"] for m in monitors}
+            for spec in cfg["notifications"]:
+                unknown = sorted(set(spec.get("monitors", [])) - names)
+                if unknown:
+                    result["failed"].append(
+                        {"name": spec["name"], "error": f"scoped to unknown monitors: {', '.join(unknown)}"}
+                    )
+            for mon in monitors:
+                wanted = {
+                    ids[spec["name"]] for spec in cfg["notifications"]
+                    if spec["name"] in ids and ("monitors" not in spec or mon["name"] in spec["monitors"])
+                }
                 current = notif_ids(mon)
                 if wanted <= current:
                     continue
