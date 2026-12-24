@@ -178,10 +178,13 @@ jobs:
       (inputs.action == 'playbook_apply' || inputs.action == 'villain_strike' || inputs.action == 'villain_undo' ||
        inputs.action == 'guest_bounce' || inputs.action == 'guest_restart')
     environment: lab-write
-    # Two applies never run on the nodes at once. A newer apply that queues behind a pending one
-    # cancels it, and the thread reads that run as cancelled, never as applied.
+    # One group per target, because a job waiting at its tap holds its group: one group for all would
+    # let a single untapped run block every other apply. The one runner with the `iac` label is what
+    # keeps two applies off the nodes at once; a second such runner removes that. A newer apply for
+    # the same target that queues behind a pending one cancels it, and the thread reads that run as
+    # cancelled, never as applied.
     concurrency:
-      group: lab-write
+      group: lab-write-${{ inputs.target }}
       cancel-in-progress: false
     runs-on: [self-hosted, linux, x64, iac]
     # 28 minutes, not 20: base/patch-guests.yml over every guest ran past 20 minutes on 2026-12-22 and the
