@@ -8,7 +8,8 @@
 # outside /mnt/media, so Plex does not scan it and the NFS export does not carry it.
 #
 # It places no key. petedio-workspace `tiktok/mac/make-backup-key.sh` does that, with a forced
-# `rrsync -wo -no-del` command, when the owner says so. Until then the user cannot log in.
+# `rrsync -wo -no-del` command, when the owner says so. Until then the user cannot log in. That key
+# can still damage copies, so a cron job snapshots the dataset.
 #
 # The pool is a second copy, not a backup of record: its USB enclosure drops out (PET-914).
 
@@ -79,3 +80,24 @@
         group: tiktok-backup
         mode: "0700"
       when: not ansible_check_mode
+
+    # The Mac's key can overwrite or, with `rsync --force`, remove copies. It cannot touch a snapshot.
+    # An unchanged folder gets none, so none are pruned.
+    - name: Install the snapshot script
+      ansible.builtin.copy:
+        dest: /usr/local/sbin/tiktok-backup-snapshot
+        mode: "0755"
+        content: |
+          #!/bin/sh
+          set -eu
+          written="$(/usr/sbin/zfs get -Hp -o value written {{ tiktok_backup_dataset }})"
+          [ "$written" = 0 ] && exit 0
+          /usr/sbin/zfs snapshot "{{ tiktok_backup_dataset }}@auto-$(date -u +%Y%m%dT%H%M%SZ)"
+
+    - name: Snapshot the folder every 10 minutes when it changed
+      ansible.builtin.cron:
+        name: tiktok-backup snapshot
+        cron_file: tiktok-backup-snapshot
+        user: root
+        minute: "*/10"
+        job: /usr/local/sbin/tiktok-backup-snapshot
