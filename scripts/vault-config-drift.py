@@ -11,8 +11,8 @@ A null list means Vault refused or failed that listing, so the check reports it 
 
 It compares NAMES only, never bodies: a policy edited by hand under its declared name is not found
 here. The declared names come from the .tf files. A name that holds `${...}` (a for_each key) becomes a
-pattern, so `deploy-${each.key}` matches any `deploy-<host>`. Vault's built-in `default` and `root`
-policies are ignored. The log is public, so it prints names, counts and nothing else.
+pattern, so `deploy-${each.key}` matches any `deploy-<host>`. Vault's built-in `default`, `root` and
+`default-ceiling` policies are ignored. The log is public, so it prints names, counts and nothing else.
 
 Prints one line per kind and a last line `probe vault_drift: ...` that says what was examined.
 Exit 0 = no drift, 1 = drift or a partly unreadable listing, 2 = bad input, 3 = Vault refused every
@@ -25,7 +25,11 @@ import pathlib
 import re
 import sys
 
-BUILTIN = {"default", "root"}
+# Policies Vault creates itself, the same set vault-config-watch.py ignores.
+BUILTIN = {"default", "root", "default-ceiling"}
+# scripts/lab-action.sh lists auth/jwt-github/role only. A role on another mount, such as the
+# Authentik sign-in role on auth/oidc, is not in that listing and is not compared.
+JWT_BACKEND = "vault_jwt_auth_backend.github.path"
 KINDS = (
     ("policies", "vault_policy", "name"),
     ("jwt_roles", "vault_jwt_auth_backend_role", "role_name"),
@@ -46,6 +50,9 @@ def declared(tf_dir: pathlib.Path, rtype: str, key: str) -> tuple[set[str], list
             # The resource body runs to the next top-level `resource`, `data`, `locals` or `output` header.
             nxt = re.search(r'^(resource|data|locals|output|variable|module)\b', text[m.end():], re.M)
             body = text[m.end(): m.end() + nxt.start()] if nxt else text[m.end():]
+            backend = re.search(r'^\s*backend\s*=\s*([^\s#]+)', body, re.M)
+            if rtype == "vault_jwt_auth_backend_role" and backend and backend.group(1) != JWT_BACKEND:
+                continue
             a = attr.search(body)
             if not a:
                 continue
