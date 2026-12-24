@@ -37,6 +37,7 @@ proxmox/configure-storage-nodes.yml
 observability/collect-cve-inventory.yml
 # pve02's pools, the auto-clear and the enclosure's USB power setting (PET-914).
 media/configure-media-storage.yml
+media/configure-tiktok-backup.yml
 # The on-demand staging command on pve03 (staging-power.yml).
 services/configure-staging-power.yml
 # tracerr's jump to plex-remote 244 (MED-21). Reads the public key from 237; places no secret.
@@ -84,6 +85,8 @@ ollama/configure-whisper-246.yml
 ollama/configure-ollama-246.yml
 # The same plays against CT 252 on pve03, the RTX 3050 (PET-1085). It needs nesting on 252 first. It places no credential.
 ollama/configure-ollama-252.yml
+# Node exporter and the RTX 3050's GPU series on CT 252 (PET-1076). It places no credential.
+ollama/configure-gpu-metrics-252.yml
 # LXC 254 trusts the Vault SSH CA so medulla's own repo can deploy (PET-1203). Installs sshd, writes the CA and one principal.
 access/ssh-ca-medulla-254.yml
 # LXC 225 trusts the Vault SSH CA so barrier's own repo can deploy (PET-1280). Installs sshd, writes the CA and one principal.
@@ -96,3 +99,5 @@ services/prune-runners.yml
 base/configure-hashicorp-apt.yml
 # Barrier's unit, directories, binary and tailnet settings. Check only: see scripts/lab-check-only.txt (PET-893).
 services/configure-barrier.yml
+# Turns off SSH password logins on the guests, through their nodes, only where key login is proven (PET-1318).
+access/configure-ssh-no-password.yml

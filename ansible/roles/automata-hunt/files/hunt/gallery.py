@@ -34,7 +34,7 @@ NICKNAMES = {"10588038400140420a00102208": "Pip"}  # Pedro's favourite, 2026-12-
 PINNED = tuple(NICKNAMES)
 
 
-def card(rec):
+def card(rec, verdict=None):
     import base64
     bits = rules.bits_from_id(rec["id"])
     table = base64.b64encode(bytes(rules.expand(bits).tolist())).decode()
@@ -51,10 +51,13 @@ def card(rec):
     nick = NICKNAMES.get(rec["id"])
     heading = f"{nick}: {name}" if nick else name
     pin = '<p class="pin">Pedro\'s favourite</p>' if nick else ""
+    judged = ""
+    if verdict and verdict["interesting"]:
+        judged = f"<p><strong>Claude's pick:</strong> {html.escape(verdict['why'])}</p>"
     return f"""<article class="card{' pinned' if nick else ''}">{pin}<h2>{html.escape(heading)}</h2>
 <canvas width="192" height="192" role="img" aria-label="Animation of {html.escape(heading)}: {'a ship crossing the grid' if ship else 'no ship'}" data-n="{n}" data-table="{table}" data-pat='{json.dumps(pat)}'></canvas>
 <p class="badge b-{rec['status']}">{label}</p><p>{html.escape(rec['detail'])}</p>
-<p>Ships: {html.escape(ships)}</p><p>Longest settle: {rec['long_life']} steps. Score {rec['score']}.</p>
+{judged}<p>Ships: {html.escape(ships)}</p><p>Longest settle: {rec['long_life']} steps. Score {rec['score']}.</p>
 <p class="id">id <code>{rec['id']}</code></p></article>"""
 
 
@@ -76,12 +79,18 @@ def load(*paths):
     return recs, read
 
 
-def build(results, out, top=12, title="Automata hunt: morning gallery", header=""):
+def build(results, out, top=12, title="Automata hunt: morning gallery", header="", verdicts=None):
     recs, read = load(*results) if isinstance(results, (list, tuple)) else load(results)
     if not recs:
         raise SystemExit("::error::gallery: read 0 results")
     recs = list({r["id"]: r for r in recs}.values())
-    ranked = sorted(recs, key=lambda r: -r["score"])
+    verdicts = verdicts or {}
+
+    def order(r):  # the judge's picks first, unjudged next, passed over last; score breaks ties
+        v = verdicts.get(r["id"])
+        return (1 if v is None else 0 if v["interesting"] else 2, -r["score"])
+
+    ranked = sorted(recs, key=order)
     with_ship = [r for r in ranked if r["ships"]]
     pick = (with_ship[:top] + [r for r in ranked if not r["ships"]][: max(0, top - len(with_ship))])[:top]
     pins = [r for i in PINNED for r in recs if r["id"] == i]
@@ -90,7 +99,7 @@ def build(results, out, top=12, title="Automata hunt: morning gallery", header="
     n_ship = len(with_ship)
     new = sum(r["status"] == "checked-new" for r in recs)
     named = sum(r["status"] == "named" for r in recs)
-    body = "\n".join(card(r) for r in pick)
+    body = "\n".join(card(r, verdicts.get(r["id"])) for r in pick)
     page = f"""<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>{html.escape(title)}</title><meta name="claude:search" content="A gallery of 2D cellular automaton rules found by a GPU search. Each card replays a rule and its spaceship in the browser and states whether the find is unverified or checked. Styled as a comic page: deep teal ground, paper cards, ink outlines and hard shadows.">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Bangers&family=IBM+Plex+Mono&family=IBM+Plex+Sans:wght@400;600&display=swap"><style>
@@ -212,5 +221,8 @@ if __name__ == "__main__":
     ap.add_argument("results", nargs="+")
     ap.add_argument("--out", required=True)
     ap.add_argument("--top", type=int, default=12)
+    ap.add_argument("--judge", help="judge.json from `python -m hunt.judge apply`")
     a = ap.parse_args()
-    print("gallery: read %d results; %d with a ship; %d checked new; %d cards" % build(a.results, a.out, a.top))
+    verdicts = json.loads(Path(a.judge).read_text()) if a.judge else None
+    print("gallery: read %d results; %d with a ship; %d checked new; %d cards"
+          % build(a.results, a.out, a.top, verdicts=verdicts))

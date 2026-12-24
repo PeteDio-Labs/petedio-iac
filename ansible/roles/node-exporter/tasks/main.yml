@@ -78,7 +78,9 @@
     url: http://127.0.0.1:9100/metrics
     return_content: false
   register: node_exporter_answer
+  when: not ansible_check_mode
 
 - name: Report the host exporter
   ansible.builtin.debug:
     msg: "{{ inventory_hostname }}: node exporter answers on :9100 (HTTP {{ node_exporter_answer.status }})"
+  when: not ansible_check_mode

@@ -33,7 +33,7 @@ done
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
 PATH_KV="kv/services/backup-health"
-NODES=(pve02 pve03)
+NODES=(pve01 pve02 pve03)
 
 export VAULT_ADDR="${VAULT_ADDR:-https://192.168.50.223:8200}"
 export VAULT_CACERT="${VAULT_CACERT:-$REPO_ROOT/environments/homelab/vault-ca.crt}"
@@ -59,15 +59,30 @@ vault token lookup >/dev/null 2>&1 || die "Vault token invalid, or Vault is seal
 echo "  vault reachable and token valid"
 
 step "Tokens"
-EXISTING="$(vault kv get -format=json "$PATH_KV" 2>/dev/null || true)"
+# Only a clear "not found" counts as an empty record. Any other failed read aborts, because
+# minting over a record that was not read replaces every node's live token.
+ERR="$(mktemp)"
+trap 'rm -f "$ERR"' EXIT
+if EXISTING="$(vault kv get -format=json "$PATH_KV" 2>"$ERR")"; then
+  # CAS pins the write to the version that was read.
+  CAS="$(printf '%s' "$EXISTING" | python3 -c '
+import json, sys
+d = json.load(sys.stdin)["data"]
+if not isinstance(d.get("data"), dict) or not d["data"]:
+    sys.exit(1)
+print(d["metadata"]["version"])
+')" || die "$PATH_KV has no readable fields (deleted version?). Nothing was written."
+elif grep -q "^No value found at" "$ERR"; then
+  EXISTING=""; CAS=0
+else
+  die "could not read $PATH_KV, so nothing was written: $(tr '\n' ' ' <"$ERR")"
+fi
 # Build the full secret in Python and hand it to vault on stdin, so no token ever
 # appears in argv, where `ps` shows it to every user.
 NEW_JSON="$(printf '%s' "$EXISTING" | ROTATE=$ROTATE python3 -c '
 import json, os, secrets, string, sys
-try:
-    have = json.load(sys.stdin)["data"]["data"]
-except Exception:
-    have = {}
+raw = sys.stdin.read()
+have = json.loads(raw)["data"]["data"] if raw else {}
 alphabet = string.ascii_letters + string.digits
 out, report = {}, []
 for node in sys.argv[1:]:
@@ -81,7 +96,7 @@ print(json.dumps({"data": out, "report": report}))
 ' "${NODES[@]}")"
 printf '%s' "$NEW_JSON" | python3 -c 'import json,sys; [print("  " + r) for r in json.load(sys.stdin)["report"]]'
 printf '%s' "$NEW_JSON" | python3 -c 'import json,sys; print(json.dumps(json.load(sys.stdin)["data"]))' \
-  | vault kv put "$PATH_KV" - >/dev/null || die "could not write $PATH_KV"
+  | vault kv put -cas="$CAS" "$PATH_KV" - >/dev/null || die "could not write $PATH_KV"
 
 step "Read back"
 # Count what Vault returns, not what this script sent.
@@ -98,7 +113,7 @@ sys.exit(1 if bad else 0)
 
 step "Next"
 cat <<'EOF'
-  1. ./scripts/deploy-uptime-kuma.sh     declares backups-pve02 and backups-pve03
+  1. ./scripts/deploy-uptime-kuma.sh     declares one backups-<node> monitor per node
   2. ./scripts/deploy-backup-store.sh    gives each node its push URL
   Then run the check once on a node: systemctl start backup-health.service
 EOF

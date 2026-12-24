@@ -132,6 +132,10 @@
   ansible.builtin.command: >-
     sh {{ nvidia_driver_run_path }}
     {{ nvidia_driver_host_flags if nvidia_driver_mode == 'host' else nvidia_driver_container_flags }}
+  # The .run file unpacks under TMPDIR. Debian 13 keeps /tmp in RAM, so unpacking there counts against a
+  # container's memory limit (PET-1085).
+  environment:
+    TMPDIR: /var/tmp
   changed_when: true
 
 - name: Create the device nodes at boot, before any guest starts

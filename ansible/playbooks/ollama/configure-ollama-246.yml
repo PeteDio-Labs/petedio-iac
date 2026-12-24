@@ -171,6 +171,24 @@
         nvidia_driver_mode: container
         nvidia_driver_expected_uuids: "{{ ollama_expected_uuids | default([ollama_coder_gpu, ollama_gemma_gpu]) }}"
 
+    # An install that stopped partway leaves the allowlist in place and no working driver (PET-1085, run
+    # 51659097474). A check installs nothing, so the service play would fail on what only the apply fixes.
+    - name: Say what a check of a guest without a working driver does not examine
+      ansible.builtin.debug:
+        msg: >-
+          NOT examined: the Ollama service, the models and the read-back. The NVIDIA installer must run on
+          {{ inventory_hostname }} first, so only an apply can prove them.
+      when: ansible_check_mode and nvidia_driver_needed | bool
+
+    - name: Mark that check as ended here
+      ansible.builtin.set_fact:
+        ollama_fresh_check: true
+      when: ansible_check_mode and nvidia_driver_needed | bool
+
+    - name: End that check here
+      ansible.builtin.meta: end_host
+      when: ansible_check_mode and nvidia_driver_needed | bool
+
 - name: Install Ollama and its pinned lanes
   ansible.builtin.import_playbook: ollama-service.yml
 

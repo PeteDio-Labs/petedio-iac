@@ -108,6 +108,22 @@ print("  backup push monitors: " + (names or "none, no tokens at kv/services/bac
 # Keep the Keychain mirror in step with Vault if the password was rotated there.
 security add-generic-password -U -s "$KC_SERVICE" -a "$KC_ACCOUNT" -w "$KUMA_PW" 2>/dev/null || true
 
+# The email channel is OPTIONAL (PET-926): all three fields or none. They join the 0600 file.
+VAULT_TOKEN="$AN_TOKEN" vault kv get -format=json "$KUMA_PATH" \
+  | python3 -c '
+import json, sys
+data = json.load(sys.stdin)["data"]["data"]
+smtp = [str(data.get(k, "")) for k in ("smtp_user", "smtp_password", "email_to")]
+if any(smtp) and not all(smtp):
+    sys.exit("kv/services/uptime-kuma holds only part of smtp_user, smtp_password and email_to.")
+with open(sys.argv[1]) as f:
+    extra = json.load(f)
+extra.update(zip(("uptime_kuma_smtp_user", "uptime_kuma_smtp_password", "uptime_kuma_email_to"), smtp))
+with open(sys.argv[1], "w") as f:
+    json.dump(extra, f)
+print("  email channel: " + ("on" if all(smtp) else "off, not seeded"))
+' "$PUSH_VARS" || die "could not read the email fields from $KUMA_PATH."
+
 step "Ansible: services/configure-pete-pi.yml"
 cd "$ANSIBLE_DIR"
 ansible-playbook playbooks/services/configure-pete-pi.yml \

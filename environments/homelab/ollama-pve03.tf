@@ -12,7 +12,9 @@
 # plan stays clean whether Ansible has run or not.
 #
 # The container is small on purpose. pve03 commits about three times its 15 GiB to guests, and
-# the model lives in the card's VRAM, so RAM covers only the Ollama process and its page cache.
+# the model lives in the card's VRAM, so RAM covers the Ollama process and its page cache.
+# The limit is 4096 MB and not 2048: the NVIDIA userspace installer was killed (rc 137) at 2048
+# (PET-1085).
 # The three fields that have each broken a container here are set as code-ide.tf sets them:
 # datastore "local" (pve03 has no thin pool), bridge vmbr0 (the module default) and an explicit
 # target_node.
@@ -25,7 +27,7 @@ module "ollama_pve03" {
   ipv4_address = "192.168.50.252/24"
 
   cores            = 2
-  memory_dedicated = 2048
+  memory_dedicated = 4096
   memory_swap      = 512
   disk_size        = 16
 

@@ -37,7 +37,7 @@ def check(cond, msg):
 # The schedule reader.
 for sched, want in [("02:30", 24.0), ("2:30", 24.0), ("sun 04:00", 168.0), ("SUN 04:00", 168.0),
                     ("mon..fri 02:30", 72.0), ("mon,wed,fri 03:00", 72.0), ("sat,sun 01:00", 144.0),
-                    ("mon..sun 02:00", 24.0)]:
+                    ("mon..sun 02:00", 24.0), ("*-*-* 08:15", 24.0)]:
     check(bh.longest_gap_h(sched) == want, f"{sched!r} -> {want} h")
 for sched in ["", None, "*-*-01 03:00", "02:30,14:30", "funday 04:00", "mon..xyz 02:00", "sun"]:
     check(bh.longest_gap_h(sched) is None, f"{sched!r} is unreadable, so None")
@@ -95,6 +95,42 @@ p = run_archives({246: 27, 244: 100}, {246: 26.0, 244: 170.0})
 check(len(p) == 1 and "246" in p[0], f"a stale daily guest still fails beside a fresh weekly one (got {p})")
 p = run_archives({}, {})
 check(p == [], "no covered guests adds no archive problem")
+
+# covered(): a node with no nightly job, or a job that selects nothing, must not pass.
+def problems_for(jobs):
+    bh.pvesh = lambda path, *a: jobs
+    bh.problems.clear()
+    bh.covered(GUESTS)
+    return list(bh.problems)
+
+
+bh.NODE = "pve03"
+p = problems_for([JOBS[1]])
+check(len(p) == 1 and "nightly" in p[0], f"a weekly job alone fails (got {p})")
+p = problems_for([{"id": "pool", "node": "pve03", "enabled": 1, "pool": "x", "schedule": "02:00"}])
+check(len(p) == 1 and "select none" in p[0], f"a job that selects no guest by id fails (got {p})")
+check(problems_for([]) != [], "no job fails")
+check(problems_for([JOBS[0], JOBS[1]]) == [], "a nightly and a weekly job pass")
+
+# check_mount(): the store's own node binds a local volume, and every other node mounts NFS.
+def run_mount(bind_lv, findmnt_out, code=0):
+    bh.BIND_LV = bind_lv
+    real = bh.subprocess.run
+    bh.subprocess.run = lambda *a, **k: type("R", (), {"returncode": code, "stdout": findmnt_out})()
+    bh.pvesh = lambda path, *a: [{"storage": bh.STORE, "active": 1, "enabled": 1}]
+    bh.problems.clear()
+    try:
+        bh.check_mount()
+    finally:
+        bh.subprocess.run = real
+    return list(bh.problems)
+
+
+check(run_mount("", "nfs4 192.168.50.12:/srv/backups") == [], "an NFS mount passes on a client node")
+check(len(run_mount("", "ext4 /dev/mapper/ubuntu--vg-backup--lv[/]")) == 1, "a local disk fails on a client node")
+check(run_mount("backup-lv", "ext4 /dev/mapper/ubuntu--vg-backup--lv[/]") == [], "the bind of the volume passes on the store's node")
+check(len(run_mount("backup-lv", "ext4 /dev/mapper/pve-root")) == 1, "the root disk fails on the store's node")
+check(len(run_mount("backup-lv", "", code=1)) == 1, "nothing mounted fails on the store's node")
 
 print(f"== examined {examined} checks, {len(failures)} failure(s)")
 sys.exit(1 if failures else 0)
