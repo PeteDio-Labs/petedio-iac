@@ -76,8 +76,8 @@ This drill takes the lab away from the outside for 25 minutes and leaves it runn
 stops two things. It deletes nothing and changes no config. A host session runs it after Pedro
 says go (`PET-933`).
 
-It proves what survives a lab outage. It does not prove a dashboard switch, because the deployed
-dashboard has no lab path: see "What this drill cannot prove".
+It proves what survives a lab outage. The dashboard is not part of it, because the AWS copy was
+never deployed: see "What this drill cannot prove".
 
 ### What goes off, and what should happen
 
@@ -86,8 +86,7 @@ dashboard has no lab path: see "What this drill cannot prove".
 | The lab's Cloudflare connector on LXC 112 | On pve03: `pct exec 112 -- docker stop cloudflared` | Lab names, such as `reports.pdlab.dev`, `plane.pdlab.dev` and `mcp-lab.pdlab.dev`, stop answering. |
 | The off-site heartbeat on 247 | On 247: `sudo systemctl stop lab-watchdog.timer` | The AWS watchdog posts a DOWN message to Discord, and the `lab-dark` alarm emails. |
 
-Login (`auth.pdlab.dev`, on EC2), the dashboard (`dash.failover.pdlab.dev`) and the portfolio
-(`pdlab.dev`) should keep answering.
+Login (`auth.pdlab.dev`, on EC2) and the portfolio (`pdlab.dev`) should keep answering.
 
 While the drill runs, the PD Lab connector and Plane are unreachable from the cloud, so Claude
 threads lose lab tools. The second alert path on 247 is off too. Lab services keep running, and
@@ -98,9 +97,8 @@ the LAN and the tailnet still reach them.
 Stop if any line fails.
 
 1. `curl -s -o /dev/null -w '%{http_code}\n'` on each of these, from a device off the home
-   network. Write the four codes down.
+   network. Write the three codes down.
    - `https://auth.pdlab.dev/-/health/live/`: 200
-   - `https://dash.failover.pdlab.dev/api/health`: 200
    - `https://pdlab.dev/`: 200
    - `https://reports.pdlab.dev/`: 302 to the Access sign-in
 2. On 247, `systemctl status lab-watchdog.service` shows a recent run with no
@@ -120,10 +118,10 @@ Stop if any line fails.
    ```
 
 2. Note the time, then run the two commands in the table.
-3. After 2 minutes, repeat the four `curl` checks. `reports.pdlab.dev` answers 530. The other
-   three answer as before. If `reports.pdlab.dev` still answers 302, another connector serves
+3. After 2 minutes, repeat the three `curl` checks. `reports.pdlab.dev` answers 530. The other
+   two answer as before. If `reports.pdlab.dev` still answers 302, another connector serves
    the tunnel: record that, because the drill did not cut the lab off.
-4. Sign in to the dashboard on a phone on cellular data. It loads, and login works.
+4. On a phone on cellular data, open `https://auth.pdlab.dev/` and sign in. Login works.
 5. Between 11 and 16 minutes, the DOWN message arrives. Record its time.
 
 ### Roll back
@@ -134,15 +132,16 @@ again and the `lab-dark` alarm returns to OK. Post the times and the codes on `P
 
 ### What this drill cannot prove
 
-`PET-933` asks for a measured switch time between sides. The dashboard cannot switch today:
+`PET-933` asks for a measured switch time between sides. The dashboard cannot give one:
 
-- The Lambda reads the lab only when `LAB_URL`, `LAB_ACCESS_ID` and `LAB_ACCESS_SECRET` are set.
-  `environments/dashboard` sets `TABLE_NAME` alone.
-- The CloudFront lab origin needs `lab_access_client_id`, `lab_access_client_secret` and
-  `lab_verifies_viewer_jwt`. `aws-apply.yml` passes none of them.
+- The AWS copy was never deployed. On 2026-12-23, `/api/health` on
+  `dash.failover.pdlab.dev` answered 503 with `placeholder handler: the API has not been deployed`.
+  No workflow ships the dashboard code to AWS.
+- The page has no sign-in code, so it could not send the Cognito token that
+  `/api/dashboard` requires.
+- No lab path is configured. `environments/dashboard` sets no `LAB_URL` on the Lambda, and
+  `aws-apply.yml` passes none of the `lab_access_*` variables.
 
-A plan of the dashboard root with `attach_domain=true` on 2026-12-23 read 40 resources and found
-0 changes, so the live stack matches this: the AWS copy always answers. `failover-drill.ts` with
-`--expect-before lab` fails until the lab path is wired. Wiring it needs an Access service token
-for the Lambda, which is a credential and its own change.
-
+The dashboard is frozen (`PET-1090`), so this drill leaves it out instead of building it. A clean
+Terraform plan says nothing about the function code, because `ignore_changes` covers it.
+`failover-drill.ts` stays for a service that has two sides.
