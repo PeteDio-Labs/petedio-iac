@@ -17,7 +17,8 @@
     - "{{ runner_terraform_root }}"
     - "{{ runner_terraform_root }}/terraform-{{ runner_terraform_version }}"
 
-# get_url refuses a download whose checksum differs.
+# get_url refuses a download whose checksum differs. Check mode skips it: the folder it writes to
+# does not exist there on a runner that has none yet.
 - name: Download the pinned terraform release
   ansible.builtin.get_url:
     url: >-
@@ -28,6 +29,7 @@
     owner: root
     group: root
     mode: "0644"
+  when: not ansible_check_mode
 
 - name: Unpack terraform
   ansible.builtin.unarchive:

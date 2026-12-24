@@ -6,6 +6,8 @@ Vault's OIDC method signs in through Authentik. The root token stays the break-g
 
 The `pedro` OIDC role grants the `keys-list` policy (`vault-config/keys.tf`). That policy lists and reads metadata under `kv/callers/edge`: agent names, versions and owners. It reads no secret value and no other path. To widen it, change `keys.tf` in its own PR.
 
+The role also sets `bound_audiences` to the public client ID of the Authentik `vault` application (PET-1015). If you recreate that application, update `vault-config/oidc.tf` and run `scripts/apply-vault-config.sh` in the same step. Until then, every Authentik sign-in fails. The break-glass login is unaffected.
+
 ## Set up
 
 1. Merge the PR.

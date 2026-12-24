@@ -55,13 +55,15 @@ class Yielder:
     Checks, in order: a pause file, a Blender process on the card, free VRAM under `min_free_mb`
     (a loaded Qwen model fills the card; the hunt's own context is about 300 MB of what is used),
     and GPU utilisation at or above `busy_pct` in at least 2 of `SAMPLES` samples taken `SAMPLE_GAP` seconds
-    apart while this process is idle. A short Qwen call lasts a second or two, so a window of about three
+    apart while this process is idle. A "gpu busy" reading is checked a second time after `SETTLE` seconds, so
+    the tail of the hunt's own batch does not pause it. A short Qwen call lasts a second or two, so a window of about three
     seconds catches the bursts that three samples 0.4 s apart missed (2026-12-22, laptop).
     """
 
     SAMPLES = 12
     SAMPLE_GAP = 0.25
     MIN_HITS = 2
+    SETTLE = 3.0  # seconds to wait before a second look at a "gpu busy" reading
 
     def __init__(self, device, busy_pct=25, pause_file=None, enabled=True, min_free_mb=900):
         # `device` is what nvidia-smi --id accepts: an index or a GPU UUID.
@@ -102,6 +104,12 @@ class Yielder:
             return True
         t0 = time.time()
         reason = self.busy_reason()
+        if reason and reason.startswith("gpu busy"):
+            # Right after a batch, utilisation still holds the hunt's own tail (1660 Super,
+            # 2026-12-24: 709 pauses for 709 batches). Look again after a settle: work that is
+            # not ours is still there, and our own tail is gone.
+            time.sleep(self.SETTLE)
+            reason = self.busy_reason()
         if reason:
             self.pauses += 1
             log(f"yield: paused, {reason}")

@@ -115,6 +115,10 @@ and nothing else, so the guest steps run through `pct` on pve03.
    reads Kuma and exits non-zero when a victim was never seen down or never came back.
 5. Pedro sets `VILLAINS_ENABLED` back to `false`.
 
+A live strike writes `villain.start` and `villain.end` to the Loki stream `job=events` (`PET-959`).
+To list them, query `{job="events", source="villain"}`. If Loki does not answer, the run says so
+and goes on.
+
 To end a hand-run strike early, turn `VILLAINS_ENABLED` off: the hold ends within 30 seconds and the
 undo runs. To put every decoy back by hand, run the play with `-e villain_undo=true`.
 

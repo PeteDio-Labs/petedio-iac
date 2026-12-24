@@ -1,0 +1,4 @@
+# Guests that no Prometheus target or Kuma monitor watches, each with the reason. scripts/test-guest-coverage.ts
+# reads this file. A line here is a gap or a choice, so remove it when the guest gets a monitor. Do not add a
+# new guest here to get a PR through: add its monitor.
+249 powered off when no staging build is up, so a monitor would read down by design

@@ -96,5 +96,25 @@ check(len(p) == 1 and "246" in p[0], f"a stale daily guest still fails beside a 
 p = run_archives({}, {})
 check(p == [], "no covered guests adds no archive problem")
 
+# check_mount(): the store's own node binds a local volume, and every other node mounts NFS.
+def run_mount(bind_lv, findmnt_out, code=0):
+    bh.BIND_LV = bind_lv
+    real = bh.subprocess.run
+    bh.subprocess.run = lambda *a, **k: type("R", (), {"returncode": code, "stdout": findmnt_out})()
+    bh.pvesh = lambda path, *a: [{"storage": bh.STORE, "active": 1, "enabled": 1}]
+    bh.problems.clear()
+    try:
+        bh.check_mount()
+    finally:
+        bh.subprocess.run = real
+    return list(bh.problems)
+
+
+check(run_mount("", "nfs4 192.168.50.12:/srv/backups") == [], "an NFS mount passes on a client node")
+check(len(run_mount("", "ext4 /dev/mapper/ubuntu--vg-backup--lv[/]")) == 1, "a local disk fails on a client node")
+check(run_mount("backup-lv", "ext4 /dev/mapper/ubuntu--vg-backup--lv[/]") == [], "the bind of the volume passes on the store's node")
+check(len(run_mount("backup-lv", "ext4 /dev/mapper/pve-root")) == 1, "the root disk fails on the store's node")
+check(len(run_mount("backup-lv", "", code=1)) == 1, "nothing mounted fails on the store's node")
+
 print(f"== examined {examined} checks, {len(failures)} failure(s)")
 sys.exit(1 if failures else 0)

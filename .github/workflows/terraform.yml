@@ -311,7 +311,7 @@ jobs:
   plan-gate:
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     needs: validate
-    runs-on: [self-hosted, linux, x64, homelab]
+    runs-on: [self-hosted, linux, x64, iac]
     permissions:
       contents: read
       pull-requests: read # push-change reads the merged PR's Change line (PET-1266)
@@ -459,7 +459,7 @@ jobs:
       && needs.validate.result == 'success' && needs.plan-gate.result == 'success'
       && (needs.approve-destroy.result == 'success' || needs.approve-destroy.result == 'skipped')
     needs: [validate, plan-gate, approve-destroy]
-    runs-on: [self-hosted, linux, x64, homelab]
+    runs-on: [self-hosted, linux, x64, iac]
     permissions:
       contents: read
       pull-requests: read # push-change reads the merged PR's Change line (PET-1266)
