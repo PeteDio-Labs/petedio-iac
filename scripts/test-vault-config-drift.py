@@ -20,6 +20,10 @@ resource "vault_policy" "dep" {
 resource "vault_jwt_auth_backend_role" "j" {
   role_name = "jwt-one"
 }
+resource "vault_jwt_auth_backend_role" "signin" {
+  backend   = vault_auth_backend.oidc.path
+  role_name = "person"
+}
 resource "vault_approle_auth_backend_role" "r" {
   role_name = "role-one"
 }
@@ -35,7 +39,7 @@ def run(live, tf=TF):
         return r.returncode, r.stdout + r.stderr
 
 
-GOOD = {"policies": ["alpha", "deploy-seerr", "default", "root"], "jwt_roles": ["jwt-one"], "approle_roles": ["role-one"]}
+GOOD = {"policies": ["alpha", "deploy-seerr", "default", "root", "default-ceiling"], "jwt_roles": ["jwt-one"], "approle_roles": ["role-one"]}
 
 
 class Drift(unittest.TestCase):
