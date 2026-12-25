@@ -1,8 +1,8 @@
 # The lab-read principal
 
-`lab-read` lets the read actions of `lab-action.yml` reach the Proxmox nodes without root (`PET-1258`,
+`lab-read` is meant to let the read actions of `lab-action.yml` reach the Proxmox nodes without root (`PET-1258`,
 CHG-0030). Before it, every read action signed the `lab-runner` certificate, which is root on all three
-nodes, with no tap.
+nodes, with no tap. Until a later step of the roll-out below, they still sign `lab-runner`.
 
 ## How it works
 

@@ -27,11 +27,11 @@ For a token the lab mints for itself, see [secret-rotation.md](secret-rotation.m
 | `kv/services/mcp-portal-sync` | Cloudflare dashboard, API Tokens | Account, MCP Portals, Edit | `scripts/seed-mcp-portal-sync.sh --rotate` |
 | `kv/services/anthropic` | Anthropic Console, the lab workspace | One API key | `scripts/seed-llm-gateway-anthropic.sh --key-only` |
 | `kv/iac/proxmox` | Proxmox UI, Datacenter, Permissions, API Tokens | The Terraform token | `scripts/vault-seed.sh` |
-| `kv/services/claude-ops-github`, `claude-code-push`, `claude-vault-push`, `codex-review-app`, `staging-app`, `tracker-app` | GitHub, the App's settings page, Private keys | The App's own permissions | The matching `scripts/seed-*-app*.sh` |
+| `kv/services/claude-code-push`, `claude-vault-push`, `codex-review-app`, `staging-app`, `tracker-app` | GitHub, the App's settings page, Private keys | The App's own permissions | The matching `scripts/seed-*-app*.sh` |
 | `kv/services/pete-bot` (`discord_token`, `desk_app_pem`) | Discord Developer Portal; GitHub App settings | Bot token; the merge desk App key | `scripts/seed-pete-bot-vault.sh`, `scripts/seed-pete-bot-desk-app.sh` |
 | `kv/services/lab-watchdog` | Discord Developer Portal | Bot token | `scripts/seed-watchdog-discord.sh` |
 | `kv/services/plane`, `plane-tom`, `plane-sonia`, `plane-claude`, `codex-plane`, `lab-agent-plane` | Plane, Profile, Personal Access Tokens | One member's token | `scripts/seed-plane-member-pat.sh`, `scripts/seed-codex-plane-token.sh`, `scripts/seed-lab-agent-plane.sh` |
-| `kv/services/aws-ci/*`, `aws-portfolio-plan`, `portfolio-deploy`, `aws-watchdog`, `authentik-standby` | AWS IAM. The script makes the key by API, so no console step | One IAM user's access key | `scripts/seed-aws-ci.sh --rotate`, `scripts/seed-aws-portfolio-plan.sh --rotate`, `scripts/portfolio-deploy-key.sh --rotate --vault`, `scripts/seed-aws-watchdog-vault.sh`, `scripts/seed-authentik-standby.sh --rotate` |
+| `kv/services/aws-ci/*`, `aws-portfolio-plan`, `portfolio-deploy`, `aws-watchdog`, `authentik-standby` | AWS IAM. The script makes the key by API, so no console step | One IAM user's access key | `scripts/seed-aws-ci.sh --rotate` (`aws-ci/offsite-watchdog-apply` is a MinIO account: `scripts/seed-offsite-watchdog-state.sh --rotate`), `scripts/seed-aws-portfolio-plan.sh --rotate`, `scripts/portfolio-deploy-key.sh --rotate --vault`, `scripts/seed-aws-watchdog-vault.sh`, `scripts/seed-authentik-standby.sh --rotate` |
 
 The register (`secrets/register.yml`) is the source for each record's owner and expiry. This
 table adds where the key is made. `kv/iac/github-runner-pat` and `kv/services/tailscale` have no
