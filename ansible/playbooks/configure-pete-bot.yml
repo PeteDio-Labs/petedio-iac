@@ -114,6 +114,11 @@
     # The hosted tier 1 review, measure only (PET-1290, Pedro's card pick 2026-12-25): the desk posts a paid
     # review and merges nothing on it, because the desk App's login is not on the list above. Empty is off.
     pete_bot_desk_hosted_review: haiku
+    # The merge queue (PET-1289, Pedro's card pick "Turn it on", 2026-12-25). petedio-iac only. A thread asks with a
+    # PR comment, read only for these logins. GitHub's queue rule goes on only after this is deployed, and until
+    # the rule is on, the desk cannot add a petedio-iac head, so deploy and rule belong close together.
+    pete_bot_desk_queue_repos: petedio-iac
+    pete_bot_desk_queue_requesters: petedillo
     pete_bot_codex_host: 192.168.50.248
     pete_bot_lab_restart_ready: >-
       {{ (pete_bot_lab_restart_app_id | default('') | string | length > 0)
