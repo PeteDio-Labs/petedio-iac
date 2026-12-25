@@ -53,14 +53,14 @@ Do these in order, once.
 2. **Trust the CA on the guests the play lists, and list the new principal on the nodes.** Dispatch `lab-action.yml` with `action=playbook_apply`
    and `target=access/configure-ssh-ca-deploy-hosts.yml`. The check runs first with no approval. Approve
    the `lab-write` environment on the run page in a browser: the GitHub iOS app doesn't show the
-   button. One tap covers the five guests and the three nodes' principals files.
+   button. One tap covers those guests and the three nodes' principals files.
 3. **Dispatch any deploy.** The first run is the first certificate login to that host.
 
 `backup-store` signs its own `deploy-backup-store` principal, not `lab-runner`, so a dispatch never gets the principal that `lab-action.yml` gates behind the `lab-write` tap. Step 2 lists it on the nodes.
 
 ## Deploy Uptime Kuma to pete-pi
 
-`deploy-uptime-kuma.yml` is the one deploy that waits for approval. Its job uses the `lab-write` environment, so you approve each run in a browser on the run page. Pete-pi is the fault-study instrument so a person decides when it converges.
+`deploy-uptime-kuma.yml` waits for approval, as `deploy-offsite-watchdog.yml` does. Its job uses the `lab-write` environment, so you approve each run in a browser on the run page. Pete-pi is the fault-study instrument so a person decides when it converges.
 
 The Pi is a Raspberry Pi with no node to `pct exec` through. The certificate's principal is `deploy-uptime-kuma`, and the Pi lists it in `/etc/ssh/auth_principals/pedro`, so the job logs in as `pedro` with no stored key. To set that up once, run `scripts/trust-ssh-ca-pete-pi.sh` from the Mac or claude-247. It writes three files on the Pi, never edits `authorized_keys`, and prints the `sshd -T` read-back.
 
@@ -77,7 +77,7 @@ failure. The Vault token is revoked as soon as the certificate is signed.
 
 ## Limits
 
-- The `lab-write` gate covers the trust play only. Of the deploy workflows, only `deploy-uptime-kuma.yml` has an approval step.
+- The `lab-write` gate covers the trust play only. Of the deploy workflows, `deploy-uptime-kuma.yml` and `deploy-offsite-watchdog.yml` have an approval step.
 - The guest deploys set `StrictHostKeyChecking=no`, as `ansible-claude-247.yml` does. The
   node deploy (`backup-store`) checks the runner's pinned node host keys.
 - A sealed Vault fails the login in the first minute.

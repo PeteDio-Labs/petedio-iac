@@ -119,11 +119,9 @@ After the third share, verify:
 vault status   # expect: Sealed   false
 ```
 
-> [!WARNING]
-> **An LXC reboot RE-SEALS Vault.** There is no auto-unseal in the homelab — after any
-> restart of LXC 223 (or the Vault service), Vault comes back **sealed** and every
-> consumer read fails until a human repeats this 3-share unseal. See *Reseal after
-> reboot* at the bottom. (Auto-unseal via cloud KMS is deferred to AWS — PET-29.)
+> [!NOTE]
+> Vault unseals itself through AWS KMS after a reboot (`PET-946`). See
+> [vault-kms-seal.md](vault-kms-seal.md).
 
 ---
 
@@ -300,7 +298,7 @@ vault write -f auth/approle/role/terraform-local/secret-id
 > [!NOTE]
 > `secret_id`s are rotatable: re-run `write -f .../secret-id` to mint a new one and
 > revoke the old. CI does **not** use these AppRole files — it will authenticate via the
-> **GitHub OIDC** (`jwt/`) role once that cutover happens (deferred — see below).
+> **GitHub OIDC** (`jwt-github/`) role once that cutover happens (deferred — see below).
 
 ---
 
@@ -320,10 +318,8 @@ export VAULT_TOKEN
 # READ should SUCCEED (use any path the `ansible` policy grants):
 vault kv get kv/services/plane >/dev/null && echo read-ok
 
-# WRITE should be DENIED (proves the policy is read-only on this path):
-vault kv put kv/poker/db poker_password="should-be-denied"
-#  → expect: "permission denied" (403). If this SUCCEEDS, the policy is too broad —
-#    fix it in the vault-config workspace (Step 6) before going live.
+# WRITE should not be granted: expect `read` and no `create` or `update`.
+vault token capabilities kv/data/services/plane
 ```
 
 When done, drop the scoped token from your shell (`unset VAULT_TOKEN`) so you don't
@@ -331,27 +327,16 @@ keep operating as the consumer.
 
 ---
 
-## Reseal after reboot
+## After a reboot
 
-Vault is **not** auto-unsealed in the homelab. After **any** reboot of LXC 223 or
-restart of the Vault service, Vault comes back **sealed** and all consumer reads fail
-until a human repeats the unseal:
-
-```bash
-export VAULT_ADDR="https://192.168.50.223:8200"
-export VAULT_CACERT="$(git rev-parse --show-toplevel)/environments/homelab/vault-ca.crt"
-vault operator unseal   # ×3, distinct shares from the password manager
-vault status            # expect Sealed=false
-```
-
-You do **not** re-init and you do **not** re-seed — storage (raft) and secrets persist
-across reboots. Only the unseal is needed.
+Vault unseals itself through AWS KMS, so you repeat nothing. If it stays sealed, check AWS and the
+internet ([vault-kms-seal.md](vault-kms-seal.md)).
 
 ---
 
 ## What's deferred
 
-- **CI OIDC cutover** — moving CI off any static creds onto the GitHub OIDC (`jwt/`)
+- **CI OIDC cutover** — moving CI off any static creds onto the GitHub OIDC (`jwt-github/`)
   Vault role created in Step 6, so the runner gets short-lived tokens with no stored
   secret_id.
 - **Proxmox API token rotation** — rotating the seeded `kv/iac/proxmox` token and

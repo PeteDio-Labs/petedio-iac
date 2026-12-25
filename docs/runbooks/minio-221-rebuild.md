@@ -28,7 +28,7 @@ hand using this document, **not** by `terraform apply`.
 - you're standing up a replacement state-backend host from nothing.
 
 For a *routine* config change (binary bump, versioning, UFW) you do **not** need a
-rebuild. Do not run the role against the live 221 except with `--check`: see the notes under Step 3. This runbook is the **total-loss** path.
+rebuild. Run the role against the live 221 only with `--check`: see the notes under Step 3. Enabling the backup timer below changes the live host, so that needs Pedro's word first. This runbook is the **total-loss** path.
 
 ---
 
@@ -102,10 +102,11 @@ step — the role will read whatever `kv/iac/minio-root` holds.
 > [!IMPORTANT]
 > `ansible/inventory/host_vars/minio-221.yml` makes the role match the **live** 221: data in
 > `/data/minio`, no service account, env file `root:root 0600`, and `minio_manage_data_dir:
-> false`. On a bare rebuilt container, create the directory first
-> and give it to the service user, which the role does not create here (`minio_manage_account: false`),
-> or the role stops at its
-> "data directory exists" assertion by design (PET-811). Restore in Step 4 fills it.
+> false`. On a bare rebuilt container, create
+> the user and the directory first, because the role creates neither here (`minio_manage_account: false`):
+> `ssh root@192.168.50.221 'groupadd -r minio-user; useradd -r -g minio-user -s /usr/sbin/nologin minio-user; install -d -o minio-user -g minio-user -m 0750 /data/minio'`.
+> Without the directory, the role stops at its "data directory exists" assertion by design (PET-811).
+> Restore in Step 4 fills it.
 
 From `ansible/`, resolve the root creds into a `0600` `@file` and run the play (the
 `minio` inventory group already targets `192.168.50.221`):

@@ -7,7 +7,7 @@ green** self-hosted runner — entirely from IaC. Linear: **PET-80** (the regist
 `runner.tf` already owns the LXC, `services/configure-runner-docker.yml` the Docker half, both now
 folded into `services/configure-runner.yml`).
 
-Two org-scoped runners exist (`runner.tf`): **runner-232** (LXC 232, pve03) and
+Two runners exist (`runner.tf`): **runner-232** (LXC 232, pve03) and
 **runner-233** (LXC 233, pve02). `runner-233` registers to the **PeteDio-Labs org** with labels `self-hosted,linux,x64,homelab`.
 `runner-232` registers to `petedio-iac` alone and adds the `iac` label (`PET-889`), so mint its token
 with `repos/PeteDio-Labs/petedio-iac/actions/runners/registration-token` and look for it under that
@@ -31,6 +31,9 @@ For a routine change (Docker bump, re-register with new labels) just re-run the 
 ---
 
 ## One-time prerequisite (operator) — seed the org-runner PAT in Vault
+
+This section covers `runner-233`. `runner-232` registers to the repository, so its token needs
+repository Administration on `petedio-iac` instead ([iac-only-runner.md](iac-only-runner.md)).
 
 The play mints a short-lived org **registration token** at runtime, which needs a
 credential that can manage the org's self-hosted runners. Create it once:
@@ -77,7 +80,7 @@ PAT — never stored.
    mints a registration token, runs `config.sh --replace --unattended`, and installs +
    starts `actions.runner.PeteDio-Labs.<host>.service`.
 
-4. **Verify green** — the runner shows **Idle** under the org's
+4. **Verify green** — the runner shows **Idle** under the org's (for `runner-232`, the repository's)
    *Settings → Actions → Runners*, and a subsequent push-to-main `terraform` job picks up on
    `[self-hosted, linux, x64, homelab]`. Confirm the service:
    ```bash
