@@ -9,3 +9,6 @@ ssh_ca_users:
   - name: pedro
     principals: [deploy-uptime-kuma]
     create: false
+
+# The CVE collection reads this host's packages from Prometheus (PET-1329, roles/pkg-inventory-textfile).
+cve_from_prometheus: true

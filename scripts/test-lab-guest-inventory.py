@@ -62,4 +62,10 @@ named = [dict(LIVE[0], vmid=301, name="pete-pi")]
 ov2, n2 = lgi.build(INV, ["odd"], named, "/k")
 check("a name with no suffix matches the one guest that holds it", n2 == 1 and ov2["all"]["hosts"]["pete-pi"]["proxmox_vmid"] == 301)
 check("refuses a name two guests hold", refused(["odd"], live=named + [dict(named[0], vmid=302)]))
+stopped = [dict(LIVE[0], status="stopped"), LIVE[1]]
+ov3, n3 = lgi.build(INV, ["runner?"], stopped, "/k")
+check("an optional group marks a stopped guest and gives it no connection",
+      n3 == 2 and ov3["all"]["hosts"]["runner-233"] == {"lab_guest_stopped": True})
+check("a guest also in a required group still refuses", refused(["runner?", "wrap"], live=stopped))
+check("an optional group still refuses an unlisted guest", refused(["runner?"], live=LIVE[:1]))
 sys.exit(1 if fails else 0)

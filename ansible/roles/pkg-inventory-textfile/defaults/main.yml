@@ -1,0 +1,5 @@
+---
+# pkg-inventory-textfile: publish a host's installed packages as node-exporter textfile metrics (PET-1329).
+# For a host the CVE collection cannot open a session on. observability/collect-cve-inventory.yml reads
+# the series from Prometheus instead.
+pkg_inventory_textfile_dir: /var/lib/prometheus/node-exporter
