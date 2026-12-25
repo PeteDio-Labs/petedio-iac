@@ -53,7 +53,7 @@ for arg in "$@"; do
   case "$arg" in
     --check) CHECK=1 ;;
     --no-local) LOCAL=0 ;;
-    -h|--help) sed -n '2,48p' "$0"; exit 0 ;;
+    -h|--help) sed -n '2,46p' "$0"; exit 0 ;;
     *) printf 'unknown argument: %s (try --help)\n' "$arg" >&2; exit 2 ;;
   esac
 done
@@ -104,7 +104,7 @@ has_key() {
 # empty result is refused and the file stays as it was. A grep read error (exit 2 or more) is
 # refused the same way. The container prints OK only after the file is rewritten; anything
 # else, including a failed pct exec, makes this return 1.
-REMOVE_KEY_SH='f="$1"; grep -vF "$2" "$f" > "$f.rot"; r=$?; if [ $r -ge 2 ]; then rm -f "$f.rot"; echo GREP_ERROR; exit 0; fi; if [ ! -s "$f.rot" ]; then rm -f "$f.rot"; echo WOULD_EMPTY; exit 0; fi; cat "$f.rot" > "$f" && rm -f "$f.rot" && echo OK'
+REMOVE_KEY_SH='f="$1"; cp -p "$f" "$f.rot" || exit 0; grep -vF "$2" "$f" > "$f.rot"; r=$?; if [ $r -ge 2 ]; then rm -f "$f.rot"; echo GREP_ERROR; exit 0; fi; if [ ! -s "$f.rot" ]; then rm -f "$f.rot"; echo WOULD_EMPTY; exit 0; fi; mv "$f.rot" "$f" && echo OK'
 remove_key() {
   local out
   out="$(on_node "$2" "pct exec $1 -- sh -c '$REMOVE_KEY_SH' _ $AUTH $3" 2>/dev/null)" || return 1
@@ -172,11 +172,12 @@ ctip() {
 
 # login <ip> <keyfile>: prints ok, denied, refused or unreachable. "refused" is a closed port 22:
 # no sshd listens, so the old key cannot log in there (cloud-flare-main 112). A timeout stays
-# unreachable, because a flaky network proves nothing about the key.
+# unreachable, because a flaky network proves nothing about the key. It reads no ssh config and
+# shares no connection: either one can offer another key and answer "ok" for this one.
 login() {
   local err rc=0
   [ -n "$1" ] || { echo unreachable; return; }
-  err="$(ssh -n -o ConnectTimeout=6 -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=accept-new \
+  err="$(ssh -n -F /dev/null -o ControlPath=none -o ConnectTimeout=6 -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=accept-new \
     -i "$2" "root@$1" true 2>&1 >/dev/null)" || rc=$?
   if [ "$rc" -eq 0 ]; then echo ok
   elif grep -q 'Permission denied' <<<"$err"; then echo denied
@@ -184,6 +185,9 @@ login() {
   else echo unreachable
   fi
 }
+
+# pub_of <private key file>: the public material the private key really holds.
+pub_of() { ssh-keygen -y -P '' -f "$1" 2>/dev/null | awk '{print $2}'; }
 
 # Tests source this file for the functions above; nothing below runs then.
 [ "${ROTATE_LXC_SSH_SOURCE_ONLY:-}" = 1 ] && return 0
@@ -234,8 +238,18 @@ fi
 valid_material "$OLD_MAT" || die "The old public key material does not look like base64."
 [ -z "$NEW_MAT" ] || valid_material "$NEW_MAT" || die "The new public key material does not look like base64."
 
+# A "denied" answer proves nothing if the private key in hand does not match its public key.
+if [ "$RESUME" -eq 1 ]; then
+  [ "$(pub_of "$TMP/new_key")" = "$NEW_MAT" ] || die "$KV's private_key does not match its public_key; nothing was changed."
+else
+  [ "$(pub_of "$TMP/old_key")" = "$OLD_MAT" ] || die "$KV's private_key does not match its public_key; nothing was changed."
+fi
+
 # The script removes the old key from the nodes, so it must not be the key it logs in with.
-if [ -f "$PVE_SSH_KEY.pub" ] && [ "$(material "$(cat "$PVE_SSH_KEY.pub")")" = "$OLD_MAT" ]; then
+PVE_MAT="$(pub_of "$PVE_SSH_KEY" || true)"
+if [ -z "$PVE_MAT" ] && [ -f "$PVE_SSH_KEY.pub" ]; then PVE_MAT="$(material "$(cat "$PVE_SSH_KEY.pub")")"; fi
+[ -n "$PVE_MAT" ] || die "Could not read the public half of $PVE_SSH_KEY, so it may be the key being rotated; nothing was changed."
+if [ "$PVE_MAT" = "$OLD_MAT" ] || [ "$PVE_MAT" = "$NEW_MAT" ]; then
   die "$PVE_SSH_KEY is the key being rotated. Set PVE_SSH_KEY to a different key the nodes accept."
 fi
 
@@ -347,14 +361,14 @@ if [ "$RESUME" -eq 0 ]; then
   done 3< "$TARGETS"
   if [ "$NODE_TRUST" -eq 1 ]; then
     printf '%s\n' "$NEW_PUB" | node_append "${NODES[0]}" \
-      || die "Could not append to $NODE_AUTH. Vault is unchanged and the old key still works everywhere."
+      || die "Could not append to $NODE_AUTH. Vault is unchanged and the old key still works everywhere; the containers keep this run's new key, which a re-run does not reuse."
     echo "  $NODE_AUTH appended"
   fi
 
   step "Logging in to every container with the NEW key"
   while read -u 3 -r node vmid ip hasold hasnew; do
     a="$(ctip "$node" "$vmid" "$ip")"; r="$(login "$a" "$TMP/new_key")"
-    [ "$r" = ok ] || die "New key: CT $vmid (${a:-no address}) answered '$r'. Stopped before Vault changed; the old key still works. A re-run generates another pair and leaves this run's appended key trusted with no private key, so remove lines ending lxc-ssh@petedio-<date> from $AUTH by hand."
+    [ "$r" = ok ] || die "New key: CT $vmid (${a:-no address}) answered '$r'. Stopped before Vault changed; the old key still works. A re-run generates another pair and leaves this run's appended key trusted with no private key, so remove lines ending lxc-ssh@petedio-<date> from $AUTH by hand, and from $NODE_AUTH if the nodes trust the key."
     echo "  CT $vmid (${a:-no address}) ok"
   done 3< "$TARGETS"
   if [ "$NODE_TRUST" -eq 1 ]; then

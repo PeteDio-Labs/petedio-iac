@@ -138,7 +138,7 @@ if command -v jq >/dev/null && command -v ssh-keygen >/dev/null; then
   cat > "$F/bin/ssh" <<'STUB'
 #!/usr/bin/env bash
 # Fake ssh: "true" is a login with -i KEY; anything else is a command on a node.
-key=""; while [ $# -gt 0 ]; do case "$1" in -o) shift 2 ;; -i) key="$2"; shift 2 ;; -n) shift ;; *) break ;; esac; done
+key=""; while [ $# -gt 0 ]; do case "$1" in -o|-F) shift 2 ;; -i) key="$2"; shift 2 ;; -n) shift ;; *) break ;; esac; done
 ip="${1#root@}"; shift; cmd="$*"
 dir_of() { case "$1" in 192.168.50.1[012]) echo "$F/nodes" ;; *) echo "$F/ct/${1##*.}" ;; esac; }
 if [ "$cmd" = true ]; then
@@ -178,8 +178,8 @@ STUB
     OLD="$(awk '{print $2}' "$F/old.pub")"
   }
   run() { env -u ROTATE_LXC_SSH_SOURCE_ONLY F="$F" HOME="$F/home" PATH="$F/bin:$PATH" TMPDIR="$T" VAULT_TOKEN=fake \
-    PVE_SSH_KEY="$F/home/.ssh/node" bash "$HERE/rotate-lxc-ssh.sh" "$@" > "$F/out" 2>&1; }
-  : > "$F/home/.ssh/node"
+    PVE_SSH_KEY="$F/home/.ssh/node" "$BASH" "$HERE/rotate-lxc-ssh.sh" "$@" > "$F/out" 2>&1; }
+  ssh-keygen -q -t ed25519 -N '' -C node -f "$F/home/.ssh/node"
   new_mat() { jq -r .public_key "$F/kv.json" | awk '{print $2}'; }
   count() { cat "$@" | grep -cF "$OLD"; }
 
@@ -193,10 +193,31 @@ STUB
 
   fake_lab 0; run; eq "rotation with untrusting nodes exits 0" 0 $?
   eq "node file left alone" "ssh-ed25519 KEEPNODE n" "$(cat "$F/nodes/authorized_keys")"
+
+  fake_lab 1; cp "$F/old" "$F/home/.ssh/node"; run; eq "logging in with the rotated key is refused" 1 $?
+  eq "and says why" 1 "$(grep -c 'is the key being rotated' "$F/out")"
+  eq "node file unchanged" 1 "$(count "$F/nodes/authorized_keys")"
+  ssh-keygen -q -t ed25519 -N '' -C node -f "$F/home/.ssh/node" <<<y >/dev/null
+
+  fake_lab 1; ssh-keygen -q -t ed25519 -N '' -f "$F/other"
+  jq --rawfile priv "$F/other" '.private_key=$priv' "$F/kv.json" > "$F/kv2" && mv "$F/kv2" "$F/kv.json"
+  run; eq "a private key that does not match is refused" 1 $?
+  eq "and says why" 1 "$(grep -c 'does not match' "$F/out")"
+  rm -f "$F/other" "$F/other.pub"
+
+  # A run that died after the Vault write: Vault holds the new pair and the previous public key.
+  fake_lab 1; ssh-keygen -q -t ed25519 -N '' -C new -f "$F/other"
+  for f in "$F/nodes/authorized_keys" "$F"/ct/*/authorized_keys; do cat "$F/other.pub" >> "$f"; done
+  jq -n --rawfile pub "$F/other.pub" --rawfile priv "$F/other" --rawfile prev "$F/old.pub" \
+    '{public_key:($pub|rtrimstr("\n")),private_key:$priv,previous_public_key:($prev|rtrimstr("\n"))}' > "$F/kv.json"
+  run; eq "a resume exits 0" 0 $?
+  eq "the resume removes the old key everywhere" 0 "$(count "$F/nodes/authorized_keys" "$F"/ct/*/authorized_keys)"
+  eq "and clears previous_public_key" false "$(jq 'has("previous_public_key")' "$F/kv.json")"
+  rm -f "$F/other" "$F/other.pub"
 else
   skip "no jq or ssh-keygen: the whole-run cases did not run"
 fi
 
 echo
 echo "$PASS passed, $FAIL failed, $SKIPPED skipped."
-[ "$FAIL" -eq 0 ] && [ "$PASS" -ge 55 ] || exit 1
+[ "$FAIL" -eq 0 ] && [ "$PASS" -ge 63 ] || exit 1
