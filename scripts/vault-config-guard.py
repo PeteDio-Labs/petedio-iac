@@ -566,14 +566,19 @@ PROTECTED_GRANTS = {
     "vault-snapshot": {"sys/storage/raft/snapshot": {"read"}},
     # The unattended patch window signs the lab-runner certificate on a schedule (lab-window.yml).
     # The tap on the vault-admin environment is what lets this row apply; it never applies untapped.
-    "lab-window": {"ssh-client-signer/sign/lab-runner": {"update"}},
+    # The window also signs lab-patch, whose certificate runs one forced command (PET-1260).
+    "lab-window": {"ssh-client-signer/sign/lab-runner": {"update"}, "ssh-client-signer/sign/lab-patch": {"update"}},
+    # The node probes sign lab-read, whose certificate runs the same forced command (PET-1258).
+    "lab-action-read": {"ssh-client-signer/sign/lab-read": {"update"}},
+    # petedio-search's deploy signs one certificate, for the principal that opens ollama-246 (PET-771).
+    "search-cd": {"ssh-client-signer/sign/search-deploy": {"update"}},
 }
 # A policy a role may GAIN here although it grants more than reads, by exact name, path and
 # capability. Attaching is judged strictly, so a row in PROTECTED_GRANTS alone does not let a role
 # take the policy. Each row names the one role that may hold it in lab-window.tf's own comment, and
 # a reviewer reads a new row.
 ATTACH_GRANTS = {
-    "lab-window": {"ssh-client-signer/sign/lab-runner": {"update"}},
+    "lab-window": {"ssh-client-signer/sign/lab-runner": {"update"}, "ssh-client-signer/sign/lab-patch": {"update"}},
     # Claude's home deploy signs one certificate, for the principal that opens LXC 253 only (PET-1152).
     "deploy-hippocampus": {"ssh-client-signer/sign/deploy-hippocampus": {"update"}},
     # The log tap deploys from its own repository and signs one certificate, for the principal that opens LXC 254 (PET-1203).
@@ -880,7 +885,16 @@ TOKEN_ROLE_READ = {"id", "backend", "role_name", "allowed_policies", "orphan", "
                    "token_explicit_max_ttl", "token_type", "token_no_default_policy"}
 AUDIT_READ = {"id", "type", "path", "options", "description"}
 AUDIT_FILE = re.compile(r"/opt/vault/logs/[a-z0-9][a-z0-9._-]*\.log\Z")
+# SSH role attributes the provider fills in when the code leaves them out. Vault's own default applies, so
+# an unknown value is accepted only when the configuration does not set the attribute.
+SSH_COMPUTED = ("algorithm_signer", "allowed_domains_template", "not_before_duration")
 AUDIT_OPTIONS = {"file": {"file_path", "mode", "format", "prefix"}, "syslog": {"tag", "facility", "format", "prefix"}}
+
+
+def _narrows(was, now):
+    """True when a bound claim keeps only values it already had, and keeps at least one."""
+    kept = set(values(now))
+    return "" not in kept and kept <= set(values(was))
 
 
 def _nets(v):
@@ -916,8 +930,11 @@ def protected_jwt_problems(after, before, unknown, create, texts):
                          ("jwt", str(after.get("role_name") or ""), after.get("bound_claims")))
     claims = after.get("bound_claims") if isinstance(after.get("bound_claims"), dict) else {}
     was = (before or {}).get("bound_claims") or {}
+    # Every claim must match for a sign-in, so a claim the role did not bind before only narrows it,
+    # and so does a list that loses a value. Anything else moves who signs in. A removed claim is
+    # refused below, and the value of an added claim is judged with the rest.
     for k in P_IDENTITY:
-        if not create and (k in was or k in claims) and was.get(k) != claims.get(k):
+        if not create and k in was and k in claims and was[k] != claims[k] and not _narrows(was[k], claims[k]):
             p.append(f"bound_claims.{k} changes; an update may not move who signs in. That is a Mac step")
     extra = sorted(set(claims) - JWT_P_CLAIMS)
     if extra:
@@ -1113,6 +1130,8 @@ def examine_protected(plan):
                 why.append("the policy or its name is unknown until apply")
             else:
                 why += unread_problems(after, {"id", "name", "policy"}, unknown)
+                if has_unknown(unknown.get("allow_overwrite")):
+                    why.append("set `allow_overwrite = false` in the resource, then this create can apply here")
                 why += name_problems("policy name", [str(name or "")])
                 why += protected_policy_problems(after.get("policy"), name)
                 if name in ATTACH_GRANTS:
@@ -1129,10 +1148,13 @@ def examine_protected(plan):
             # The first gate's rules, unchanged: a deploy-<name> role for the two runners.
             # A value unknown until apply is one the guard and the approver never read.
             # port is the one exception: it is read to be ignored, because a ca role never uses it.
-            hidden = sorted(k for k, v in unknown.items() if k not in ("id", "port") and has_unknown(v))
+            # So is each SSH_COMPUTED attribute that the code leaves out.
+            computed = {k for k in SSH_COMPUTED if sets_in_code(plan, addr, k) is False}
+            judged = {k: v for k, v in unknown.items() if k not in computed}
+            hidden = sorted(k for k, v in judged.items() if k not in ("id", "port") and has_unknown(v))
             if hidden:
                 why.append(f"{hidden} unknown until apply, so the guard cannot read them")
-            why += ssh_role_problems(after, unknown)
+            why += ssh_role_problems(after, judged)
         elif typ == "vault_audit":
             if not create:
                 why.append("an audit device is added here and never changed")
