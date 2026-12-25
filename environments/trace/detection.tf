@@ -12,6 +12,15 @@ resource "aws_s3_bucket_public_access_block" "trail" {
   restrict_public_buckets = true
 }
 
+# A deleted or overwritten log object stays as an old version until it expires.
+resource "aws_s3_bucket_versioning" "trail" {
+  bucket = aws_s3_bucket.trail.id
+
+  versioning_configuration {
+    status = "Enabled"
+  }
+}
+
 resource "aws_s3_bucket_lifecycle_configuration" "trail" {
   bucket = aws_s3_bucket.trail.id
 
@@ -21,6 +30,9 @@ resource "aws_s3_bucket_lifecycle_configuration" "trail" {
     filter {}
     expiration {
       days = 90
+    }
+    noncurrent_version_expiration {
+      noncurrent_days = 90
     }
   }
 }

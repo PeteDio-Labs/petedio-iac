@@ -207,7 +207,7 @@ cat > "$TMP/collector-boundary.json" <<JSON
 JSON
 
 # The public trace view and account detection (PET-806). Terraform may create and change the trail and
-# the detector, and may not stop or delete either.
+# the detector, and may not delete either or a log object. environments/trace/README.md names what it still can.
 TBND="arn:aws:iam::$ACCT:policy/petedio-trace-boundary"
 cat > "$TMP/trace-boundary.json" <<JSON
 {"Version":"2012-10-17","Statement":[
@@ -229,12 +229,13 @@ cat > "$TMP/trace-apply.json" <<JSON
  {"Sid":"Rule","Effect":"Allow","Action":"events:*","Resource":"arn:aws:events:us-east-2:$ACCT:rule/petedio-trace-*"},
  {"Sid":"Trail","Effect":"Allow","Action":["cloudtrail:CreateTrail","cloudtrail:UpdateTrail","cloudtrail:StartLogging","cloudtrail:PutEventSelectors","cloudtrail:AddTags","cloudtrail:RemoveTags"],"Resource":"arn:aws:cloudtrail:us-east-2:$ACCT:trail/petedio-trace"},
  {"Sid":"Detector","Effect":"Allow","Action":["guardduty:CreateDetector","guardduty:UpdateDetector","guardduty:TagResource","guardduty:UntagResource"],"Resource":"*"},
- {"Sid":"ServiceRoles","Effect":"Allow","Action":"iam:CreateServiceLinkedRole","Resource":"*","Condition":{"StringEquals":{"iam:AWSServiceName":["guardduty.amazonaws.com","cloudtrail.amazonaws.com"]}}},
+ {"Sid":"ServiceRoles","Effect":"Allow","Action":"iam:CreateServiceLinkedRole","Resource":"*","Condition":{"StringEquals":{"iam:AWSServiceName":["guardduty.amazonaws.com","malware-protection.guardduty.amazonaws.com","cloudtrail.amazonaws.com"]}}},
  {"Sid":"IamNamedOnly","Effect":"Allow","Action":["iam:CreateRole","iam:PutRolePolicy","iam:DeleteRolePolicy","iam:TagRole","iam:UntagRole","iam:UpdateAssumeRolePolicy","iam:PutRolePermissionsBoundary"],"Resource":"arn:aws:iam::$ACCT:role/petedio-trace-*"},
  {"Sid":"PassToLambda","Effect":"Allow","Action":"iam:PassRole","Resource":"arn:aws:iam::$ACCT:role/petedio-trace-*","Condition":{"StringEquals":{"iam:PassedToService":"lambda.amazonaws.com"}}},
  {"Sid":"BoundaryRequired","Effect":"Deny","Action":["iam:CreateRole","iam:PutRolePermissionsBoundary"],"Resource":"*","Condition":{"StringNotEquals":{"iam:PermissionsBoundary":"$TBND"}}},
  {"Sid":"BoundaryStays","Effect":"Deny","Action":"iam:DeleteRolePermissionsBoundary","Resource":"*"},
- {"Sid":"NoDeletes","Effect":"Deny","Action":["iam:DeleteRole","s3:DeleteBucket","dynamodb:DeleteTable","lambda:DeleteFunction","cloudtrail:DeleteTrail","cloudtrail:StopLogging","guardduty:DeleteDetector"],"Resource":"*"}
+ {"Sid":"NoDeletes","Effect":"Deny","Action":["iam:DeleteRole","s3:DeleteBucket","dynamodb:DeleteTable","lambda:DeleteFunction","cloudtrail:DeleteTrail","cloudtrail:StopLogging","guardduty:DeleteDetector"],"Resource":"*"},
+ {"Sid":"KeepLogs","Effect":"Deny","Action":["s3:DeleteObject","s3:DeleteObjectVersion"],"Resource":"arn:aws:s3:::petedio-trace-trail-$ACCT/*"}
 ]}
 JSON
 

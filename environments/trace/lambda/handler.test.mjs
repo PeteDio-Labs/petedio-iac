@@ -47,11 +47,17 @@ test('read holds back the delay, drops a bad stored row and says what it read', 
   const asked = [];
   const res = await makeRead({
     delayHours: 24,
+    open: true,
     now: () => NOW,
     query: async (q) => (asked.push(q), asked.length === 1 ? [{ trace: trace() }, { trace: { ...trace(), host: 'x' } }] : []),
   })();
   expect(asked[0]).toMatchObject({ pk: 'day#2027-01-09', before: '2027-01-09T12:00:00Z#~' });
   expect(JSON.parse(res.body)).toMatchObject({ daysRead: 7, delayHours: 24, traces: [trace()] });
+});
+
+test('read answers 404 and reads nothing while the list is not public', async () => {
+  const res = await makeRead({ delayHours: 24, open: false, query: async () => { throw new Error('read the table'); } })();
+  expect(res.statusCode).toBe(404);
 });
 
 test('a finding names the type and severity only, and a refused post throws', async () => {

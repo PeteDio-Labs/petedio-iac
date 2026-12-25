@@ -25,8 +25,9 @@ These are estimates from list prices, not a bill. Check Cost Explorer after the 
 | CloudWatch logs, 14 days | under $0.10 |
 | Total | about $1 to $4, against the $25 set for `PET-806` |
 
-The stage throttle is 5 requests a second. A flood that holds that rate for a whole month costs about $15
-to $20, and the account budget alarm covers it.
+The public read is held to 1 request a second and the ingest route to 5. A flood that holds both rates
+for a whole month can cost about $25 to $35, which is over the $25 set for `PET-806`. The account budget
+alarm is the only warning.
 
 ## What a trace holds
 
@@ -38,7 +39,8 @@ to $20, and the account budget alarm covers it.
 | `turns`, `tokensIn`, `tokensOut`, `incomplete` | `3`, `2100`, `180`, `false` |
 
 Nothing else is accepted. No question, answer, argument, error text, caller, host or address has a field.
-The media assistant is left out, because its tool names show what is being watched. The list shows a
+The media assistant and `get_now_playing` are left out, because they show what is being watched.
+`notify_pedro` is listed as `other`. The list shows a
 trace only when it is `delay_hours` old, 24 by default.
 
 ## Go live
@@ -52,7 +54,8 @@ Each step depends on the one before it.
 4. Dispatch `aws-apply` with root `trace`, `first_apply` and `apply`, and tap `lab-write`.
 5. Set `lab_agent_trace_url` in `ansible/playbooks/configure-pete-bot.yml` to the `ingest_url` output, in a
    pull request, and run the pete-bot deploy.
-6. To make the list public, set `public` to `true` in a pull request and apply it.
+6. To make the list public, set `public` to `true` in a pull request and apply it. Setting it back to
+   `false` applies the same way.
 
 ## Limits
 
@@ -60,4 +63,8 @@ Each step depends on the one before it.
   detector in `us-east-2`, the first apply fails: add an `import` block for it. A second trail adds a
   charge for management events, so check for an existing one first.
 - The account's service control policy can deny CloudTrail or GuardDuty. The apply shows it.
-- The apply user cannot stop or delete the trail or the detector. It can update both.
+- GuardDuty and its DM run in `us-east-2` only. A resource that a stolen key starts in another region
+  raises no DM. The trail does record every region.
+- The apply user cannot delete the trail, the detector or a log object. It can still suspend the detector,
+  change what the trail records, shorten the log expiry or break the DM. Its key is released only by a
+  `lab-write` tap.

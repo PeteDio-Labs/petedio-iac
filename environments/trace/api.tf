@@ -13,11 +13,21 @@ resource "aws_apigatewayv2_stage" "default" {
     throttling_rate_limit  = 5
     throttling_burst_limit = 10
   }
+
+  # The open read gets less, because anyone can call it.
+  route_settings {
+    route_key              = "GET /traces"
+    throttling_rate_limit  = 1
+    throttling_burst_limit = 5
+  }
+
+  depends_on = [aws_apigatewayv2_route.fn]
 }
 
 locals {
-  # The read route exists only when var.public is true.
-  routes = merge({ ingest = "POST /ingest" }, var.public ? { read = "GET /traces" } : {})
+  # Both routes always exist. The read handler answers 404 unless var.public is true, so turning the list
+  # off again is an update. aws-apply refuses a delete.
+  routes = { ingest = "POST /ingest", read = "GET /traces" }
 }
 
 resource "aws_apigatewayv2_integration" "fn" {

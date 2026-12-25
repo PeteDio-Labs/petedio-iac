@@ -24,7 +24,7 @@ locals {
 
   functions = {
     ingest  = { env = { TABLE = aws_dynamodb_table.traces.name, PARAM_SECRET = local.params.secret } }
-    read    = { env = { TABLE = aws_dynamodb_table.traces.name, DELAY_HOURS = tostring(var.delay_hours) } }
+    read    = { env = { TABLE = aws_dynamodb_table.traces.name, DELAY_HOURS = tostring(var.delay_hours), PUBLIC = tostring(var.public) } }
     finding = { env = { PARAM_DISCORD_TOKEN = local.params.discord_token, PARAM_DISCORD_CHANNEL = local.params.discord_channel } }
   }
   grants = {

@@ -79,8 +79,9 @@ export function makeIngest({ secret, put, now = Date.now }) {
   };
 }
 
-export function makeRead({ query, delayHours, now = Date.now }) {
+export function makeRead({ query, delayHours, open, now = Date.now }) {
   return async () => {
+    if (open !== true) return reply(404, { error: 'not found' });
     // The delay keeps the page from showing when Pedro is working right now.
     const newest = now() - delayHours * 3_600_000;
     const before = new Date(newest).toISOString().slice(0, 13) + ':00:00Z';
@@ -143,6 +144,7 @@ export const ingest = makeIngest({
 export const read = (event) =>
   makeRead({
     delayHours: Number(process.env.DELAY_HOURS),
+    open: process.env.PUBLIC === 'true',
     query: async ({ pk, before, limit }) => {
       const { db, QueryCommand } = await table();
       const out = await db.send(
