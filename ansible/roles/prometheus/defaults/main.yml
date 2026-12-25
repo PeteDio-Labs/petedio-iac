@@ -34,7 +34,6 @@ prometheus_node_targets:
   - { host: pete-pi, address: 192.168.50.4 }
   - { host: qbittorrent-vpn, address: 192.168.50.21 }
   - { host: seerr, address: 192.168.50.33 }
-  - { host: flaresolverr, address: 192.168.50.150 }
   - { host: sonarr, address: 192.168.50.15 }
   - { host: radarr, address: 192.168.50.16 }
   - { host: prowlarr, address: 192.168.50.20 }
@@ -101,7 +100,6 @@ prometheus_blackbox_targets:
   - { service: plane, url: "http://192.168.50.235:8080/", module: http_2xx, tier: minor }
   - { service: minio-console, url: "http://192.168.50.221:9001/", module: http_2xx, tier: minor }
   - { service: minio-data-console, url: "http://192.168.50.245:9001/", module: http_2xx, tier: minor }
-  - { service: flaresolverr, url: "http://192.168.50.150:8191/", module: http_2xx, tier: minor }
   - { service: ollama, url: "http://192.168.50.246:11434/api/version", module: http_2xx, tier: minor }
   - { service: search, url: "http://192.168.50.246:8526/healthz", module: http_2xx, tier: minor }
   - { service: public-portfolio, url: "https://pdlab.dev/", module: http_2xx, tier: minor }
