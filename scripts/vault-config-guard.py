@@ -584,6 +584,9 @@ ATTACH_GRANTS = {
     # The log tap deploys from its own repository and signs one certificate, for the principal that opens LXC 254 (PET-1203).
     "deploy-medulla": {"ssh-client-signer/sign/deploy-medulla": {"update"}},
 }
+# Policies whose signing row above never travels: a later edit gets the strict reading too, reads plus
+# these rows and nothing else. No role may gain them, because they have no ATTACH_ROLES row (PET-1357).
+STRICT_GRANTS = ("lab-action-read", "search-cd")
 # Who may gain such a policy: these JWT roles, each by name, with its exact claims. A name alone is
 # not enough, because the guard judges a policy by its name and would otherwise hand root signing to
 # any role that attached it. An AppRole, a token role or a JWT role with other claims is refused.
@@ -790,7 +793,8 @@ def protected_policy_problems(text, name, attach=False, role_ok=False):
         if attach:
             if (caps <= READ_CAPS and not any(overlaps(path, pre) for pre in DANGER_READS)) \
                     or (SELF_GRANTS.get(path) and caps <= SELF_GRANTS[path]) \
-                    or (role_ok and ATTACH_GRANTS.get(str(name), {}).get(path) == caps):
+                    or (role_ok and ATTACH_GRANTS.get(str(name), {}).get(path) == caps) \
+                    or (role_ok and str(name) in STRICT_GRANTS and rows.get(path) == caps):
                 continue
             p.append(f'policy path "{path}" grants {sorted(caps)} outside {sorted(SECRET_MOUNTS)}')
             continue
@@ -1134,7 +1138,7 @@ def examine_protected(plan):
                     why.append("set `allow_overwrite = false` in the resource, then this create can apply here")
                 why += name_problems("policy name", [str(name or "")])
                 why += protected_policy_problems(after.get("policy"), name)
-                if name in ATTACH_GRANTS:
+                if name in ATTACH_GRANTS or name in STRICT_GRANTS:
                     # A role already holds this policy and signs with it on a schedule. A later edit
                     # gets the strict reading too: reads plus the one pinned row, nothing else.
                     why += protected_policy_problems(after.get("policy"), name, attach=True, role_ok=True)

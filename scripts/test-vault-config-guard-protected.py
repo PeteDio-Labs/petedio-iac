@@ -576,7 +576,7 @@ check("a claim map with another source claim is refused", no([jwt(claim_mappings
 check("a claim map that renames a target key is refused", no([jwt(claim_mappings=dict(RM, sha="policy")), held("terraform")]))
 check("an update that drops the run claim map is refused", no([jwt(before=dict(JWT, claim_mappings=RM)), held("terraform")]))
 
-# The signing grants main holds for roles that are not deploy-* (PET-1357).
+# Signing grants for roles that are not deploy-* (PET-1357). lab-action-read's lab-runner grant has no row.
 SIGN = lambda r: ("ssh-client-signer/sign/" + r, ["update"])
 check("search-cd may keep signing search-deploy", ok(pol("search-cd", P((K + "data/services/search", ["read"]), SIGN("search-deploy")))))
 check("lab-window may sign lab-runner and lab-patch", ok(pol("lab-window", P(SIGN("lab-runner"), SIGN("lab-patch")))))
@@ -587,6 +587,12 @@ for who, role in (("search-cd", "lab-runner"), ("search-cd", "pedro"), ("lab-win
     check("%s may not sign %s" % (who, role), no(pol(who, P(SIGN(role)))))
 for who, role in (("search-cd", "search-deploy"), ("lab-action-read", "lab-read")):
     check("a new role may not attach %s with its signing grant" % who, no([jwt(before=None), held("terraform", P(SIGN(role)))]))
+
+for who, role in (("search-cd", "search-deploy"), ("lab-action-read", "lab-read")):
+    for extra in ((K + "data/iac/minio", ["update"]), ("ssh-client-signer/sign/deploy-plane", ["update"])):
+        check("%s keeps its signing grant and may not add %s" % (who, extra[0]), no(pol(who, P(SIGN(role), extra))))
+check("lab-action-read keeps its plain reads beside the signing grant",
+      ok(pol("lab-action-read", P(SIGN("lab-read"), ("sys/policies/acl", ["list"]), ("auth/jwt-github/role", ["list"])))))
 
 # An update that only narrows who signs in (PET-1357).
 C = dict(JWT["bound_claims"])
