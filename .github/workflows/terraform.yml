@@ -235,6 +235,15 @@ jobs:
         working-directory: environments/collector
         run: terraform validate
 
+      # environments/trace is the public trace view and account detection (PET-806).
+      - name: Init trace root (no backend)
+        working-directory: environments/trace
+        run: terraform init -input=false -backend=false
+
+      - name: Validate trace root
+        working-directory: environments/trace
+        run: terraform validate
+
       # environments/docs is the AWS root of the docs site, built from modules/portfolio-site. Nothing else in CI
       # loads that module, so validate it here, with dummy variable values. The functions
       # test renders the CloudFront functions the module ships and runs them under node.
