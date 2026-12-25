@@ -8,7 +8,7 @@ host, `warehouse-254` (LXC 254, `192.168.50.254`, pve03), next to Kafka and Clic
 
 | Piece | What it does | Where it is declared |
 |---|---|---|
-| LXC 254, Kafka, ClickHouse | The warehouse. Kafka and ClickHouse listen on `127.0.0.1`. | `roles/warehouse`, `services/configure-warehouse.yml` |
+| LXC 254, Kafka, ClickHouse | The warehouse. Kafka and ClickHouse listen on `127.0.0.1` and on `.254`. | `roles/warehouse`, `services/configure-warehouse.yml` |
 | Tap | Reads Loki on `192.168.50.240:3100`, writes the `lab.logs` topic. Copies 5 minute Prometheus rollups to `lab.metrics`. Runs `medulla migrate` first. | `roles/medulla`, `services/configure-medulla.yml` |
 | Tables | ClickHouse reads the topic through a Kafka engine table. The SQL ships inside the binary. | `sql/` in the medulla repo |
 | Health check | Requires `ok`, `loki`, `kafka`, `passing`, `flowing` and `metrics` to be true on `127.0.0.1:8531/health`. | last tasks of `roles/medulla/tasks/main.yml` |

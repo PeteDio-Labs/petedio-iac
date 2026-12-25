@@ -28,8 +28,7 @@ hand using this document, **not** by `terraform apply`.
 - you're standing up a replacement state-backend host from nothing.
 
 For a *routine* config change (binary bump, versioning, UFW) you do **not** need a
-rebuild — just re-run the role (`ansible-playbook playbooks/services/configure-minio.yml …`,
-idempotent). This runbook is the **total-loss** path.
+rebuild. Run the role against the live 221 only with `--check`: see the notes under Step 3. Enabling the backup timer below changes the live host, so that needs Pedro's word first. This runbook is the **total-loss** path.
 
 ---
 
@@ -41,8 +40,8 @@ idempotent). This runbook is the **total-loss** path.
   the difference between a 20-minute rebuild and a homelab-wide incident.
 - **Vault (.223) is up and reachable** — the root creds and the tfstate svcacct are
   re-seeded from it. (Vault does not depend on MinIO, so it survives a .221 loss.)
-- **Proxmox access** to the node that hosts .221. Per the Homelab Inventory doc this is
-  **pve01**; confirm there before creating the container.
+- **Proxmox access** to the node that hosts .221. This is
+  **pve03**; confirm there before creating the container.
 - **The ansible-automation SSH key** (`~/.ssh/id_ed25519_ansible`, = `LXC_SSH_PUBLIC_KEY`)
   — the role connects as `root` over it (inventory `minio` group).
 - The controller has `ansible`, `vault`, `terraform`, `mc`, and `jq` on `PATH`.
@@ -59,15 +58,13 @@ idempotent). This runbook is the **total-loss** path.
 
 ### Step 1 — create the bare LXC by hand (Proxmox)
 
-On the hosting node (**pve01**), create an unprivileged Debian LXC. This is the **one**
+On the hosting node (**pve03**), create an unprivileged Debian LXC. This is the **one**
 container created by hand rather than by `modules/proxmox-lxc` — keep it minimal and
 matching the scheme:
 
 - **VMID** `221`, **hostname** `minio-221`
 - **Static IP** `192.168.50.221/24`, gateway `192.168.50.1`
-- **Bridge `vmbr1`** — on **pve01 the LAN/uplink bridge is `vmbr1`, NOT `vmbr0`**
-  (`vmbr0` = `eno1`, a gateway-less segment → 100% outbound loss). This is the single
-  most common way to brick a fresh pve01 container; see `docs/GOTCHAS.md`.
+- **Bridge `vmbr0`**, the LAN bridge on pve03, which has no `vmbr1`.
 - Debian 12 template, `2` cores / `2 GB` RAM is ample (MinIO single-node + a tiny state
   bucket). Disk: the OS disk is fine for `tfstate` (state is megabytes); give headroom
   (e.g. 16–32 GB) and confirm the storage target against the Inventory doc.
@@ -105,9 +102,11 @@ step — the role will read whatever `kv/iac/minio-root` holds.
 > [!IMPORTANT]
 > `ansible/inventory/host_vars/minio-221.yml` makes the role match the **live** 221: data in
 > `/data/minio`, no service account, env file `root:root 0600`, and `minio_manage_data_dir:
-> false`. On a bare rebuilt container, create the directory first
-> (`ssh root@192.168.50.221 'install -d -m 0750 /data/minio'`), or the role stops at its
-> "data directory exists" assertion by design (PET-811). Restore in Step 4 fills it.
+> false`. On a bare rebuilt container, create
+> the user and the directory first, because the role creates neither here (`minio_manage_account: false`):
+> `ssh root@192.168.50.221 'groupadd -r minio-user; useradd -r -g minio-user -s /usr/sbin/nologin minio-user; install -d -o minio-user -g minio-user -m 0750 /data/minio'`.
+> Without the directory, the role stops at its "data directory exists" assertion by design (PET-811).
+> Restore in Step 4 fills it.
 
 From `ansible/`, resolve the root creds into a `0600` `@file` and run the play (the
 `minio` inventory group already targets `192.168.50.221`):
@@ -123,8 +122,7 @@ ansible-playbook playbooks/services/configure-minio.yml -e @/tmp/minio-secrets.j
 shred -u /tmp/minio-secrets.json
 ```
 
-This installs the pinned MinIO + mc binaries from the lab mirror (see *Binary source* below), the systemd service, opens UFW
-`9000`/`9001` from the LAN, **creates the empty `tfstate` bucket, and enables versioning**.
+This installs the pinned MinIO + mc binaries from the lab mirror (see *Binary source* below), the systemd service (no UFW rule: `minio_firewall_enabled: false` for 221), **creates the empty `tfstate` bucket, and enables versioning**.
 Confirm the service is healthy:
 
 ```bash
@@ -276,7 +274,7 @@ systemctl list-timers minio-tfstate-backup.timer                    # next run s
   be versioned/snapshotted — roll it back there before retrying.
 - **MinIO won't start after the role run:** check `journalctl -u minio` on .221; the usual
   causes are a bad `/etc/default/minio` (env file) or the data dir not owned by
-  `minio-user`. Re-running the role converges both.
+  `minio-user`. The role does not create that user or change the directory's owner on 221, so fix those by hand.
 
 ---
 

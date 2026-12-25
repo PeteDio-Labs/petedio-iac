@@ -22,10 +22,10 @@ Before each batch the runner pauses when any of these hold:
 - `/run/automata-hunt.pause` exists.
 - A Blender process uses the card.
 - The card has under 900 MB free. A resident Qwen model fills the card, and the hunt's CUDA context takes about 300 MB.
-- The card is 25% busy or more in 2 of 3 samples taken between batches.
+- The card is 25% busy or more in at least 2 of 12 samples, taken 0.25 s apart, and again 3 s later.
 
 The 1660 SUPER holds the 4B lane and the embedder, so expect its instance to sit paused most nights. It prints
-`yield: paused, low free VRAM` in the journal when it does. Pause is the intended result there, not a fault.
+`yield: paused, low free VRAM` in the journal when it does. Pause is the intended result there. A run that stays paused to its deadline reads no rule and exits 1, so its unit shows failed.
 
 ## Run it
 
