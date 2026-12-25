@@ -1,8 +1,11 @@
 # Roll out lab-agent and the lab MCP
 
-This runbook lists the steps that put `lab-agent` on 237 and publish its MCP at `https://pdlab.dev/mcp/lab`. Run the steps in order. Each step names the PR it follows and the output that proves it.
+This runbook lists the steps that put `lab-agent` on 237 and publish its MCP at `https://mcp-lab.pdlab.dev/mcp/lab`. Run the steps in order. Each step names the PR it follows and the output that proves it.
 
 The steps belong to `PET-675`, `PET-674`, `PET-670`, `PET-667` and `PET-671`. A host session runs them from this file and posts the raw output on the PET item.
+
+> **Status: rolled out.** Some steps below name `https://pdlab.dev/mcp/lab`, the address before
+> `PET-824`. That path is gone, so use `https://mcp-lab.pdlab.dev/mcp/lab`.
 
 ## Before you start
 

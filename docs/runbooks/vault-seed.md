@@ -319,7 +319,6 @@ paths and who can read them:
   role minted in `vault-config`; the runner gets short-lived `ci-read` tokens with no
   stored `secret_id`. The AppRole files above are for **local** Ansible/TF only.
 - **Proxmox API token rotation** — rotating the seeded `kv/iac/proxmox` token.
-- **Auto-unseal** — replacing the manual 3-share unseal at AWS graduation (PET-29).
 
 ### Otto's read access on Pete-AI (PET-1228)
 

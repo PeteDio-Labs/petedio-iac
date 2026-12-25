@@ -18,7 +18,7 @@ Hippocampus holds Claude's append-only journal and its notes, and a nightly tidy
 2. Trust the CA: dispatch `lab-action.yml` with `playbook_check`, then `playbook_apply`, on
    `access/ssh-ca-hippocampus-253.yml`. The apply waits for the `lab-write` tap. The container needs no
    features and no restart: the unit uses no mount-namespace sandboxing.
-3. Apply `vault-config` through the protected apply, for `deploy-hippocampus.tf` (JWT role, policy, SSH signing role).
+3. Apply `vault-config` through the protected apply, for `vault-config/hippocampus-cd.tf` (JWT role, policy, SSH signing role).
 4. Pedro runs `scripts/seed-hippocampus-vault.sh create`. It mints both tokens in one check-and-set write.
 5. The hippocampus repo's `deploy.yml` builds the binary on the runner, signs a `deploy-hippocampus` certificate and runs
    `services/configure-hippocampus.yml`. It needs no tap and no Mac. Run it a second time and read `changed=0`.
@@ -34,5 +34,5 @@ Hippocampus holds Claude's append-only journal and its notes, and a nightly tidy
 - Restart: `systemctl restart hippocampus` in the container. Upgrade: the app repo's deploy replaces the binary.
 - Rotate: `scripts/seed-hippocampus-vault.sh rotate`, then `scripts/deploy-hippocampus.sh`, then hand the lab MCP its new token.
 - Roll back: redeploy the earlier commit from the app repo. The data directory is not touched, and the container is in the nightly `vzdump`.
-- The tidy stays off while `hippocampus_thalamus_url` is blank. Thalamus listens on `127.0.0.1` on 237 today.
+- The tidy stays off while `hippocampus_thalamus_url` is blank. Thalamus on 237 admits only the addresses in its allowlist, and 253 is not on it.
 - After the deploy, record the host in `vault/Hosts/hosts-inventory.md` and a host note.
