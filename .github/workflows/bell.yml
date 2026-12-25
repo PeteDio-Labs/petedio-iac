@@ -1,0 +1,41 @@
+# bell: a finished check that wakes the project chat subscribed to a pull request (CHG-0015).
+#
+# WHY. A journal entry does not wake a chat, but a finished check on a subscribed pull request does.
+# A chat that waits on a host or Reflex keeps one standing draft PR on a branch named `bell/chat-NNNN`
+# and subscribes to it. To ring it, run this workflow on that branch. The chat wakes and reads its bus inbox.
+#
+#   workflow_dispatch   inputs.chat is a four-digit chat number; run it with `ref` set to the bell branch.
+#   pull_request        adding the label `bell` to the PR runs it with no dispatch.
+#
+# SECURITY. The log is public and the job holds no token (`permissions: {}`), no secret and no checkout.
+# It prints the chat number, and nothing else, and never anything from the journal. A chat number that is not
+# four digits fails the job, so a typo cannot pass quietly.
+name: bell
+
+on:
+  workflow_dispatch:
+    inputs:
+      chat:
+        description: "Four-digit chat number, such as 0007"
+        required: true
+        type: string
+  pull_request:
+    types: [labeled]
+
+permissions: {}
+
+jobs:
+  ring:
+    if: github.event_name == 'workflow_dispatch' || github.event.label.name == 'bell'
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    env:
+      CHAT: ${{ inputs.chat || '0000' }}
+    steps:
+      - name: Ring
+        run: |
+          if ! [[ "$CHAT" =~ ^[0-9]{4}$ ]]; then
+            echo "::error::chat must be four digits"
+            exit 1
+          fi
+          echo "bell rung: chat ${CHAT} (examined 1 chat number, nothing from the journal)"
