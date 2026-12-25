@@ -35,7 +35,7 @@ flowchart TD
 ## Seed a token for the first time
 
 A `seeds` entry in `secrets/rotations.yml` is a random token that Vault does not hold yet. You do not
-need a seed script or the Mac for it (`PET-1355`).
+need a seed script or the Mac for it (`PET-1358`).
 
 1. Dispatch [rotate-secret.yml](https://github.com/PeteDio-Labs/petedio-iac/actions/workflows/rotate-secret.yml)
    on `main` with `action = seed` and the entry's name.

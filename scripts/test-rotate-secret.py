@@ -53,7 +53,8 @@ class FakeVault(http.server.BaseHTTPRequestHandler):
         if self.path != SUB or s.get("deny_read"):
             return self._send(403)
         if s.get("absent"):
-            return self._send(404)
+            return self._send(404, {"data": {"metadata": {"version": 2, "deletion_time": "2026-01-01T00:00:00Z"}}}
+                              if s["absent"] == "deleted" else {"errors": []})
         keys = {k: ({"x": None} if k in s.get("nested", ()) else None) for k in s["data"]}
         self._send(200, {"data": {"metadata": {"version": s["version"], "deletion_time": s.get("deleted", ""), "destroyed": False}, "subkeys": keys}})
 
@@ -246,11 +247,14 @@ code, out = run("seed-plan", "plant")
 check("one present field refuses the whole seed", code == 1 and "already holds ['a_tok']" in out and "plan-digest" not in out, out)
 s = reset(absent=True)
 code, out = run("seed", "plant", "--expect", SD)
-check("an add seed refuses an absent record", code == 1 and "is absent or deleted" in out and [c[0] for c in s["calls"]] == ["GET"], out)
+check("an add seed refuses an absent record", code == 1 and "is absent" in out and [c[0] for c in s["calls"]] == ["GET"], out)
 s = reset(deny_read=True)
 code, out = run("seed-plan", "plant")
 check("a refused read is not taken for an absent record", code == 1 and "returned 403" in out, out)
 SEED = dict(SEED, record="new", fields=["a_tok"], prefix="n8n=")
+s = reset(absent="deleted")
+code, out = run("seed-plan", "plant")
+check("a deleted record fails the plan and is not taken for absent", code == 1 and "deleted or destroyed" in out and "plan-digest" not in out, out)
 s = reset()
 code, out = run("seed-plan", "plant")
 check("a new-record seed refuses a present record", code == 1 and "already present at version 4" in out, out)

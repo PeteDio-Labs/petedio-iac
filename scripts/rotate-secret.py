@@ -403,7 +403,8 @@ class Vault:
         ca = os.environ.get("VAULT_CACERT")
         self.ctx = ssl.create_default_context(cafile=ca) if ca else ssl.create_default_context()
 
-    def _call(self, method: str, path: str, body: dict | None = None, content_type: str = "application/json") -> tuple[int, dict]:
+    def _call(self, method: str, path: str, body: dict | None = None, content_type: str = "application/json",
+              read_404: bool = False) -> tuple[int, dict]:
         data = json.dumps(body).encode() if body is not None else None
         req = urllib.request.Request(f"{self.addr}/v1/{path}", data=data, method=method, headers={"X-Vault-Token": self.token})
         if data is not None:
@@ -413,7 +414,13 @@ class Vault:
                 raw = r.read()
                 return r.status, (json.loads(raw) if raw else {})
         except urllib.error.HTTPError as e:
-            # Never the body: an error from a write could echo what was sent.
+            # Never the body: an error from a write could echo what was sent. The one exception is a
+            # 404 from a subkeys GET, which carries version metadata for a deleted record.
+            if read_404 and method == "GET" and e.code == 404:
+                try:
+                    return e.code, json.loads(e.read() or b"{}")
+                except ValueError:
+                    raise Fail("Vault answered 404 with a body this script cannot read")
             return e.code, {}
         except (urllib.error.URLError, OSError) as e:
             raise Fail(f"Vault is unreachable: {type(e).__name__}")
@@ -438,9 +445,11 @@ class Vault:
         return version, sorted(keys)
 
     def look(self, path: str) -> tuple[int, list[str]]:
-        """As shape(), but an absent record is version 0 with no field."""
-        code, _ = self._call("GET", "kv/subkeys/" + path[3:])
+        """As shape(), but a record that never existed is version 0 with no field."""
+        code, j = self._call("GET", "kv/subkeys/" + path[3:], read_404=True)
         if code == 404:
+            if (j.get("data") or {}).get("metadata"):
+                raise Fail(f"{path}: the current version is deleted or destroyed. Restore or remove it in Vault first.")
             return 0, []
         return self.shape(path)
 
@@ -551,7 +560,7 @@ def seed_state(entry: dict, vault: Vault) -> tuple[int, list[str], str]:
     if entry["record"] == "new" and version:
         raise Fail(f"{path} is already present at version {version}. A seed never replaces a value.")
     if entry["record"] == "add" and not version:
-        raise Fail(f"{path} is absent or deleted. This seed adds to a record that exists.")
+        raise Fail(f"{path} is absent. This seed adds to a record that exists.")
     present = sorted(set(fields) & set(have))
     if present:
         raise Fail(f"{path} already holds {present}. A seed never replaces a value; rotate it instead.")
