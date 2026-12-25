@@ -1,6 +1,6 @@
 {
   "queues": [
     { "id": "ollama-door-version-1", "change": "CHG-0019", "steps": [{ "target": "ollama/configure-ollama-proxy-246.yml", "pet": "PET-965" }] },
-    { "id": "timezone-989-1", "change": "CHG-0023", "steps": [{ "target": "base/configure-timezone.yml", "pet": "PET-989" }] }
+    { "id": "timezone-989-2", "change": "CHG-0023", "steps": [{ "target": "base/configure-timezone.yml", "pet": "PET-989" }] }
   ]
 }

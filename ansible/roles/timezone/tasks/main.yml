@@ -31,10 +31,33 @@
   ansible.builtin.command: pct list
   register: timezone_guests
   changed_when: false
-  failed_when: false
   when: timezone_include_guests | bool
 
-- name: Set the timezone inside every guest
+# `pct exec` refuses a stopped guest (staging-249 failed the apply, run 51717255241, PET-989).
+- name: Split the guests into running and stopped
+  when:
+    - timezone_include_guests | bool
+    - timezone_guests.rc | default(1) == 0
+  ansible.builtin.set_fact:
+    timezone_running: >-
+      {{ timezone_guests.stdout_lines[1:] | select('match', '^[0-9]+ +running')
+         | map('split') | map('first') | list }}
+    timezone_stopped: >-
+      {{ timezone_guests.stdout_lines[1:] | reject('match', '^[0-9]+ +running')
+         | map('split') | map('first') | list }}
+
+- name: Report which guests get which treatment
+  when:
+    - timezone_include_guests | bool
+    - timezone_guests.rc | default(1) == 0
+    # A check skips `pct list`, so it has read no guests and says nothing about them.
+    - timezone_guests is not skipped
+  ansible.builtin.debug:
+    msg: >-
+      {{ inventory_hostname }}: {{ timezone_running | length }} running guests, set now.
+      Stopped, set at next start through the Proxmox key: {{ timezone_stopped | join(', ') or 'none' }}.
+
+- name: Set the timezone inside every running guest
   when:
     - timezone_include_guests | bool
     - timezone_guests.rc | default(1) == 0
@@ -45,7 +68,7 @@
     pct exec {{ item }} -- sh -c
     'ln -sf /usr/share/zoneinfo/{{ timezone_name }} /etc/localtime;
      echo {{ timezone_name }} > /etc/timezone'
-  loop: "{{ timezone_guests.stdout_lines[1:] | map('regex_replace', '^([0-9]+).*$', '\\1') | list }}"
+  loop: "{{ timezone_running }}"
   loop_control:
     label: "guest {{ item }}"
   register: timezone_applied
@@ -68,9 +91,15 @@
     - timezone_guests.rc | default(1) == 0
   ansible.builtin.shell: |
     set -o pipefail
-    cur=$(pct config {{ item }} | grep -oP '^timezone: \K.*' || true)
-    if [ -n "$cur" ] && [ "$cur" != "{{ timezone_pct_name }}" ]; then
-      pct set {{ item }} --timezone {{ timezone_pct_name }} && echo "changed {{ item }}: $cur -> {{ timezone_pct_name }}"
+    conf=$(pct config {{ item }})
+    cur=$(grep -oP '^timezone: \K.*' <<<"$conf" || true)
+    # A running guest got its files above, so only a stale key needs a change. A stopped one
+    # has only the key to carry the zone to its next start. A template is left alone.
+    stopped={{ '1' if item in timezone_stopped else '' }}
+    if grep -q '^template: 1' <<<"$conf"; then
+      exit 0
+    elif [ "$cur" != "{{ timezone_pct_name }}" ] && { [ -n "$cur" ] || [ -n "$stopped" ]; }; then
+      pct set {{ item }} --timezone {{ timezone_pct_name }} && echo "changed {{ item }}: ${cur:-unset} -> {{ timezone_pct_name }}"
     fi
   args: { executable: /bin/bash }
   loop: "{{ timezone_guests.stdout_lines[1:] | map('regex_replace', '^([0-9]+).*$', '\\1') | list }}"
@@ -87,13 +116,13 @@
          | select('search','changed') | list | default(['no stale pct timezone keys'], true) }}
 
 # ------------------------------------------------------------- verification --
-- name: Read back what every guest now believes the time is
+- name: Read back what every running guest now believes the time is
   when:
     - timezone_include_guests | bool
     - timezone_guests.rc | default(1) == 0
   ansible.builtin.command: >-
     pct exec {{ item }} -- date +%Z
-  loop: "{{ timezone_guests.stdout_lines[1:] | map('regex_replace', '^([0-9]+).*$', '\\1') | list }}"
+  loop: "{{ timezone_running }}"
   loop_control:
     label: "guest {{ item }}"
   register: timezone_verify
@@ -107,7 +136,7 @@
       {{ inventory_hostname }} ({{ timezone_name }}):
       {{ timezone_verify.results | selectattr('stdout', 'defined')
          | map(attribute='stdout') | list | unique | join(', ') }}
-      across {{ timezone_verify.results | length }} guests.
+      across {{ timezone_verify.results | length }} running guests.
 
 # Plex reads TZ once at start, so until it restarts it keeps scheduling against
 # the old offset — which is the actual bug this role exists to fix. Restarting
