@@ -109,20 +109,26 @@ print("  backup push monitors: " + (names or "none, no tokens at kv/services/bac
 security add-generic-password -U -s "$KC_SERVICE" -a "$KC_ACCOUNT" -w "$KUMA_PW" 2>/dev/null || true
 
 # The email channel is OPTIONAL (PET-926): all three fields or none. They join the 0600 file.
-VAULT_TOKEN="$AN_TOKEN" vault kv get -format=json "$KUMA_PATH" \
+# Pedro types them into kv/services/kuma-email (PET-1355). The older fields on uptime-kuma still
+# count. Only "No value found" means absent: any other failed read stops the deploy.
+MAIL_PATH="kv/services/kuma-email"
+if ! MAIL_ERR="$(VAULT_TOKEN="$AN_TOKEN" vault kv get "$MAIL_PATH" 2>&1 >/dev/null)"; then
+  case "$MAIL_ERR" in *"No value found"*) MAIL_PATH="$KUMA_PATH" ;; *) die "could not read $MAIL_PATH." ;; esac
+fi
+VAULT_TOKEN="$AN_TOKEN" vault kv get -format=json "$MAIL_PATH" \
   | python3 -c '
 import json, sys
 data = json.load(sys.stdin)["data"]["data"]
-smtp = [str(data.get(k, "")) for k in ("smtp_user", "smtp_password", "email_to")]
-if any(smtp) and not all(smtp):
-    sys.exit("kv/services/uptime-kuma holds only part of smtp_user, smtp_password and email_to.")
+smtp = [str(data.get(k, "")).strip() for k in ("smtp_user", "smtp_password", "email_to")]
+if (sys.argv[2].endswith("/kuma-email") or any(smtp)) and not all(smtp):
+    sys.exit(sys.argv[2] + " holds only part of smtp_user, smtp_password and email_to.")
 with open(sys.argv[1]) as f:
     extra = json.load(f)
 extra.update(zip(("uptime_kuma_smtp_user", "uptime_kuma_smtp_password", "uptime_kuma_email_to"), smtp))
 with open(sys.argv[1], "w") as f:
     json.dump(extra, f)
 print("  email channel: " + ("on" if all(smtp) else "off, not seeded"))
-' "$PUSH_VARS" || die "could not read the email fields from $KUMA_PATH."
+' "$PUSH_VARS" "$MAIL_PATH" || die "could not read the email fields from $MAIL_PATH."
 
 step "Ansible: services/configure-pete-pi.yml"
 cd "$ANSIBLE_DIR"

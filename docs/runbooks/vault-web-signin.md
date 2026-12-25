@@ -46,3 +46,28 @@ Run `scripts/deploy-vault-tunnel.sh --rotate`. Reading a token does not change i
 ### Update cloudflared
 
 The connector's package is pinned in `ansible/playbooks/vault/configure-vault-tunnel.yml` by version and SHA-256 of the release's `cloudflared-linux-amd64.deb`. To update, change both values together in a reviewed PR, then run `scripts/deploy-vault-tunnel.sh`.
+
+## Type in a vendor key
+
+To give the lab a key that a vendor made, type it into Vault's own form. Your browser encrypts it,
+only Vault opens it, and no script, run or chat sees it (`PET-1355`). Your sign-in can write these
+records and cannot read them.
+
+| Key | Form | Fields | Then |
+|---|---|---|---|
+| Gmail app password for Uptime Kuma | [services/kuma-email](https://192.168.50.223:8200/ui/vault/secrets-engines/kv/kv/create?initialKey=services%2Fkuma-email) | `smtp_user`, `smtp_password`, `email_to` | Ask a thread to run `deploy-uptime-kuma.yml` |
+| Synapse Discord bot token | [services/synapse-bot](https://192.168.50.223:8200/ui/vault/secrets-engines/kv/kv/create?initialKey=services%2Fsynapse-bot) | `bot_token` | Ask a thread to run the `pete-bot` deploy |
+
+1. Connect Tailscale.
+2. Open the form's link and sign in with method OIDC, role `pedro`. Accept the lab's certificate if the browser asks.
+3. Enter every field in the table. A save replaces the whole record.
+4. Select **Save**.
+
+Use the Lab address, not `secrets.pdlab.dev`: the public name runs through Cloudflare, which can see
+what you type. Do not type a key in a browser that an agent drives.
+
+If the record exists, the create form refuses to save. Open the record instead, select
+**Create new version**, and enter every field again.
+
+To add a key, give it a record of its own and add the path to the `pedro-intake` policy in
+`vault-config/oidc.tf`. A change to the sign-in role applies from the Mac.
