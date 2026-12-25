@@ -701,6 +701,10 @@ uptime_kuma_maintenances:
       - qbittorrent
       - media-stack
       - public-seer
+      - n8n-224
+      - ci-worker-226
+      - ci-worker-227
+      - ci-worker-228
   - title: patch-window-platform
     description: "Saturday 05:00 guest patch, batch platform (lab-window)."
     cron: "55 4 * * 6"
@@ -713,6 +717,10 @@ uptime_kuma_maintenances:
       - postgres
       - vault
       - public-seer
+      - barrier-225
+      - ollama-252
+      - hippocampus-253
+      - warehouse-254
   - title: patch-window-plex
     description: "Monday 04:30 guest patch, batch plex (lab-window)."
     cron: "25 4 * * 1"
