@@ -24,6 +24,12 @@ then proves the old private key gets `Permission denied`. A stopped container st
 run fails after Vault changes, re-run it: Vault's `previous_public_key` field lets it resume
 (it cannot test the old private key then, and says so).
 
+## The Proxmox nodes
+
+The nodes trust this key too (read 2026-12-25, `PET-1349`). They share
+`/etc/pve/priv/authorized_keys`, so the script edits that file once and reads each node back.
+`--check` prints how many nodes list the key. `PVE_SSH_KEY` must be a different key.
+
 ## How it finds addresses
 
 The script takes the first static `ip=` across every `netN` line of `pct config`. For a DHCP
@@ -33,8 +39,6 @@ parsing and exit codes without the lab, run `./scripts/test-rotate-lxc-ssh.sh`.
 
 ## What it does not reach
 
-VMs, bare-metal hosts, and any container that trusts the key from a file other than
-`/root/.ssh/authorized_keys`. The script does not read or edit the Proxmox nodes' own
-`authorized_keys`. `lab-verify.sh` logs in to pve01 with this key, so before you rotate, check
-whether the nodes trust it. CI reads the key from Vault at run time, so it needs no change.
+VMs, bare-metal hosts other than the Proxmox nodes, and any container that trusts the key from
+a file other than `/root/.ssh/authorized_keys`. CI reads the key from Vault at run time, so it needs no change.
 The script overwrites `~/.ssh/id_ed25519_ansible` without a backup. Delete other copies of the old private key.
