@@ -9,6 +9,7 @@
 # --copy puts n8n's header value "Bearer <token>" on the clipboard, to paste into the n8n credential.
 #
 # THE ORDER
+#   0. the petedio-iac change for PET-1321 is on main: an older play refuses two pairs and fails the deploy.
 #   1. this script (kv/services/llm-gateway must exist: scripts/seed-llm-gateway.sh).
 #   2. a deploy of pete-bot, which renders the tokens into llm-gateway's and lab-agent's env.
 #

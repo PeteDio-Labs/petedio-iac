@@ -487,6 +487,12 @@
             (llm_gateway_proposal_tokens | trim | split(',') | map('regex_replace', '^[^=]*=', '') | list)
           - >-
             (llm_gateway_proposal_tokens | default('') | trim | length == 0) or
+            (llm_gateway_proposal_tokens | trim | split(',') | map('regex_replace', '=.*$', '') | unique | length ==
+            llm_gateway_proposal_tokens | trim | split(',') | length and
+            llm_gateway_proposal_tokens | trim | split(',') | map('regex_replace', '^[^=]*=', '') | unique | length ==
+            llm_gateway_proposal_tokens | trim | split(',') | length)
+          - >-
+            (llm_gateway_proposal_tokens | default('') | trim | length == 0) or
             (lab_agent_search_token | default('') | trim | length > 0)
         fail_msg: >-
           llm_gateway_proposal_tokens must be empty, or name=token pairs joined by commas, each token 32 or
