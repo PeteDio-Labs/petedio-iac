@@ -13,8 +13,8 @@
 # being rotated.
 #
 # ORDER, SO CI KEEPS A WORKING KEY AT EVERY MOMENT:
-#   1. Read the old key pair from Vault. List every running container on pve02 and pve03 and
-#      record which ones trust the old key.
+#   1. Read the old key pair from Vault. List every running container on pve01, pve02 and
+#      pve03, and record which ones trust the old key.
 #   2. Generate the new pair in a 0700 temp directory. Append the new public key to each
 #      container that trusts the old one.
 #   3. Log in to each container with the NEW key over SSH. Any failure stops the run here,
@@ -67,8 +67,9 @@ KV=kv/iac/lxc-ssh
 AUTH=/root/.ssh/authorized_keys
 LOCAL_KEY="$HOME/.ssh/id_ed25519_ansible"
 
-# Root on both nodes, by address, with the key named (PET-561).
-NODES=(root@192.168.50.11 root@192.168.50.10)
+# Root on every node, by address, with the key named (PET-561). pve01 (.12) holds ollama-246
+# (PET-1349). test-rotate-lxc-ssh.sh fails when this list and ansible/inventory differ.
+NODES=(root@192.168.50.12 root@192.168.50.11 root@192.168.50.10)
 PVE_SSH_KEY="${PVE_SSH_KEY:-$HOME/.ssh/id_ed25519_proxmox_pedro}"
 on_node() { local host="$1"; shift; ssh -o ConnectTimeout=8 -o BatchMode=yes -o IdentitiesOnly=yes -i "$PVE_SSH_KEY" "$host" "$@"; }
 
@@ -212,6 +213,7 @@ for node in "${NODES[@]}"; do
     ip="$(config_ip <<<"$cfg")"
     printf '%s %s %s %s\n' "$node" "$vmid" "${ip:-none}" "$status" >> "$ROWS"
   done 3<<<"$(tail -n +2 <<<"$LIST")"
+  echo "  $node: $(grep -c "^$node " "$ROWS" || true) containers."
 done
 TOTAL="$(grep -c . "$ROWS" || true)"
 [ "$TOTAL" -ge 5 ] || die "Listed only $TOTAL containers across ${#NODES[@]} nodes. The lab has more; refusing to rotate on a partial list."

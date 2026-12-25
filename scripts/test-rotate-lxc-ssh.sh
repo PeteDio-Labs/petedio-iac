@@ -22,6 +22,20 @@ export ROTATE_LXC_SSH_SOURCE_ONLY=1
 set +e
 T="$(mktemp -d)"; trap 'rm -rf "$T"' EXIT
 
+echo "NODES covers every Proxmox node in ansible/inventory (PET-1349)"
+# The cluster's nodes are the hosts of these groups. Comment lines do not match either pattern.
+node_addresses() {
+  awk '/^    [A-Za-z0-9_-]+:/ { g = $1; sub(/:$/, "", g) }
+       FNR == 1 { g = "" }
+       (g == "proxmox" || g == "pve_new" || g == "pve_gpu") && /^ +ansible_host:/ { print $2 }' "$@" | sort -u
+}
+WANT="$(node_addresses "$HERE"/../ansible/inventory/*.yml | paste -sd' ' -)"
+GOT="$(printf '%s\n' "${NODES[@]#root@}" | sort -u | paste -sd' ' -)"
+# Fewer than three means the reader broke, which must not pass as a match.
+if [ "$(wc -w <<<"$WANT")" -ge 3 ]; then ok "inventory names $(wc -w <<<"$WANT" | tr -d ' ') nodes"
+else bad "inventory names at least 3 nodes" "3 or more" "[$WANT]"; fi
+eq "NODES is exactly the inventory's nodes" "$WANT" "$GOT"
+
 echo "config_ip"
 eq "net0 static" 192.168.50.112 "$(config_ip <<<$'arch: amd64\nnet0: name=eth0,bridge=vmbr0,gw=192.168.50.1,hwaddr=AA:BB,ip=192.168.50.112/24,type=veth')"
 eq "net1 static (seerr)" 192.168.50.101 "$(config_ip <<<$'net0: name=eth0,bridge=vmbr0,hwaddr=AA:BB,type=veth\nnet1: name=eth1,bridge=vmbr0,ip=192.168.50.101/24,type=veth')"

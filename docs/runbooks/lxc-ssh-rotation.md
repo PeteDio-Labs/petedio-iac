@@ -16,7 +16,7 @@ key that Terraform reads from Vault shows up as no diff. To confirm, run a local
    changes nothing. It also tries the old private key on every container that does not list
    it, and fails if one still logs in.
 2. Run `./scripts/rotate-lxc-ssh.sh`. It needs a Vault token with write access to
-   `kv/iac/lxc-ssh` (`$VAULT_TOKEN` from `scripts/mint-root-change-token.sh`; the Keychain is read only with `VAULT_ALLOW_KEYCHAIN_ROOT=1`) and the root key for pve02 and pve03.
+   `kv/iac/lxc-ssh` (`$VAULT_TOKEN` from `scripts/mint-root-change-token.sh`; the Keychain is read only with `VAULT_ALLOW_KEYCHAIN_ROOT=1`) and the root key for pve01, pve02 and pve03. If a node does not answer, the run stops and changes nothing.
 3. Read the last line. It names how many containers it examined and rotated.
 
 The script appends the new key, proves it logs in everywhere, writes Vault, removes the old key,
@@ -33,6 +33,6 @@ parsing and exit codes without the lab, run `./scripts/test-rotate-lxc-ssh.sh`.
 
 ## What it does not reach
 
-Containers on pve01, such as `ollama-246`, which Terraform builds with this key: the script reads pve02 and pve03 only. Also VMs, bare-metal hosts, and any container that trusts the key from a file other than
+VMs, bare-metal hosts, and any container that trusts the key from a file other than
 `/root/.ssh/authorized_keys`. CI reads the key from Vault at run time, so it needs no change.
 The script overwrites `~/.ssh/id_ed25519_ansible` without a backup. Delete other copies of the old private key.
