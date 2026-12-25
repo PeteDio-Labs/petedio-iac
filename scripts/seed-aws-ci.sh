@@ -9,7 +9,7 @@
 # the users would still need these keys placed in Vault, and a key made by Terraform sits in its
 # state, so the script keeps users, policies and keys together, as seed-aws-portfolio-plan.sh does.
 #
-# Per root (dashboard, portfolio, authentik, collector) it creates:
+# Per root (dashboard, portfolio, authentik, collector, trace) it creates:
 #   petedio-ci-<root>-plan    ReadOnlyAccess. Key -> kv/services/aws-ci/<root>-plan
 #   petedio-ci-<root>-apply   a managed policy of the same name that names that root's resources.
 #                             Key -> kv/services/aws-ci/<root>-apply
@@ -19,6 +19,9 @@
 # $MINIO_ROOT_USER/$MINIO_ROOT_PASSWORD, else $MINIO_CREDS_FILE, else a prompt.
 # and the permissions boundary petedio-dashboard-boundary, which the dashboard apply must attach
 # to every IAM user or role it creates.
+# It also places the trace view's shared ingest key (PET-806) when none exists: SSM
+# /petedio-trace/ingest_secret for the Lambda and kv/services/trace-ingest for the Lab. Terraform
+# never reads it. --rotate does not change it.
 #
 # Keys go from the AWS CLI into a 0700 temporary directory and then into Vault. They never reach
 # argv or the screen. Without --rotate the script creates a key only when Vault holds none.
@@ -203,6 +206,38 @@ cat > "$TMP/collector-boundary.json" <<JSON
 ]}
 JSON
 
+# The public trace view and account detection (PET-806). Terraform may create and change the trail and
+# the detector, and may not stop or delete either.
+TBND="arn:aws:iam::$ACCT:policy/petedio-trace-boundary"
+cat > "$TMP/trace-boundary.json" <<JSON
+{"Version":"2012-10-17","Statement":[
+ {"Effect":"Allow","Action":["dynamodb:PutItem","dynamodb:Query"],"Resource":"arn:aws:dynamodb:us-east-2:$ACCT:table/petedio-trace-events"},
+ {"Effect":"Allow","Action":"ssm:GetParameter","Resource":["arn:aws:ssm:us-east-2:$ACCT:parameter/petedio-trace/ingest_secret","arn:aws:ssm:us-east-2:$ACCT:parameter/petedio-watchdog/discord_bot_token","arn:aws:ssm:us-east-2:$ACCT:parameter/petedio-watchdog/discord_dm_channel_id"]},
+ {"Effect":"Allow","Action":"kms:Decrypt","Resource":"*","Condition":{"StringEquals":{"kms:ViaService":"ssm.us-east-2.amazonaws.com"}}},
+ {"Effect":"Allow","Action":["logs:CreateLogStream","logs:PutLogEvents"],"Resource":"arn:aws:logs:us-east-2:$ACCT:log-group:/aws/lambda/petedio-trace-*:*"}
+]}
+JSON
+
+cat > "$TMP/trace-apply.json" <<JSON
+{"Version":"2012-10-17","Statement":[
+ {"Sid":"Read","Effect":"Allow","Action":["iam:Get*","iam:List*","sts:GetCallerIdentity","s3:ListAllMyBuckets","apigateway:GET","lambda:Get*","lambda:List*","dynamodb:Describe*","dynamodb:List*","logs:DescribeLogGroups","logs:ListTagsForResource","logs:ListTagsLogGroup","cloudtrail:Describe*","cloudtrail:Get*","cloudtrail:List*","guardduty:Get*","guardduty:List*","events:Describe*","events:List*"],"Resource":"*"},
+ {"Sid":"Bucket","Effect":"Allow","Action":"s3:*","Resource":["arn:aws:s3:::petedio-trace-trail-$ACCT","arn:aws:s3:::petedio-trace-trail-$ACCT/*"]},
+ {"Sid":"Lambda","Effect":"Allow","Action":"lambda:*","Resource":"arn:aws:lambda:us-east-2:$ACCT:function:petedio-trace-*"},
+ {"Sid":"Table","Effect":"Allow","Action":"dynamodb:*","Resource":["arn:aws:dynamodb:us-east-2:$ACCT:table/petedio-trace-events","arn:aws:dynamodb:us-east-2:$ACCT:table/petedio-trace-events/*"]},
+ {"Sid":"Logs","Effect":"Allow","Action":"logs:*","Resource":["arn:aws:logs:us-east-2:$ACCT:log-group:/aws/lambda/petedio-trace-*","arn:aws:logs:us-east-2:$ACCT:log-group:/aws/lambda/petedio-trace-*:*"]},
+ {"Sid":"Api","Effect":"Allow","Action":"apigateway:*","Resource":"arn:aws:apigateway:us-east-2::/*"},
+ {"Sid":"Rule","Effect":"Allow","Action":"events:*","Resource":"arn:aws:events:us-east-2:$ACCT:rule/petedio-trace-*"},
+ {"Sid":"Trail","Effect":"Allow","Action":["cloudtrail:CreateTrail","cloudtrail:UpdateTrail","cloudtrail:StartLogging","cloudtrail:PutEventSelectors","cloudtrail:AddTags","cloudtrail:RemoveTags"],"Resource":"arn:aws:cloudtrail:us-east-2:$ACCT:trail/petedio-trace"},
+ {"Sid":"Detector","Effect":"Allow","Action":["guardduty:CreateDetector","guardduty:UpdateDetector","guardduty:TagResource","guardduty:UntagResource"],"Resource":"*"},
+ {"Sid":"ServiceRoles","Effect":"Allow","Action":"iam:CreateServiceLinkedRole","Resource":"*","Condition":{"StringEquals":{"iam:AWSServiceName":["guardduty.amazonaws.com","cloudtrail.amazonaws.com"]}}},
+ {"Sid":"IamNamedOnly","Effect":"Allow","Action":["iam:CreateRole","iam:PutRolePolicy","iam:DeleteRolePolicy","iam:TagRole","iam:UntagRole","iam:UpdateAssumeRolePolicy","iam:PutRolePermissionsBoundary"],"Resource":"arn:aws:iam::$ACCT:role/petedio-trace-*"},
+ {"Sid":"PassToLambda","Effect":"Allow","Action":"iam:PassRole","Resource":"arn:aws:iam::$ACCT:role/petedio-trace-*","Condition":{"StringEquals":{"iam:PassedToService":"lambda.amazonaws.com"}}},
+ {"Sid":"BoundaryRequired","Effect":"Deny","Action":["iam:CreateRole","iam:PutRolePermissionsBoundary"],"Resource":"*","Condition":{"StringNotEquals":{"iam:PermissionsBoundary":"$TBND"}}},
+ {"Sid":"BoundaryStays","Effect":"Deny","Action":"iam:DeleteRolePermissionsBoundary","Resource":"*"},
+ {"Sid":"NoDeletes","Effect":"Deny","Action":["iam:DeleteRole","s3:DeleteBucket","dynamodb:DeleteTable","lambda:DeleteFunction","cloudtrail:DeleteTrail","cloudtrail:StopLogging","guardduty:DeleteDetector"],"Resource":"*"}
+]}
+JSON
+
 # The portfolio deploy user seeds and reads the case-study table. The grant is placed here, in trusted bootstrap,
 # and not by the portfolio apply user: a key that could write policies on the deploy user could grant it anything.
 step "Case-study table policy on petedio-portfolio-deploy"
@@ -230,6 +265,16 @@ if aws_ iam get-policy --policy-arn "$CBND" >/dev/null 2>&1; then
   echo "  updated"
 else
   aws_ iam create-policy --policy-name petedio-collector-boundary --policy-document "file://$TMP/collector-boundary.json" >/dev/null
+  echo "  created"
+fi
+
+step "Boundary policy petedio-trace-boundary"
+if aws_ iam get-policy --policy-arn "$TBND" >/dev/null 2>&1; then
+  for v in $(aws_ iam list-policy-versions --policy-arn "$TBND" --query 'Versions[?!IsDefaultVersion].VersionId' --output text); do aws_ iam delete-policy-version --policy-arn "$TBND" --version-id "$v"; done
+  aws_ iam create-policy-version --policy-arn "$TBND" --policy-document "file://$TMP/trace-boundary.json" --set-as-default >/dev/null
+  echo "  updated"
+else
+  aws_ iam create-policy --policy-name petedio-trace-boundary --policy-document "file://$TMP/trace-boundary.json" >/dev/null
   echo "  created"
 fi
 
@@ -290,9 +335,20 @@ mint(){ # $1 root, $2 kind (plan|apply)
   if [ -n "$oldm" ] && [ "$oldm" != "$macc" ]; then m admin user svcacct rm adm "$oldm" >/dev/null 2>&1 || echo "  could not remove the old MinIO service account $oldm; remove it by hand"; fi
   rm -f "$TMP/key.json" "$TMP/data.json" "$TMP/minio-key.json"
 }
-for root in dashboard portfolio authentik collector; do mint "$root" plan; mint "$root" apply; done
+for root in dashboard portfolio authentik collector trace; do mint "$root" plan; mint "$root" apply; done
+
+step "Trace ingest key (PET-806)"
+# Vault is the source. A key that Vault already holds is written to SSM again, so the two cannot differ.
+if ! vault kv get -field=ingest_secret kv/services/trace-ingest >/dev/null 2>&1; then
+  command -v openssl >/dev/null || die "openssl not in PATH."
+  openssl rand -hex 32 | tr -d '\n' > "$TMP/ingest"
+  vault kv put kv/services/trace-ingest ingest_secret=@"$TMP/ingest" >/dev/null || die "Vault write of kv/services/trace-ingest failed."
+fi
+vault kv get -field=ingest_secret kv/services/trace-ingest | jq -R '{Name:"/petedio-trace/ingest_secret",Type:"SecureString",Overwrite:true,Value:.}' > "$TMP/ssm.json"
+aws_ ssm put-parameter --region us-east-2 --cli-input-json "file://$TMP/ssm.json" >/dev/null || die "SSM write of /petedio-trace/ingest_secret failed."
+echo "  Vault and SSM hold the key (value not shown)"
 
 step "Done"
-echo "  8 IAM users (plan and apply for dashboard, portfolio, authentik and collector), their MinIO service accounts and"
-echo "  the dashboard, authentik and collector boundary policies exist. Vault holds an entry per user under kv/services/aws-ci/."
+echo "  10 IAM users (plan and apply for dashboard, portfolio, authentik, collector and trace), their MinIO service accounts and"
+echo "  the dashboard, authentik, collector and trace boundary policies exist. Vault holds an entry per user under kv/services/aws-ci/."
 echo "  Tell the thread: seed finished. No value was printed."
