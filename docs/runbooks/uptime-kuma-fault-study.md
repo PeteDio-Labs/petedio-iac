@@ -2,6 +2,10 @@
 
 > **Correction 2026-11-15.** `zot-registry` and `nfs-pve02` left the declared list and sit in `uptime_kuma_retired_monitors`, so the next deploy deletes them. Paused monitors showed as "no beats" in `lab_overview` every day. Any mention of them below is history. `bazarr` is declared, and it is in the `pve03-nightly-backup` window.
 
+> **Corrected 2026-12-25.** The status page showed 53 monitors, all up. This page listed about 20 and
+> gave `plex-gpu` the address `192.168.86.236`. Now: `plex-home` (236) is at `192.168.86.253`, and
+> `plex-remote` (244) answers at `192.168.86.236` (MED-11). The role is the list of monitors.
+
 > **Corrected 2026-09-10 (PET-385).** The nodes are pve02 and pve03; pve01 died on 2026-09-03. Plex is probed at `192.168.86.236` (plex-gpu, `.86` only since PET-504); 103 at `.86.140` is gone. The role declares 23 monitors, 21 active, plus two backup push monitors (`zot-registry` and `nfs-pve02` disabled 2026-09-04), and since PET-374 every one notifies through pete-bot. From the rack loss until 2026-09-22, the six-hourly backup skipped every run, because the rack loss took the pve02 export it mounted. PET-386 moved the store to ollama-host, which the backup section describes.
 
 Uptime Kuma on Pete-Pi is the measurement apparatus for a controlled
@@ -30,8 +34,7 @@ re-run is safe and is how you apply a change.
 
 The password is mirrored into the macOS Keychain deliberately. Sealing Vault is
 one of the faults this study injects, and you need the monitoring UI most while
-Vault is sealed. That is the same reasoning that keeps Vault's own unseal key in
-the Keychain.
+Vault is sealed.
 
 ## The host
 
@@ -42,7 +45,7 @@ recording while `pve02` or `pve03` is the thing being broken.
 It is **dual-homed**, and both legs carry monitors:
 
 - `eth0` `192.168.50.4` — default route, metric 100. The cluster, Vault, zot, ollama.
-- `wlan0` `192.168.86.46` — metric 600. The only route to plex-gpu (236) on `192.168.86.236`,
+- `wlan0` `192.168.86.46` — metric 600. The route to `plex-home` (236) on `192.168.86.253`,
   which sits on pve02's mesh adapter and has had no `.50` address since PET-504.
 
 Neither path uses tailscale, so a tailnet outage cannot masquerade as a service
@@ -61,30 +64,9 @@ Every check runs at a **20-second interval with retries set to 1**, so the secon
 consecutive failure marks DOWN and a fault registers in about 40 seconds instead
 of being smoothed away. Raw heartbeats are kept for **45 days**.
 
-| Monitor | Type | Target |
-|---|---|---|
-| `zot-registry` | HTTP | `https://192.168.50.111/v2/_catalog` (TLS ignored) |
-| `nfs-pve02` | TCP | `192.168.50.11:2049` |
-| `vault` | HTTP | `https://192.168.50.223:8200/v1/sys/health` (TLS ignored) |
-| `pve03` | TCP | `192.168.50.10:8006` |
-| `pve02` | TCP | `192.168.50.11:8006` |
-| `sonarr` | HTTP | `http://192.168.50.15:8989/` |
-| `radarr` | HTTP | `http://192.168.50.16:7878/` |
-| `prowlarr` | HTTP | `http://192.168.50.20:9696/` |
-| `qbittorrent` | HTTP | `http://192.168.50.21:8080/` |
-| `seerr` | HTTP | `http://192.168.50.33:5055/` |
-| `plex-gpu` | HTTP | `http://192.168.86.236:32400/identity` |
-| `authentik` | HTTP | `http://192.168.50.119:9000/` (2xx or 3xx accepted) |
-| `plane` | HTTP | `http://192.168.50.235:8080/` |
-| `minio` | HTTP | `http://192.168.50.221:9001/` (2xx or 3xx accepted) |
-| `minio-data` | HTTP | `http://192.168.50.245:9001/` (2xx or 3xx accepted) |
-| `postgres` | TCP | `192.168.50.231:5432` |
-| `flaresolverr` | HTTP | `http://192.168.50.150:8191/` |
-| `ollama` | HTTP | `http://192.168.50.12:11434/api/version` |
-| `dns-router` | DNS | `google.com` A via resolver `192.168.50.1:53` |
-
-`zot-registry` and `nfs-pve02` are declared with `active: false` and have been
-disabled since 2026-09-04, so 21 of the 23 monitors record heartbeats.
+`ansible/roles/uptime-kuma/defaults/main.yml` declares each monitor with its type and target. To see
+what Kuma runs, read the status page JSON under [Access](#access). This page does not copy the list,
+because a copy goes stale.
 
 ### Why these targets and not the obvious ones
 
@@ -112,7 +94,7 @@ onto DOWN — the wanted semantics, since sealing is an injected fault. HTTPS is
 mandatory: the same path over plain HTTP returns a bare 400 that looks like a
 broken server and is not.
 
-**`plex-gpu` uses `/identity`.** The web root needs a token and answers 401.
+**The Plex monitors use `/identity`.** The web root needs a token and answers 401.
 
 ## Pulling data
 
