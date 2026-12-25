@@ -8,6 +8,11 @@
 #   scripts/lab-probe.sh media_ask <args> # question=<text> -> lab-agent POST /v1/media/ask
 #   scripts/lab-probe.sh guests           # {"data":{"guests":[{vmid,node,status}]}} for scripts/check-staleness.py
 #   scripts/lab-probe.sh vzdump_log node=pve02 [task=0|1|2]   # why a node's newest vzdump run left a guest out: task status and failure lines
+#   scripts/lab-probe.sh capacity        # disk and memory percent for every node, storage and container (PET-1356)
+#   scripts/lab-probe.sh backups         # each guest's newest backup: age, size, storage (PET-1356)
+#   scripts/lab-probe.sh gpu             # each node's GPUs: use, memory, temperature (PET-1356)
+#   scripts/lab-probe.sh failed_units    # failed systemd units on every node and running container (PET-1356)
+#   scripts/lab-probe.sh unit_state vmid=246   # the fixed units of one guest: state, restarts, error-line count (PET-1356)
 #   scripts/lab-probe.sh backup_jobs      # the cluster's vzdump jobs: id, schedule, storage, mode, enabled (PET-884)
 #   scripts/lab-probe.sh node_tasks node=pve03 vmid=249 [limit=1..20]   # who started or stopped one guest: the node's task log entries for it, with type, user, token and status
 #   scripts/lab-probe.sh guest_unit vmid=119|218   # one fixed unit in one fixed guest: state, port, journal tail (node-exporter on Authentik, sshd on decoy 218)
@@ -470,6 +475,44 @@ if [ "$PROBE" = loki_top ]; then
   exit 0
 fi
 
+# capacity, backups, gpu, failed_units and unit_state (PET-1356) send scripts/lab-node-reads.py to a node on
+# stdin. The program holds every command; the only value from the caller is unit_state's vmid, which must be
+# three digits here and a row of the program's table there. capacity and backups ask the first node that answers,
+# because the cluster API covers all three. gpu and failed_units ask every node, and a node that does not answer
+# fails the run after the others print.
+case "$PROBE" in
+  capacity|backups|gpu|failed_units|unit_state)
+    READS="$(dirname "${BASH_SOURCE[0]}")/lab-node-reads.py"
+    [ -r "$READS" ] || { echo "FAILED: $READS is missing, so nothing was examined." >&2; exit 1; }
+    WHAT="$PROBE"
+    if [ "$PROBE" = unit_state ]; then
+      only vmid; need vmid
+      [[ "${KV[vmid]}" =~ ^[0-9]{3}$ ]] || die "vmid must be 3 digits"
+      WHAT="$PROBE ${KV[vmid]}"
+    else
+      [ -z "$ARGS" ] || die "$PROBE takes no args"
+    fi
+    BAD=0; ANSWERED=0
+    for n in 192.168.50.10 192.168.50.11 192.168.50.12; do
+      RC=0
+      ssh -o ConnectTimeout=8 -o BatchMode=yes "$n" "python3 - $WHAT" < "$READS" || RC=$?
+      [ "$RC" != 2 ] || exit 2
+      case "$PROBE" in
+        capacity|backups) [ "$RC" != 0 ] || exit 0 ;;
+        unit_state)
+          [ "$RC" != 0 ] || exit 0
+          # 3 is "not on this node". Any other code from the node that holds it, or no answer, is kept.
+          [ "$RC" = 3 ] || BAD=$((BAD+1)) ;;
+        *) if [ "$RC" = 0 ]; then ANSWERED=$((ANSWERED+1)); else echo "FAILED: node $n exited $RC for $PROBE." >&2; BAD=$((BAD+1)); fi ;;
+      esac
+    done
+    case "$PROBE" in
+      capacity|backups) echo "FAILED: no node completed $PROBE." >&2; exit 1 ;;
+      unit_state) echo "FAILED: CT ${KV[vmid]} was not read: it runs on no node that answered, or its read failed ($BAD node(s) with an error)." >&2; exit 1 ;;
+      *) echo "probe $PROBE: $ANSWERED of 3 nodes read"; [ "$BAD" = 0 ] || exit 1; exit 0 ;;
+    esac ;;
+esac
+
 # guest_unit reads one fixed systemd unit inside one fixed guest, through the node's `pct exec` (PET-914
 # follow-up: Prometheus could not scrape node-exporter on Authentik, CT 119, while login worked). The caller
 # names a VMID from the table below and nothing else: the unit, the port and every command are fixed. It
@@ -824,5 +867,5 @@ REMOTE
     echo "probe schedule: env on=$ON, $RUNS run record(s) shown"
     [ "$ON" = 1 ] || exit 1 ;;
 
-  *) die "'$PROBE' is not a probe (journal, mtrace, media_ask, guests, health, backup_jobs, vzdump_log, node_tasks, ollama_ps, prometheus, guest_unit, schedule, gateway, vault_audit, loki_hosts, loki_top, hippocampus, warehouse, warehouse_errors)" ;;
+  *) die "'$PROBE' is not a probe (journal, mtrace, media_ask, guests, health, backup_jobs, vzdump_log, node_tasks, ollama_ps, prometheus, guest_unit, schedule, gateway, vault_audit, loki_hosts, loki_top, hippocampus, warehouse, warehouse_errors, capacity, backups, gpu, failed_units, unit_state)" ;;
 esac
