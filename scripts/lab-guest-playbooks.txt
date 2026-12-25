@@ -6,6 +6,8 @@
 # root, and the community.proxmox.proxmox_pct_remote connection runs `pct exec <vmid>` there. No guest
 # SSH key and no guest certificate is involved (scripts/lab-guest-inventory.py builds the connection).
 # Only LXC containers that run are reachable. A group may hold only hosts named `<name>-<vmid>`.
+# A group written `name?` is optional: a stopped guest in it gets `lab_guest_stopped` and no connection, and
+# the playbook must refuse to open a session on it. Every other refusal still stops the run.
 #
 # Before you add a line, read each task in the playbook's tree as a guest task: a check is free of
 # approval, and it reads the guest. A task that needs a Vault token, an AppRole file or a
@@ -22,9 +24,11 @@ ollama/configure-gpu-metrics-246.yml ollama
 ollama/configure-whisper-246.yml ollama
 ollama/configure-ollama-246.yml ollama
 ollama/configure-ollama-252.yml ollama_pve03
+ollama/configure-gpu-metrics-252.yml ollama_pve03
 ollama/configure-ollama-proxy-246.yml ollama
 services/prune-runners.yml runner
 base/configure-hashicorp-apt.yml vault:runner
 services/configure-barrier.yml barrier
-# Every guest group but staging, which powers itself off and would refuse the whole run (PET-1052).
-observability/collect-cve-inventory.yml authentik:barrier:claude:code_ide:codex:decoy_gw:hippocampus:media_dash:media_log_only:media_read:media_remote_logs:metrics:minio:minio_data:n8n:ollama:ollama_pve03:plane:postgres:runner:runner_write:vault:warehouse
+# Every guest group. `staging?` powers itself off, so a stopped guest there is recorded as unread instead of
+# refusing the run (PET-1052, PET-1329). pete-pi is no guest: the play reads it from Prometheus.
+observability/collect-cve-inventory.yml authentik:barrier:claude:code_ide:codex:decoy_gw:hippocampus:media_dash:media_log_only:media_read:media_remote_logs:metrics:minio:minio_data:n8n:ollama:ollama_pve03:plane:postgres:runner:runner_write:vault:warehouse:staging?

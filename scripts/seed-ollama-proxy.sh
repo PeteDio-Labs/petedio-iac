@@ -74,10 +74,17 @@ printf '"Bearer %s" 1;\n' "$TOKEN" | on_host 'set -e; umask 077; cd /etc/ollama-
   || die "could not place the token on $HOST."
 
 # Prove both sides of the door. The header goes to curl on stdin, never in argv.
+# nginx takes a moment to reload, and the old workers still refuse the new key, so each port gets a few tries.
 for port in 11444 11445; do
-  bare="$(curl -s -o /dev/null -w '%{http_code}' --max-time 15 "http://$HOST:$port/api/version" || true)"
-  with="$(printf 'header = "Authorization: Bearer %s"\n' "$TOKEN" | curl -s -K - -o /dev/null -w '%{http_code}' --max-time 15 "http://$HOST:$port/api/version" || true)"
-  echo "port $port: without a token $bare, with the token $with"
+  for try in 1 2 3 4 5 6 7 8 9 10; do
+    bare="$(curl -s -o /dev/null -w '%{http_code}' --max-time 15 "http://$HOST:$port/api/tags" || true)"
+    with="$(printf 'header = "Authorization: Bearer %s"\n' "$TOKEN" | curl -s -K - -o /dev/null -w '%{http_code}' --max-time 15 "http://$HOST:$port/api/tags" || true)"
+    [ "$bare" = 401 ] && [ "$with" = 200 ] && break
+    # A door that opens with no key is a fault, not a slow reload.
+    [ "$bare" = 200 ] && break
+    [ "$try" = 10 ] || sleep 1
+  done
+  echo "port $port: without a token $bare, with the token $with (try $try)"
   [ "$bare" = 401 ] && [ "$with" = 200 ] || die "port $port did not answer 401 without and 200 with."
 done
 unset TOKEN

@@ -25,6 +25,10 @@ resource "vault_policy" "deploy_barrier" {
       capabilities = ["read"]
     }
 
+    path "kv/data/services/barrier-grants" {
+      capabilities = ["read"]
+    }
+
     path "${vault_mount.ssh_client_signer.path}/sign/${vault_ssh_secret_backend_role.deploy_barrier.name}" {
       capabilities = ["update"]
     }

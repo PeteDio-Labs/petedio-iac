@@ -20,6 +20,10 @@ and Pedro taps `lab-write`. The job plans, refuses any plan that is more than a 
 applies the rest. It needs `scripts/seed-offsite-watchdog-state.sh` run once. Any other change (IAM,
 alarms, budgets, new resources) still applies by hand from claude-247, on Pedro's word.
 
+If the stack differs beyond the function and only the code needs to ship, dispatch with `lambda_only`
+set. The job reports the full plan, then plans and applies `aws_lambda_function.fn` alone under the same
+guard. The other differences stay unapplied, so the next run without `lambda_only` refuses again.
+
 ## Account rules
 
 Treat the $100 credit as a hard limit. Pedro set these rules on 2026-10-21:

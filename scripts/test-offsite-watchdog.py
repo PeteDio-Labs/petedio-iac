@@ -309,5 +309,39 @@ _r = subprocess.run(["bash", _guard], env=dict(_env, PATH=_bin + os.pathsep + os
 check("a failed plan prints neither stdout nor stderr from terraform", _r.returncode == 1 and "someone@example.com" not in _r.stdout + _r.stderr and "ABORT" in _r.stdout, _r.stdout + _r.stderr)
 shutil.rmtree(_bin)
 
+# PET-1004: LAMBDA_ONLY applies a targeted plan only, and only when the guard passes that plan.
+_code = {"resource_changes": [_fn({"source_code_hash": "a"}, {"source_code_hash": "b"})]}
+def _lambda_only(full, targeted, only="true"):
+    d = tempfile.mkdtemp()
+    for n, p in (("full", full), ("targeted", targeted)):
+        with open(os.path.join(d, n + ".json"), "w") as fh:
+            json.dump(p, fh)
+    with open(os.path.join(d, "terraform"), "w") as fh:
+        fh.write("""#!/usr/bin/env bash
+d="$(dirname "$0")"
+echo "$*" >>"$d/calls"
+case "$1" in
+  plan) kind=full; [[ "$*" == *-target=aws_lambda_function.fn* ]] && kind=targeted
+        out=""; for a in "$@"; do case "$a" in -out=*) out="${a#-out=}";; esac; done
+        [ -n "$out" ] || exit 0
+        echo "$kind" >"$out"; exit 2;;
+  show) cat "$d/$(cat "$3").json";;
+  apply) cp "${@: -1}" "$d/applied";;
+esac
+""")
+    os.chmod(os.path.join(d, "terraform"), 0o755)
+    r = subprocess.run(["bash", _guard], env=dict(_env, LAMBDA_ONLY=only, PATH=d + os.pathsep + os.environ["PATH"]), capture_output=True, text=True, cwd=d)
+    applied = os.path.join(d, "applied")
+    what = open(applied).read().strip() if os.path.exists(applied) else None
+    shutil.rmtree(d)
+    return r.returncode, r.stdout, what
+_more = {"resource_changes": _code["resource_changes"] + [_sub]}
+rc, out, what = _lambda_only(_more, _code)
+check("lambda-only reports the full plan and applies the targeted one", rc == 0 and what == "targeted" and "stays unapplied" in out and "2 with a change, 1 refused" in out, out)
+rc, out, what = _lambda_only(_more, _more)
+check("lambda-only refuses a targeted plan that is more than code", rc == 1 and what is None and "ABORT" in out, out)
+rc, out, what = _lambda_only(_more, _code, only="false")
+check("without lambda-only a wider plan is still refused", rc == 1 and what is None and "ABORT" in out, out)
+
 print("\n%d failure(s)" % len(failures))
 sys.exit(1 if failures else 0)

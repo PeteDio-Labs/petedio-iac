@@ -27,6 +27,11 @@ on:
         required: false
         type: string
         default: ""
+      lambda_only:
+        description: "Ship the function code alone and leave every other difference unapplied (PET-1004)"
+        required: false
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -110,6 +115,7 @@ jobs:
           AWS_ACCESS_KEY_ID: ${{ env.MINIO_KEY }}
           AWS_SECRET_ACCESS_KEY: ${{ env.MINIO_SECRET }}
           PET: ${{ inputs.pet }}
+          LAMBDA_ONLY: ${{ inputs.lambda_only }}
         run: |
-          echo "deploy-offsite-watchdog: pet=${PET:-none} sha=$GITHUB_SHA"
+          echo "deploy-offsite-watchdog: pet=${PET:-none} lambda_only=$LAMBDA_ONLY sha=$GITHUB_SHA"
           ../../scripts/offsite-watchdog-apply.sh

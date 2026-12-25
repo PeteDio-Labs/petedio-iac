@@ -9,6 +9,8 @@
 #              (revocation destroys the entry), and read
 #              kv/services/keys-cloudflare, a Cloudflare token that can edit Access service tokens
 #              only. Minted only after Pedro approves the lab-write environment.
+# Both may read kv/data/services/barrier-grants, Barrier's permission list (PET-1282). It holds levels
+# only, no secret, and keys-sync also writes it.
 # Neither can read any other kv/data path, and keys-sync cannot read back a value it wrote (it has
 # create and update on kv/data/callers/*, never read), so a bug in keys.py cannot touch a
 # service's secrets or leak a minted one. A service reads its own internal key through its own
@@ -32,6 +34,9 @@ resource "vault_policy" "keys_list" {
     }
     path "kv/metadata/callers/internal/*" {
       capabilities = ["read", "list"]
+    }
+    path "kv/data/services/barrier-grants" {
+      capabilities = ["read"]
     }
   EOT
 }
@@ -60,6 +65,9 @@ resource "vault_policy" "keys_sync" {
     }
     path "kv/data/services/keys-cloudflare" {
       capabilities = ["read"]
+    }
+    path "kv/data/services/barrier-grants" {
+      capabilities = ["create", "read", "update"]
     }
   EOT
 }

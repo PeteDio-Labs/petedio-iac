@@ -146,7 +146,7 @@ def longest_gap_h(schedule):
     caller keeps the daily limit, so an unknown schedule is checked strictly, not skipped.
     """
     text = str(schedule or "").strip().lower()
-    if re.fullmatch(r"\d{1,2}:\d\d", text):
+    if re.fullmatch(r"(\*-\*-\* )?\d{1,2}:\d\d", text):
         return 24.0
     m = re.fullmatch(r"([a-z.,]+)\s+\d{1,2}:\d\d", text)
     if not m:
@@ -186,7 +186,12 @@ def covered(all_guests):
             if j.get("node") == NODE and j.get("enabled", 1) in (1, "1")]
     if not jobs:
         fail(f"no enabled backup job names node {NODE}")
-        return set()
+        return set(), {}
+    # Each node has a nightly job. With it disabled or removed, a weekly job left behind would
+    # still cover its own guests and the verdict would read up. An unreadable schedule counts
+    # as daily here, as it does for the age limit.
+    if all((longest_gap_h(j.get("schedule")) or 24.0) > 24.0 for j in jobs):
+        fail(f"no enabled nightly backup job names node {NODE}")
     limits = {}
     for j in jobs:
         exclude = {int(x) for x in str(j.get("exclude", "")).split(",") if x.strip()}
@@ -201,6 +206,8 @@ def covered(all_guests):
         for vmid in job_ids:
             limits[vmid] = min(limit, limits.get(vmid, limit))
     ids = set(limits)
+    if all_guests and not ids:
+        fail(f"{len(jobs)} backup job(s) for {NODE} select none of its {len(all_guests)} guests by id")
     ok(f"{len(jobs)} backup job(s) for {NODE} cover {len(ids)} of {len(all_guests)} guests")
     return ids, limits
 

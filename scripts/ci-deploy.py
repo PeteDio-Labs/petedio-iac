@@ -252,7 +252,15 @@ def stage_uptime_kuma() -> dict:
     # Optional, as in the script: a node with no token gets no backups-<node> monitor.
     tokens = kv("services/backup-health", False)
     print("backup push monitors: " + (", ".join("backups-" + n for n in sorted(tokens)) or "none"))
+    # Optional (PET-926): all three or none. Without them Kuma provisions no email channel.
+    smtp = {k: str(admin.get(k, "")) for k in ("smtp_user", "smtp_password", "email_to")}
+    if any(smtp.values()) and not all(smtp.values()):
+        raise Abort("kv/services/uptime-kuma holds only part of smtp_user, smtp_password and email_to.")
+    print("email channel: " + ("on" if all(smtp.values()) else "off, not seeded"))
     return {
+        "uptime_kuma_smtp_user": smtp["smtp_user"],
+        "uptime_kuma_smtp_password": smtp["smtp_password"],
+        "uptime_kuma_email_to": smtp["email_to"],
         "uptime_kuma_admin_user": user,
         "uptime_kuma_admin_password": password,
         "uptime_kuma_pete_bot_bearer": bearer,
