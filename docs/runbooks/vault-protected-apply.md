@@ -15,6 +15,9 @@ was a Mac run of `scripts/apply-vault-config.sh` with the root token.
 The protected apply plans the whole root. It applies first-gate changes too when they wait in
 the same plan.
 
+One refused change stops the whole plan. Merge a change that needs the Mac when the Mac is ready
+to apply it, so it does not hold up the cloud apply.
+
 ## Run it
 
 1. Merge the pull request. It needs a clean high review, because `vault-config/**` is tier 2.
@@ -58,6 +61,8 @@ The second gate fails closed. What it does not read, it refuses, and a refusal i
 
 An SSH role may leave `algorithm_signer`, `allowed_domains_template` and `not_before_duration` out.
 The guard accepts each as unknown only when the code does not set it.
+
+A policy that uses a `PROTECTED_GRANTS` row may be held only by the roles `GRANT_HOLDERS` lists for it.
 
 A new grant outside `kv/` needs a row in `PROTECTED_GRANTS` in `scripts/vault-config-guard.py`,
 in the same pull request, where a reviewer reads it.

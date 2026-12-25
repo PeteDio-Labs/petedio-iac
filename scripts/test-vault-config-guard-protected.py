@@ -594,6 +594,24 @@ for who, role in (("search-cd", "search-deploy"), ("lab-action-read", "lab-read"
 check("lab-action-read keeps its plain reads beside the signing grant",
       ok(pol("lab-action-read", P(SIGN("lab-read"), ("sys/policies/acl", ["list"]), ("auth/jwt-github/role", ["list"])))))
 
+# A policy with a grant row is judged with the roles that hold it (PET-1357).
+def holds(kind, role, policy, actions=("no-op",)):
+    typ = {"jwt": "vault_jwt_auth_backend_role", "approle": "vault_approle_auth_backend_role",
+           "token": "vault_token_auth_backend_role"}[kind]
+    doc = {"role_name": role, ("allowed_policies" if kind == "token" else "token_policies"): [policy]}
+    return rc(typ + ".h_" + role.replace("-", "_"), typ, list(actions), None if "delete" in actions else doc, doc)
+
+
+RAFT = ("sys/storage/raft/snapshot", ["read"])
+for who, row, kind, role in (("search-cd", SIGN("search-deploy"), "jwt", "search-cd"), ("lab-window", SIGN("lab-patch"), "jwt", "lab-window-dispatch"),
+                             ("lab-action-read", SIGN("lab-read"), "jwt", "lab-action-read"), ("vault-snapshot", RAFT, "approle", "vault-snapshot")):
+    check("%s keeps its row beside its own role" % who, ok([pol(who, P(row)), holds(kind, role, who)]))
+    for other in ("jwt", "approle", "token"):
+        check("%s may not use its row while another %s role holds it" % (who, other), no([pol(who, P(row)), holds(other, "other", who)]))
+check("a holder that the plan deletes still counts", no([pol("search-cd", P(SIGN("search-deploy"))), holds("jwt", "other", "search-cd", ("delete",))]))
+check("a policy that uses no row may be held by another role",
+      ok([pol("search-cd", P((K + "data/services/search", ["read"]))), holds("jwt", "other", "search-cd")]))
+
 # An update that only narrows who signs in (PET-1357).
 C = dict(JWT["bound_claims"])
 LOOSE = {k: v for k, v in C.items() if k != "workflow_ref"}

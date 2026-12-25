@@ -585,8 +585,18 @@ ATTACH_GRANTS = {
     "deploy-medulla": {"ssh-client-signer/sign/deploy-medulla": {"update"}},
 }
 # Policies whose signing row above never travels: a later edit gets the strict reading too, reads plus
-# these rows and nothing else. No role may gain them, because they have no ATTACH_ROLES row (PET-1357).
+# these rows and nothing else (PET-1357).
 STRICT_GRANTS = ("lab-action-read", "search-cd")
+# Who may hold a policy while it uses its PROTECTED_GRANTS row, as (kind, role name). Checked against
+# every role the plan shows, changed or not, so the row and the holder are judged together.
+GRANT_HOLDERS = {
+    "claude-ops-reissue": set(),
+    "lab-action-read": {("jwt", "lab-action-read")},
+    "lab-window": {("jwt", "lab-window"), ("jwt", "lab-window-dispatch")},
+    "search-cd": {("jwt", "search-cd")},
+    "secrets-register": {("jwt", "secrets-register")},
+    "vault-snapshot": {("approle", "vault-snapshot")},
+}
 # Who may gain such a policy: these JWT roles, each by name, with its exact claims. A name alone is
 # not enough, because the guard judges a policy by its name and would otherwise hand root signing to
 # any role that attached it. An AppRole, a token role or a JWT role with other claims is refused.
@@ -817,6 +827,29 @@ def protected_policy_problems(text, name, attach=False, role_ok=False):
 
 def _names(v):
     return [str(x) for x in v] if isinstance(v, list) else ([] if v in (None, "") else [str(v)])
+
+
+ROLE_TYPES = {"vault_jwt_auth_backend_role": ("jwt", "token_policies"),
+              "vault_approle_auth_backend_role": ("approle", "token_policies"),
+              "vault_token_auth_backend_role": ("token", "allowed_policies")}
+
+
+def holder_problems(plan, name, text):
+    """Why a policy may not use its grant row: a role outside GRANT_HOLDERS holds it in this plan."""
+    stanzas, refused = read_policy(text)
+    if refused or not set(stanzas) & set(PROTECTED_GRANTS.get(str(name), {})):
+        return []
+    others = set()
+    for rc in plan.get("resource_changes", []):
+        if rc.get("type") in ROLE_TYPES:
+            kind, attr = ROLE_TYPES[rc["type"]]
+            side = "before" if rc["change"]["actions"] == ["delete"] else "after"
+            role = rc["change"].get(side) or {}
+            holder = (kind, str(role.get("role_name") or ""))
+            if str(name) in _names(role.get(attr)) and holder not in GRANT_HOLDERS.get(str(name), set()):
+                others.add(holder)
+    return [f"policy {name!r} uses a PROTECTED_GRANTS row while {kind} role {role!r} holds it, and GRANT_HOLDERS "
+            "does not list that role" for kind, role in sorted(others)]
 
 
 def attach_role_ok(policy, role):
@@ -1138,6 +1171,7 @@ def examine_protected(plan):
                     why.append("set `allow_overwrite = false` in the resource, then this create can apply here")
                 why += name_problems("policy name", [str(name or "")])
                 why += protected_policy_problems(after.get("policy"), name)
+                why += holder_problems(plan, name, after.get("policy"))
                 if name in ATTACH_GRANTS or name in STRICT_GRANTS:
                     # A role already holds this policy and signs with it on a schedule. A later edit
                     # gets the strict reading too: reads plus the one pinned row, nothing else.
