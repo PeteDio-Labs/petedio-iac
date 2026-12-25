@@ -80,7 +80,7 @@ class Reads(unittest.TestCase):
         self.assertEqual(call(R.main, ["unit_state", "246"])[0], 1)
 
     def test_failed_units_counts_a_system_it_could_not_read(self):
-        self.fake([("hostname", (0, "pve01")), ("pct list", (0, PCT)), ("pct exec 246", (1, "")),
+        self.fake([("hostname", (0, "pve01")), ("pct list", (0, PCT.replace("246", "112"))), ("pct exec 112", (1, "")),
                    ("systemctl list-units", (0, "cups.service loaded failed failed x\n"))])
         rc, out = call(R.main, ["failed_units"])
         self.assertEqual(rc, 0)
