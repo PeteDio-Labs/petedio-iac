@@ -134,6 +134,7 @@ eq "dhcp, lease changed" 192.168.50.111 "$(ctip n 102 none)"
 echo "a whole run against a fake lab (ssh and vault stubbed; nothing leaves this machine)"
 unset -f on_node pct
 if command -v jq >/dev/null && command -v ssh-keygen >/dev/null; then
+  umask 077  # the fake lab holds throwaway keys
   F="$T/fake"; mkdir -p "$F/bin" "$F/home/.ssh"
   cat > "$F/bin/ssh" <<'STUB'
 #!/usr/bin/env bash
