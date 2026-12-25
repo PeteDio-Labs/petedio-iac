@@ -492,10 +492,13 @@ case "$PROBE" in
     else
       [ -z "$ARGS" ] || die "$PROBE takes no args"
     fi
-    BAD=0; ANSWERED=0
+    BAD=0; ANSWERED=0; TOTALS=""
     for n in 192.168.50.10 192.168.50.11 192.168.50.12; do
       RC=0
-      ssh -o ConnectTimeout=8 -o BatchMode=yes "$n" "python3 - $WHAT" < "$READS" || RC=$?
+      OUT="$(ssh -o ConnectTimeout=8 -o BatchMode=yes "$n" "python3 - $WHAT" < "$READS")" || RC=$?
+      [ -z "$OUT" ] || printf '%s\n' "$OUT"
+      LINE="$(printf '%s\n' "$OUT" | sed -n "s/^probe $PROBE: //p" | tail -1)"
+      [ -z "$LINE" ] || TOTALS="$TOTALS [$LINE]"
       [ "$RC" != 2 ] || exit 2
       case "$PROBE" in
         capacity|backups) [ "$RC" != 0 ] || exit 0 ;;
@@ -509,7 +512,7 @@ case "$PROBE" in
     case "$PROBE" in
       capacity|backups) echo "FAILED: no node completed $PROBE." >&2; exit 1 ;;
       unit_state) echo "FAILED: CT ${KV[vmid]} was not read: it runs on no node that answered, or its read failed ($BAD node(s) with an error)." >&2; exit 1 ;;
-      *) echo "probe $PROBE: $ANSWERED of 3 nodes read"; [ "$BAD" = 0 ] || exit 1; exit 0 ;;
+      *) echo "probe $PROBE: $ANSWERED of 3 nodes passed:${TOTALS:- nothing read}"; [ "$BAD" = 0 ] || exit 1; exit 0 ;;
     esac ;;
 esac
 

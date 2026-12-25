@@ -19,7 +19,8 @@ import time
 UNITS = {
     "223": ["vault"],
     "225": ["barrier"],
-    "231": ["postgresql"],
+    # postgresql.service is a oneshot that stays active while the cluster is down, so read the cluster's unit.
+    "231": ["postgresql@17-main"],
     "236": ["plexmediaserver"],
     "237": ["pete-bot", "lab-agent", "llm-gateway", "mtrace", "alloy"],
     "240": ["prometheus", "grafana-server", "loki"],
@@ -29,6 +30,12 @@ UNITS = {
     "253": ["hippocampus"],
     "254": ["medulla", "medulla-dagster", "clickhouse-server", "kafka"],
 }
+
+
+# Nodes that hold a GPU. One of these with no nvidia-smi is a fault, never "0 GPUs".
+GPU_NODES = {"pve01", "pve03"}
+# Guests with no systemd (112 is Alpine). Any other guest failed_units cannot read fails the probe.
+NO_SYSTEMD = {"112"}
 
 
 class Unread(Exception):
@@ -89,21 +96,27 @@ def capacity():
         print("ct %d on %s: disk=%s of %.1fGiB mem=%s of %.1fGiB" % (
             int(r["vmid"]), clean(r.get("node")), pct_of(r.get("disk", 0), r.get("maxdisk", 0)),
             r.get("maxdisk", 0) / 2**30, pct_of(r.get("mem", 0), r.get("maxmem", 0)), r.get("maxmem", 0) / 2**30))
-    print("probe capacity: read %d nodes, %d storages, %d containers (%d running)" % (len(nodes), len(stores), len(guests), running))
+    vms = sum(1 for r in rows if r.get("type") == "qemu")
+    print("probe capacity: read %d nodes, %d storages, %d containers (%d running), root disks only; %d VMs not read" % (
+        len(nodes), len(stores), len(guests), running, vms))
 
 
 def backups():
     rows = pvesh("/cluster/resources", "--type", "vm")
     guests = sorted(int(r["vmid"]) for r in rows if "vmid" in r and not r.get("template"))
-    nodes = sorted(clean(r.get("node")) for r in pvesh("/cluster/resources", "--type", "node") if r.get("status") == "online")
+    every = pvesh("/cluster/resources", "--type", "node")
+    nodes = sorted(clean(r.get("node")) for r in every if r.get("status") == "online")
     if not guests or not nodes:
         raise Unread("the cluster listed %d guests and %d online nodes" % (len(guests), len(nodes)))
-    newest, seen, stores, unread = {}, set(), set(), []
+    newest, seen, stores = {}, set(), set()
+    unread = ["node %s: not online" % clean(r.get("node")) for r in every if r.get("status") != "online"]
     for node in nodes:
         for s in pvesh("/nodes/%s/storage" % node, "--content", "backup"):
             name = clean(s.get("storage"))
+            if not s.get("enabled", 1):
+                continue
             if not s.get("active"):
-                unread.append("%s/%s" % (node, name))
+                unread.append("storage %s/%s: not active" % (node, name))
                 continue
             stores.add((node, name))
             for f in pvesh("/nodes/%s/storage/%s/content" % (node, name), "--content", "backup"):
@@ -117,22 +130,26 @@ def backups():
     now = time.time()
     for v in guests:
         if v not in newest:
-            print("guest %d: no backup found" % v)
+            print("guest %d: none found in the storages read" % v)
             continue
         ctime, size, name = newest[v]
         print("guest %d: newest %.1fh old, %.2fGiB, on %s" % (v, (now - ctime) / 3600, size / 2**30, name))
     for u in unread:
-        print("storage %s: not active, so not read" % u)
-    print("probe backups: read %d backup files from %d storage views, %d of %d guests have one, %d storage views not read" % (
+        print("%s, so not read" % u)
+    print("probe backups: read %d backup files from %d storage views, %d of %d guests have one, %d nodes or storages not read" % (
         len(seen), len(stores), sum(1 for v in guests if v in newest), len(guests), len(unread)))
     if not seen:
         raise Unread("no backup file was read")
+    if unread:
+        raise Unread("%d nodes or storages were not read, so this list may be missing backups" % len(unread))
 
 
 def gpu():
     node = clean(must(["hostname"]).strip())
     rc, _ = run(["sh", "-c", "command -v nvidia-smi"])
     if rc != 0:
+        if node in GPU_NODES:
+            raise Unread("%s holds a GPU and has no nvidia-smi" % node)
         print("probe gpu: %s has no nvidia-smi, 0 GPUs read" % node)
         return
     out = must(["nvidia-smi", "--query-gpu=index,name,utilization.gpu,memory.used,memory.total,temperature.gpu",
@@ -156,41 +173,46 @@ def running_containers():
 def failed_units():
     node = clean(must(["hostname"]).strip())
     targets = [("node %s" % node, [])] + [("ct %s" % v, ["pct", "exec", v, "--"]) for v in running_containers() if v.isdigit()]
-    failed = unread = 0
+    failed = unread = broken = 0
     for label, prefix in targets:
         try:
             rc, out = run(prefix + ["systemctl", "list-units", "--state=failed", "--plain", "--no-legend", "--no-pager"], 30)
         except Unread:
             rc, out = 1, ""
         if rc != 0:
-            # An Alpine guest has no systemd. It is counted, never read as healthy.
+            # A guest with no systemd is counted, never read as healthy. Any other unread system fails.
             print("%s: not read (systemctl exited %d)" % (label, rc))
             unread += 1
+            broken += label.split()[-1] not in NO_SYSTEMD
             continue
         names = [clean(ln.split()[0]) for ln in out.splitlines() if ln.split()]
         failed += len(names)
         if names:
             print("%s: %d failed: %s" % (label, len(names), " ".join(names[:10])))
     print("probe failed_units: read %d of %d systems on %s, %d failed units" % (len(targets) - unread, len(targets), node, failed))
-    if unread == len(targets):
-        raise Unread("no system answered on %s" % node)
+    if broken or unread == len(targets):
+        raise Unread("%d systems on %s should answer and did not" % (broken or unread, node))
 
 
 def unit_state(vmid):
     if vmid not in running_containers():
         return 3
     base = ["pct", "exec", vmid, "--"]
+    missing = 0
     for unit in UNITS[vmid]:
         out = must(base + ["systemctl", "show", unit, "-p", "LoadState", "-p", "ActiveState", "-p", "SubState",
                            "-p", "NRestarts", "--no-pager"])
         d = dict(ln.split("=", 1) for ln in out.splitlines() if "=" in ln)
         if "ActiveState" not in d:
             raise Unread("no ActiveState for %s in CT %s" % (unit, vmid))
+        missing += d.get("LoadState") == "not-found"
         errors = must(base + ["journalctl", "-u", unit, "--since", "-24h", "-p", "err", "-o", "cat", "-q", "--no-pager"])
         print("ct %s %s: load=%s active=%s sub=%s restarts=%s error_lines_24h=%d" % (
             vmid, unit, clean(d.get("LoadState")), clean(d.get("ActiveState")), clean(d.get("SubState")),
             clean(d.get("NRestarts")), len(errors.splitlines())))
-    print("probe unit_state: read %d units in CT %s" % (len(UNITS[vmid]), vmid))
+    print("probe unit_state: read %d units in CT %s, %d not found" % (len(UNITS[vmid]), vmid, missing))
+    if missing:
+        raise Unread("%d listed units do not exist in CT %s, so the table is wrong or the service is gone" % (missing, vmid))
     return 0
 
 

@@ -62,7 +62,7 @@ class Reads(unittest.TestCase):
                    ("/nodes/pve02/storage", (0, json.dumps([{"storage": "s1", "active": 1}])))])
         rc, out = call(R.main, ["backups"])
         self.assertEqual(rc, 0)
-        self.assertIn("guest 253: no backup found", out)
+        self.assertIn("guest 253: none found in the storages read", out)
         self.assertIn("1 of 2 guests have one", out)
 
     def test_unit_state_prints_a_count_and_no_journal_text(self):
@@ -84,8 +84,47 @@ class Reads(unittest.TestCase):
                    ("systemctl list-units", (0, "cups.service loaded failed failed x\n"))])
         rc, out = call(R.main, ["failed_units"])
         self.assertEqual(rc, 0)
-        self.assertIn("ct 246: not read", out)
+        self.assertIn("ct 112: not read", out)
         self.assertIn("read 1 of 2 systems on pve01, 1 failed units", out)
+
+
+class Faults(unittest.TestCase):
+    """Each of these read green before review: a fault must exit 1."""
+
+    def fake(self, table):
+        Reads.fake(self, table)
+
+    def test_a_gpu_node_with_no_driver(self):
+        self.fake([("hostname", (0, "pve01"))])
+        self.assertEqual(call(R.main, ["gpu"])[0], 1)
+
+    def test_a_node_with_no_gpu_is_fine(self):
+        self.fake([("hostname", (0, "pve02"))])
+        self.assertEqual(call(R.main, ["gpu"])[0], 0)
+
+    def test_an_unread_guest_with_systemd(self):
+        self.fake([("hostname", (0, "pve01")), ("pct list", (0, PCT)), ("pct exec 246", (1, "")), ("systemctl", (0, ""))])
+        self.assertEqual(call(R.main, ["failed_units"])[0], 1)
+
+    def test_a_missing_unit(self):
+        self.fake([("pct list", (0, PCT)), ("systemctl show", (0, "LoadState=not-found\nActiveState=inactive")),
+                   ("journalctl", (0, ""))])
+        self.assertEqual(call(R.main, ["unit_state", "246"])[0], 1)
+
+    def test_backups_with_an_offline_node(self):
+        self.fake([("--type vm", (0, json.dumps([{"vmid": 246}]))),
+                   ("--type node", (0, json.dumps([{"node": "pve02", "status": "online"}, {"node": "pve01", "status": "offline"}]))),
+                   ("/storage/s1/content", (0, json.dumps([{"volid": "a", "vmid": 246, "ctime": 1}]))),
+                   ("/nodes/pve02/storage", (0, json.dumps([{"storage": "s1", "active": 1}])))])
+        self.assertEqual(call(R.main, ["backups"])[0], 1)
+
+    def test_the_task_that_runs_in_a_check_passes_check(self):
+        # The guard does not parse the script, so pin the argument of the one task a check really runs.
+        text = (ROOT / "ansible/playbooks/base/restart-down-units.yml").read_text()
+        first = text.split("check_mode: false")[0]
+        self.assertEqual(text.count("check_mode: false"), 1)
+        self.assertIn("restart-down-units.py check\n", first)
+        self.assertNotIn("restart-down-units.py apply", first)
 
 
 class Restart(unittest.TestCase):

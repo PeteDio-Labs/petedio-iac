@@ -84,5 +84,18 @@
     - name: Say what is left
       ansible.builtin.debug:
         msg: >-
-          {% for r in guest_disk_after.results %}CT {{ r.item }} is at {{ r.stdout_lines[-1].split()[4] }}; {% else %}no container needed cleaning; {% endfor %}
+          {% for r in guest_disk_after.results %}CT {{ r.item }} is at {{ r.stdout_lines[-1].split()[4] }}
+          (apt-get exit {{ guest_disk_apt.results[loop.index0].rc }}, journalctl exit
+          {{ guest_disk_journal.results[loop.index0].rc }}); {% else %}no container needed cleaning; {% endfor %}
+      when: not ansible_check_mode
+
+    - name: Refuse to call a disk that is still full a success
+      ansible.builtin.assert:
+        that: (item.stdout_lines[-1].split()[4] | replace('%', '') | int) < guest_disk_percent
+        fail_msg: >-
+          CT {{ item.item }} is still at {{ item.stdout_lines[-1].split()[4] }} after the clean.
+          Something else fills it.
+      loop: "{{ guest_disk_after.results }}"
+      loop_control:
+        label: "{{ item.item }}"
       when: not ansible_check_mode
