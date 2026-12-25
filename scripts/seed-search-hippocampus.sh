@@ -16,6 +16,7 @@
 #   ./scripts/seed-search-hippocampus.sh            # write the field when it is absent
 #   ./scripts/seed-search-hippocampus.sh --rotate   # copy the current token again
 set -euo pipefail
+set +x   # a trace would print the token
 umask 077
 
 ROTATE=0
