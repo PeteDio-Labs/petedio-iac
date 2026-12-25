@@ -5,7 +5,8 @@
 #   VAULT_TOKEN=<token> ./scripts/seed-kuma-email.sh
 #
 # It asks for the sending address, a Gmail app password and the address to email, then adds
-# smtp_user, smtp_password and email_to to kv/services/uptime-kuma. The other fields stay.
+# smtp_user, smtp_password and email_to as the whole record kv/services/kuma-email, the one the
+# Kuma deploy reads first. Vault's web form writes the same record with no script (PET-1355).
 # The password is read without echo and reaches Vault on stdin, never in argv.
 # Then run scripts/deploy-uptime-kuma.sh.
 set -euo pipefail
@@ -14,7 +15,7 @@ set +x
 REPO_ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 export VAULT_ADDR="${VAULT_ADDR:-https://192.168.50.223:8200}"
 export VAULT_CACERT="${VAULT_CACERT:-$REPO_ROOT/environments/homelab/vault-ca.crt}"
-KV_PATH="kv/services/uptime-kuma"
+KV_PATH="kv/services/kuma-email"
 
 die() { printf 'ABORT: %s\n' "$*" >&2; exit 1; }
 
@@ -33,7 +34,7 @@ SMTP_PASSWORD="${SMTP_PASSWORD// /}"
 printf '%s\0%s\0%s' "$SMTP_USER" "$SMTP_PASSWORD" "$EMAIL_TO" \
   | python3 -c 'import json, sys
 print(json.dumps(dict(zip(("smtp_user", "smtp_password", "email_to"), sys.stdin.read().split("\0")))))' \
-  | vault kv patch "$KV_PATH" - >/dev/null || die "could not write $KV_PATH."
+  | vault kv put "$KV_PATH" - >/dev/null || die "could not write $KV_PATH."
 unset SMTP_PASSWORD
 
 stored="$(vault kv get -format=json "$KV_PATH" | python3 -c 'import json, sys

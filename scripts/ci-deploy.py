@@ -259,6 +259,8 @@ def stage_uptime_kuma() -> dict:
     smtp = {k: str(source.get(k, "")).strip() for k in ("smtp_user", "smtp_password", "email_to")}
     if (mail or any(smtp.values())) and not all(smtp.values()):
         raise Abort(f"kv/{path} holds only part of smtp_user, smtp_password and email_to.")
+    smtp["smtp_password"] = "".join(smtp["smtp_password"].split())  # Gmail shows four groups.
+    mask(smtp["smtp_password"])
     print("email channel: " + ("on" if all(smtp.values()) else "off, not seeded"))
     return {
         "uptime_kuma_smtp_user": smtp["smtp_user"],

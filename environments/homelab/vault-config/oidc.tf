@@ -23,7 +23,6 @@ resource "vault_auth_backend" "oidc" {
   }
 }
 
-# One role, bound to Pedro's verified Authentik email. A second person needs a second role.
 # Where Pedro types a key a vendor made, in Vault's own web form (PET-1355). Write only: no read,
 # list or delete. Each path is a record that holds that key and nothing else, because a save without
 # read replaces the whole record. docs/runbooks/vault-web-signin.md, "Type in a vendor key".
@@ -40,6 +39,7 @@ resource "vault_policy" "pedro_intake" {
   EOT
 }
 
+# One role, bound to Pedro's verified Authentik email. A second person needs a second role.
 resource "vault_jwt_auth_backend_role" "pedro_oidc" {
   backend   = vault_auth_backend.oidc.path
   role_name = "pedro"

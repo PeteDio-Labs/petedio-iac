@@ -122,6 +122,7 @@ data = json.load(sys.stdin)["data"]["data"]
 smtp = [str(data.get(k, "")).strip() for k in ("smtp_user", "smtp_password", "email_to")]
 if (sys.argv[2].endswith("/kuma-email") or any(smtp)) and not all(smtp):
     sys.exit(sys.argv[2] + " holds only part of smtp_user, smtp_password and email_to.")
+smtp[1] = "".join(smtp[1].split())  # Gmail shows four groups.
 with open(sys.argv[1]) as f:
     extra = json.load(f)
 extra.update(zip(("uptime_kuma_smtp_user", "uptime_kuma_smtp_password", "uptime_kuma_email_to"), smtp))

@@ -113,7 +113,7 @@ KV_READS = {
     "deploy-lab-watchdog": {"services/lab-watchdog", "services/aws-watchdog", "services/hub-notify"},
     "deploy-codex-248": {"services/codex-review-app", "services/codex-plane", "services/pete-bot"},
     "deploy-backup-store": {"services/backup-health"},
-    "deploy-uptime-kuma": {"services/uptime-kuma", "services/pete-bot", "services/backup-health"},
+    "deploy-uptime-kuma": {"services/uptime-kuma", "services/kuma-email", "services/pete-bot", "services/backup-health"},
     "deploy-tracker": {"services/tracker-app"},
     "deploy-hippocampus": {"services/hippocampus"},
     "deploy-mcp-portal-sync": {"services/mcp-portal-sync"},
