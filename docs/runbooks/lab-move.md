@@ -20,13 +20,11 @@ Four facts drive this runbook. Read them before you start unplugging.
 down first and `pve01` hangs on unmount, indefinitely, with no console message worth
 reading. **`pve01` goes down first and comes up second.**
 
-**The cluster needs both nodes to start anything.** `pve01` + `pve02` are a 2-node
-cluster with `Expected votes: 2, Quorum: 2` and no `two_node: 1` in the `quorum {}`
-block. If one node does not come back, the survivor is inquorate, `/etc/pve` mounts
-read-only, and `pct start` refuses for every guest. The recovery command is in
-[Single node came up](#single-node-came-up) — copy it onto paper.
+**The cluster needs two of its three nodes to start anything.** `pve01`, `pve02` and `pve03` form one cluster
+with no QDevice (`PET-528`). A lone node is inquorate: `/etc/pve` mounts read-only, and `pct start` refuses for
+every guest. See [Single node came up](#single-node-came-up).
 
-**Vault always boots sealed.** `vault/configure-vault.yml` deliberately does not unseal.
+**Vault boots sealed and then opens itself.** `vault/configure-vault.yml` deliberately does not unseal.
 Since 2026-11-18 (PET-946) Vault opens itself through AWS KMS, with no watcher. A restart
 needs AWS and the internet: after a move, `.223` stays sealed and answers `503` until the lab
 reaches AWS, and its public address must match the one the KMS user allows
@@ -53,13 +51,12 @@ Boot order is set on the node with `pct set --startup` and is listed in
 
 ## T-minus 2 days
 
-### Get the Vault unseal key off the Mac
+### Get the Vault recovery key off the Mac
 
-The unseal key and root token exist in exactly one place: the `login.keychain-db`
-on the MacBook, as `vault-unseal-key` and `vault-root-token` under account
-`vault-223`. That machine is travelling. If it is lost or its drive dies, Vault is
-unrecoverable, and it holds the CI credentials, the database passwords, and the
-Cloudflare tunnel token.
+The recovery key and root token are in the `login.keychain-db` on the MacBook, as `vault-unseal-key` and
+`vault-root-token` under account `vault-223`. The Pi holds a second copy of the recovery key only. That Mac is
+travelling, so losing it loses the root token. KMS still unseals Vault without either one
+(`vault-kms-seal.md`, "Who holds the recovery key").
 
 Read both values and put them somewhere that is not the Mac — a password manager
 that syncs off-device, or paper in a different bag from the laptop:
@@ -277,9 +274,7 @@ from node boot to the last media container. Nothing to run by hand.
 so they come last. Both need checks of their own — see
 [The three hosts no Terraform owns](#the-three-hosts-no-terraform-owns).
 
-**6. Unseal Vault** if the watcher has not already. The unseal watcher on pete-pi-1
-unseals within about five minutes (PET-373), and the Mac launchd agent is the fallback;
-check before doing it manually:
+**6. Check that Vault unsealed.** It opens itself through AWS KMS once the lab reaches the internet:
 
 ```bash
 curl -s --cacert environments/homelab/vault-ca.crt \
@@ -611,17 +606,17 @@ link-local, and the front LEDs look fine. Work it in this order.
 
 ### Single node came up
 
-The other node is dead and nothing will start. `/etc/pve` is read-only, so you cannot
-fix this by editing a file. Force quorum from the surviving node:
+The cluster has three nodes and no QDevice (`PET-528`), so two running nodes are quorate and need nothing from
+you. With only one node up, `/etc/pve` is read-only and no guest starts. Bring a second node up first.
+
+Force quorum only if both other nodes are confirmed powered off and cannot come back soon:
 
 ```bash
 pvecm expected 1
 ```
 
-`/etc/pve` becomes writable and `pct start` works again. This does not persist across
-a reboot — it is a bridge to get services up while you deal with the dead node. Do not
-run it while the other node is alive but unreachable; two nodes each believing they
-have quorum is how you split-brain a cluster.
+The setting does not persist across a reboot. Never run it while another node is running but unreachable: both
+sides then write to their own `/etc/pve`, which is a split brain.
 
 ### `pve01` boots but `/mnt/pete/*` is empty
 
@@ -635,17 +630,10 @@ ssh -i ~/.ssh/id_ed25519_proxmox_pedro root@192.168.50.10 \
 
 ### Vault stays sealed
 
-The unseal watcher on pete-pi-1 unseals Vault (PET-373). If it has not fired within five
-minutes, check the watcher, then the Mac launchd agent (the fallback), and then unseal
-by hand with the key you escrowed.
-
-```bash
-launchctl list | grep vault-unseal
-```
-
-`vault operator unseal` takes a positional key and has **no stdin convention** —
-piping into it passes the literal `-` and fails with a message that looks like a bad
-key. Use the HTTP API, which is what `pet-secrets` does.
+Vault unseals itself through AWS KMS (`PET-946`). If `.223` stays sealed, check that the lab reaches AWS and
+that its public address is the one the KMS user allows. To update the address, run
+`scripts/seed-vault-kms.sh --profile <profile> --update-ip`. The recovery key cannot unseal. See
+`vault-kms-seal.md`.
 
 ### pve02 will not boot, or its exports are empty
 

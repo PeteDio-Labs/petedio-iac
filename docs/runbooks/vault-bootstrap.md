@@ -92,12 +92,9 @@ Secret Sharing: any **3 of the 5** shares can unseal Vault.
 > full compromise of every secret.
 
 **Why this can't be GitOps / automated:** `vault operator init` returns
-root-equivalent material a single time with no second chance, and unsealing is
-intentionally gated behind a **human key quorum** (3 distinct holders/shares). Putting
-either into Terraform, Ansible, or CI would mean committing or logging that material —
-exactly what the quorum design exists to prevent. So init/unseal stays a manual
-operator ritual; auto-unseal via a cloud KMS is deferred to the AWS graduation (see
-*What's deferred* and PET-29).
+root-equivalent material a single time with no second chance. Putting it into Terraform,
+Ansible, or CI would mean committing or logging that material. So init stays a manual operator
+step, and Step 3 unseals by hand once, before the KMS seal exists.
 
 ---
 
@@ -118,11 +115,9 @@ After the third share, verify:
 vault status   # expect: Sealed   false
 ```
 
-> [!WARNING]
-> **An LXC reboot RE-SEALS Vault.** There is no auto-unseal in the homelab — after any
-> restart of LXC 223 (or the Vault service), Vault comes back **sealed** and every
-> consumer read fails until a human repeats this 3-share unseal. See *Reseal after
-> reboot* at the bottom. (Auto-unseal via cloud KMS is deferred to AWS — PET-29.)
+> [!IMPORTANT]
+> **Until you add the KMS seal, every restart of LXC 223 seals Vault.** After Step 9, follow
+> `vault-kms-seal.md`. From then on Vault unseals itself.
 
 ---
 
@@ -305,9 +300,9 @@ vault write -f auth/approle/role/terraform-local/secret-id
 
 ## Step 9 — Verify a consumer read (least-privilege proof)
 
-Prove an AppRole can **read** the secrets it needs and **cannot write** — i.e. the
-policy is correctly least-privileged. Log in with the `ansible` role_id + secret_id from
-Step 8 and exercise `kv/poker/db`:
+Prove an AppRole can **read** the secrets it needs and **cannot write**. Log in with the `ansible` role_id and
+secret_id from Step 8. The `ansible` policy reads `kv/iac/*`, `kv/services/*` and `kv/db/*`, and nothing under
+`kv/poker/`.
 
 ```bash
 # Log in via AppRole; capture only the resulting token.
@@ -316,13 +311,12 @@ VAULT_TOKEN="$(vault write -field=token auth/approle/login \
     secret_id="<ANSIBLE_SECRET_ID>")"
 export VAULT_TOKEN
 
-# READ should SUCCEED:
-vault kv get kv/poker/db
+# Expect ["read"]:
+vault token capabilities kv/data/iac/lxc-ssh
 
-# WRITE should be DENIED (proves the policy is read-only on this path):
-vault kv put kv/poker/db poker_password="should-be-denied"
-#  → expect: "permission denied" (403). If this SUCCEEDS, the policy is too broad —
-#    fix it in the vault-config workspace (Step 6) before going live.
+# Expect "deny". Anything else means the policy is too broad:
+# fix it in the vault-config workspace (Step 6) before going live.
+vault token capabilities kv/data/poker/db
 ```
 
 When done, drop the scoped token from your shell (`unset VAULT_TOKEN`) so you don't
@@ -330,30 +324,18 @@ keep operating as the consumer.
 
 ---
 
-## Reseal after reboot
+## After a reboot
 
-Vault is **not** auto-unsealed in the homelab. After **any** reboot of LXC 223 or
-restart of the Vault service, Vault comes back **sealed** and all consumer reads fail
-until a human repeats the unseal:
+With the KMS seal in place (`vault-kms-seal.md`), do nothing: Vault unseals itself after a reboot of LXC 223
+or a restart of the service. Confirm it:
 
 ```bash
 export VAULT_ADDR="https://192.168.50.223:8200"
 export VAULT_CACERT="$(git rev-parse --show-toplevel)/environments/homelab/vault-ca.crt"
-vault operator unseal   # ×3, distinct shares from the password manager
-vault status            # expect Sealed=false
+vault status            # expect Seal Type awskms, Sealed false
 ```
 
-You do **not** re-init and you do **not** re-seed — storage (raft) and secrets persist
-across reboots. Only the unseal is needed.
+If `Sealed` stays `true`, check that the lab reaches AWS and that its public address is the one the KMS user
+allows. `vault operator unseal` does not open a KMS-sealed Vault. Read `journalctl -u vault` on 223.
 
----
-
-## What's deferred
-
-- **CI OIDC cutover** — moving CI off any static creds onto the GitHub OIDC (`jwt/`)
-  Vault role created in Step 6, so the runner gets short-lived tokens with no stored
-  secret_id.
-- **Proxmox API token rotation** — rotating the seeded `kv/iac/proxmox` token and
-  wiring rotation into the workflow.
-- **Auto-unseal** — replacing the manual 3-share unseal with cloud-KMS auto-unseal at
-  AWS graduation, so reboots no longer require a human quorum. Tracked in **PET-29**.
+You do **not** re-init and you do **not** re-seed: storage (raft) and secrets persist across reboots.

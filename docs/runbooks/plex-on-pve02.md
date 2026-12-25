@@ -2,26 +2,10 @@
 
 > **Status: historical (2026-08-31).** 103 and the VXLAN died with pve01 on 2026-09-03; 112 moved to pve03 (PET-334). Do not run `pct migrate 112 pve01`, or `pct set 112 -net0 …bridge=vmbr1` on `.10` — that is pve03, where `vmbr1` does not exist, and it strands the Cloudflare tunnel. `-e plex_primary=plex` cannot work. plex-gpu 236 holds one NIC, `192.168.86.236` on `vmbr2`, and no `.50` address (PET-504); see `vault/Systems/plex-on-the-mesh.md`.
 
-**`plex-gpu` (236) on pve02 is the Plex server the house uses. `plex` (103) on
-pve01 is the cold spare — installed and current, but stopped and disabled.**
-
-To change which one serves, see [Switching which Plex serves](#switching-which-plex-serves).
-That is the section to reach for when pve02 dies; the rest of this runbook is how
-the thing was built and why.
-
-| | Primary | Cold spare |
-|---|---|---|
-| Server | `plex-gpu` 236 | `plex` 103 |
-| Node | pve02 | pve01 |
-| LAN | `192.168.50.236` | `192.168.50.140` |
-| Mesh | `192.168.86.236` (over VXLAN) | `192.168.86.140` (real NIC) |
-| Transcoding | Intel Quick Sync | software only, no GPU |
-| Service | running, enabled | stopped, **disabled** |
-
-Measured on the same 1080p 35.7 Mbps remux, both containers 4 cores / 4 GB:
-236 sustains **8.5x realtime on under 1 core**, 103 manages **4.2x while pegging
-all four**. At six concurrent streams 236 still delivers 3.1x each; 103 drops to
-0.77x and stutters.
+**There is no Plex failover.** `plex` (103) died with `pve01` on 2026-09-03 and was not rebuilt. Two separate
+servers run: `plex-gpu` 236 on pve02 is the home server, and `plex-remote` 244 on pve03 serves remote users
+(`vault/Hosts/244-plex-remote.md`). What follows records how 236 was built. Its addresses and the comparison
+with 103 are history.
 
 **Read `docs/GOTCHAS.md` first** — the inverted bridge numbering trips every step
 that touches a network interface.
@@ -254,63 +238,13 @@ them agrees is untested.
 
 ## Switching which Plex serves
 
-Exactly one Plex runs at a time. Two live servers is not redundancy — clients pick
-whichever they saw last, and from the couch you cannot tell which one you are on.
-The other server is stopped **and disabled**, so a container reboot cannot quietly
-bring it back.
+You cannot switch: no spare exists. `-e plex_primary=plex` in `media-iac/ansible/playbooks/plex-primary.yml`
+names a host that is gone. If `pve02` is down or 236 is broken, the home server is down until you repair it.
 
-**Normal state** — `plex-gpu` serves, 103 is the spare:
+To assert that 236 is enabled and running:
 
 ```bash
 cd ~/petedio/media-iac/ansible && ansible-playbook playbooks/plex-primary.yml
-```
-
-**Failover** — pve02 is down or 236 is broken, promote 103:
-
-```bash
-cd ~/petedio/media-iac/ansible && ansible-playbook playbooks/plex-primary.yml -e plex_primary=plex
-```
-
-That second command is the one to remember. It works **while pve02 is down**: the
-play sets `ignore_unreachable`, because the failover case is precisely that 236
-cannot be reached — and it does not need to be demoted, since it is already off
-the network.
-
-The play refuses to demote a server that is mid-stream rather than cutting the
-viewer off. For a planned cutover, add `-e plex_primary_force=true`. Promotion is
-never blocked; starting a server harms nobody.
-
-**What follows you across the switch, and what does not.** The library is
-read-only shared and each server keeps its own database, so flipping back and
-forth is safe. Watched state lives on your Plex account rather than on either
-server, so it follows you. Resume positions do **not** — they are per-server, so
-a half-watched film restarts from the beginning on the other one.
-
-Failing over to 103 means going back to software transcoding: roughly half the
-throughput, all four cores pegged by a single stream, and stuttering beyond about
-four concurrent viewers.
-
-## Rollback
-
-Nothing here ever touched 103's data, so the rollback for the Plex work is to
-promote it again — one command, in
-[Switching which Plex serves](#switching-which-plex-serves). The library is
-read-only shared, so both servers reading it concurrently is safe.
-
-To undo the mesh tunnel at runtime, on both nodes:
-
-```bash
-ip link del vxlan86
-```
-
-Nothing else is modified by it, and each node keeps a pre-change copy of its
-interfaces file at `/etc/network/interfaces.bak-pre-mesh-vxlan`.
-
-To undo the NFS share, unmount on pve02 and remove the `media-share` block from
-pve01's `/etc/exports`. To restore `112` as it was:
-
-```bash
-ssh root@192.168.50.11 'pct restore 112 /mnt/backups/dump/vzdump-lxc-112-2026_08_29-02_35_10.tar.zst --storage local-lvm'
 ```
 
 ## Known cost of the target state
