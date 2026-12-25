@@ -121,7 +121,7 @@ KV_READS = {
     "deploy-aws-plan": {"services/aws-ci/dashboard-plan", "services/aws-ci/portfolio-plan", "services/aws-ci/authentik-plan", "services/aws-ci/collector-plan"},
     "deploy-offsite-watchdog": {"services/aws-watchdog", "services/aws-ci/offsite-watchdog-apply"},
     "deploy-aws-apply": {"services/aws-ci/dashboard-apply", "services/aws-ci/portfolio-apply", "services/aws-ci/authentik-apply", "services/aws-ci/collector-apply"},
-    "deploy-barrier": {"services/barrier"},
+    "deploy-barrier": {"services/barrier", "services/barrier-grants"},
     "deploy-medulla": set(),
 }
 # A role attaches the policy of its own name and no other, so a role cannot collect policies.

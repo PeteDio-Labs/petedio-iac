@@ -66,7 +66,7 @@ Plane uses a copy of lab-agent's key, so the two share its limit of 120 calls a 
 |---|---|
 | Give the agent its key | `vault kv get -field=muse_token kv/services/barrier \| pbcopy` |
 | See the permission list | `scripts/seed-barrier.sh show` |
-| Change one permission | `scripts/seed-barrier.sh grant <service> <read\|off>`, then deploy. `journal` also takes `write`. Change `secrets/barrier-grants.yml` to match; `keys.py check` reads that file, and Barrier does not yet (PET-1282). |
+| Change one permission | Edit `secrets/barrier-grants.yml`, merge, run `keys.yml` `action=sync`, tap, then deploy Barrier. See "The permission list" below. |
 | Replace the key | `scripts/seed-barrier.sh rotate`, then deploy. Move the `kv/services/barrier` expiry date in `secrets/register.yml` 90 days on. |
 | Prove the old key is dead | After the deploy, a call with the old key returns 401. |
 | Key age warning | The nightly secrets register run warns 30 days before the recorded date. Barrier itself keeps accepting the key. |
@@ -75,3 +75,19 @@ Plane uses a copy of lab-agent's key, so the two share its limit of 120 calls a 
 | Restart | `systemctl restart barrier` |
 
 After the first deploy, record the host in `vault/Hosts/hosts-inventory.md` and a host note.
+
+## The permission list
+
+`secrets/barrier-grants.yml` is what each agent may do. `keys.yml action=sync` writes it to `kv/services/barrier-grants` after your tap (PET-1282). Barrier reads it at deploy, so deploy after a sync. The plan shows the whole list as a `set-grants` line.
+
+Until the first sync writes that path, Barrier uses the `grants` field in `kv/services/barrier`, which `scripts/seed-barrier.sh grant` sets. After the first sync, `grant` refuses, and the `grants` field that `show` prints is not the live list.
+
+Steps to turn it on, once, in order:
+
+| Step | What | Who |
+|---|---|---|
+| 1 | Right after the merge, run `vault-config-protected-apply.yml` and approve it. It changes `keys-list`, `keys-sync` and `deploy-barrier`. Until then, the other Vault apply path refuses its plan, and `vault-config-watch.yml` reports the change. | A thread, with Pedro's tap |
+| 2 | Merge the `reflex` change that reads the new path. A Barrier deploy before step 1 fails closed on a refused read. | A thread |
+| 3 | Run `keys.yml` `action=sync`, approve it, then deploy Barrier. | A thread, with Pedro's tap |
+
+Give a service a level only after its login exists. The deploy fails when a granted service has none.

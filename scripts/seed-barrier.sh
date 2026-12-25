@@ -100,6 +100,13 @@ add_grant() {
     || die "the stored permission list is not JSON."
 }
 
+# Is the permission list synced from the repo (PET-1282)? Only "No value found" means no.
+synced() {
+  if vault kv metadata get kv/services/barrier-grants >/dev/null 2>"$ERRF"; then return 0; fi
+  grep -q "No value found" "$ERRF" || die "cannot tell whether the permission list is synced: $(head -c 200 "$ERRF")"
+  return 1
+}
+
 add_reads() {
   PATCH='{}'
   GRANTS="$(printf '%s' "$EXISTING" | jq -r '.data.data.grants')"
@@ -166,6 +173,9 @@ case "$ACTION" in
     ;;
   grant)
     has_data || die "$SECRET_PATH does not exist. Run seed first."
+    if synced; then
+      die "the permission list is synced from secrets/barrier-grants.yml (PET-1282). Edit that file and run keys.yml sync; grant has no effect."
+    fi
     if [ "$3" != off ]; then
       printf '%s' "$EXISTING" | jq -e --arg f "$(login_field "$2")" '.data.data | has($f)' >/dev/null \
         || die "$2 has no login in $SECRET_PATH yet. Run add-reads first."
@@ -179,6 +189,9 @@ case "$ACTION" in
   add-reads)
     has_data || die "$SECRET_PATH does not exist. Run seed first."
     add_reads
+    if synced; then
+      echo "NOTE: the logins are copied. The grants field is not the live list: give each new service a level in secrets/barrier-grants.yml and run keys.yml sync."
+    fi
     ;;
   seed)
     has_data && die "$SECRET_PATH already exists. Use rotate or grant."
