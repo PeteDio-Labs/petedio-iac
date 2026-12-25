@@ -179,7 +179,26 @@ def retire_monitors(api, declared_specs, retired, by_name, result):
             api.delete_monitor(by_name[name]["id"])
             result["retired"].append(name)
         except (UptimeKumaException, Exception) as exc:  # noqa: BLE001
-            result["failed"].append({"name": name, "error": str(exc)})
+            # A delete can time out after Kuma has done it, with an empty error (PET-1373).
+            # Read the list again: only a monitor that is still there is a failure.
+            if delete_happened(api, by_name[name]["id"]):
+                result["retired"].append(name)
+            else:
+                result["failed"].append({"name": name, "error": str(exc) or type(exc).__name__})
+
+
+def delete_happened(api, monitor_id):
+    """True only when Kuma answers a fresh read of `monitor_id` with a refusal.
+
+    A timeout or a lost connection proves nothing, and neither does a lost login.
+    """
+    try:
+        api.get_monitor(monitor_id)
+    except UptimeKumaException as exc:
+        return "logged in" not in str(exc).lower()
+    except Exception:  # noqa: BLE001
+        return False
+    return False
 
 
 def rename_monitors(api, specs, by_name, cfg, result):
@@ -339,7 +358,8 @@ def main():
             existing_slugs = [p["slug"] for p in api.get_status_pages()]
             if slug not in existing_slugs:
                 api.add_status_page(slug, cfg["status_page_title"])
-            monitors = api.get_monitors()
+            # The library's cached list can still hold a monitor this run deleted (PET-1373).
+            monitors = [m for m in api.get_monitors() if m["name"] not in result["retired"]]
             api.save_status_page(
                 slug,
                 title=cfg["status_page_title"],
