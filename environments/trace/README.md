@@ -50,7 +50,8 @@ Each step depends on the one before it.
    the ingest key.
 3. Apply `vault-config`, so the CI roles and the pete-bot deploy can read the new paths.
 4. Dispatch `aws-apply` with root `trace`, `first_apply` and `apply`, and tap `lab-write`.
-5. Set the `TRACE_INGEST_URL` repository variable on `reflex` from the `ingest_url` output, and deploy.
+5. Set `lab_agent_trace_url` in `ansible/playbooks/configure-pete-bot.yml` to the `ingest_url` output, in a
+   pull request, and run the pete-bot deploy.
 6. To make the list public, set `public` to `true` in a pull request and apply it.
 
 ## Limits
