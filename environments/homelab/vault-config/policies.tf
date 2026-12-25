@@ -365,6 +365,12 @@ resource "vault_policy" "pete_bot_cd" {
       capabilities = ["read"]
     }
 
+    # The key lab-agent signs public trace batches with (PET-806). Optional: an absent path leaves
+    # publishing off. scripts/seed-aws-ci.sh writes it.
+    path "kv/data/services/trace-ingest" {
+      capabilities = ["read"]
+    }
+
     # lab-agent shares 237 and this play (PET-670): its ask bearer, its Vault token and its
     # read-only Proxmox token.
     path "kv/data/services/lab-agent" {
