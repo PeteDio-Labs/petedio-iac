@@ -52,6 +52,8 @@ class FakeVault(http.server.BaseHTTPRequestHandler):
         s["calls"].append(("GET", self.path))
         if self.path != SUB or s.get("deny_read"):
             return self._send(403)
+        if s.get("absent"):
+            return self._send(404)
         keys = {k: ({"x": None} if k in s.get("nested", ()) else None) for k in s["data"]}
         self._send(200, {"data": {"metadata": {"version": s["version"], "deletion_time": s.get("deleted", ""), "destroyed": False}, "subkeys": keys}})
 
@@ -65,6 +67,7 @@ class FakeVault(http.server.BaseHTTPRequestHandler):
             return self._send(400, {"errors": ["check-and-set parameter did not match the current version"]})
         if s.get("lose_write"):
             return self._send(200, {"data": {"version": s["version"] + 1}})
+        s["absent"] = False
         s["data"] = dict(s["data"], **body["data"]) if merge else dict(body["data"])
         if s.get("drop_field"):
             s["data"].pop(s["drop_field"], None)
@@ -221,8 +224,49 @@ for argv in (["rotate", "demo"], ["rotate", "demo", "--expect", "xyz"], ["rotate
 code, out = run("deploys", "demo")
 check("deploys lists the workflows in order with their tap", code == 0 and out.split("\n")[:2] == ["deploy-a.yml tap", "deploy-b.yml no-tap"], out)
 
+# seed: fields the record does not hold yet
+SEED = {"name": "plant", "path": K + "services/demo", "record": "add", "fields": ["b_tok", "a_tok"],
+        "mint": {"alphabet": "hex", "length": 64}, "then": "Run the consumer's deploy."}
+r.valid_seeds = lambda: {SEED["name"]: SEED}
+CI = {"GITHUB_ACTOR": "pedro", "GITHUB_RUN_ID": "7", "GITHUB_ACTIONS": "true"}
+s = reset()
+code, out = run("seed-plan", "plant")
+SD = digest(out)
+check("a seed plan names the fields it adds and writes nothing", code == 0 and "adds to version 4, keeping 3 fields: a_tok, b_tok" in out and s["calls"] == [("GET", SUB), ("GET", SUB)], out)
+code, out = run("seed", "plant", "--expect", SD, env=CI)
+check("a seed adds its fields and keeps the others", code == 0 and all(s["data"][k] == v for k, v in OLD.items()) and len(s["data"]) == 5, out)
+check("a seed adds by merge patch", ("PATCH", DATA, "application/merge-patch+json") in s["calls"], s["calls"])
+made = [s["data"]["a_tok"], s["data"]["b_tok"]]
+rest = "\n".join(line for line in out.splitlines() if not line.startswith("::add-mask::"))
+check("a seeded value is masked and never printed", all("::add-mask::" + v in out and v not in rest for v in made), rest)
+code, out = run("seed", "plant", "--expect", SD)
+check("a second seed refuses and changes nothing", code == 1 and "already holds" in out and [s["data"]["a_tok"], s["data"]["b_tok"]] == made and s["version"] == 5, out)
+s = reset(data=dict(OLD, a_tok="kept"))
+code, out = run("seed-plan", "plant")
+check("one present field refuses the whole seed", code == 1 and "already holds ['a_tok']" in out and "plan-digest" not in out, out)
+s = reset(absent=True)
+code, out = run("seed", "plant", "--expect", SD)
+check("an add seed refuses an absent record", code == 1 and "is absent or deleted" in out and [c[0] for c in s["calls"]] == ["GET"], out)
+s = reset(deny_read=True)
+code, out = run("seed-plan", "plant")
+check("a refused read is not taken for an absent record", code == 1 and "returned 403" in out, out)
+SEED = dict(SEED, record="new", fields=["a_tok"], prefix="n8n=")
+s = reset()
+code, out = run("seed-plan", "plant")
+check("a new-record seed refuses a present record", code == 1 and "already present at version 4" in out, out)
+s = reset(absent=True, data={}, version=0)
+ND = digest(run("seed-plan", "plant")[1])
+code, out = run("seed", "plant", "--expect", ND, env=CI)
+check("a new record is created by POST with check-and-set 0", code == 0 and s["version"] == 1 and ("POST", DATA, "application/json") in s["calls"], out)
+tok = s["data"]["a_tok"]
+check("the prefix is stored and the bare token is masked", tok.startswith("n8n=") and len(tok) == 68 and "::add-mask::" + tok[4:] + "\n" in out, tok[:4])
+s = reset()
+code, out = run("seed", "plant", "--expect", SD, env={})
+check("a seed with no actor or run id is refused before any call", code == 1 and s["calls"] == [], out)
+
 # The repository's own file, and the self-test.
 del r.valid_entries
+del r.valid_seeds
 spec.loader.exec_module(r)
 buf = io.StringIO()
 with contextlib.redirect_stdout(buf):
