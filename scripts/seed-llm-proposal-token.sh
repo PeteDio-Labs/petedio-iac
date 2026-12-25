@@ -1,15 +1,16 @@
 #!/usr/bin/env bash
-# seed-llm-proposal-token.sh: place the bearer n8n sends to Thalamus's POST /v1/proposals (CHG-0031,
-# PET-1272). Pedro runs it on the Mac.
+# seed-llm-proposal-token.sh: place the bearers that open Thalamus's POST /v1/proposals, one for n8n
+# (CHG-0031, PET-1272) and one for lab-agent's planner check (PET-1321). Pedro runs it on the Mac.
 #
 # WHAT IT WRITES
-#   kv/services/llm-gateway   proposal_tokens   n8n=<token>, generated here, never printed
-# A rerun keeps the stored token. --rotate replaces it; deploy pete-bot and update n8n right after.
-# --copy puts the header value "Bearer <token>" on the clipboard, to paste into the n8n credential.
+#   kv/services/llm-gateway   proposal_tokens   n8n=<token>,lab=<token>, generated here, never printed
+# A rerun keeps the stored tokens and adds a missing one. --rotate replaces both; deploy pete-bot and
+# update n8n right after.
+# --copy puts n8n's header value "Bearer <token>" on the clipboard, to paste into the n8n credential.
 #
 # THE ORDER
 #   1. this script (kv/services/llm-gateway must exist: scripts/seed-llm-gateway.sh).
-#   2. a deploy of pete-bot, which renders the token into llm-gateway's env.
+#   2. a deploy of pete-bot, which renders the tokens into llm-gateway's and lab-agent's env.
 #
 #   Vault token: $VAULT_TOKEN, else (with VAULT_ALLOW_KEYCHAIN_ROOT=1) the macOS Keychain.
 #
@@ -55,26 +56,30 @@ print((json.loads(os.environ["SNAPSHOT"])["data"]["data"] or {}).get(sys.argv[1]
 [ -n "$(field ask_token)" ] || die "$GW_PATH has no ask_token. Run scripts/seed-llm-gateway.sh first."
 echo "  $GW_PATH: ask_token present"
 
-step "The token"
+step "The tokens"
+OLD="$(field proposal_tokens)"
 PAIR=""
-if [ "$ROTATE" = 0 ]; then PAIR="$(field proposal_tokens)"; fi
-if [ -z "$PAIR" ]; then
-  PAIR="n8n=$(python3 -c 'import secrets, string; print("".join(secrets.choice(string.ascii_letters + string.digits) for _ in range(48)))')"
+if [ "$ROTATE" = 0 ]; then PAIR="$OLD"; fi
+case "$PAIR" in ''|n8n=?*) ;; *) die "proposal_tokens does not start with n8n=. Run with --rotate to replace it." ;; esac
+new_token(){ python3 -c 'import secrets, string; print("".join(secrets.choice(string.ascii_letters + string.digits) for _ in range(48)))'; }
+[ -n "$PAIR" ] || PAIR="n8n=$(new_token)"
+case ",$PAIR" in *,lab=?*) ;; *) PAIR="$PAIR,lab=$(new_token)" ;; esac
+if [ "$PAIR" != "$OLD" ]; then
   # The JSON goes to patch on stdin, so the value never reaches argv. Patch keeps the other fields.
   PAIR="$PAIR" python3 -c 'import json, os; print(json.dumps({"proposal_tokens": os.environ["PAIR"]}))' \
     | vault kv patch "$GW_PATH" - >/dev/null || die "vault kv patch failed for $GW_PATH."
   [ "$(vault kv get -field=proposal_tokens "$GW_PATH")" = "$PAIR" ] || die "the read-back of proposal_tokens does not match the write."
   vault kv get -field=ask_token "$GW_PATH" >/dev/null || die "ask_token is gone from $GW_PATH after the patch."
-  echo "  generated, written and read back (${#PAIR} characters)"
+  echo "  written and read back (${#PAIR} characters)"
 else
-  echo "  reusing the stored one (${#PAIR} characters)"
+  echo "  reusing the stored ones (${#PAIR} characters)"
 fi
-case "$PAIR" in n8n=?*) ;; *) die "proposal_tokens does not start with n8n=. Run with --rotate to replace it." ;; esac
 
 if [ "$COPY" = 1 ]; then
-  printf 'Bearer %s' "${PAIR#n8n=}" | pbcopy
+  N8N="${PAIR%%,*}"
+  printf 'Bearer %s' "${N8N#n8n=}" | pbcopy
   echo "  clipboard holds the header value; paste it into n8n, then copy something else"
 fi
-unset PAIR SNAPSHOT
+unset PAIR OLD N8N SNAPSHOT
 step "Done"
-echo "  Next: deploy pete-bot so llm-gateway reads proposal_tokens."
+echo "  Next: deploy pete-bot so llm-gateway and lab-agent read proposal_tokens."
