@@ -148,8 +148,8 @@ cannot put a one-hour step inside a 30-day window.
 ## Backup to the HDD
 
 The database lives on an SD card and Pete-Pi has no local disk — no USB device is
-attached. At 18 active monitors on a 20-second interval that is roughly 78,000
-row writes a day, and an SD failure mid-study takes the baseline with it.
+attached. Each monitor writes a row on every beat, 4,320 a day at a 20-second
+interval, and an SD failure mid-study takes the baseline with it.
 
 Pete-Pi mounts `192.168.50.12:/srv/backups/pete-pi` at `/mnt/ollama-backups`. The
 export on ollama-host admits the Pi only and squashes every uid to `kuma-backup`
