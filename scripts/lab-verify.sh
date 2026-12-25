@@ -203,7 +203,6 @@ plex-remote|http://192.168.86.236:32400/identity
 authentik|https://auth.pdlab.dev/-/health/live/
 plane|http://192.168.50.235:8080/
 minio|http://192.168.50.221:9001/
-flaresolverr|http://192.168.50.150:8191/
 EOF
 PGNODE=$(node_for 231)
 if [ -z "$PGNODE" ]; then bad "postgres" "guest 231 not found on any node"; else
