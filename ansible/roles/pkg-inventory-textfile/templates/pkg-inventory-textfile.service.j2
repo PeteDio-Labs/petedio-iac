@@ -1,0 +1,7 @@
+# {{ ansible_managed }}
+[Unit]
+Description=Publish the installed package list for the CVE report (PET-1329)
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/pkg-inventory-textfile.sh

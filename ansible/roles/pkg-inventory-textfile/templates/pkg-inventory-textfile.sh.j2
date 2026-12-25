@@ -1,0 +1,21 @@
+#!/bin/bash
+# {{ ansible_managed }}
+#
+# Write the installed package list as textfile metrics (PET-1329). The file is written whole or not at
+# all: a failed read keeps the last file, and its timestamp ages until the CVE report calls the host unread.
+set -euo pipefail
+dir='{{ pkg_inventory_textfile_dir }}'
+tmp="$(mktemp "$dir/.pkg_inventory.XXXXXX")"
+trap 'rm -f "$tmp"' EXIT
+. /etc/os-release
+printf 'lab_os_info{id="%s",version_id="%s"} 1\n' "$ID" "$VERSION_ID" > "$tmp"
+dpkg-query -W -f='${Package}|${Version}|${source:Package}|${source:Version}|${db:Status-Status}\n' |
+  awk -F'|' '$5 == "installed" {
+    printf "lab_dpkg_package{package=\"%s\",version=\"%s\",source=\"%s\",source_version=\"%s\"} 1\n", $1, $2, $3, $4
+    # One package installed for two architectures gives one series, or node-exporter rejects the file.
+  }' | sort -u >> "$tmp"
+count="$(grep -c '^lab_dpkg_package' "$tmp")"
+printf 'lab_pkg_inventory_timestamp_seconds %s\n' "$(date +%s)" >> "$tmp"
+chmod 0644 "$tmp"
+mv "$tmp" "$dir/pkg_inventory.prom"
+echo "wrote $count installed packages to $dir/pkg_inventory.prom"

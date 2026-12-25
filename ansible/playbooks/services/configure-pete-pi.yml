@@ -52,3 +52,7 @@
       # container, which is the fault-study instrument and should not be
       # restarted for an unrelated change.
       tags: [lab-digest]
+
+    # The CVE collection has no way into the Pi, so the Pi publishes its package list (PET-1329).
+    - role: pkg-inventory-textfile
+      tags: [pkg-inventory]
