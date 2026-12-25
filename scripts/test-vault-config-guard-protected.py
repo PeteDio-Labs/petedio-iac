@@ -609,6 +609,14 @@ for who, row, kind, role in (("search-cd", SIGN("search-deploy"), "jwt", "search
     for other in ("jwt", "approle", "token"):
         check("%s may not use its row while another %s role holds it" % (who, other), no([pol(who, P(row)), holds(other, "other", who)]))
 check("a holder that the plan deletes still counts", no([pol("search-cd", P(SIGN("search-deploy"))), holds("jwt", "other", "search-cd", ("delete",))]))
+dropping = rc("vault_jwt_auth_backend_role.h_other", "vault_jwt_auth_backend_role", ["update"],
+              dict(JWT, role_name="other", token_policies=["ci-read"]), dict(JWT, role_name="other", token_policies=["ci-read", "search-cd"]))
+check("a holder that drops the policy in the same plan still counts",
+      "GRANT_HOLDERS" in run([pol("search-cd", P(SIGN("search-deploy"))), dropping])[1])
+for who in ("deploy-medulla", "deploy-hippocampus"):
+    check("%s may not use its row while another role holds it" % who,
+          no([pol(who, P(SIGN(who))), holds("jwt", "other", who)]))
+    check("%s keeps its row beside its own role" % who, ok([pol(who, P(SIGN(who))), holds("jwt", who, who)]))
 check("a policy that uses no row may be held by another role",
       ok([pol("search-cd", P((K + "data/services/search", ["read"]))), holds("jwt", "other", "search-cd")]))
 

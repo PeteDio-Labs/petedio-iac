@@ -63,6 +63,7 @@ An SSH role may leave `algorithm_signer`, `allowed_domains_template` and `not_be
 The guard accepts each as unknown only when the code does not set it.
 
 A policy that uses a `PROTECTED_GRANTS` row may be held only by the roles `GRANT_HOLDERS` lists for it.
+A token keeps its policy until it expires, up to 24 hours after a role drops the policy.
 
 A new grant outside `kv/` needs a row in `PROTECTED_GRANTS` in `scripts/vault-config-guard.py`,
 in the same pull request, where a reviewer reads it.

@@ -591,6 +591,8 @@ STRICT_GRANTS = ("lab-action-read", "search-cd")
 # every role the plan shows, changed or not, so the row and the holder are judged together.
 GRANT_HOLDERS = {
     "claude-ops-reissue": set(),
+    "deploy-hippocampus": {("jwt", "deploy-hippocampus")},
+    "deploy-medulla": {("jwt", "deploy-medulla")},
     "lab-action-read": {("jwt", "lab-action-read")},
     "lab-window": {("jwt", "lab-window"), ("jwt", "lab-window-dispatch")},
     "search-cd": {("jwt", "search-cd")},
@@ -837,18 +839,20 @@ ROLE_TYPES = {"vault_jwt_auth_backend_role": ("jwt", "token_policies"),
 def holder_problems(plan, name, text):
     """Why a policy may not use its grant row: a role outside GRANT_HOLDERS holds it in this plan."""
     stanzas, refused = read_policy(text)
-    if refused or not set(stanzas) & set(PROTECTED_GRANTS.get(str(name), {})):
+    rows = set(PROTECTED_GRANTS.get(str(name), {})) | set(ATTACH_GRANTS.get(str(name), {}))
+    if refused or not set(stanzas) & rows:
         return []
     others = set()
     for rc in plan.get("resource_changes", []):
         if rc.get("type") in ROLE_TYPES:
             kind, attr = ROLE_TYPES[rc["type"]]
-            side = "before" if rc["change"]["actions"] == ["delete"] else "after"
-            role = rc["change"].get(side) or {}
-            holder = (kind, str(role.get("role_name") or ""))
-            if str(name) in _names(role.get(attr)) and holder not in GRANT_HOLDERS.get(str(name), set()):
-                others.add(holder)
-    return [f"policy {name!r} uses a PROTECTED_GRANTS row while {kind} role {role!r} holds it, and GRANT_HOLDERS "
+            # Both sides: a role that drops the policy in this plan still holds it until that write lands.
+            for side in ("before", "after"):
+                role = rc["change"].get(side) or {}
+                holder = (kind, str(role.get("role_name") or ""))
+                if str(name) in _names(role.get(attr)) and holder not in GRANT_HOLDERS.get(str(name), set()):
+                    others.add(holder)
+    return [f"policy {name!r} uses a granted row while {kind} role {role!r} holds it, and GRANT_HOLDERS "
             "does not list that role" for kind, role in sorted(others)]
 
 
