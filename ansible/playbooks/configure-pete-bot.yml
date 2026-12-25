@@ -40,6 +40,15 @@
   gather_facts: false
 
   vars:
+    # The Ollama token door on CT 246 (PET-965). The deploy reads the bearer from kv/services/ollama-proxy and passes it as
+    # ollama_proxy_token. With it, every Ollama caller here uses the door ports and LLM_LANE_AUTH carries the bearer to those
+    # two origins only. Without it, every caller stays on the plain ports, so the two never disagree.
+    ollama_246_door: "{{ ollama_proxy_token | default('') | trim | length > 0 }}"
+    ollama_246_url: "http://192.168.50.246:{{ '11444' if ollama_246_door | bool else '11434' }}"
+    ollama_246_1660s_url: "http://192.168.50.246:{{ '11445' if ollama_246_door | bool else '11435' }}"
+    llm_lane_auth: >-
+      {{ ('http://192.168.50.246:11444=' ~ (ollama_proxy_token | trim) ~ ',http://192.168.50.246:11445=' ~ (ollama_proxy_token | trim))
+         if ollama_246_door | bool else '' }}
     pete_bot_user: pete-bot
     # A group of its own for the alert log, with pete-bot and lab-agent as its only members. It is not
     # pete-bot's group: that group reads the configuration directory and its keys (PET observability).
@@ -95,7 +104,7 @@
     # The Codex-out fallback (PET-751, Pedro 2026-11-07). When the Codex queue fails or stays
     # silent for two hours, tier 0 merges on CI and tier 1 on CI plus a clean Qwen review from
     # this Ollama. A Qwen answer can only hold a PR. Tier 2 never falls back. Empty turns it off.
-    pete_bot_desk_qwen_url: http://192.168.50.246:11434
+    pete_bot_desk_qwen_url: "{{ ollama_246_url }}"
     # CHG-0027: Qwen also reads every open head through llm-gateway and only records its verdict.
     pete_bot_desk_qwen_shadow: "on"
     # The Hippocampus box the review ledger writes to (CHG-0024). The token arrives as pete_bot_ledger_token.
@@ -149,7 +158,7 @@
     # The client id is not a secret. keys.yml action=list prints it.
     pete_bot_weekly_access_agents: "c0950eff7aac751a6b3eaf70ad6ff706.access=staging"
     pete_bot_weekly_access_aud: "afad22e93a3b7bca79a6a8ce72d815a15de34143ea2b7f7afbc66a85e99c7b52"
-    pete_bot_weekly_ollama_url: http://192.168.50.246:11434
+    pete_bot_weekly_ollama_url: "{{ ollama_246_url }}"
     # The daily copy of the reports database (PET-868). The endpoint and bucket are not secret;
     # the key pair comes from kv/services/pete-bot-reports-backup through pete-bot's deploy.yml,
     # which passes pete_bot_report_backup_access_key and _secret_key. Without both, no REPORT_BACKUP_*
@@ -173,7 +182,7 @@
     # The backend answering /lab is qwen3 on the 3060 Ti lane of ollama-246, the Ollama LXC on pve01
     # since PET-528 (PET-742, PET-743). The Anthropic gateway is retired (PET-744). lab-agent's
     # /health fails when the model is missing: `ollama pull qwen3:8b` on :11434.
-    lab_agent_ollama_url: http://192.168.50.246:11434
+    lab_agent_ollama_url: "{{ ollama_246_url }}"
     lab_agent_search_url: http://192.168.50.246:8526
     # search_knowledge reranks by default (CHG-0031). "off" turns it back; then deploy lab-agent from reflex.
     lab_agent_search_rerank: "on"
@@ -267,15 +276,15 @@
       - 192.168.50.224
     llm_gateway_bind: "{{ '0.0.0.0' if (llm_gateway_lan_sources | length > 0) else '127.0.0.1' }}"
     llm_gateway_url: "http://127.0.0.1:{{ llm_gateway_port }}"
-    llm_gateway_ollama_url: http://192.168.50.246:11434
+    llm_gateway_ollama_url: "{{ ollama_246_url }}"
     llm_gateway_ollama_model: qwen3:8b
     # Round robin across the lab's Ollama cards (thalamus#8): name=url|model, comma-separated.
     # The 3060 Ti serves the 8B. The 1660 SUPER serves the 4B instruct, because the 8B does not fit beside
     # the embedder in 6 GB and the plain 4B thinks and ignores think:false. The laptop PETE-AI
     # (192.168.50.182, RTX 5070 Ti 12 GB, always on, Pedro 2026-12-20) serves qwen3-gpu:14b.
     # Empty runs the single lane above.
-    llm_gateway_ollama_lanes: "3060ti=http://192.168.50.246:11434|qwen3:8b,\
-      1660s=http://192.168.50.246:11435|qwen3:4b-instruct,\
+    llm_gateway_ollama_lanes: "3060ti={{ ollama_246_url }}|qwen3:8b,\
+      1660s={{ ollama_246_1660s_url }}|qwen3:4b-instruct,\
       laptop=http://192.168.50.182:11434|qwen3-gpu:14b"
     # Cortex (thalamus#14, PET-1082, CHG-0002): the GPU pool behind the `ollama` provider. When set, it replaces the
     # round robin above and lane names are the ids here. `boost` lanes lead in normal mode. In coding mode the boost
@@ -284,8 +293,8 @@
     # The laptop's 8B serves long prompts (32K), and its 14B is an 8K copy. Empty keeps the round robin.
     llm_gateway_cortex_lanes: >-
       [{"id":"laptop","url":"http://192.168.50.182:11434","role":"boost","models":{"short":"qwen3-gpu:14b","long":"qwen3:8b","coder":"qwen2.5-coder:14b"}},
-      {"id":"3060ti","url":"http://192.168.50.246:11434","role":"floor","models":{"short":"qwen3:8b","long":"qwen3:8b"}},
-      {"id":"1660s","url":"http://192.168.50.246:11435","role":"floor","models":{"short":"qwen3:4b-instruct"}},
+      {"id":"3060ti","url":"{{ ollama_246_url }}","role":"floor","models":{"short":"qwen3:8b","long":"qwen3:8b"}},
+      {"id":"1660s","url":"{{ ollama_246_1660s_url }}","role":"floor","models":{"short":"qwen3:4b-instruct"}},
       {"id":"3050","url":"http://192.168.50.252:11434","role":"last","models":{"short":"qwen3:4b-instruct"}}]
     # name=token for POST /v1/chat/completions, from kv/services/llm-gateway coder_token_qwen_code through the deploy. Empty leaves the coder route closed.
     llm_gateway_coder_tokens: ""
@@ -320,7 +329,7 @@
     # The model doors (thalamus#16, PET-1075): /v1/embeddings, one lane on the GTX 1660 SUPER's :11435 server, which already
     # holds qwen3-embedding:0.6b. They switch on only when the deploy passes llm_gateway_door_tokens (kv/services/llm-gateway
     # door_tokens, `name=token,...`). Thalamus refuses to start with a lane and no token, so the lane renders only with the tokens.
-    llm_gateway_embed_lanes: "1660s=http://192.168.50.246:11435"
+    llm_gateway_embed_lanes: "1660s={{ ollama_246_1660s_url }}"
     llm_gateway_embed_model: qwen3-embedding:0.6b
     # The Whisper door (thalamus#16, PET-1084): /v1/audio/transcriptions forwards to the CPU server on CT 246 (roles/whisper-service).
     # It renders with the other doors, so it needs llm_gateway_door_tokens. Empty leaves the door off.

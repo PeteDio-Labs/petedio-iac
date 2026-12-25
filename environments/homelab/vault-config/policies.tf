@@ -430,6 +430,13 @@ resource "vault_policy" "pete_bot_cd" {
       capabilities = ["read"]
     }
 
+    # The bearer for the Ollama token door on CT 246 (PET-965), field token. The deploy gives it to pete-bot,
+    # lab-agent and the gateway as LLM_LANE_AUTH. Optional: an absent path leaves them on the plain ports.
+    # scripts/seed-ollama-proxy.sh writes it.
+    path "kv/data/services/ollama-proxy" {
+      capabilities = ["read"]
+    }
+
     # The same bearer as the key manager mints it (PET-986): keys.yml writes and rotates
     # kv/callers/internal/llm-gateway-shared, field token. deploy.yml reads this path first and keeps
     # kv/services/llm-gateway ask_token as the fallback. One exact name, read only: the guard's

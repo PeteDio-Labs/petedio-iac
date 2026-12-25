@@ -96,6 +96,7 @@ CD_POLICIES = {
         "kv/data/services/lab-agent-doctor", "kv/data/services/llm-gateway",
         "kv/data/services/llm-gateway-coder", "kv/data/services/llm-gateway-mcp-lab",
         "kv/data/services/claude-workspace-mirror", "kv/data/services/synapse-bot",
+        "kv/data/services/ollama-proxy",
         "ssh-client-signer/sign/deploy-pete-bot",
     },
 }
