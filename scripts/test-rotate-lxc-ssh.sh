@@ -85,7 +85,7 @@ if [ "$(id -u)" -eq 0 ]; then skip "unreadable file: root reads it, so this case
 else eq "unreadable file is a fault (2)" 2 "$rc"; fi
 
 echo "remove_key (same stub; a grep read error must not rewrite the file)"
-TMP="$T"
+export TMP="$T"
 printf 'ssh-ed25519 KEEP1 a\nssh-ed25519 %s old\nssh-ed25519 KEEP2 b\n' "$MAT" > "$AUTH"
 remove_key 1 n "$MAT"; eq "removes the old line" 0 $?
 eq "keeps the other two" "ssh-ed25519 KEEP1 a|ssh-ed25519 KEEP2 b" "$(paste -sd'|' "$AUTH")"
@@ -99,7 +99,7 @@ eq "file untouched when it would empty" "$before" "$(cat "$AUTH")"
 FAKE_RC=1; remove_key 1 n "$MAT"; eq "failed pct exec is refused (1)" 1 $?; FAKE_RC=0
 
 echo "node file (same stub, pointed at a temp file)"
-printf 'ssh-ed25519 KEEP1 a' > "$AUTH"; NODE_AUTH="$AUTH"
+printf 'ssh-ed25519 KEEP1 a' > "$AUTH"; export NODE_AUTH="$AUTH"
 node_has_key n "$MAT"; eq "node without the key (1)" 1 $?
 printf 'ssh-ed25519 %s new\n' "$MAT" | node_append n; eq "append" 0 $?
 eq "append adds its own newline" "ssh-ed25519 KEEP1 a|ssh-ed25519 $MAT new" "$(paste -sd'|' "$AUTH")"
