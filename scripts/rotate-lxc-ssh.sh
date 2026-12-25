@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# rotate-lxc-ssh.sh — replace the key pair in kv/iac/lxc-ssh and swap it inside every LXC that
-# trusts it, without replacing a container (PET-729).
+# rotate-lxc-ssh.sh — replace the key pair in kv/iac/lxc-ssh and swap it inside every LXC and on
+# every Proxmox node that trusts it, without replacing a container (PET-729, PET-1349).
 #
 # WHY: PET-725 takes kv/iac/lxc-ssh out of the claude_ops policy, but a policy change cannot
 # take back a key claude-ops already read. That key stays root on every Terraform LXC until
@@ -13,8 +13,10 @@
 # being rotated.
 #
 # ORDER, SO CI KEEPS A WORKING KEY AT EVERY MOMENT:
-#   1. Read the old key pair from Vault. List every running container on pve02 and pve03 and
-#      record which ones trust the old key.
+#   1. Read the old key pair from Vault. List every running container on pve01, pve02 and
+#      pve03, and record which ones trust the old key. Read whether the nodes trust it too: they
+#      share one cluster file, /etc/pve/priv/authorized_keys, which is edited once and read back
+#      on each node. Steps 2, 3, 5 and 6 cover the nodes when they trust it.
 #   2. Generate the new pair in a 0700 temp directory. Append the new public key to each
 #      container that trusts the old one.
 #   3. Log in to each container with the NEW key over SSH. Any failure stops the run here,
@@ -29,8 +31,8 @@
 # RE-RUN: if Vault holds `previous_public_key`, a run resumes at step 5 with the key already in
 # Vault. A container that was stopped is reported and makes the run exit 1; start it and re-run.
 #
-# WHAT IT CANNOT SEE: VMs and bare-metal hosts, and a container that trusts the key from a
-# file other than /root/.ssh/authorized_keys. The summary line names what the run examined.
+# WHAT IT CANNOT SEE: VMs and bare-metal hosts other than the nodes, and a container that trusts
+# the key from a file other than /root/.ssh/authorized_keys. The summary line names what the run examined.
 #
 # NO SECRET REACHES AN ARGUMENT LIST OR STDOUT. Private keys live in the temp directory
 # (umask 077) and go to Vault as `@file`. Public key material, which is not a secret, does
@@ -51,7 +53,7 @@ for arg in "$@"; do
   case "$arg" in
     --check) CHECK=1 ;;
     --no-local) LOCAL=0 ;;
-    -h|--help) sed -n '2,45p' "$0"; exit 0 ;;
+    -h|--help) sed -n '2,46p' "$0"; exit 0 ;;
     *) printf 'unknown argument: %s (try --help)\n' "$arg" >&2; exit 2 ;;
   esac
 done
@@ -65,10 +67,13 @@ export VAULT_CACERT="${VAULT_CACERT:-$HOMELAB/vault-ca.crt}"
 VAULT_TOKEN_KEYCHAIN_ITEM="${VAULT_TOKEN_KEYCHAIN_ITEM:-vault-root-token}"
 KV=kv/iac/lxc-ssh
 AUTH=/root/.ssh/authorized_keys
+# The cluster file behind each node's $AUTH. Edit this one, never the symlink (PET-725).
+NODE_AUTH=/etc/pve/priv/authorized_keys
 LOCAL_KEY="$HOME/.ssh/id_ed25519_ansible"
 
-# Root on both nodes, by address, with the key named (PET-561).
-NODES=(root@192.168.50.11 root@192.168.50.10)
+# Root on every node, by address, with the key named (PET-561). pve01 (.12) holds ollama-246
+# (PET-1349). test-rotate-lxc-ssh.sh fails when this list and ansible/inventory differ.
+NODES=(root@192.168.50.12 root@192.168.50.11 root@192.168.50.10)
 PVE_SSH_KEY="${PVE_SSH_KEY:-$HOME/.ssh/id_ed25519_proxmox_pedro}"
 on_node() { local host="$1"; shift; ssh -o ConnectTimeout=8 -o BatchMode=yes -o IdentitiesOnly=yes -i "$PVE_SSH_KEY" "$host" "$@"; }
 
@@ -99,11 +104,39 @@ has_key() {
 # empty result is refused and the file stays as it was. A grep read error (exit 2 or more) is
 # refused the same way. The container prints OK only after the file is rewritten; anything
 # else, including a failed pct exec, makes this return 1.
-REMOVE_KEY_SH='f="$1"; grep -vF "$2" "$f" > "$f.rot"; r=$?; if [ $r -ge 2 ]; then rm -f "$f.rot"; echo GREP_ERROR; exit 0; fi; if [ ! -s "$f.rot" ]; then rm -f "$f.rot"; echo WOULD_EMPTY; exit 0; fi; cat "$f.rot" > "$f" && rm -f "$f.rot" && echo OK'
+REMOVE_KEY_SH='f="$1"; cp -p "$f" "$f.rot" || exit 0; grep -vF "$2" "$f" > "$f.rot"; r=$?; if [ $r -ge 2 ]; then rm -f "$f.rot"; echo GREP_ERROR; exit 0; fi; if [ ! -s "$f.rot" ]; then rm -f "$f.rot"; echo WOULD_EMPTY; exit 0; fi; mv "$f.rot" "$f" && echo OK'
 remove_key() {
   local out
   out="$(on_node "$2" "pct exec $1 -- sh -c '$REMOVE_KEY_SH' _ $AUTH $3" 2>/dev/null)" || return 1
   [ "$out" = OK ] || { printf '%s' "$out" > "${TMP:-/tmp}/remove_key_reason" 2>/dev/null || true; return 1; }
+}
+
+# node_has_key <node> <material>: has_key for the node's own $AUTH, the file its sshd reads.
+node_has_key() {
+  local out
+  out="$(on_node "$1" "sh -c '$HAS_KEY_SH' _ $AUTH $2" 2>/dev/null)" || return 2
+  case "$out" in
+    PRESENT) return 0 ;;
+    ABSENT) return 1 ;;
+    *) return 2 ;;
+  esac
+}
+
+# The two edits of the cluster file write a copy beside it and rename, so a dropped connection
+# never leaves half a file. Each prints OK only after the rename.
+NODE_APPEND_SH='f="$1"; cat "$f" > "$f.rot" || exit 0; if [ -n "$(tail -c1 "$f.rot")" ]; then echo >> "$f.rot"; fi; cat >> "$f.rot" && mv "$f.rot" "$f" && echo OK'
+NODE_REMOVE_SH='f="$1"; grep -vF "$2" "$f" > "$f.rot"; r=$?; if [ $r -ge 2 ]; then rm -f "$f.rot"; echo GREP_ERROR; exit 0; fi; if [ ! -s "$f.rot" ]; then rm -f "$f.rot"; echo WOULD_EMPTY; exit 0; fi; mv "$f.rot" "$f" && echo OK'
+# node_append <node>: appends the public key on stdin.
+node_append() {
+  local out
+  out="$(on_node "$1" "sh -c '$NODE_APPEND_SH' _ $NODE_AUTH" 2>/dev/null)" || return 1
+  [ "$out" = OK ]
+}
+# node_remove_key <node> <material>
+node_remove_key() {
+  local out
+  out="$(on_node "$1" "sh -c '$NODE_REMOVE_SH' _ $NODE_AUTH $2" 2>/dev/null)" || return 1
+  [ "$out" = OK ]
 }
 
 # config_ip: reads `pct config` on stdin, prints the first static IPv4 across every netN line
@@ -139,11 +172,12 @@ ctip() {
 
 # login <ip> <keyfile>: prints ok, denied, refused or unreachable. "refused" is a closed port 22:
 # no sshd listens, so the old key cannot log in there (cloud-flare-main 112). A timeout stays
-# unreachable, because a flaky network proves nothing about the key.
+# unreachable, because a flaky network proves nothing about the key. It reads no ssh config and
+# shares no connection: either one can offer another key and answer "ok" for this one.
 login() {
   local err rc=0
   [ -n "$1" ] || { echo unreachable; return; }
-  err="$(ssh -n -o ConnectTimeout=6 -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=accept-new \
+  err="$(ssh -n -F /dev/null -o ControlPath=none -o ConnectTimeout=6 -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=accept-new \
     -i "$2" "root@$1" true 2>&1 >/dev/null)" || rc=$?
   if [ "$rc" -eq 0 ]; then echo ok
   elif grep -q 'Permission denied' <<<"$err"; then echo denied
@@ -151,6 +185,9 @@ login() {
   else echo unreachable
   fi
 }
+
+# pub_of <private key file>: the public material the private key really holds.
+pub_of() { ssh-keygen -y -P '' -f "$1" 2>/dev/null | awk '{print $2}'; }
 
 # Tests source this file for the functions above; nothing below runs then.
 [ "${ROTATE_LXC_SSH_SOURCE_ONLY:-}" = 1 ] && return 0
@@ -201,6 +238,21 @@ fi
 valid_material "$OLD_MAT" || die "The old public key material does not look like base64."
 [ -z "$NEW_MAT" ] || valid_material "$NEW_MAT" || die "The new public key material does not look like base64."
 
+# A "denied" answer proves nothing if the private key in hand does not match its public key.
+if [ "$RESUME" -eq 1 ]; then
+  [ "$(pub_of "$TMP/new_key")" = "$NEW_MAT" ] || die "$KV's private_key does not match its public_key; nothing was changed."
+else
+  [ "$(pub_of "$TMP/old_key")" = "$OLD_MAT" ] || die "$KV's private_key does not match its public_key; nothing was changed."
+fi
+
+# The script removes the old key from the nodes, so it must not be the key it logs in with.
+PVE_MAT="$(pub_of "$PVE_SSH_KEY" || true)"
+if [ -z "$PVE_MAT" ] && [ -f "$PVE_SSH_KEY.pub" ]; then PVE_MAT="$(material "$(cat "$PVE_SSH_KEY.pub")")"; fi
+[ -n "$PVE_MAT" ] || die "Could not read the public half of $PVE_SSH_KEY, so it may be the key being rotated; nothing was changed."
+if [ "$PVE_MAT" = "$OLD_MAT" ] || [ "$PVE_MAT" = "$NEW_MAT" ]; then
+  die "$PVE_SSH_KEY is the key being rotated. Set PVE_SSH_KEY to a different key the nodes accept."
+fi
+
 step "Listing containers on the nodes"
 # Each row: node vmid ip status. A stopped container cannot be read with pct exec.
 ROWS="$TMP/rows"; : > "$ROWS"
@@ -212,6 +264,7 @@ for node in "${NODES[@]}"; do
     ip="$(config_ip <<<"$cfg")"
     printf '%s %s %s %s\n' "$node" "$vmid" "${ip:-none}" "$status" >> "$ROWS"
   done 3<<<"$(tail -n +2 <<<"$LIST")"
+  echo "  $node: $(grep -c "^$node " "$ROWS" || true) containers."
 done
 TOTAL="$(grep -c . "$ROWS" || true)"
 [ "$TOTAL" -ge 5 ] || die "Listed only $TOTAL containers across ${#NODES[@]} nodes. The lab has more; refusing to rotate on a partial list."
@@ -259,9 +312,33 @@ echo "  $NTARGET trust the key; ${#SKIPPED[@]} do not list it in $AUTH and $PROB
 [ "${#STOPPED[@]}" -eq 0 ] || die "Containers not running: ${STOPPED[*]}. Start them, or destroy them, and re-run; nothing was changed."
 [ "$NTARGET" -gt 0 ] || die "No running container trusts the key. Refusing to continue; nothing was changed."
 
+step "Finding whether the nodes trust the key"
+NODE_OLD=0; NODE_NEW=0
+for node in "${NODES[@]}"; do
+  rc=0; node_has_key "$node" "$OLD_MAT" || rc=$?
+  case "$rc" in 0) NODE_OLD=$((NODE_OLD + 1)) ;; 1) ;; *) die "Could not read $AUTH on $node; nothing was changed." ;; esac
+  if [ -n "$NEW_MAT" ]; then
+    rc=0; node_has_key "$node" "$NEW_MAT" || rc=$?
+    case "$rc" in 0) NODE_NEW=$((NODE_NEW + 1)) ;; 1) ;; *) die "Could not read $AUTH on $node; nothing was changed." ;; esac
+  fi
+  if [ "$rc" -eq 1 ] && [ -z "$NEW_MAT" ] && [ -f "$TMP/old_key" ]; then
+    r="$(login "${node#root@}" "$TMP/old_key")"
+    case "$r" in
+      denied) ;;
+      *) die "$node does not list the old key in $AUTH, and the old private key answered '$r', expected denied; nothing was changed." ;;
+    esac
+  fi
+done
+# One cluster file, so every node gives the same answer. A mix means a node has its own file.
+for n in "$NODE_OLD" "$NODE_NEW"; do
+  [ "$n" -eq 0 ] || [ "$n" -eq "${#NODES[@]}" ] || die "The nodes disagree about the key: $n of ${#NODES[@]} list it. They should share $NODE_AUTH; nothing was changed."
+done
+NODE_TRUST=0; if [ "$NODE_OLD" -gt 0 ] || [ "$NODE_NEW" -gt 0 ]; then NODE_TRUST=1; fi
+echo "  read ${#NODES[@]} nodes: $NODE_OLD list the old key."
+
 if [ "$CHECK" -eq 1 ]; then
   echo
-  echo "--check: examined $TOTAL containers on ${#NODES[@]} nodes; $NTARGET trust the key; changed nothing."
+  echo "--check: examined $TOTAL containers on ${#NODES[@]} nodes; $NTARGET containers and $NODE_OLD nodes trust the key; changed nothing."
   exit 0
 fi
 
@@ -282,13 +359,25 @@ if [ "$RESUME" -eq 0 ]; then
       || die "Could not append to CT $vmid. Vault is unchanged and the old key still works everywhere; CTs appended before this one keep the new key, which a re-run does not reuse."
     echo "  CT $vmid appended"
   done 3< "$TARGETS"
+  if [ "$NODE_TRUST" -eq 1 ]; then
+    printf '%s\n' "$NEW_PUB" | node_append "${NODES[0]}" \
+      || die "Could not append to $NODE_AUTH. Vault is unchanged and the old key still works everywhere; the containers keep this run's new key, which a re-run does not reuse."
+    echo "  $NODE_AUTH appended"
+  fi
 
   step "Logging in to every container with the NEW key"
   while read -u 3 -r node vmid ip hasold hasnew; do
     a="$(ctip "$node" "$vmid" "$ip")"; r="$(login "$a" "$TMP/new_key")"
-    [ "$r" = ok ] || die "New key: CT $vmid (${a:-no address}) answered '$r'. Stopped before Vault changed; the old key still works. A re-run generates another pair and leaves this run's appended key trusted with no private key, so remove lines ending lxc-ssh@petedio-<date> from $AUTH by hand."
+    [ "$r" = ok ] || die "New key: CT $vmid (${a:-no address}) answered '$r'. Stopped before Vault changed; the old key still works. A re-run generates another pair and leaves this run's appended key trusted with no private key, so remove lines ending lxc-ssh@petedio-<date> from $AUTH by hand, and from $NODE_AUTH if the nodes trust the key."
     echo "  CT $vmid (${a:-no address}) ok"
   done 3< "$TARGETS"
+  if [ "$NODE_TRUST" -eq 1 ]; then
+    for node in "${NODES[@]}"; do
+      r="$(login "${node#root@}" "$TMP/new_key")"
+      [ "$r" = ok ] || die "New key: $node answered '$r'. Stopped before Vault changed; the old key still works. Remove this run's lines ending lxc-ssh@petedio-<date> from $NODE_AUTH and the containers by hand."
+      echo "  $node ok"
+    done
+  fi
 
   step "Writing the new pair to $KV"
   jq --rawfile pub "$TMP/new_key.pub" --rawfile priv "$TMP/new_key" --arg prev "$CUR_PUB" \
@@ -306,6 +395,13 @@ else
     [ "$r" = ok ] || die "Vault's key: CT $vmid (${a:-no address}) answered '$r'. Append it to $AUTH on that container, then re-run."
     echo "  CT $vmid (${a:-no address}) ok"
   done 3< "$TARGETS"
+  if [ "$NODE_TRUST" -eq 1 ]; then
+    for node in "${NODES[@]}"; do
+      r="$(login "${node#root@}" "$TMP/new_key")"
+      [ "$r" = ok ] || die "Vault's key: $node answered '$r'. Append it to $NODE_AUTH, then re-run."
+      echo "  $node ok"
+    done
+  fi
 fi
 
 step "Removing the old public key"
@@ -314,6 +410,11 @@ while read -u 3 -r node vmid ip hasold hasnew; do
     || die "Could not edit $AUTH on CT $vmid ($(cat "$TMP/remove_key_reason" 2>/dev/null || true); empty means pct exec or ssh failed). The file is unchanged. Vault holds the new pair; re-run to resume."
   echo "  CT $vmid edited"
 done 3< "$TARGETS"
+if [ "$NODE_OLD" -gt 0 ]; then
+  node_remove_key "${NODES[0]}" "$OLD_MAT" \
+    || die "Could not edit $NODE_AUTH. Vault holds the new pair; re-run to resume."
+  echo "  $NODE_AUTH edited"
+fi
 
 step "Reading back"
 BAD=0
@@ -328,9 +429,22 @@ while read -u 3 -r node vmid ip hasold hasnew; do
     [ "$r" = denied ] || { warn "CT $vmid: old private key answered '$r', expected denied"; BAD=$((BAD + 1)); }
   fi
 done 3< "$TARGETS"
+if [ "$NODE_TRUST" -eq 1 ]; then
+  for node in "${NODES[@]}"; do
+    rc=0; node_has_key "$node" "$OLD_MAT" || rc=$?
+    [ "$rc" -eq 1 ] || { warn "$node: old key still in $AUTH (or unreadable, rc=$rc)"; BAD=$((BAD + 1)); }
+    r="$(login "${node#root@}" "$TMP/new_key")"
+    [ "$r" = ok ] || { warn "$node: new key answered '$r'"; BAD=$((BAD + 1)); }
+    if [ -f "$TMP/old_key" ]; then
+      r="$(login "${node#root@}" "$TMP/old_key")"
+      [ "$r" = denied ] || { warn "$node: old private key answered '$r', expected denied"; BAD=$((BAD + 1)); }
+    fi
+  done
+fi
 [ "$BAD" -eq 0 ] || die "$BAD read-back check(s) failed. previous_public_key stays in Vault; fix and re-run."
 OLDCHECK="old private key refused"; [ -f "$TMP/old_key" ] || OLDCHECK="old key material absent from $AUTH (old private key not tested on a resume)"
-echo "  $NTARGET containers: new key logs in; $OLDCHECK."
+NNODE=0; [ "$NODE_TRUST" -eq 0 ] || NNODE=${#NODES[@]}
+echo "  $NTARGET containers and $NNODE nodes: new key logs in; $OLDCHECK."
 
 step "Clearing previous_public_key from Vault"
 # Re-read, so a field another writer added since the start survives; drop only previous_public_key.
@@ -350,5 +464,5 @@ if [ "$LOCAL" -eq 1 ]; then
 fi
 
 echo
-echo "Rotated kv/iac/lxc-ssh: examined $TOTAL containers on ${#NODES[@]} nodes, rotated $NTARGET, ${#SKIPPED[@]} did not list the old key ($PROBED)."
+echo "Rotated kv/iac/lxc-ssh: examined $TOTAL containers on ${#NODES[@]} nodes, rotated $NTARGET and $NNODE nodes, ${#SKIPPED[@]} did not list the old key ($PROBED)."
 echo "Next: delete other copies of the old private key (a Mac backup, a runner file); they open nothing now."

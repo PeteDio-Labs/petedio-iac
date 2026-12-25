@@ -47,12 +47,12 @@ first (`vault-breakglass` on 247).
 
 ## Check the `lxc-ssh` key rotation (`rotate-lxc-ssh.sh --check`)
 
-- **Precondition:** SSH to both nodes, and `$VAULT_TOKEN`.
+- **Precondition:** SSH to all three nodes, and `$VAULT_TOKEN`.
 - **Command:** `./scripts/rotate-lxc-ssh.sh --check`
 - **Expected:** step 1 only. It reads the key pair, lists running containers and records which
   trust the old key. It changes nothing. The summary names what it examined.
 - **Bad:** a stopped container aborts the check, so start it or expect the failure (`staging-249` is
-  often off). The script reads pve02 and pve03 only, so it never examines `ollama-246`. The real rotation
+  often off). The real rotation
   (`./scripts/rotate-lxc-ssh.sh`) runs only on Pedro's word after a clean check.
 
 ## Dispatch a read-only workflow
