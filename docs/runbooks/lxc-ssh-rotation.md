@@ -34,5 +34,7 @@ parsing and exit codes without the lab, run `./scripts/test-rotate-lxc-ssh.sh`.
 ## What it does not reach
 
 VMs, bare-metal hosts, and any container that trusts the key from a file other than
-`/root/.ssh/authorized_keys`. CI reads the key from Vault at run time, so it needs no change.
+`/root/.ssh/authorized_keys`. The script does not read or edit the Proxmox nodes' own
+`authorized_keys`. `lab-verify.sh` logs in to pve01 with this key, so before you rotate, check
+whether the nodes trust it. CI reads the key from Vault at run time, so it needs no change.
 The script overwrites `~/.ssh/id_ed25519_ansible` without a backup. Delete other copies of the old private key.

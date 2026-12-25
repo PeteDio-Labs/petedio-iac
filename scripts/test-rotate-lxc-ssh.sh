@@ -23,11 +23,15 @@ set +e
 T="$(mktemp -d)"; trap 'rm -rf "$T"' EXIT
 
 echo "NODES covers every Proxmox node in ansible/inventory (PET-1349)"
-# The cluster's nodes are the hosts of these groups. Comment lines do not match either pattern.
+# A node is an inventory host whose name starts with "pve", in any group, block or inline style.
+# A group such as pve_gpu also starts with "pve"; it has no address until a host key follows it.
 node_addresses() {
-  awk '/^    [A-Za-z0-9_-]+:/ { g = $1; sub(/:$/, "", g) }
-       FNR == 1 { g = "" }
-       (g == "proxmox" || g == "pve_new" || g == "pve_gpu") && /^ +ansible_host:/ { print $2 }' "$@" | sort -u
+  awk 'FNR == 1 { d = -1 }
+       /^ *(#|$)/ { next }
+       { match($0, /^ */); n = RLENGTH }
+       d >= 0 && n <= d { d = -1 }
+       /^ *pve[A-Za-z0-9_-]*:/ { d = n }
+       d >= 0 && match($0, /ansible_host: *[0-9.]+/) { v = substr($0, RSTART, RLENGTH); sub(/.*: */, "", v); print v }' "$@" | sort -u
 }
 WANT="$(node_addresses "$HERE"/../ansible/inventory/*.yml | paste -sd' ' -)"
 GOT="$(printf '%s\n' "${NODES[@]#root@}" | sort -u | paste -sd' ' -)"
