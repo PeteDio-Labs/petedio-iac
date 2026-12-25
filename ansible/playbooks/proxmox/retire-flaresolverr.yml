@@ -1,0 +1,135 @@
+---
+# proxmox/retire-flaresolverr.yml — destroy LXC 102 flaresolverr (PET-1373, Pedro 2026-12-25).
+#
+#   scripts/lab-action.sh playbook_check proxmox/retire-flaresolverr.yml   # reads only, no approval
+#   scripts/lab-action.sh playbook_apply proxmox/retire-flaresolverr.yml   # destroys, after Pedro's tap
+#
+# 102 is a community-script container that Terraform never managed, so no plan can destroy it.
+# The play refuses a guest with another name, a guest with a mount point, and a guest with no
+# archive younger than 30 hours. It protects the newest archive before it destroys, so one
+# restore point outlives retention. A second run finds no 102 and changes nothing.
+
+- name: Retire LXC 102 flaresolverr
+  hosts: pve03
+  gather_facts: false
+  vars:
+    retire_vmid: 102
+    retire_name: flaresolverr
+    retire_storage: ollama-backups
+    retire_max_archive_age_h: 30
+
+  tasks:
+    - name: Read every guest in the cluster
+      ansible.builtin.command:
+        argv: [pvesh, get, /cluster/resources, --type, vm, --output-format, json]
+      register: retire_guests
+      changed_when: false
+      check_mode: false  # lab-action: read-only
+
+    - name: Pick out the guest
+      ansible.builtin.set_fact:
+        retire_guest: "{{ retire_guests.stdout | from_json | selectattr('vmid', 'equalto', retire_vmid) | list }}"
+
+    - name: Say that there is nothing to retire
+      ansible.builtin.debug:
+        msg: >-
+          Read {{ retire_guests.stdout | from_json | length }} guests. None has VMID {{ retire_vmid }}.
+      when: retire_guest | length == 0
+
+    - name: Retire the guest
+      when: retire_guest | length == 1
+      block:
+        - name: Refuse a guest that is not the one named
+          ansible.builtin.assert:
+            that:
+              - retire_guest[0].name == retire_name
+              - retire_guest[0].type == 'lxc'
+              - retire_guest[0].node == inventory_hostname
+            fail_msg: >-
+              VMID {{ retire_vmid }} is {{ retire_guest[0].name }} on {{ retire_guest[0].node }}, not
+              {{ retire_name }} on {{ inventory_hostname }}.
+
+        - name: Read the guest config
+          ansible.builtin.command:
+            argv: [pct, config, "{{ retire_vmid }}"]
+          register: retire_config
+          changed_when: false
+          check_mode: false  # lab-action: read-only
+
+        - name: Refuse a guest with a mount point
+          ansible.builtin.assert:
+            that:
+              - retire_config.stdout_lines | select('match', '^mp[0-9]+:') | list | length == 0
+
+        - name: List the guest's archives
+          ansible.builtin.command:
+            argv:
+              - pvesh
+              - get
+              - "/nodes/{{ inventory_hostname }}/storage/{{ retire_storage }}/content"
+              - --vmid
+              - "{{ retire_vmid }}"
+              - --content
+              - backup
+              - --output-format
+              - json
+          register: retire_archives
+          changed_when: false
+          check_mode: false  # lab-action: read-only
+
+        - name: Pick the newest archive
+          ansible.builtin.set_fact:
+            retire_newest: "{{ retire_archives.stdout | from_json | sort(attribute='ctime') | last | default({}) }}"
+
+        - name: Refuse to destroy without a young archive
+          ansible.builtin.assert:
+            that:
+              - retire_newest.volid is defined
+              - (now(utc=true).timestamp() - retire_newest.ctime) < retire_max_archive_age_h * 3600
+            fail_msg: >-
+              Read {{ retire_archives.stdout | from_json | length }} archives of {{ retire_vmid }} on
+              {{ retire_storage }}. None is younger than {{ retire_max_archive_age_h }} hours.
+
+        - name: Protect the newest archive from retention
+          ansible.builtin.command:
+            argv:
+              - pvesh
+              - set
+              - "/nodes/{{ inventory_hostname }}/storage/{{ retire_storage }}/content/{{ retire_newest.volid }}"
+              - --protected
+              - "1"
+          changed_when: true
+
+        - name: Stop the guest
+          ansible.builtin.command:
+            argv: [pct, stop, "{{ retire_vmid }}"]
+          when: retire_guest[0].status == 'running'
+          changed_when: true
+
+        - name: Destroy the guest
+          ansible.builtin.command:
+            argv: [pct, destroy, "{{ retire_vmid }}", --purge]
+          changed_when: true
+
+        - name: Read every guest again
+          ansible.builtin.command:
+            argv: [pvesh, get, /cluster/resources, --type, vm, --output-format, json]
+          register: retire_after
+          changed_when: false
+          when: not ansible_check_mode
+
+        - name: Prove the guest is gone
+          ansible.builtin.assert:
+            that:
+              - retire_after.stdout | from_json | selectattr('vmid', 'equalto', retire_vmid) | list | length == 0
+            success_msg: >-
+              {{ retire_name }} {{ retire_vmid }} is gone. Restore point kept and protected:
+              {{ retire_newest.volid }}.
+          when: not ansible_check_mode
+
+        - name: Say what a real run would do
+          ansible.builtin.debug:
+            msg: >-
+              Would protect {{ retire_newest.volid }}, stop and destroy {{ retire_name }}
+              {{ retire_vmid }}.
+          when: ansible_check_mode

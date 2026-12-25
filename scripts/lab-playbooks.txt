@@ -101,3 +101,7 @@ base/configure-hashicorp-apt.yml
 services/configure-barrier.yml
 # Turns off SSH password logins on the guests, through their nodes, only where key login is proven (PET-1318).
 access/configure-ssh-no-password.yml
+
+# Destroys LXC 102 flaresolverr after its name, mounts and a young archive are checked (PET-1373).
+# Delete this line and the playbook after the run.
+proxmox/retire-flaresolverr.yml
