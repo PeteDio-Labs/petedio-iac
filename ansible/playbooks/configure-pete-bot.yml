@@ -295,6 +295,9 @@
     # name=token pairs for POST /v1/ask, /v1/chat, /v1/batch and /v1/mode (thalamus#11, PET-1080), from kv/services/llm-gateway
     # caller_tokens. Empty leaves the shared ask token as the only bearer.
     llm_gateway_caller_tokens: ""
+    # PET-1080: true leaves LLM_ASK_TOKEN out of the gateway's environment, so only per-caller tokens sign in.
+    # Set it after thalamus_shared_token_requests_total shows no use for a week. The deploy still reads ask_token.
+    llm_gateway_retire_ask_token: false
     # Each service sends its own entry from llm_gateway_caller_tokens, and the shared ask token until it has one.
     # `reflex` is pete-bot and `pulse` is lab-agent. A token may also record under these job names (thalamus#46).
     llm_gateway_reflex_jobs: [desk-review, kuma-triage, codex-review, review-replay, weekly-report]
@@ -489,6 +492,18 @@
           llm_gateway_proposal_tokens must be empty, or one name=token pair with a token of 32 or more
           characters that differs from the ask token. It also needs lab-agent's search token
           (kv/services/lab-agent-search). Seed it with scripts/seed-llm-proposal-token.sh, then deploy again.
+      no_log: true
+
+    - name: Assert every service on this host has its own token before the shared one retires
+      ansible.builtin.assert:
+        that:
+          - llm_gateway_reflex_own_token | length > 0
+          - llm_gateway_pulse_own_token | length > 0
+          - llm_gateway_caller_tokens | trim | split(',') | select('match', '^recall=') | list | length == 1
+        fail_msg: >-
+          llm_gateway_retire_ask_token is true, but llm_gateway_caller_tokens lacks reflex, pulse or recall.
+          Seed them with scripts/seed-llm-caller-tokens.sh, or set llm_gateway_retire_ask_token to false.
+      when: llm_gateway_retire_ask_token | bool
       no_log: true
 
     - name: Assert llm-gateway's caller tokens are well formed, long and distinct
