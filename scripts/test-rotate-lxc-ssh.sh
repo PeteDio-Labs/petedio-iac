@@ -207,7 +207,7 @@ STUB
 
   # A run that died after the Vault write: Vault holds the new pair and the previous public key.
   fake_lab 1; ssh-keygen -q -t ed25519 -N '' -C new -f "$F/other"
-  for f in "$F/nodes/authorized_keys" "$F"/ct/*/authorized_keys; do cat "$F/other.pub" >> "$f"; done
+  for f in "$F/nodes/authorized_keys" "$F"/ct/*/authorized_keys; do [ -e "$f" ] || continue; cat "$F/other.pub" >> "$f"; done
   jq -n --rawfile pub "$F/other.pub" --rawfile priv "$F/other" --rawfile prev "$F/old.pub" \
     '{public_key:($pub|rtrimstr("\n")),private_key:$priv,previous_public_key:($prev|rtrimstr("\n"))}' > "$F/kv.json"
   run; eq "a resume exits 0" 0 $?
