@@ -480,7 +480,8 @@
         that:
           - >-
             (llm_gateway_proposal_tokens | default('') | trim | length == 0) or
-            (llm_gateway_proposal_tokens | trim | regex_search('^[a-z0-9][a-z0-9-]{0,39}=[A-Za-z0-9]{32,}(,[a-z0-9][a-z0-9-]{0,39}=[A-Za-z0-9]{32,})*$')) is not none
+            (llm_gateway_proposal_tokens | trim | regex_search('^[a-z0-9][a-z0-9-]{0,39}=[A-Za-z0-9]{32,}(,[a-z0-9][a-z0-9-]{0,39}=[A-Za-z0-9]{32,})*$'))
+            is not none
           - >-
             (llm_gateway_proposal_tokens | default('') | trim | length == 0) or
             (llm_gateway_ask_token | default('')) not in
