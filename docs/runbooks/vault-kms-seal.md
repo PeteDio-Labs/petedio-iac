@@ -85,6 +85,6 @@ The nightly stop-backup no longer includes 223 (`backup_store_jobs[].exclude`).
 
 ## Roll back
 
-Before step 4, rerun `vault/configure-vault.yml` without the key id and unseal with the Shamir key.
+Before step 4, rerun `vault/configure-vault.yml` without the key id, with `-e vault_allow_shamir=true`, and unseal with the Shamir key.
 After the migration finishes, moving back to Shamir is another migrate run, and it needs KMS
 reachable.

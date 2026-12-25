@@ -11,7 +11,7 @@ across Mac / iPhone / iPad / Windows PC, through the `obsidian-fs-mcs` bucket on
 | Endpoint | `http://192.168.50.245:9000` (S3 API) · `:9001` (console) |
 | Bucket | `obsidian-fs-mcs` — versioned, 5 GiB hard quota |
 | Credential | Vault `kv/services/minio-obsidian` (`access_key`, `secret_key`, `endpoint`, `bucket`) |
-| Reachability | tailnet `tailef7394.ts.net` via the `tailscale-244` subnet router (`192.168.50.0/24`) |
+| Reachability | tailnet `tailef7394.ts.net` via pete-pi-1's subnet route (`192.168.50.0/24`) |
 | Plugin | Obsidian community plugin **Remotely Save** (S3-compatible) |
 | Infra | `environments/homelab/minio-data.tf` · `ansible/playbooks/services/configure-minio-data.yml` |
 
@@ -23,7 +23,7 @@ sync plugin is a plain S3 client and does neither, so a Cloudflare route to `:90
 have to be **ungated and public** — a MinIO S3 API open to the internet, protected by
 nothing but the access key. That is strictly worse than the alternative.
 
-`tailscale-244` already advertises `192.168.50.0/24` into the tailnet, so every device
+pete-pi-1 already advertises `192.168.50.0/24` into the tailnet, so every device
 reaches `192.168.50.245` inside WireGuard with zero public ingress. **Plain HTTP is
 correct here** — the whole path is already encrypted, and the endpoint is unroutable from
 the internet. Do not "fix" this by adding a `cloudflare-routes.tf` entry.
@@ -202,5 +202,5 @@ hand-managed by design, and can never be planned or rebuilt by Terraform. See
 | Works on Mac, fails on phone | Subnet routes not enabled in the iOS Tailscale app |
 | `Access Denied` on the bucket | Using a credential scoped to a different bucket, or the key was rotated and this device wasn't updated |
 | Sees no buckets at all | Expected — the scoped key can only see `obsidian-fs-mcs`. Not a fault. |
-| Endpoint refuses connection but ping works | MinIO not running, or UFW: the role allows `9000`/`9001` from `192.168.50.0/24` only. Tailnet clients pass because the subnet router SNATs them to `192.168.50.244`. |
+| Endpoint refuses connection but ping works | MinIO not running, or UFW: the role allows `9000`/`9001` from `192.168.50.0/24` only. Tailnet clients pass because the subnet router SNATs them to `192.168.50.4`. |
 | Writes start failing, reads fine | Bucket quota reached (5 GiB) — `mc quota info` to confirm |

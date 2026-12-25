@@ -163,7 +163,7 @@ Headline steps and the reasoning behind the order. Write each phase's commands w
    into the N5 and `zpool import -d /dev/disk/by-id` both pools. Set `shared=1` on the bind-mount
    points of 236 and 110, because `pct migrate` refuses unshared local bind mounts, then migrate
    them with `--target-storage local-lvm`. Apply the mesh bridge, rerun `petedio-media-iac`'s
-   `configure-plex-gpu-dns.yml`, and check `/dev/dri/renderD128` and Plex's identity URL from
+   `configure-plex-home-dns.yml`, and check `/dev/dri/renderD128` and Plex's identity URL from
    pi1. Migrate 104, 105, 109, 222, 101 and 102. Retire the NFS split.
    *Rollback before the guests move:* `zpool import` on `pve02` and start the guests.
 3. **Library to HDDs, backups to the NAS.** `zfs send -R` the media pool into `tank/media` with
@@ -179,7 +179,7 @@ Headline steps and the reasoning behind the order. Write each phase's commands w
 6. **Harden `pve03`.** Sensors, a 15-minute battery test, a recorded startup order, a daily local
    vzdump of 223, 231 and 221, a spare USB Ethernet adapter, and a break-glass note
    (`pvecm expected 1`).
-7. **Rename `pve03` to `pve-core`.** Optional. Add a temporary QDevice on pi1, migrate the ten
+7. **Rename `pve03` to `pve-core`.** Optional. Add a temporary QDevice on pi1, migrate its
    guests to `pve-media`, reinstall the laptop, migrate them back in startup order, and repoint
    both states. Skip it to keep the name `pve03`; nothing else depends on it.
 

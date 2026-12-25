@@ -1,6 +1,7 @@
 # Logs and alerts after the AWS flip
 
-This page is the design for `PET-1029` (`CHG-0018`). Nothing here is built. It needs a clean
+This page is the design for `PET-1029` (`CHG-0018`). It was written before any code. Parts exist on `main` since then, such as
+`environments/collector/` and `scripts/seed-collector.ts`, and what is deployed is unchecked. It needs a clean
 review of a trust-boundary change before any code merges, because it adds a service that accepts
 pushes from outside the lab.
 
