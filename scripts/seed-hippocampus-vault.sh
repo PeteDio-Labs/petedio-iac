@@ -68,7 +68,6 @@ if [ "$ACTION" = "add-wake" ]; then
   has_data || die "$SECRET_PATH does not exist. Run create first."
   printf '%s' "$EXISTING" | jq -e '.data.data.token_wake' >/dev/null 2>&1 && die "token_wake already exists. Rotate by hand if needed."
   # An old binary would refuse to start once a deploy renders the caller, so ask the running one first.
-  command -v curl >/dev/null || die "curl not in PATH."
   HEALTH="$(curl -fsS -m 10 "${HIPPOCAMPUS_URL:-http://192.168.50.253:8530}/health")" || die "cannot read the journal's /health, so the running release is unknown."
   printf '%s' "$HEALTH" | jq -e '.wake == true' >/dev/null || die "the running Hippocampus does not know the wake caller. Merge and deploy its release first."
   VERSION="$(printf '%s' "$EXISTING" | jq -r '.data.metadata.version')"
