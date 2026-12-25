@@ -29,7 +29,7 @@ import subprocess
 import sys
 
 NODE_GROUPS = ("proxmox", "pve_new", "pve_gpu")
-GROUPS_RE = re.compile(r"^[a-z0-9_]+(:[a-z0-9_]+)*$")
+GROUPS_RE = re.compile(r"^[a-z0-9_]+\??(:[a-z0-9_]+\??)*$")
 VMID_RE = re.compile(r"-(\d{3,})$")
 
 
@@ -67,10 +67,16 @@ def build(inv: dict, groups: list[str], live: list[dict], key: str) -> tuple[dic
     node_hosts = set(nodes)
     guests = {int(r["vmid"]): r for r in live if "vmid" in r}
     wanted: set[str] = set()
+    required: set[str] = set()
     for g in groups:
+        optional = g.endswith("?")
+        g = g.removesuffix("?")
         if g in NODE_GROUPS:
             die(f"group '{g}' holds nodes, which an SSH certificate reaches directly.")
-        wanted |= members(inv, g)
+        found = members(inv, g)
+        wanted |= found
+        if not optional:
+            required |= found
     if not wanted:
         die(f"groups {':'.join(groups)} hold no host.")
     hosts: dict[str, dict] = {}
@@ -91,6 +97,10 @@ def build(inv: dict, groups: list[str], live: list[dict], key: str) -> tuple[dic
             die(f"'{name}': the cluster lists no guest {vmid}.")
         if row.get("type") != "lxc":
             die(f"'{name}': guest {vmid} is type '{row.get('type')}', and pct exec reaches containers only.")
+        if row.get("status") != "running" and name not in required:
+            # An optional group: say so to the play, which refuses to open a session on it.
+            hosts[name] = {"lab_guest_stopped": True}
+            continue
         if row.get("status") != "running":
             die(f"'{name}': guest {vmid} is {row.get('status')}, not running.")
         node = row.get("node")

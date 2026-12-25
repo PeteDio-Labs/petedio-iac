@@ -1,0 +1,10 @@
+# {{ ansible_managed }}
+[Unit]
+Description=Publish the installed package list every six hours
+
+[Timer]
+OnBootSec=5min
+OnUnitActiveSec=6h
+
+[Install]
+WantedBy=timers.target

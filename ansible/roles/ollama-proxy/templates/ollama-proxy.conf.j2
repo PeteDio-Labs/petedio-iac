@@ -12,6 +12,17 @@ server {
     listen {{ lane.listen }};
     client_max_body_size 32m;
 
+    # The version string needs no token, so a health probe holds no credential (PET-965). This path alone,
+    # and reads only. Every other path wants the bearer.
+    location = /api/version {
+        limit_except GET {
+            deny all;
+        }
+        proxy_pass http://127.0.0.1:{{ lane.upstream }};
+        proxy_set_header Host 127.0.0.1:{{ lane.upstream }};
+        proxy_set_header Authorization "";
+    }
+
     location / {
         if ($ollama_proxy_ok = 0) {
             return 401;

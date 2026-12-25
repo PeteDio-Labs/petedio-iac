@@ -1,0 +1,49 @@
+---
+- name: Read the textfile directory node-exporter scrapes
+  ansible.builtin.stat:
+    path: "{{ pkg_inventory_textfile_dir }}"
+  register: pkg_inventory_dir
+
+# Without node-exporter the file would be written where nothing reads it.
+- name: Require the textfile directory
+  ansible.builtin.assert:
+    that: pkg_inventory_dir.stat.isdir | default(false)
+    fail_msg: "{{ pkg_inventory_textfile_dir }} is missing. Run observability/configure-node-exporter.yml on this host first."
+    quiet: true
+  when: not ansible_check_mode
+
+- name: Install the package list script
+  ansible.builtin.template:
+    src: pkg-inventory-textfile.sh.j2
+    dest: /usr/local/sbin/pkg-inventory-textfile.sh
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: Install the package list units
+  ansible.builtin.template:
+    src: "pkg-inventory-textfile.{{ item }}.j2"
+    dest: "/etc/systemd/system/pkg-inventory-textfile.{{ item }}"
+    owner: root
+    group: root
+    mode: "0644"
+  loop:
+    - service
+    - timer
+
+- name: Enable the package list timer
+  ansible.builtin.systemd_service:
+    name: pkg-inventory-textfile.timer
+    enabled: true
+    state: started
+    daemon_reload: true
+  when: not ansible_check_mode
+
+- name: Write the package list once
+  ansible.builtin.command: /usr/local/sbin/pkg-inventory-textfile.sh
+  register: pkg_inventory_first
+  changed_when: false
+
+- name: Say what was written
+  ansible.builtin.debug:
+    msg: "{{ pkg_inventory_first.stdout | default('check mode: nothing was written') }}"
