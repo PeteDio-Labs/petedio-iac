@@ -3,7 +3,7 @@
 Eight host configurations deploy from a `deploy-<name>.yml` workflow instead of a script that an
 operator runs. Each workflow logs in to Vault through GitHub OIDC, reads only that deploy's
 records, signs a 30-minute SSH certificate for one principal, and connects to one host with it.
-None of these deploys reads the shared `kv/iac/lxc-ssh` key. `deploy-claude-247.sh`, `deploy-pete-bot.sh`, `deploy-media-dash.sh`, `deploy-search.sh` and `ansible-claude-247.yml` still do. The pattern is the `petedio-search` deploy
+None of these deploys reads the shared `kv/iac/lxc-ssh` key. `ansible-claude-247.yml` still does. The pattern is the `petedio-search` deploy
 (`search-cd`, `search-deploy`, PET-526, PET-771).
 
 | Workflow | Playbook | Host | Vault role (OIDC) | SSH principal |
@@ -48,9 +48,9 @@ Do these in order, once.
    ./scripts/apply-vault-config.sh
    ./scripts/vault-verify.sh
    ```
-   The plan adds 6 `vault_ssh_secret_backend_role.host_deploy`, 6 `vault_policy.host_deploy` and
-   6 `vault_jwt_auth_backend_role.host_deploy` (18 to add), and destroys nothing.
-2. **Trust the CA on the five guests, and list the new principal on the nodes.** Dispatch `lab-action.yml` with `action=playbook_apply`
+   The plan adds one `vault_ssh_secret_backend_role.host_deploy`, one `vault_policy.host_deploy` and
+   one `vault_jwt_auth_backend_role.host_deploy` for each deploy not yet applied, and destroys nothing.
+2. **Trust the CA on the guests the play lists, and list the new principal on the nodes.** Dispatch `lab-action.yml` with `action=playbook_apply`
    and `target=access/configure-ssh-ca-deploy-hosts.yml`. The check runs first with no approval. Approve
    the `lab-write` environment on the run page in a browser: the GitHub iOS app doesn't show the
    button. One tap covers the five guests and the three nodes' principals files.
@@ -60,7 +60,7 @@ Do these in order, once.
 
 ## Deploy Uptime Kuma to pete-pi
 
-`deploy-uptime-kuma.yml` is the one deploy that waits for approval. Its job uses the `lab-write` environment, so you approve each run in a browser on the run page. Pete-pi is the fault-study instrument and the Vault unseal watcher, so a person decides when it converges.
+`deploy-uptime-kuma.yml` is the one deploy that waits for approval. Its job uses the `lab-write` environment, so you approve each run in a browser on the run page. Pete-pi is the fault-study instrument so a person decides when it converges.
 
 The Pi is a Raspberry Pi with no node to `pct exec` through. The certificate's principal is `deploy-uptime-kuma`, and the Pi lists it in `/etc/ssh/auth_principals/pedro`, so the job logs in as `pedro` with no stored key. To set that up once, run `scripts/trust-ssh-ca-pete-pi.sh` from the Mac or claude-247. It writes three files on the Pi, never edits `authorized_keys`, and prints the `sshd -T` read-back.
 
@@ -77,10 +77,10 @@ failure. The Vault token is revoked as soon as the certificate is signed.
 
 ## Limits
 
-- The `lab-write` gate covers the trust play only. A deploy workflow has no approval step.
-- The five guest deploys set `StrictHostKeyChecking=no`, as `ansible-claude-247.yml` does. The
+- The `lab-write` gate covers the trust play only. Of the deploy workflows, only `deploy-uptime-kuma.yml` has an approval step.
+- The guest deploys set `StrictHostKeyChecking=no`, as `ansible-claude-247.yml` does. The
   node deploy (`backup-store`) checks the runner's pinned node host keys.
-- Vault seals nightly. A sealed Vault fails the login in the first minute.
+- A sealed Vault fails the login in the first minute.
 - A change to a Vault policy in `deploy-hosts.tf` needs a `vault-config` apply before the
   workflow sees it.
 
@@ -126,7 +126,7 @@ fields from Vault after the revoke has run.
 **Roll out in this order,** because the runner's script needs the node's new words: apply `services/configure-staging-power.yml`, then `services/configure-staging.yml`, then merge the `backup-store` change.
 
 - To force a state, dispatch `staging-power.yml` with `mode` set to `start`, `stop` or `status`.
-- The runner never calls Proxmox directly. It signs a `staging-power` SSH certificate that runs one forced command on pve03, `/usr/local/sbin/staging-power`. That command accepts only `status`, `clock`, `start`, `stop`, `teardown`, `sites`, and `site-on`, `site-off` and `site-reset` with one site name, and only for the guest named `staging-249`. `sites` prints each site's clock marker and whether it shows a build.
+- The runner never calls Proxmox directly. It signs a `staging-power` SSH certificate that runs one forced command on pve03, `/usr/local/sbin/staging-power`. That command accepts only `status`, `clock`, `start`, `stop`, `teardown`, `sites`, and `site-on`, `site-off` and `site-reset` with one site name, plus `start-manual` and `reap`, and only for the guest named `staging-249`. `sites` prints each site's clock marker and whether it shows a build.
 - The `auto` mode reads `kv/services/staging-app`. If the secret is not seeded, the run fails and stops nothing.
 - Each run prints what it examined: files compared, commits read and the decision.
 - To install the node script, apply `access/configure-ssh-ca-deploy-hosts.yml` and then `services/configure-staging-power.yml` through `lab-action.yml`.

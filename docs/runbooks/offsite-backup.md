@@ -71,8 +71,8 @@ Run it after setup and once a month.
 Vault copy, download the newest object with the admin profile and run `vault operator raft snapshot inspect` on
 it. To check a vzdump copy, compare its sha256 with `status/vzdump-<vmid>.json`, then `zstd -t` it.
 
-The vzdump copy is the newest archive by time. Three nightly jobs write each guest, and the last is the 03:15
-snapshot-mode job, so the copy is crash-consistent, like a power cut, not a clean stop. Postgres and MinIO
+The vzdump copy is the newest archive by time. For a pve03 guest, the 07:45 UTC job stops it and `pve01-nightly` at 08:15 UTC takes a
+snapshot-mode copy, so the newest copy is normally crash-consistent, like a power cut, not a clean stop. Postgres and MinIO
 recover from that. The copies of 112 and 119 hold their secrets, which the admin profile can read.
 
 Each vzdump instance allows one upload two hours (`offsite_backup_max_time_s`). The 20-minute stagger spreads the

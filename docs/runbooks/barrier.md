@@ -27,7 +27,7 @@ The merge applies Terraform and creates LXC 225. Run these in order.
 | 2 | Protected apply of `vault-config`: the `deploy-barrier` policy, JWT role and SSH role. | Thread, Pedro taps |
 | 3 | `scripts/seed-barrier.sh seed` | Pedro |
 | 4 | `scripts/deploy-media-dash.sh`, so tracerr accepts caller `barrier` from `.225`. | Pedro or a host session |
-| 5 | Deploy Barrier: `reflex` `deploy.yml` (needs its Barrier job), or `scripts/deploy-barrier.sh -e barrier_binary_src=/absolute/path/to/reflex/dist/barrier`. | CI, or Pedro |
+| 5 | Deploy Barrier: `reflex` `deploy.yml` with the input `barrier: true`, or `scripts/deploy-barrier.sh -e barrier_binary_src=/absolute/path/to/reflex/dist/barrier`. | CI, or Pedro |
 | 6 | Join the tailnet: on `barrier-225`, run `tailscale up --hostname=barrier` and open the login URL it prints. | Pedro |
 | 7 | Deploy Barrier again. The play runs `tailscale serve`. | CI, or Pedro |
 
@@ -66,7 +66,7 @@ Plane uses a copy of lab-agent's key, so the two share its limit of 120 calls a 
 |---|---|
 | Give the agent its key | `vault kv get -field=muse_token kv/services/barrier \| pbcopy` |
 | See the permission list | `scripts/seed-barrier.sh show` |
-| Change one permission | Edit `secrets/barrier-grants.yml`, merge, run `keys.yml` `action=sync`, tap, then deploy Barrier. See "The permission list" below. |
+| Change one permission | Edit `secrets/barrier-grants.yml`, merge, run `keys.yml` `action=sync`, tap, then deploy Barrier. Until the deploy reads the synced list (step 2 below), do not sync: `scripts/seed-barrier.sh grant` is the change that takes effect. See "The permission list" below. |
 | Replace the key | `scripts/seed-barrier.sh rotate`, then deploy. Move the `kv/services/barrier` expiry date in `secrets/register.yml` 90 days on. |
 | Prove the old key is dead | After the deploy, a call with the old key returns 401. |
 | Key age warning | The nightly secrets register run warns 30 days before the recorded date. Barrier itself keeps accepting the key. |
@@ -78,7 +78,7 @@ After the first deploy, record the host in `vault/Hosts/hosts-inventory.md` and 
 
 ## The permission list
 
-`secrets/barrier-grants.yml` is what each agent may do. `keys.yml action=sync` writes it to `kv/services/barrier-grants` after your tap (PET-1282). Barrier reads it at deploy, so deploy after a sync. The plan shows the whole list as a `set-grants` line.
+`secrets/barrier-grants.yml` is what each agent may do. `keys.yml action=sync` writes it to `kv/services/barrier-grants` after your tap (PET-1282). The deploy does not read that path yet: `reflex` `deploy.yml` and `scripts/deploy-barrier.sh` take `grants` from `kv/services/barrier` only, so a synced list has no effect until step 2 below merges. The plan shows the whole list as a `set-grants` line.
 
 Until the first sync writes that path, Barrier uses the `grants` field in `kv/services/barrier`, which `scripts/seed-barrier.sh grant` sets. After the first sync, `grant` refuses, and the `grants` field that `show` prints is not the live list.
 

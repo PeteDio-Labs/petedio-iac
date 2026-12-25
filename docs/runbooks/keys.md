@@ -17,13 +17,13 @@ Each agent that calls a lab service over HTTPS, such as Pedro's Muse (`muse`) or
 
 ## One-time setup
 
-Pedro does these three steps once.
+Pedro does these four steps once.
 
 1. In the Cloudflare dashboard, create a custom API token with one permission: **Account >
    Access: Service Tokens > Edit**. Copy it, then run `scripts/seed-keys-cloudflare.sh` on the Mac.
 2. Apply `vault-config` with `scripts/apply-vault-config.sh`. The gated `vault-config-apply`
    path cannot create the `keys-*` roles, by design.
-3. Dispatch `keys.yml` with `action=list`. A green run with `read 2 agents` proves `keys-list`.
+3. Dispatch `keys.yml` with `action=list`. A green run that names how many agents it read proves `keys-list`.
 4. Add **Account > Access: Service Tokens > Read** to the Terraform Cloudflare token
    (`homelab-tunnel-management`, at `kv/iac/cloudflare`). A route with `agents` reads the
    `agent-*` tokens through a data source. Without that permission, Cloudflare answers with an

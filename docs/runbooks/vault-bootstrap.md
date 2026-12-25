@@ -26,7 +26,8 @@ workspace — see Step 6. Linear: **PET-6** (parent) · **PET-25** (init/unseal)
 
 - The `vault` CLI is installed locally (`vault version`).
 - LXC 223 is up and reachable, and `ansible/playbooks/vault/configure-vault.yml` has run
-  (Vault installed, raft + TLS configured, service running but **sealed**).
+  (Vault installed, raft + TLS configured, service running but **sealed**). The play needs the KMS key id: without it, it refuses unless you
+  pass `-e vault_allow_shamir=true` ([vault-kms-seal.md](vault-kms-seal.md)).
 - Proxmox container features `nesting=1,keyctl=1` are set on the node for VMID 223.
   (The `bpg/proxmox` API token **cannot** set `features{}` — the `root@pam` check —
   so this is done out-of-band by Ansible / `pct set`. See `docs/GOTCHAS.md`.)
@@ -195,7 +196,7 @@ Verify the config landed:
 ```bash
 vault secrets list   # expect a kv-v2 mount at kv/
 vault policy list     # expect the policies the workspace defines (e.g. ansible, terraform-local, …)
-vault auth list       # expect approle/ and the GitHub OIDC (jwt/) method
+vault auth list       # expect approle/ and the GitHub OIDC (jwt-github/) method
 ```
 
 ---
@@ -242,7 +243,7 @@ vault kv put kv/iac/lxc-ssh \
     public_key="<LXC_SSH_PUBLIC_KEY>" \
     private_key=@/tmp/lxc_ssh_key && rm -f /tmp/lxc_ssh_key
 
-# --- Poker app DB ---
+# --- Poker app DB (history: destroyed in PET-366. Skip this block.) ---
 # DATABASE_URL format (sslmode=disable — Postgres on 231 is plain TCP on the LAN):
 #   postgresql://poker:<poker_password>@192.168.50.231:5432/poker?sslmode=disable
 vault kv put kv/poker/db \
@@ -316,8 +317,8 @@ VAULT_TOKEN="$(vault write -field=token auth/approle/login \
     secret_id="<ANSIBLE_SECRET_ID>")"
 export VAULT_TOKEN
 
-# READ should SUCCEED:
-vault kv get kv/poker/db
+# READ should SUCCEED (use any path the `ansible` policy grants):
+vault kv get kv/services/plane >/dev/null && echo read-ok
 
 # WRITE should be DENIED (proves the policy is read-only on this path):
 vault kv put kv/poker/db poker_password="should-be-denied"
