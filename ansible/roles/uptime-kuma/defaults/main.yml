@@ -556,14 +556,14 @@ uptime_kuma_monitors:
     retry_interval: 60
     description: "The lab-write runner is up. DOWN means a tapped apply waits for ever."
 
+  # The service, not the guest: a check on port 22 stayed UP through a stopped Ollama (PET-1088, 2026-12-25).
   - name: ollama-252
-    type: port
-    hostname: "192.168.50.252"
-    port: 22
+    type: http
+    url: "http://192.168.50.252:11434/api/version"
     interval: 60
     max_retries: 5
     retry_interval: 60
-    description: "Guest 252 is up. It does not test Ollama."
+    description: "RTX 3050 Ollama on 252 (:11434). Thalamus lane 3050."
 
   - name: hippocampus-253
     type: http
