@@ -25,9 +25,9 @@ These are estimates from list prices, not a bill. Check Cost Explorer after the 
 | CloudWatch logs, 14 days | under $0.10 |
 | Total | about $1 to $4, against the $25 set for `PET-806` |
 
-The public read is held to 1 request a second and the ingest route to 5. A flood that holds both rates
-for a whole month can cost about $25 to $35, which is over the $25 set for `PET-806`. The account budget
-alarm is the only warning.
+Each route is held to 1 request a second. A flood that holds that rate on both routes for a whole month
+costs about $10, so the total stays under the $25 set for `PET-806`. While a flood lasts, the page and the
+publisher can get `429`, and the publisher drops that batch.
 
 ## What a trace holds
 

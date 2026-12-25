@@ -3,25 +3,17 @@ resource "aws_apigatewayv2_api" "this" {
   protocol_type = "HTTP"
 }
 
-# The throttle is the cost ceiling: a flood cannot pass 5 requests a second.
+# The throttle is the cost guard: 1 request a second on each route, read and ingest. The publisher sends one
+# batch every five minutes, so a normal day is far below it. README.md has the flood estimate.
 resource "aws_apigatewayv2_stage" "default" {
   api_id      = aws_apigatewayv2_api.this.id
   name        = "$default"
   auto_deploy = true
 
   default_route_settings {
-    throttling_rate_limit  = 5
-    throttling_burst_limit = 10
-  }
-
-  # The open read gets less, because anyone can call it.
-  route_settings {
-    route_key              = "GET /traces"
     throttling_rate_limit  = 1
     throttling_burst_limit = 5
   }
-
-  depends_on = [aws_apigatewayv2_route.fn]
 }
 
 locals {
