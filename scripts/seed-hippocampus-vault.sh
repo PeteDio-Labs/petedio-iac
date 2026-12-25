@@ -9,6 +9,10 @@
 #   seed-hippocampus-vault.sh add-search  add token_search (Recall's read-only caller, PET-1159); touches no other field
 #   seed-hippocampus-vault.sh add-callers add token_desk, token_codex and token_qwen_code (the review ledger, CHG-0024); touches no other field
 #
+#   seed-hippocampus-vault.sh add-wake  add token_wake (the host watcher, PET-1371); touches no other field.
+#                                       Deploy the Hippocampus release that knows the `wake` caller FIRST:
+#                                       an older binary refuses to start on a caller it does not know.
+#
 # No value reaches argv, stdout or stderr. Tokens go from openssl to Vault through a pipe, and
 # the script prints field names and the secret version. Then run scripts/deploy-hippocampus.sh.
 # To hand a caller its token: vault kv get -field=token_claude kv/services/hippocampus | pbcopy
@@ -23,9 +27,9 @@ KEYCHAIN_ITEM="${VAULT_TOKEN_KEYCHAIN_ITEM:-vault-root-token}"
 SECRET_PATH="kv/services/hippocampus"
 
 die() { printf 'ERROR: %s\n' "$*" >&2; exit 1; }
-[ $# -eq 1 ] || die "usage: $(basename "$0") create|rotate|add-search|add-callers"
+[ $# -eq 1 ] || die "usage: $(basename "$0") create|rotate|add-search|add-callers|add-wake"
 ACTION="$1"
-case "$ACTION" in create|rotate|add-search|add-callers) ;; *) die "usage: $(basename "$0") create|rotate|add-search|add-callers" ;; esac
+case "$ACTION" in create|rotate|add-search|add-callers|add-wake) ;; *) die "usage: $(basename "$0") create|rotate|add-search|add-callers|add-wake" ;; esac
 
 for t in vault jq openssl; do command -v "$t" >/dev/null || die "$t not in PATH."; done
 if [ -z "${VAULT_TOKEN:-}" ]; then
@@ -60,6 +64,21 @@ if [ "$ACTION" = "add-search" ]; then
   echo "Next: scripts/deploy-hippocampus.sh (installs the caller on 253), then scripts/deploy-search.sh (hands Recall the same token)."
   exit 0
 fi
+if [ "$ACTION" = "add-wake" ]; then
+  has_data || die "$SECRET_PATH does not exist. Run create first."
+  printf '%s' "$EXISTING" | jq -e '.data.data.token_wake' >/dev/null 2>&1 && die "token_wake already exists. Rotate by hand if needed."
+  # An old binary would refuse to start once a deploy renders the caller, so ask the running one first.
+  HEALTH="$(curl -fsS -m 10 "${HIPPOCAMPUS_URL:-http://192.168.50.253:8530}/health")" || die "cannot read the journal's /health, so the running release is unknown."
+  printf '%s' "$HEALTH" | jq -e '.wake == true' >/dev/null || die "the running Hippocampus does not know the wake caller. Merge and deploy its release first."
+  VERSION="$(printf '%s' "$EXISTING" | jq -r '.data.metadata.version')"
+  T7="$(openssl rand -hex 32 | tr -d '\n')"; export T7
+  RESULT="$(jq -n '{token_wake: env.T7}' | vault kv patch -format=json "-cas=$VERSION" "$SECRET_PATH" -)"
+  unset T7
+  echo "version: $(printf '%s' "$RESULT" | jq -r '.data.version')"
+  vault kv get -format=json "$SECRET_PATH" | jq -r '.data.data | to_entries[] | "  \(.key): \(.value|length) characters"'
+  echo "Next: scripts/deploy-hippocampus.sh (installs the caller on 253), then petedio-workspace scripts/host-pickup/install-wake-token.ts on the host."
+  exit 0
+fi
 if [ "$ACTION" = "add-callers" ]; then
   has_data || die "$SECRET_PATH does not exist. Run create first."
   # All three or none: a partial set would leave one reviewer writing under another's name.
@@ -91,7 +110,7 @@ T1="$(openssl rand -hex 32 | tr -d '\n')"
 T2="$(openssl rand -hex 32 | tr -d '\n')"
 # jq reads the values from its environment, never from argv, where ps would show them.
 export T1 T2
-# Rotate patches, so the optional callers (search, desk, codex, qwen-code, muse) stay in the secret.
+# Rotate patches, so the optional callers (search, desk, codex, qwen-code, muse, wake) stay in the secret.
 if [ "$ACTION" = "rotate" ]; then VERB="patch"; else VERB="put"; fi
 RESULT="$(jq -n '{token_claude: env.T1, token_tidy: env.T2}' | vault kv "$VERB" -format=json "$CAS" "$SECRET_PATH" -)"
 unset T1 T2
