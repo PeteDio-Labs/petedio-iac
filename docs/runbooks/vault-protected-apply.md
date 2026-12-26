@@ -15,6 +15,9 @@ was a Mac run of `scripts/apply-vault-config.sh` with the root token.
 The protected apply plans the whole root. It applies first-gate changes too when they wait in
 the same plan.
 
+One refused change stops the whole plan. Merge a change that needs the Mac when the Mac is ready
+to apply it, so it does not hold up the cloud apply.
+
 ## Run it
 
 1. Merge the pull request. It needs a clean high review, because `vault-config/**` is tier 2.
@@ -47,13 +50,20 @@ The second gate fails closed. What it does not read, it refuses, and a refusal i
 | A role attribute the guard does not read, when it is set | A provider release that adds one must not pass unjudged |
 | A role that gains a policy which grants more than reads of `kv/` secrets and plain reads, or one this root does not declare | The policy's grants would reach a new caller unjudged |
 | A JWT role without `ref` main and a workflow file on main, or a `sub` of main | A repository alone, a `pull_request` sub or an environment sub lets any branch sign in |
-| A JWT role update that moves `repository`, `ref`, `workflow_ref` or `sub`, drops a claim, or widens its event or environment | An update narrows, and never changes who signs in |
+| A JWT role update that moves `repository`, `ref`, `workflow_ref` or `sub`, drops a claim, or widens its event or environment. Adding a claim, or dropping one value from a list, passes | An update narrows, and never changes who signs in |
+| A new policy without `allow_overwrite = false` | The provider would overwrite a policy of the same name |
 | A JWT or AppRole role with no `token_ttl` or `token_max_ttl`, or an update that raises one | The mount's default would decide the token's life |
 | An AppRole role with no secret id, a fixed role id, a public or new address, or an update that unsets or raises `secret_id_ttl` or `secret_id_num_uses` | A role id alone must not sign in, and a secret id stays bounded |
 | An update that drops a setting the guard does not read, such as `bound_subject` or `disallowed_policies` | It may be what narrows the role |
 | A token role that gains an allowed policy, drops or raises its explicit cap, or raises its period | Whoever may mint from it would get the policy, or a longer token |
 | An audit device that is not `file` or `syslog`, or that sets `log_raw`, `hmac_accessor` or a prefix | A raw device logs every token in clear |
 | A file audit device outside `/opt/vault/logs/`, or with a mode other than `0600` | The log holds every request |
+
+An SSH role may leave `algorithm_signer`, `allowed_domains_template` and `not_before_duration` out.
+The guard accepts each as unknown only when the code does not set it.
+
+A policy that uses a `PROTECTED_GRANTS` row may be held only by the roles `GRANT_HOLDERS` lists for it.
+A token keeps its policy until it expires, up to 24 hours after a role drops the policy.
 
 A new grant outside `kv/` needs a row in `PROTECTED_GRANTS` in `scripts/vault-config-guard.py`,
 in the same pull request, where a reviewer reads it.

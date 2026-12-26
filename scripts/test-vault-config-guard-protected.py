@@ -576,5 +576,91 @@ check("a claim map with another source claim is refused", no([jwt(claim_mappings
 check("a claim map that renames a target key is refused", no([jwt(claim_mappings=dict(RM, sha="policy")), held("terraform")]))
 check("an update that drops the run claim map is refused", no([jwt(before=dict(JWT, claim_mappings=RM)), held("terraform")]))
 
+# Signing grants for roles that are not deploy-* (PET-1357). lab-action-read's lab-runner grant has no row.
+SIGN = lambda r: ("ssh-client-signer/sign/" + r, ["update"])
+check("search-cd may keep signing search-deploy", ok(pol("search-cd", P((K + "data/services/search", ["read"]), SIGN("search-deploy")))))
+check("lab-window may sign lab-runner and lab-patch", ok(pol("lab-window", P(SIGN("lab-runner"), SIGN("lab-patch")))))
+check("lab-window may drop lab-runner and keep lab-patch", ok(pol("lab-window", P(SIGN("lab-patch")))))
+check("lab-action-read may sign lab-read", ok(pol("lab-action-read", P(SIGN("lab-read")))))
+for who, role in (("search-cd", "lab-runner"), ("search-cd", "pedro"), ("lab-window", "search-deploy"), ("lab-action-read", "lab-patch"),
+                  ("lab-action-read", "lab-runner"), ("ci-cache", "lab-read")):
+    check("%s may not sign %s" % (who, role), no(pol(who, P(SIGN(role)))))
+for who, role in (("search-cd", "search-deploy"), ("lab-action-read", "lab-read")):
+    check("a new role may not attach %s with its signing grant" % who, no([jwt(before=None), held("terraform", P(SIGN(role)))]))
+
+for who, role in (("search-cd", "search-deploy"), ("lab-action-read", "lab-read")):
+    for extra in ((K + "data/iac/minio", ["update"]), ("ssh-client-signer/sign/deploy-plane", ["update"])):
+        check("%s keeps its signing grant and may not add %s" % (who, extra[0]), no(pol(who, P(SIGN(role), extra))))
+check("lab-action-read keeps its plain reads beside the signing grant",
+      ok(pol("lab-action-read", P(SIGN("lab-read"), ("sys/policies/acl", ["list"]), ("auth/jwt-github/role", ["list"])))))
+
+# A policy with a grant row is judged with the roles that hold it (PET-1357).
+def holds(kind, role, policy, actions=("no-op",)):
+    typ = {"jwt": "vault_jwt_auth_backend_role", "approle": "vault_approle_auth_backend_role",
+           "token": "vault_token_auth_backend_role"}[kind]
+    doc = {"role_name": role, ("allowed_policies" if kind == "token" else "token_policies"): [policy]}
+    return rc(typ + ".h_" + role.replace("-", "_"), typ, list(actions), None if "delete" in actions else doc, doc)
+
+
+RAFT = ("sys/storage/raft/snapshot", ["read"])
+for who, row, kind, role in (("search-cd", SIGN("search-deploy"), "jwt", "search-cd"), ("lab-window", SIGN("lab-patch"), "jwt", "lab-window-dispatch"),
+                             ("lab-action-read", SIGN("lab-read"), "jwt", "lab-action-read"), ("vault-snapshot", RAFT, "approle", "vault-snapshot")):
+    check("%s keeps its row beside its own role" % who, ok([pol(who, P(row)), holds(kind, role, who)]))
+    for other in ("jwt", "approle", "token"):
+        check("%s may not use its row while another %s role holds it" % (who, other), no([pol(who, P(row)), holds(other, "other", who)]))
+check("a holder that the plan deletes still counts", no([pol("search-cd", P(SIGN("search-deploy"))), holds("jwt", "other", "search-cd", ("delete",))]))
+dropping = rc("vault_jwt_auth_backend_role.h_other", "vault_jwt_auth_backend_role", ["update"],
+              dict(JWT, role_name="other", token_policies=["ci-read"]), dict(JWT, role_name="other", token_policies=["ci-read", "search-cd"]))
+check("a holder that drops the policy in the same plan still counts",
+      "GRANT_HOLDERS" in run([pol("search-cd", P(SIGN("search-deploy"))), dropping])[1])
+for who in ("deploy-medulla", "deploy-hippocampus"):
+    check("%s may not use its row while another role holds it" % who,
+          no([pol(who, P(SIGN(who))), holds("jwt", "other", who)]))
+    check("%s keeps its row beside its own role" % who, ok([pol(who, P(SIGN(who))), holds("jwt", who, who)]))
+check("a policy that uses no row may be held by another role",
+      ok([pol("search-cd", P((K + "data/services/search", ["read"]))), holds("jwt", "other", "search-cd")]))
+
+# An update that only narrows who signs in (PET-1357).
+C = dict(JWT["bound_claims"])
+LOOSE = {k: v for k, v in C.items() if k != "workflow_ref"}
+SUBS = "repo:PeteDio-Labs/a:ref:refs/heads/main,repo:PeteDio-Labs/b:ref:refs/heads/main"
+ONE = "repo:PeteDio-Labs/a:ref:refs/heads/main"
+check("an update that adds a workflow_ref claim passes", ok([jwt(before=dict(JWT, bound_claims=LOOSE)), held("terraform")]))
+check("an update that adds a workflow_ref on a branch is refused",
+      no([jwt(before=dict(JWT, bound_claims=LOOSE), bound_claims=dict(C, workflow_ref=C["workflow_ref"].replace("heads/main", "heads/x"))), held("terraform")]))
+check("an update that drops one sub of two passes",
+      ok([jwt(before=dict(JWT, bound_claims=dict(C, sub=SUBS)), bound_claims=dict(C, sub=ONE)), held("terraform")]))
+check("an update that adds a second sub is refused",
+      no([jwt(before=dict(JWT, bound_claims=dict(C, sub=ONE)), bound_claims=dict(C, sub=SUBS)), held("terraform")]))
+check("an update that swaps a sub is refused",
+      no([jwt(before=dict(JWT, bound_claims=dict(C, sub=ONE)), bound_claims=dict(C, sub=ONE.replace("/a:", "/b:"))), held("terraform")]))
+check("an update that empties a sub is refused",
+      no([jwt(before=dict(JWT, bound_claims=dict(C, sub=SUBS)), bound_claims=dict(C, sub="")), held("terraform")]))
+check("an update that removes a claim is still refused", no([jwt(bound_claims=LOOSE), held("terraform")]))
+
+# SSH role fields the provider fills in when the code leaves them out (PET-1357).
+def made(expressions, unknown):
+    """Create a deploy SSH role whose configuration sets `expressions`."""
+    global CONF
+    keep = CONF
+    if expressions is not None:
+        CONF = dict(keep, root_module={"resources": keep["root_module"]["resources"] + [
+            {"address": "vault_ssh_secret_backend_role.d", "mode": "managed", "type": "vault_ssh_secret_backend_role",
+             "provider_config_key": "vault", "expressions": expressions}]})
+    try:
+        after = {k: v for k, v in SSH.items() if k not in unknown}
+        code, out = run([rc("vault_ssh_secret_backend_role.d", "vault_ssh_secret_backend_role", ["create"], after, None, {k: True for k in unknown})])
+        return code == 0 and "REFUSED" not in out
+    finally:
+        CONF = keep
+
+
+ALL = list(g.SSH_COMPUTED)
+check("a new SSH role that leaves the computed fields out passes", made({"name": {}}, ALL))
+for attr in ALL:
+    check("a new SSH role whose code sets %s, unknown until apply, is refused" % attr, not made({"name": {}, attr: {}}, ALL))
+check("computed fields are not excused when the plan holds no configuration for the role", not made(None, ALL))
+check("another unknown field is still refused beside them", not made({"name": {}}, ALL + ["allowed_extensions"]))
+
 print("protected guard tests: ran %d checks, %d failed" % (ran, len(failures)))
-sys.exit(1 if failures or ran < 319 else 0)
+sys.exit(1 if failures or ran < 340 else 0)
