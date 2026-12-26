@@ -15,7 +15,7 @@
 #   2. this script, naming each caller (for example reflex pulse).
 #   3. a deploy of pete-bot: the gateway then reads LLM_CALLER_TOKENS and still accepts ask_token.
 #   4. each caller's deploy reads its own entry from caller_tokens and stops using ask_token.
-#   5. when every caller has moved, remove ask_token from the deploy to retire the shared bearer.
+#   5. when every caller has moved, set llm_gateway_retire_ask_token: true in configure-pete-bot.yml.
 #
 # Usage:
 #   ./scripts/seed-llm-caller-tokens.sh reflex pulse            # add those callers
