@@ -26,7 +26,8 @@ workspace — see Step 6. Linear: **PET-6** (parent) · **PET-25** (init/unseal)
 
 - The `vault` CLI is installed locally (`vault version`).
 - LXC 223 is up and reachable, and `ansible/playbooks/vault/configure-vault.yml` has run
-  (Vault installed, raft + TLS configured, service running but **sealed**).
+  (Vault installed, raft + TLS configured, service running but **sealed**). The play needs the KMS key id: without it, it refuses unless you
+  pass `-e vault_allow_shamir=true` ([vault-kms-seal.md](vault-kms-seal.md)).
 - Proxmox container features `nesting=1,keyctl=1` are set on the node for VMID 223.
   (The `bpg/proxmox` API token **cannot** set `features{}` — the `root@pam` check —
   so this is done out-of-band by Ansible / `pct set`. See `docs/GOTCHAS.md`.)
@@ -118,11 +119,9 @@ After the third share, verify:
 vault status   # expect: Sealed   false
 ```
 
-> [!WARNING]
-> **An LXC reboot RE-SEALS Vault.** There is no auto-unseal in the homelab — after any
-> restart of LXC 223 (or the Vault service), Vault comes back **sealed** and every
-> consumer read fails until a human repeats this 3-share unseal. See *Reseal after
-> reboot* at the bottom. (Auto-unseal via cloud KMS is deferred to AWS — PET-29.)
+> [!NOTE]
+> Vault unseals itself through AWS KMS after a reboot (`PET-946`). See
+> [vault-kms-seal.md](vault-kms-seal.md).
 
 ---
 
@@ -195,7 +194,7 @@ Verify the config landed:
 ```bash
 vault secrets list   # expect a kv-v2 mount at kv/
 vault policy list     # expect the policies the workspace defines (e.g. ansible, terraform-local, …)
-vault auth list       # expect approle/ and the GitHub OIDC (jwt/) method
+vault auth list       # expect approle/ and the GitHub OIDC (jwt-github/) method
 ```
 
 ---
@@ -242,7 +241,7 @@ vault kv put kv/iac/lxc-ssh \
     public_key="<LXC_SSH_PUBLIC_KEY>" \
     private_key=@/tmp/lxc_ssh_key && rm -f /tmp/lxc_ssh_key
 
-# --- Poker app DB ---
+# --- Poker app DB (history: destroyed in PET-366. Skip this block.) ---
 # DATABASE_URL format (sslmode=disable — Postgres on 231 is plain TCP on the LAN):
 #   postgresql://poker:<poker_password>@192.168.50.231:5432/poker?sslmode=disable
 vault kv put kv/poker/db \
@@ -299,7 +298,7 @@ vault write -f auth/approle/role/terraform-local/secret-id
 > [!NOTE]
 > `secret_id`s are rotatable: re-run `write -f .../secret-id` to mint a new one and
 > revoke the old. CI does **not** use these AppRole files — it will authenticate via the
-> **GitHub OIDC** (`jwt/`) role once that cutover happens (deferred — see below).
+> **GitHub OIDC** (`jwt-github/`) role once that cutover happens (deferred — see below).
 
 ---
 
@@ -316,13 +315,11 @@ VAULT_TOKEN="$(vault write -field=token auth/approle/login \
     secret_id="<ANSIBLE_SECRET_ID>")"
 export VAULT_TOKEN
 
-# READ should SUCCEED:
-vault kv get kv/poker/db
+# READ should SUCCEED (use any path the `ansible` policy grants):
+vault kv get kv/services/plane >/dev/null && echo read-ok
 
-# WRITE should be DENIED (proves the policy is read-only on this path):
-vault kv put kv/poker/db poker_password="should-be-denied"
-#  → expect: "permission denied" (403). If this SUCCEEDS, the policy is too broad —
-#    fix it in the vault-config workspace (Step 6) before going live.
+# WRITE should not be granted: expect `read` and no `create` or `update`.
+vault token capabilities kv/data/services/plane
 ```
 
 When done, drop the scoped token from your shell (`unset VAULT_TOKEN`) so you don't
@@ -330,27 +327,16 @@ keep operating as the consumer.
 
 ---
 
-## Reseal after reboot
+## After a reboot
 
-Vault is **not** auto-unsealed in the homelab. After **any** reboot of LXC 223 or
-restart of the Vault service, Vault comes back **sealed** and all consumer reads fail
-until a human repeats the unseal:
-
-```bash
-export VAULT_ADDR="https://192.168.50.223:8200"
-export VAULT_CACERT="$(git rev-parse --show-toplevel)/environments/homelab/vault-ca.crt"
-vault operator unseal   # ×3, distinct shares from the password manager
-vault status            # expect Sealed=false
-```
-
-You do **not** re-init and you do **not** re-seed — storage (raft) and secrets persist
-across reboots. Only the unseal is needed.
+Vault unseals itself through AWS KMS, so you repeat nothing. If it stays sealed, check AWS and the
+internet ([vault-kms-seal.md](vault-kms-seal.md)).
 
 ---
 
 ## What's deferred
 
-- **CI OIDC cutover** — moving CI off any static creds onto the GitHub OIDC (`jwt/`)
+- **CI OIDC cutover** — moving CI off any static creds onto the GitHub OIDC (`jwt-github/`)
   Vault role created in Step 6, so the runner gets short-lived tokens with no stored
   secret_id.
 - **Proxmox API token rotation** — rotating the seeded `kv/iac/proxmox` token and

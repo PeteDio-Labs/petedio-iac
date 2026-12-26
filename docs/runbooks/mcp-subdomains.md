@@ -4,6 +4,9 @@ The apex `pdlab.dev` serves the portfolio from CloudFront after PET-816, so the 
 MCP connectors leave it. This runbook switches them without a gap for Plane and with a short one
 for the lab connector. Pedro runs steps 2 to 4.
 
+> **Status: done (`PET-824`).** The old path routes are gone: `https://pdlab.dev/mcp/lab` answered
+> 404 on 2026-12-25. claude.ai reaches both servers through the portal at `https://mcp.pdlab.dev/mcp`.
+
 | Connector | Old URL | New URL |
 |---|---|---|
 | Plane | `https://pdlab.dev/mcp/plane` | `https://mcp-plane.pdlab.dev/mcp` |

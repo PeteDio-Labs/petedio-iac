@@ -86,7 +86,7 @@ time, and `vault-config-guard-check` runs them on every pull request.
 - Create an SSH role that is not `deploy-<name>` signing only for itself, or grant signing on any other role.
 
 `scripts/vault-config-guard.py` enforces the list, and the `vault-config-apply` Vault policy grants writes only to `deploy-*` policies and
-roles, plus `plane-ci` and `secrets-register`. Everything else is default deny. `python3 scripts/test-vault-config-guard.py` runs the guard's tests.
+roles, plus `plane-ci`, `secrets-register` and the `pete-bot-cd` policy. Everything else is default deny. `python3 scripts/test-vault-config-guard.py` runs the guard's tests.
 
 ## First use
 

@@ -28,7 +28,7 @@
   hosts: pve02
   gather_facts: false
   vars:
-    restore_test_source_vmid: 102        # flaresolverr: small, no mount points. 109 (prowlarr) has two and is refused.
+    restore_test_source_vmid: 101        # seerr: no mount points. 109 (prowlarr) has two and is refused.
     restore_test_scratch_vmid: 9990
     restore_test_target_storage: local-lvm
     restore_test_dump_dir: /mnt/ollama-backups/dump
@@ -127,14 +127,16 @@
 
     # The compressed archive size does not bound the restore. The guest's rootfs size, which
     # the stored config names, does: the restore allocates that volume on the target storage.
-    # A size the play cannot read as K, M, G or T fails the play.
+    # A size with no suffix is in bytes. A size the play cannot read fails the play.
     - name: Read the rootfs size the restore will allocate
       ansible.builtin.set_fact:
         restore_test_rootfs_kib: >-
           {%- set m = restore_test_conf.stdout_lines | select('match', '^rootfs:') | first
-              | regex_findall('size=([0-9]+)([KMGT])') -%}
+              | regex_findall('size=([0-9]+)([KMGT]?)(?=,|$)') -%}
           {%- set unit = {'K': 1, 'M': 1024, 'G': 1048576, 'T': 1073741824} -%}
-          {{ (m[0][0] | int * unit[m[0][1]]) if m | length == 1 else 0 }}
+          {%- if m | length != 1 -%}0
+          {%- elif m[0][1] == '' -%}{{ (m[0][0] | int) // 1024 }}
+          {%- else -%}{{ m[0][0] | int * unit[m[0][1]] }}{%- endif -%}
 
     - name: Require free space for the expanded filesystem plus headroom
       ansible.builtin.assert:

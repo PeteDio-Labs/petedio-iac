@@ -88,7 +88,6 @@ locals {
   #   221 minio      the Terraform S3 STATE BACKEND. TF cannot create the host
   #                  that stores TF state — see minio-state-backend.tf. Config-as-
   #                  code only, via services/configure-minio.yml.
-  #   102 flaresolverr  pve02. Community-script container, never captured.
   #   112 cloud-flare-main  pve02. The cloudflared tunnel connector.
   #
   # The seven MEDIA LXCs (100/101/103/104/105/109/110) are deliberately NOT here:
@@ -98,7 +97,6 @@ locals {
   # instead. This pool is cluster-wide, so cross-state membership is fine.
   pool_unmanaged_members = var.manage_resource_pool ? {
     minio            = 221
-    flaresolverr     = 102
     cloud_flare_main = 112
   } : {}
 }
