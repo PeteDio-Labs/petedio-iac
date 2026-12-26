@@ -16,7 +16,6 @@
 #          A person runs them with a lab-write tap: playbook_apply base/patch-guests.yml with args batch=rest.
 #          A guest that runs and is on no line here fails every batch before it patches, so add each new guest.
 apps     101  seerr
-apps     102  flaresolverr
 apps     104  sonarr
 apps     105  radarr
 apps     109  prowlarr

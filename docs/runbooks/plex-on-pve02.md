@@ -1,6 +1,6 @@
 # Plex on pve02 with Quick Sync (PET-311)
 
-> **Status: historical (2026-08-31).** 103 and the VXLAN died with pve01 on 2026-09-03; 112 moved to pve03 (PET-334). Do not run `pct migrate 112 pve01`, or `pct set 112 -net0 …bridge=vmbr1` on `.10` — that is pve03, where `vmbr1` does not exist, and it strands the Cloudflare tunnel. `-e plex_primary=plex` cannot work. plex-gpu 236 holds one NIC, `192.168.86.236` on `vmbr2`, and no `.50` address (PET-504); see `vault/Systems/plex-on-the-mesh.md`.
+> **Status: historical (2026-08-31).** 103 and the VXLAN died with pve01 on 2026-09-03; 112 moved to pve03 (PET-334). Do not run `pct migrate 112 pve01`, or `pct set 112 -net0 …bridge=vmbr1` on `.10` — that is pve03, where `vmbr1` does not exist, and it strands the Cloudflare tunnel. `-e plex_primary=plex` cannot work. `plex-home` (236, then `plex-gpu`) holds one NIC, `192.168.86.253` on `vmbr2`, and no `.50` address (PET-504); see `vault/Systems/plex-on-the-mesh.md`.
 
 **There is no Plex failover.** `plex` (103) died with `pve01` on 2026-09-03 and was not rebuilt. Two separate
 servers run: `plex-gpu` 236 on pve02 is the home server, and `plex-remote` 244 on pve03 serves remote users

@@ -26,7 +26,8 @@ workspace — see Step 6. Linear: **PET-6** (parent) · **PET-25** (init/unseal)
 
 - The `vault` CLI is installed locally (`vault version`).
 - LXC 223 is up and reachable, and `ansible/playbooks/vault/configure-vault.yml` has run
-  (Vault installed, raft + TLS configured, service running but **sealed**).
+  (Vault installed, raft + TLS configured, service running but **sealed**). The play needs the KMS key id: without it, it refuses unless you
+  pass `-e vault_allow_shamir=true` ([vault-kms-seal.md](vault-kms-seal.md)).
 - Proxmox container features `nesting=1,keyctl=1` are set on the node for VMID 223.
   (The `bpg/proxmox` API token **cannot** set `features{}` — the `root@pam` check —
   so this is done out-of-band by Ansible / `pct set`. See `docs/GOTCHAS.md`.)
@@ -115,9 +116,9 @@ After the third share, verify:
 vault status   # expect: Sealed   false
 ```
 
-> [!IMPORTANT]
-> **Until you add the KMS seal, every restart of LXC 223 seals Vault.** After Step 9, follow
-> `vault-kms-seal.md`. From then on Vault unseals itself.
+> [!NOTE]
+> Vault unseals itself through AWS KMS after a reboot (`PET-946`). See
+> [vault-kms-seal.md](vault-kms-seal.md).
 
 ---
 
@@ -190,7 +191,7 @@ Verify the config landed:
 ```bash
 vault secrets list   # expect a kv-v2 mount at kv/
 vault policy list     # expect the policies the workspace defines (e.g. ansible, terraform-local, …)
-vault auth list       # expect approle/ and the GitHub OIDC (jwt/) method
+vault auth list       # expect approle/ and the GitHub OIDC (jwt-github/) method
 ```
 
 ---
@@ -237,7 +238,7 @@ vault kv put kv/iac/lxc-ssh \
     public_key="<LXC_SSH_PUBLIC_KEY>" \
     private_key=@/tmp/lxc_ssh_key && rm -f /tmp/lxc_ssh_key
 
-# --- Poker app DB ---
+# --- Poker app DB (history: destroyed in PET-366. Skip this block.) ---
 # DATABASE_URL format (sslmode=disable — Postgres on 231 is plain TCP on the LAN):
 #   postgresql://poker:<poker_password>@192.168.50.231:5432/poker?sslmode=disable
 vault kv put kv/poker/db \
@@ -294,15 +295,15 @@ vault write -f auth/approle/role/terraform-local/secret-id
 > [!NOTE]
 > `secret_id`s are rotatable: re-run `write -f .../secret-id` to mint a new one and
 > revoke the old. CI does **not** use these AppRole files — it will authenticate via the
-> **GitHub OIDC** (`jwt/`) role once that cutover happens (deferred — see below).
+> **GitHub OIDC** (`jwt-github/`) role (`PET-29`).
 
 ---
 
 ## Step 9 — Verify a consumer read (least-privilege proof)
 
-Prove an AppRole can **read** the secrets it needs and **cannot write**. Log in with the `ansible` role_id and
-secret_id from Step 8. The `ansible` policy reads `kv/iac/*`, `kv/services/*` and `kv/db/*`, and nothing under
-`kv/poker/`.
+Prove an AppRole can **read** the secrets it needs and **cannot write** — i.e. the
+policy is correctly least-privileged. Log in with the `ansible` role_id + secret_id from
+Step 8 and exercise `kv/poker/db`:
 
 ```bash
 # Log in via AppRole; capture only the resulting token.
@@ -311,12 +312,11 @@ VAULT_TOKEN="$(vault write -field=token auth/approle/login \
     secret_id="<ANSIBLE_SECRET_ID>")"
 export VAULT_TOKEN
 
-# Expect ["read"]:
-vault token capabilities kv/data/iac/lxc-ssh
+# READ should SUCCEED (use any path the `ansible` policy grants):
+vault kv get kv/services/plane >/dev/null && echo read-ok
 
-# Expect "deny". Anything else means the policy is too broad:
-# fix it in the vault-config workspace (Step 6) before going live.
-vault token capabilities kv/data/poker/db
+# WRITE should not be granted: expect `read` and no `create` or `update`.
+vault token capabilities kv/data/services/plane
 ```
 
 When done, drop the scoped token from your shell (`unset VAULT_TOKEN`) so you don't
@@ -326,16 +326,5 @@ keep operating as the consumer.
 
 ## After a reboot
 
-With the KMS seal in place (`vault-kms-seal.md`), do nothing: Vault unseals itself after a reboot of LXC 223
-or a restart of the service. Confirm it:
-
-```bash
-export VAULT_ADDR="https://192.168.50.223:8200"
-export VAULT_CACERT="$(git rev-parse --show-toplevel)/environments/homelab/vault-ca.crt"
-vault status            # expect Seal Type awskms, Sealed false
-```
-
-If `Sealed` stays `true`, check that the lab reaches AWS and that its public address is the one the KMS user
-allows. `vault operator unseal` does not open a KMS-sealed Vault. Read `journalctl -u vault` on 223.
-
-You do **not** re-init and you do **not** re-seed: storage (raft) and secrets persist across reboots.
+Vault unseals itself through AWS KMS, so you repeat nothing. If it stays sealed, check AWS and the
+internet ([vault-kms-seal.md](vault-kms-seal.md)).

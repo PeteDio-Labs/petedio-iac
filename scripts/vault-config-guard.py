@@ -97,6 +97,7 @@ CD_POLICIES = {
         "kv/data/services/llm-gateway-coder", "kv/data/services/llm-gateway-mcp-lab",
         "kv/data/services/claude-workspace-mirror", "kv/data/services/synapse-bot",
         "ssh-client-signer/sign/deploy-pete-bot",
+        "kv/data/services/trace-ingest",
     },
 }
 # The one internal key each policy may read. A policy not listed reads none. A new consumer is a
@@ -118,9 +119,9 @@ KV_READS = {
     "deploy-hippocampus": {"services/hippocampus"},
     "deploy-mcp-portal-sync": {"services/mcp-portal-sync"},
     "deploy-mcp-portal-sync-reflex": {"services/mcp-portal-sync"},
-    "deploy-aws-plan": {"services/aws-ci/dashboard-plan", "services/aws-ci/portfolio-plan", "services/aws-ci/authentik-plan", "services/aws-ci/collector-plan"},
+    "deploy-aws-plan": {"services/aws-ci/dashboard-plan", "services/aws-ci/portfolio-plan", "services/aws-ci/authentik-plan", "services/aws-ci/collector-plan", "services/aws-ci/trace-plan"},
     "deploy-offsite-watchdog": {"services/aws-watchdog", "services/aws-ci/offsite-watchdog-apply"},
-    "deploy-aws-apply": {"services/aws-ci/dashboard-apply", "services/aws-ci/portfolio-apply", "services/aws-ci/authentik-apply", "services/aws-ci/collector-apply"},
+    "deploy-aws-apply": {"services/aws-ci/dashboard-apply", "services/aws-ci/portfolio-apply", "services/aws-ci/authentik-apply", "services/aws-ci/collector-apply", "services/aws-ci/trace-apply"},
     "deploy-barrier": {"services/barrier", "services/barrier-grants"},
     "deploy-medulla": set(),
 }
