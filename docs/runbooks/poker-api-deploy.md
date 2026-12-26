@@ -51,7 +51,7 @@ auto-auths with the `poker-api` AppRole and renders it to `/run/co-latro/co-latr
 - Backend image pushed to Nexus (`docker.pdlab.dev/co-latro-backend:<sha>` + `:latest`) and the
   frontend `dist/` uploaded to the MinIO `co-latro-frontend` bucket (both via the app repos' CI
   on merge, or manually).
-- Controller has `ansible-galaxy collection install -r ansible/requirements.yml`
+- Controller has `(cd ansible && ansible-galaxy collection install -r requirements.yml)`
   (adds `community.docker`).
 - SSH-as-root to 230 over `~/.ssh/id_ed25519_ansible` (the key TF installs).
 
