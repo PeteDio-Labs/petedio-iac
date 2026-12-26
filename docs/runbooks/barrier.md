@@ -22,6 +22,10 @@ The first permission list is `{"muse":{"media":"read"}}`: media only. Widen it w
 `media: write` adds `request_media`. The agent searches by title, then requests one result by its
 `tmdb_id`. A show needs season numbers. Barrier stops an agent after 10 requests in 24 hours, and a
 restart clears that count. seerr sends the request to Radarr or Sonarr with its own defaults.
+For a show Sonarr already holds, a new season request monitors that season and searches for it.
+
+To take the write away, run `scripts/seed-barrier.sh grant media read` and deploy Barrier. Do that before
+you roll `reflex` back, or the older Barrier refuses to start.
 
 Deploy in this order, or tracerr or Barrier refuses to start:
 
