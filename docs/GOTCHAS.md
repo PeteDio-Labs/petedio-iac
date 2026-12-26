@@ -1043,7 +1043,7 @@ one for the syntax while the text lived only in `CLAUDE.md`.
 
 - **`syntax-check[unknown-module]` usually means a missing collection, not a typo.** Nine of
   them appear across this repo until `ansible-galaxy collection install -r
-  ansible/requirements.yml` has run. They are deliberately NOT suppressed with `# noqa`, so a
+  requirements.yml` has run from `ansible/`. They are deliberately NOT suppressed with `# noqa`, so a
   silently failed collection install turns the check red rather than skipping those files.
 
 - **There is no ignore file — suppress at the site, with the reason.** The tree lints clean
