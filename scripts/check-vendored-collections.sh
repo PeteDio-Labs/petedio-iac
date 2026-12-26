@@ -14,5 +14,9 @@ listed=$(sed -n 's|^ *- name: vendor/||p' requirements.yml | LC_ALL=C sort)
 if grep -E '^ *- name:' requirements.yml | grep -qv 'name: vendor/'; then
   echo "FAIL: requirements.yml names a collection that isn't in vendor/"; exit 1
 fi
+locked=$(python3 -I -c 'import json
+for e in json.load(open("vendor/collections.json")):
+    print(e["name"].replace(".", "-", 1) + "-" + e["version"] + ".tar.gz")' | LC_ALL=C sort)
+[ "$files" = "$locked" ] || { echo "FAIL: vendor/collections.json doesn't match the files in vendor/"; exit 1; }
 (cd vendor && sha256sum -c SHA256SUMS)
 echo "Checked $(printf '%s\n' "$files" | wc -l | tr -d ' ') vendored collections."
