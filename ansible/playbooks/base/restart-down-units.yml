@@ -1,0 +1,37 @@
+# base/restart-down-units.yml — start a listed service that is down, and touch nothing else (PET-1356).
+#
+#   scripts/lab-action.sh playbook_check base/restart-down-units.yml   # names what it would restart
+#   scripts/lab-action.sh playbook_apply base/restart-down-units.yml   # restarts it, then reads it again
+#
+# It takes no argument. The list and the rules are in ../files/restart-down-units.py, which runs on
+# each node and reaches its containers with `pct exec`, so no guest key or address is needed.
+
+- name: Restart listed services that are down
+  hosts: proxmox:pve_new:pve_gpu
+  become: true
+  gather_facts: false
+  tasks:
+    - name: Read each listed unit on this node
+      ansible.builtin.script:
+        cmd: ../files/restart-down-units.py check
+        executable: python3
+      register: down_units_read
+      changed_when: false
+      check_mode: false  # lab-action: read-only
+
+    - name: Say what was read
+      ansible.builtin.debug:
+        var: down_units_read.stdout_lines
+
+    - name: Restart each listed unit that is down
+      ansible.builtin.script:
+        cmd: ../files/restart-down-units.py apply
+        executable: python3
+      register: down_units_apply
+      changed_when: "' 0 restarted' not in down_units_apply.stdout"
+      when: not ansible_check_mode
+
+    - name: Say what was restarted
+      ansible.builtin.debug:
+        var: down_units_apply.stdout_lines
+      when: not ansible_check_mode

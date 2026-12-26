@@ -56,7 +56,7 @@ on:
           - guest_bounce
           - guest_restart
       target:
-        description: "guest_bounce and guest_restart: 222 (Bazarr). villain actions: joker, thanos, bane or ultron (scripts/lab-playbooks.txt lists them). playbook actions: a file name from scripts/lab-playbooks.txt. lab_probe: journal, mtrace, media_ask, guests, health, backup_jobs, vzdump_log, node_tasks, schedule, vault_audit, loki_hosts, loki_top or hippocampus"
+        description: "guest_bounce and guest_restart: 222 (Bazarr). villain actions: joker, thanos, bane or ultron (scripts/lab-playbooks.txt lists them). playbook actions: a file name from scripts/lab-playbooks.txt. lab_probe: journal, mtrace, media_ask, guests, health, backup_jobs, vzdump_log, node_tasks, schedule, vault_audit, loki_hosts, loki_top, hippocampus, capacity, backups, gpu, failed_units or unit_state (args vmid=246)"
         required: false
         type: string
         default: ""
