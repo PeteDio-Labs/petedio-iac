@@ -12,10 +12,31 @@ grants. The code is `src/barrier/` in `PeteDio-Labs/reflex`.
 | Service | Listens on `127.0.0.1:3021` | `roles/barrier` |
 | Tailnet | `tailscale serve` publishes HTTPS on the tailnet and forwards to the service. Nothing on the LAN can reach port 3021. A tailnet device also reaches ports 3021 and 22 on the node address, as far as the tailnet policy allows; both still need a key. | `roles/barrier`, userspace networking |
 | Secrets | `kv/services/barrier`: `muse_token`, `mtrace_token`, `grants`, and one optional login per other service | `scripts/seed-barrier.sh` |
-| tracerr | Barrier is caller `barrier`, not in `mtrace_write_callers`, so it can only read. | `playbooks/configure-media-dash.yml` allows `192.168.50.225` |
+| tracerr | Barrier is caller `barrier`. Its one write tool is `request_media`, which files a seerr request. It cannot delete, replace or update. | `playbooks/configure-media-dash.yml` allows `192.168.50.225` |
 
 The first permission list is `{"muse":{"media":"read"}}`: media only. Widen it with
 `scripts/seed-barrier.sh grant`, then deploy again. Only a person with Vault write access can widen it.
+
+## Media requests
+
+`media: write` adds `request_media`. The agent searches by title, then requests one result by its
+`tmdb_id`. A show needs season numbers. Barrier stops an agent after 10 requests in 24 hours, and a
+restart clears that count. seerr sends the request to Radarr or Sonarr with its own defaults.
+For a show Sonarr already holds, a new season request monitors that season and searches for it.
+
+To take the write away, run `scripts/seed-barrier.sh grant media read` and deploy Barrier. Do that before
+you roll `reflex` back, or the older Barrier refuses to start.
+
+Both `grant` commands refuse after the first `keys.yml` sync. From then on, change the `media` level in
+`secrets/barrier-grants.yml`, sync, and deploy a Barrier that reads the synced list. "The permission
+list", below, has the steps.
+
+Deploy in this order, or tracerr or Barrier refuses to start:
+
+1. `petedio-media-control` `main`, which adds the tool.
+2. `petedio-iac` `main`, then `petedio-media-control` `deploy.yml`, which gives caller `barrier` the scope.
+3. `reflex` `deploy.yml` with `barrier: true`, which adds the `media: write` level.
+4. `scripts/seed-barrier.sh grant media write`, then deploy Barrier again.
 
 ## First deploy
 
