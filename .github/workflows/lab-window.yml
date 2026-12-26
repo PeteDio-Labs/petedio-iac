@@ -14,11 +14,13 @@
 # entry names one hour, so `plan` tells the firings apart however late a run starts. The entry in the
 # wrong DST hour plans `none`, says so and passes. The watch reads its own run history, so a window that never started cannot hide.
 #
-# TRUST BOUNDARY. This runs `scripts/lab-action.sh playbook_window`, which can run only
-# base/patch-guests.yml, on guests named in scripts/lab-window-batches.txt, with a fresh backup on
-# the node first, no reboot and the package hold list. The Vault role `lab-window` binds this file,
-# `main` and the `schedule` event (vault-config/ssh.tf), so nothing else mints it. A change to this
-# file, the batches file, lab-action.sh or patch-guests.yml needs a clean high review.
+# TRUST BOUNDARY. This runs `scripts/lab-action.sh playbook_window`, which signs the lab-patch
+# principal and runs scripts/lab-patch-window.sh (PET-1260): on guests named in
+# scripts/lab-window-batches.txt, with a fresh backup on the node first, no reboot and the package
+# hold list. The nodes run only roles/lab-read's lab-patch verbs for it, never a shell or root login.
+# The Vault role `lab-window` binds this file, `main` and the `schedule` event (vault-config/ssh.tf),
+# so nothing else mints it. A change to this file, the batches file, lab-action.sh,
+# lab-patch-window.sh or roles/lab-read needs a clean high review.
 # Destroys, credential scripts, node upgrades and any run outside a slot stay behind the tap.
 #
 # ALERTS. One message, only on failure: the Discord notify endpoint, through the token the

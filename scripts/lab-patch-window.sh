@@ -35,7 +35,7 @@ NO_BACKUP_OK=223,249
 OVERRIDES=244:192,247:192
 # Node name and address. lab-action.sh's ssh config holds the user, the certificate and the pinned
 # host keys for each address.
-NODES="${LAB_PATCH_NODES:-pve01=192.168.50.12 pve02=192.168.50.11 pve03=192.168.50.10}"
+NODES="pve01=192.168.50.12 pve02=192.168.50.11 pve03=192.168.50.10"
 
 IFS=, read -r -a ONLY <<<"$LAB_PATCH_ONLY"
 IFS=, read -r -a KNOWN <<<"$LAB_PATCH_KNOWN"
