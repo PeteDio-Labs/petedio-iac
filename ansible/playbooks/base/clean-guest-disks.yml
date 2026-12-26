@@ -1,0 +1,101 @@
+# base/clean-guest-disks.yml — free space on a container whose root disk is nearly full (PET-1356).
+#
+#   scripts/lab-action.sh playbook_check base/clean-guest-disks.yml   # names the full containers
+#   scripts/lab-action.sh playbook_apply base/clean-guest-disks.yml   # cleans them, then reads again
+#
+# It takes no argument. On each running container at or above the threshold it runs two commands:
+# `apt-get clean`, which drops downloaded packages, and `journalctl --vacuum-size=200M`, which drops
+# the oldest journal files. Loki on 240 keeps the shipped lines. It removes nothing else.
+# 250 (the gated apply runner) and the Lab Villains decoys 210 to 218 are never touched.
+
+- name: Clean nearly full container disks
+  hosts: proxmox:pve_new:pve_gpu
+  become: true
+  gather_facts: false
+  vars:
+    guest_disk_percent: 80
+    guest_disk_skip: ["210", "211", "212", "213", "214", "215", "216", "217", "218", "250"]
+  tasks:
+    - name: List the containers on this node
+      ansible.builtin.command: pct list
+      register: guest_disk_pct
+      changed_when: false
+      check_mode: false  # lab-action: read-only
+
+    - name: Keep the running containers this play may touch
+      ansible.builtin.set_fact:
+        guest_disk_running: >-
+          {{ guest_disk_pct.stdout_lines[1:] | map('split')
+             | selectattr('1', 'equalto', 'running') | map('first')
+             | difference(guest_disk_skip) | list }}
+
+    - name: Read each root disk
+      ansible.builtin.command:
+        argv: [pct, exec, "{{ item }}", --, df, -P, /]
+      loop: "{{ guest_disk_running }}"
+      register: guest_disk_before
+      changed_when: false
+      check_mode: false  # lab-action: read-only
+
+    - name: Pick the containers at or above the threshold
+      ansible.builtin.set_fact:
+        guest_disk_full: >-
+          {%- set out = [] -%}
+          {%- for r in guest_disk_before.results -%}
+          {%- if (r.stdout_lines[-1].split()[4] | replace('%', '') | int) >= guest_disk_percent -%}
+          {%- set _ = out.append(r.item) -%}
+          {%- endif -%}
+          {%- endfor -%}
+          {{ out }}
+
+    - name: Say what was read
+      ansible.builtin.debug:
+        msg: >-
+          Read {{ guest_disk_running | length }} container disks on {{ inventory_hostname }}.
+          At or above {{ guest_disk_percent }} percent:
+          {% for r in guest_disk_before.results if r.item in guest_disk_full %}CT {{ r.item }} {{ r.stdout_lines[-1].split()[4] }}; {% else %}none{% endfor %}
+
+    # A guest with no apt or no journalctl (Alpine) fails one command. The other still runs, and the
+    # last task prints what each disk holds afterwards, so nothing reads as cleaned when it was not.
+    - name: Drop downloaded packages
+      ansible.builtin.command:
+        argv: [pct, exec, "{{ item }}", --, apt-get, clean]
+      loop: "{{ guest_disk_full }}"
+      register: guest_disk_apt
+      changed_when: guest_disk_apt.rc == 0
+      failed_when: false
+
+    - name: Drop the oldest journal files
+      ansible.builtin.command:
+        argv: [pct, exec, "{{ item }}", --, journalctl, --vacuum-size=200M]
+      loop: "{{ guest_disk_full }}"
+      register: guest_disk_journal
+      changed_when: guest_disk_journal.rc == 0
+      failed_when: false
+
+    - name: Read each cleaned disk again
+      ansible.builtin.command:
+        argv: [pct, exec, "{{ item }}", --, df, -P, /]
+      loop: "{{ guest_disk_full }}"
+      register: guest_disk_after
+      changed_when: false
+      when: not ansible_check_mode
+
+    - name: Say what is left
+      ansible.builtin.debug:
+        msg: >-
+          {% for r in guest_disk_after.results %}CT {{ r.item }} is at {{ r.stdout_lines[-1].split()[4] }}
+          (apt-get exit {{ guest_disk_apt.results[loop.index0].rc }}, journalctl exit
+          {{ guest_disk_journal.results[loop.index0].rc }}); {% else %}no container needed cleaning; {% endfor %}
+      when: not ansible_check_mode
+
+    - name: Refuse to call a disk that is still full a success
+      ansible.builtin.assert:
+        that: (item.stdout_lines[-1].split()[4] | replace('%', '') | int) < guest_disk_percent
+        fail_msg: >-
+          CT {{ item.item }} is still at {{ item.stdout_lines[-1].split()[4] }} after the clean.
+          Something else fills it.
+      loop: "{{ guest_disk_after.results }}"
+      loop_control:
+        label: "{{ item.item }}"
+      when: not ansible_check_mode

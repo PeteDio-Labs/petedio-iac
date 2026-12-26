@@ -164,6 +164,7 @@ jobs:
           scripts/test-lab-repo-vars.sh
           scripts/test-lab-loki-top.sh
           scripts/test-lab-node-tasks.sh
+          python3 scripts/test-lab-node-reads.py
           scripts/test-rotate-lxc-ssh.sh
           sh scripts/test-staging-power-node.sh
           sh scripts/test-staging-site.sh
