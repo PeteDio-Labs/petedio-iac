@@ -4,6 +4,9 @@
 jobs ask for its `iac` label. A job from a repository with an unprotected `main` then cannot share
 a box with an `iac` apply (`PET-889`).
 
+> **Status: done (`PET-889`).** `petedio-iac` workflows ask for the `iac` label on `main`. The steps
+> below are the record, and the way back under [Undo](#undo).
+
 ## What changes
 
 | | Before | After |

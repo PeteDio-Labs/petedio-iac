@@ -8,7 +8,9 @@ Each worker is an LXC on pve03 (VMIDs 226 to 229, 2 cores, 2 GiB, 20 GiB).
 
 | Label | Runners | Takes |
 |---|---|---|
-| `homelab` | 232, 233 | Deploys, applies and lab actions. The Vault SSH roles accept these two addresses only. |
+| `homelab` | 232, 233 | Deploys. The Vault SSH roles for them accept these two addresses only. |
+| `iac` | 232 | `petedio-iac` applies and lab actions (`PET-889`). |
+| `lab-write` | 250 | Tapped applies ([lab-write-runner.md](lab-write-runner.md)). |
 | `ci` | workers | Private checks, through the `CI_RUNNER` variable. |
 | `plane` | 232, 233, workers, Pete-Pi | Plane jobs. |
 

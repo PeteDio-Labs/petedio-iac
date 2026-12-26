@@ -126,6 +126,7 @@ uptime_kuma_notifications: >-
 # prunes, so a monitor removed from the list below stays live and goes red. Name it here to
 # have the next deploy delete it. Remove the name once a deploy has retired it.
 uptime_kuma_retired_monitors:
+  - flaresolverr   # PET-1373: LXC 102 retired
   - usaa   # PET-590: LXC 238 destroyed
   # The zot and NFS pair studied a dependency that no longer exists. Both were provisioned
   # as paused (active: false), so Kuma showed them as "no beats" and lab_get_overview listed them
@@ -298,12 +299,6 @@ uptime_kuma_monitors:
     type: port
     hostname: "192.168.50.231"
     port: 5432
-  - name: flaresolverr
-    # ⚠ Holds a DHCP lease, and prowlarr references it BY ADDRESS. If this moves,
-    # prowlarr breaks silently on the indexers that need Cloudflare solving —
-    # which is exactly why it is worth a monitor.
-    type: http
-    url: "http://192.168.50.150:8191/"
 
   # -- inference host ----------------------------------------------------------
   # ollama-246, the LXC on pve01 that holds both GPUs since PET-528. Until 2026-10-23 this
@@ -637,7 +632,6 @@ uptime_kuma_maintenances:
     timezone: Etc/UTC
     monitors:
       - seerr          # 101
-      - flaresolverr   # 102
       - sonarr         # 104
       - bazarr         # 222
       - radarr         # 105
@@ -693,7 +687,6 @@ uptime_kuma_maintenances:
     timezone: America/New_York
     monitors:
       - seerr
-      - flaresolverr
       - sonarr
       - radarr
       - prowlarr
