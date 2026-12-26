@@ -12,7 +12,7 @@
 # Add a pve01 job and move it to `apps` to patch it here. Also never patched: the runners (232, 233, 250) run the window itself, 237 carries the
 # failure message. The Lab Villains decoys (210 to 218) are strike targets. All of these are `skip`.
 #
-# rest     never a window slot. 237, 247 and 248 hold sessions, and 224 to 229 and 251 to 254 joined after the windows were built.
+# rest     never a window slot. 237, 247 and 248 hold sessions.
 #          A person runs them with a lab-write tap: playbook_apply base/patch-guests.yml with args batch=rest.
 #          A guest that runs and is on no line here fails every batch before it patches, so add each new guest.
 apps     101  seerr
@@ -23,12 +23,22 @@ apps     110  qbittorrent-vpn
 apps     222  bazarr
 apps     240  metrics-240
 apps     249  staging-249
+apps     224  n8n-224
+apps     226  ci-worker-226
+apps     227  ci-worker-227
+apps     228  ci-worker-228
+apps     229  ci-worker-229
 platform 112  cloud-flare-main
 platform 119  authentik
 platform 221  minio-221
 platform 231  postgres-rds-231
 platform 235  plane-235
 platform 245  minio-data-245
+platform 225  barrier-225
+platform 251  code-ide-251
+platform 252  ollama-252
+platform 253  hippocampus-253
+platform 254  warehouse-254
 platform 223  vault-223
 plex     236  plex-home
 plex     244  plex-remote
@@ -39,10 +49,6 @@ skip     250  runner-write-250
 rest     237  lab-ops-237
 rest     247  claude-247
 rest     248  codex-248
-rest     251  code-ide-251
-rest     252  ollama-252
-rest     253  hippocampus-253
-rest     254  warehouse-254
 skip     210  decoy-marvel-210
 skip     211  decoy-marvel-211
 skip     212  decoy-marvel-212
@@ -52,9 +58,3 @@ skip     215  decoy-dc-215
 skip     216  decoy-dc-216
 skip     217  decoy-dc-217
 skip     218  decoy-dc-218
-rest     224  n8n-224
-rest     225  barrier-225
-rest     226  ci-worker-226
-rest     227  ci-worker-227
-rest     228  ci-worker-228
-rest     229  ci-worker-229

@@ -202,7 +202,7 @@ def log_for(batch, fail=None, down=None, failed=0, unreach=0, rc=0, gate="ok", s
 
 
 ok = lw.verify("apps", rows, log_for("apps"))
-check("8 of 8 chosen guests reported" in ok, f"a clean apps run passes and says what it read: {ok}")
+check("13 of 13 chosen guests reported" in ok, f"a clean apps run passes and says what it read: {ok}")
 check(refuses(lw.verify, "apps", rows, log_for("apps", failed=1, rc=2)), "Reverse-Flash broken-apt: a failed host fails the batch")
 r = refuses(lw.verify, "apps", rows, log_for("apps", skip_report=104))
 check(r and "104" in r, f"a chosen guest that did not report fails and is named: {r}")
@@ -215,13 +215,13 @@ check(refuses(lw.verify, "apps", rows, log_for("apps", unreach=1, rc=4)), "an un
 check(refuses(lw.verify, "apps", rows, log_for("apps").replace("Chosen: [", "Chosen: [9999] #[")),
       "a node that chose none of the batch fails")
 driver = log_for("apps").replace("playbook apply base/patch-guests.yml: 3 of 3 hosts", "patch window apps: 3 of 3 nodes").replace("(ansible exit", "(exit")
-check("8 of 8 chosen guests reported" in lw.verify("apps", rows, driver), "lab-patch-window.sh's summary line passes the same check (PET-1260)")
+check("13 of 13 chosen guests reported" in lw.verify("apps", rows, driver), "lab-patch-window.sh's summary line passes the same check (PET-1260)")
 check(refuses(lw.verify, "apps", rows, driver.replace("3 of 3 nodes", "2 of 3 nodes")), "a driver run that stopped before the last node fails")
 
 # ---------------------------------------------------------------- alert path
 print("== the rest batch is manual only")
 only_r, known_r = lw.vmids("rest", lw.read_batches())
-check(only_r.split(",") == ["237", "247", "248", "251", "252", "253", "254", "224", "225", "226", "227", "228", "229"], f"rest names the manual guests: {only_r}")
+check(only_r.split(",") == ["237", "247", "248"], f"rest names the manual guests: {only_r}")
 check("210" in known_r.split(",") and "254" in known_r.split(","), "the known list holds the decoys and the newer guests, so the batch check passes")
 check(all(sl[3] != "rest" for sl in lw.SLOTS), "no window slot runs rest")
 check(refuses(lw.vmids, "skip", lw.read_batches()), "skip is not a batch")
