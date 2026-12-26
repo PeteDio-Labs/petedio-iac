@@ -17,6 +17,9 @@ the cluster does not list, a stopped guest or a QEMU VM stops the run with a mes
 the host. Nothing is skipped quietly, because a skipped guest would show as a play that ran
 on fewer hosts.
 
+A group marked `~` holds hosts that are not guests. Each gets `lab_no_session` and no connection,
+so a playbook can list it only when it reads that host some other way (PET-1329).
+
 The script prints how many hosts it read and how many it wrote, so "wrote 0" is never a pass.
 """
 
@@ -29,7 +32,7 @@ import subprocess
 import sys
 
 NODE_GROUPS = ("proxmox", "pve_new", "pve_gpu")
-GROUPS_RE = re.compile(r"^[a-z0-9_]+\??(:[a-z0-9_]+\??)*$")
+GROUPS_RE = re.compile(r"^[a-z0-9_]+[?~]?(:[a-z0-9_]+[?~]?)*$")
 VMID_RE = re.compile(r"-(\d{3,})$")
 
 
@@ -68,7 +71,15 @@ def build(inv: dict, groups: list[str], live: list[dict], key: str) -> tuple[dic
     guests = {int(r["vmid"]): r for r in live if "vmid" in r}
     wanted: set[str] = set()
     required: set[str] = set()
+    outside: set[str] = set()
     for g in groups:
+        if g.endswith("~"):
+            # Not a guest (a Raspberry Pi). The run holds no key for it, so the play must not open a session.
+            found = members(inv, g.removesuffix("~"))
+            if not found:
+                die(f"group '{g}' holds no host.")
+            outside |= found
+            continue
         optional = g.endswith("?")
         g = g.removesuffix("?")
         if g in NODE_GROUPS:
@@ -77,9 +88,13 @@ def build(inv: dict, groups: list[str], live: list[dict], key: str) -> tuple[dic
         wanted |= found
         if not optional:
             required |= found
-    if not wanted:
+    if not wanted and not outside:
         die(f"groups {':'.join(groups)} hold no host.")
     hosts: dict[str, dict] = {}
+    for name in sorted(outside):
+        if name in node_hosts or name in wanted:
+            die(f"'{name}' is a node or a guest, so it cannot be listed with '~'.")
+        hosts[name] = {"lab_no_session": True}
     for name in sorted(wanted):
         if name in node_hosts:
             die(f"'{name}' is a node, not a guest.")
@@ -113,7 +128,7 @@ def build(inv: dict, groups: list[str], live: list[dict], key: str) -> tuple[dic
             "ansible_ssh_private_key_file": key,
             "proxmox_vmid": vmid,
         }
-    return {"all": {"hosts": hosts}}, len(wanted)
+    return {"all": {"hosts": hosts}}, len(wanted) + len(outside)
 
 
 def main() -> None:
@@ -143,7 +158,7 @@ def main() -> None:
     with open(a.out, "w") as f:
         yaml.safe_dump(overlay, f, default_flow_style=False)
     wrote = len(overlay["all"]["hosts"])
-    print(f"lab-guest-inventory: read {len(live)} live guests and {read} inventory hosts; wrote {wrote} guest connections")
+    print(f"lab-guest-inventory: read {len(live)} live guests and {read} inventory hosts; wrote {wrote} host entries")
     if wrote != read:
         die("wrote fewer connections than hosts read.")
 

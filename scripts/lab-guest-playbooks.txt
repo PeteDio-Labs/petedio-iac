@@ -9,6 +9,8 @@
 # A group written `name?` is optional: a stopped guest in it gets `lab_guest_stopped` and no connection, and
 # the playbook must refuse to open a session on it. Every other refusal still stops the run.
 #
+# A group written `name~` holds hosts that are not guests (pete-pi). Each gets `lab_no_session` and no
+# connection, so list one only when the playbook reads it some other way (collect-cve reads Prometheus).
 # Before you add a line, read each task in the playbook's tree as a guest task: a check is free of
 # approval, and it reads the guest. A task that needs a Vault token, an AppRole file or a
 # secret on the runner cannot run here, because the runner holds none.
@@ -31,4 +33,4 @@ base/configure-hashicorp-apt.yml vault:runner
 services/configure-barrier.yml barrier
 # Every guest group. `staging?` powers itself off, so a stopped guest there is recorded as unread instead of
 # refusing the run (PET-1052, PET-1329). pete-pi is no guest: the play reads it from Prometheus.
-observability/collect-cve-inventory.yml authentik:barrier:claude:code_ide:codex:decoy_gw:hippocampus:media_dash:media_log_only:media_read:media_remote_logs:metrics:minio:minio_data:n8n:ollama:ollama_pve03:plane:postgres:runner:runner_write:vault:warehouse:staging?
+observability/collect-cve-inventory.yml authentik:barrier:claude:code_ide:codex:decoy_gw:hippocampus:media_dash:media_log_only:media_read:media_remote_logs:metrics:minio:minio_data:n8n:ollama:ollama_pve03:plane:postgres:runner:runner_write:vault:warehouse:staging?:pete_pi~

@@ -74,9 +74,9 @@ if [ -r "$GUEST_FILE" ]; then
   fi
   GUEST_GROUPS="$(sed -e 's/#.*//' "$GUEST_FILE" | awk -v n="$NAME" '$1 == n {print $2}')"
   if [ -n "$GUEST_GROUPS" ]; then
-    [[ "$GUEST_GROUPS" =~ ^[a-z0-9_]+\??(:[a-z0-9_]+\??)*$ ]] \
+    [[ "$GUEST_GROUPS" =~ ^[a-z0-9_]+[?~]?(:[a-z0-9_]+[?~]?)*$ ]] \
       || { echo "REFUSED: the guest groups for $NAME in scripts/lab-guest-playbooks.txt are malformed." >&2; exit 2; }
-    LIMIT="$LIMIT:${GUEST_GROUPS//\?/}"
+    LIMIT="$LIMIT:${GUEST_GROUPS//[?~]/}"
   fi
 fi
 # The full guard needs PyYAML. The runner may not have it, so the image runs the guard again below.

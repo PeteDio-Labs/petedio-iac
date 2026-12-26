@@ -18,7 +18,8 @@ server {
         limit_except GET {
             deny all;
         }
-        proxy_pass http://127.0.0.1:{{ lane.upstream }};
+        # With a URI here, nginx sends this path and never the raw request line.
+        proxy_pass http://127.0.0.1:{{ lane.upstream }}/api/version;
         proxy_set_header Host 127.0.0.1:{{ lane.upstream }};
         proxy_set_header Authorization "";
     }

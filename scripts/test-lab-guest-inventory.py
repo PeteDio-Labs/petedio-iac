@@ -68,4 +68,9 @@ check("an optional group marks a stopped guest and gives it no connection",
       n3 == 2 and ov3["all"]["hosts"]["runner-233"] == {"lab_guest_stopped": True})
 check("a guest also in a required group still refuses", refused(["runner?", "wrap"], live=stopped))
 check("an optional group still refuses an unlisted guest", refused(["runner?"], live=LIVE[:1]))
+ov4, n4 = lgi.build(INV, ["wrap", "odd~"], LIVE, "/k")
+check("a '~' group gets no connection and needs no live guest",
+      n4 == 3 and ov4["all"]["hosts"]["pete-pi"] == {"lab_no_session": True})
+check("refuses a '~' group that names a guest", refused(["runner", "runner~"]))
+check("refuses a '~' group that is not in the inventory", refused(["wrap", "nope~"]))
 sys.exit(1 if fails else 0)
