@@ -1,0 +1,22 @@
+# Managed by Ansible (roles/render-node). One instance per card: render-node@<lane>.service.
+[Unit]
+Description=Render frames on %i
+After=network-online.target
+ConditionPathExists=!/etc/render-node/disabled
+
+[Service]
+User={{ render_node_user }}
+Group={{ render_node_user }}
+EnvironmentFile=/etc/render-node/%i.env
+Environment=HOME={{ render_node_state }}/%i
+Environment=PYTHONUNBUFFERED=1
+Nice=10
+ExecStart=/usr/bin/python3 {{ render_node_home }}/node.py --farm {{ render_node_farm_url }} --lane %i \
+  --gpu ${GPU_UUID} --ollama http://127.0.0.1:${OLLAMA_PORT} \
+  --blender {{ render_node_blender_dir }}/blender --root {{ render_node_state }}/%i/work
+Restart=on-failure
+RestartSec=30
+NoNewPrivileges=true
+
+[Install]
+WantedBy=multi-user.target

@@ -25,6 +25,8 @@ ollama/configure-whisper-246.yml ollama
 ollama/configure-ollama-246.yml ollama
 ollama/configure-ollama-252.yml ollama_pve03
 ollama/configure-gpu-metrics-252.yml ollama_pve03
+# Frame-farm render nodes (PET-1383): Blender and one service per card on 246 and 252. It places no credential.
+ollama/configure-render-node.yml ollama:ollama_pve03
 ollama/configure-ollama-proxy-246.yml ollama
 services/prune-runners.yml runner
 base/configure-hashicorp-apt.yml vault:runner
