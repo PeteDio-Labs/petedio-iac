@@ -11,7 +11,7 @@ first (`vault-breakglass` on 247).
 
 ## Report OS patch state (`lab-updates.sh`)
 
-- **Precondition:** SSH to `pve02` and `pve03` works from the session.
+- **Precondition:** SSH to all three nodes works from the session.
 - **Command:** `./scripts/lab-updates.sh`
 - **Expected:** one row per node and guest, the age of each apt list, and a last line that
   names the counts of hosts examined and read. Exit code 0.
@@ -38,7 +38,8 @@ first (`vault-breakglass` on 247).
   `./scripts/apply-vault-config.sh --plan-only`. It plans, prints the destroy count and exits 0
   without applying or leaving a saved plan. It prints `No changes` or the `Plan:` line and the
   directory it examined, and exits non-zero when init or plan fails.
-- **Expected:** a plan, then an apply. Read the plan before you let it apply: it lists only the
+- **Expected:** a plan, then an apply. A plan with nothing to destroy applies without a prompt, so read it
+  first with `--plan-only`: it lists only the
   policies, roles or mounts the PR described, and zero resources to destroy.
 - **Bad:** the script refuses a plan that destroys anything. Do not add `--allow-destroy`
   unless Pedro says so in the session's own chat for that run. The flag lasts one invocation.
@@ -46,17 +47,18 @@ first (`vault-breakglass` on 247).
 
 ## Check the `lxc-ssh` key rotation (`rotate-lxc-ssh.sh --check`)
 
-- **Precondition:** SSH to both nodes, and `$VAULT_TOKEN`.
+- **Precondition:** SSH to all three nodes, and `$VAULT_TOKEN`.
 - **Command:** `./scripts/rotate-lxc-ssh.sh --check`
 - **Expected:** step 1 only. It reads the key pair, lists running containers and records which
   trust the old key. It changes nothing. The summary names what it examined.
-- **Bad:** a container the script cannot see (a stopped one) is reported. The real rotation
+- **Bad:** a stopped container aborts the check, so start it or expect the failure (`staging-249` is
+  often off). The real rotation
   (`./scripts/rotate-lxc-ssh.sh`) runs only on Pedro's word after a clean check.
 
 ## Dispatch a read-only workflow
 
-- **Precondition:** a session that may dispatch workflows. 247 gets HTTP 403 today (`PET-753`),
-  so the Mac dispatches until that closes.
+- **Precondition:** a session that may dispatch workflows. On 247 a dispatch got HTTP 403 (`PET-753`, since
+  cancelled). If it still does, dispatch from the Mac.
 - **Command:** `gh workflow run <name>.yml --repo PeteDio-Labs/petedio-iac`, then
   `gh run watch`.
 - **Expected:** the run finishes green and says what it examined, for example the paths read.

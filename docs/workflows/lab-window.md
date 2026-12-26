@@ -15,8 +15,8 @@ Source: `.github/workflows/lab-window.yml`
 
 | Batch | When (ET) | Guests | Kuma window |
 |---|---|---|---|
-| `apps` | Saturday 04:30 | media apps, tooling, staging | `patch-window-apps`, 04:25 for 60 minutes |
-| `platform` | Saturday 05:00 | Postgres, MinIO, Plane, Authentik, Vault last | `patch-window-platform`, 04:55 for 90 minutes |
+| `apps` | Saturday 04:30 | media apps, tooling, staging, n8n, CI workers | `patch-window-apps`, 04:25 for 60 minutes |
+| `platform` | Saturday 05:00 | Postgres, MinIO, Plane, Authentik, Barrier, the IDE, Ollama 252, Hippocampus, the warehouse, Vault last | `patch-window-platform`, 04:55 for 90 minutes |
 | `plex` | Monday 04:30 | plex-gpu, plex-remote | `patch-window-plex`, 04:25 for 60 minutes |
 
 The nightly backup ends by 03:15, and Plex's weekly backup holds Sunday 04:00, so no patch window touches either.

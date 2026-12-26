@@ -62,6 +62,7 @@ jobs:
           TEST_BASH: /bin/bash
         run: |
           /bin/bash scripts/test-seed-vault-oidc.sh
+          /bin/bash scripts/test-rotate-lxc-ssh.sh
           /bin/bash scripts/test-seed-authentik-api-token.sh
           /bin/bash scripts/test-upgrade-vault.sh
           /bin/bash scripts/test-seed-synapse-bot-token.sh

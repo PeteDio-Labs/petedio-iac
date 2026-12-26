@@ -21,7 +21,7 @@ The tutor is a chat model with no autocomplete. Continue's Agent mode can still 
 
 ## The tutor does not use llm-gateway yet
 
-`llm-gateway` listens on `127.0.0.1:3100` on 237, so 251 cannot reach it. The tutor calls Ollama on 246 directly. To route it through the gateway, give the gateway a LAN listener and a bearer token for this caller, then change `code_ide_ollama_url` and the model block in `continue-config.yaml.j2`. Until then the tutor does not queue with Pulse and Kuma triage.
+`llm-gateway` on 237 port 3100 admits only the addresses in its allowlist, and 251 is not one. The tutor calls Ollama on 246 directly. To route it through the gateway, add 251 to the allowlist and give it a bearer token for this caller, then change `code_ide_ollama_url` and the model block in `continue-config.yaml.j2`. Until then the tutor does not queue with Pulse and Kuma triage.
 
 ## First deploy: operator steps
 

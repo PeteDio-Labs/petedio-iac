@@ -60,7 +60,7 @@ module "media_dash" {
   # before treating a growing footprint as the caching bug above.
   cores            = 1
   memory_dedicated = 1024
-  disk_size        = 4
+  disk_size        = 8
 
   datastore_id = "local"
   target_node  = "pve03"

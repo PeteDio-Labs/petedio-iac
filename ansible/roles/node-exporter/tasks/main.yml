@@ -8,6 +8,15 @@
     update_cache: true
     cache_valid_time: 3600
 
+- name: Set which mount points the host exporter leaves out
+  ansible.builtin.lineinfile:
+    path: /etc/default/prometheus-node-exporter
+    regexp: '^ARGS='
+    line: 'ARGS="--collector.filesystem.mount-points-exclude={{ node_exporter_mount_points_exclude }}"'
+  when: node_exporter_mount_points_exclude | length > 0
+  notify: Restart the node exporter
+  tags: [node_exporter_args]
+
 - name: Enable and start the node exporter on the host
   ansible.builtin.systemd:
     name: prometheus-node-exporter

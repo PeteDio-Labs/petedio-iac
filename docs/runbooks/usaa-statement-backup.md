@@ -1,7 +1,8 @@
 # Runbook — the USAA statement backup on minio-data-245
 
-> **Status: live since 2026-09-10 (PET-393).** The bucket is declared in
-> `ansible/inventory/group_vars/minio_data.yml` and converged by `roles/minio`.
+> **Status: retired (`PET-590`).** The tracker is gone and `group_vars/minio_data.yml` no longer
+> declares the bucket. `scripts/export-remove-usaa-statements.sh` exports and removes it. Whether the
+> bucket still exists is unchecked, so treat what follows as the record.
 
 Six years of bank statements and the SQLite database built from them live in this
 bucket. It is the only copy.

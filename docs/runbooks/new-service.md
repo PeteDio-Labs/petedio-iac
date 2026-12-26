@@ -53,7 +53,7 @@ The repository's own `deploy.yml` comes from `petedio-bun-template`. The `new-re
 - A file it would overwrite, or an edit anchor that moved. It writes nothing then.
 
 The script reserves nothing. Run it from fresh `main` with `--check-prs`, and read the plan before you
-merge. It does not seed credentials, write a deploy script or edit the vault: use the `vault-seed`
+merge. It does not seed credentials or edit the vault. It writes a deploy script only with `--secret`. For the rest, use the `vault-seed`
 skill and the vault's host note for those. `scripts/test-new-service.py` drives it against a copy of
 the real files in CI (`keys-check`).
 

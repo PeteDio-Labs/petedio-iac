@@ -43,8 +43,8 @@ runs on pi1, so check the Kuma page loads afterwards.
 
 - **Run:** `playbook_check proxmox/restart-guests.yml`, then `playbook_apply proxmox/restart-guests.yml`.
 - **Why:** `base/patch-guests.yml` restarts no service, so a patched library stays loaded until the guest
-  restarts. Guests on pve03 restart nightly under the backup job's `mode: stop`, and Vault's two
-  unseal watchers reopen it. The play covers the guests nothing restarts: 240, 246, 110, 236 and 247.
+  restarts. Guests on pve03 restart nightly under the backup job's `mode: stop`, and Vault is left
+  out of that job. It opens itself through AWS KMS after any restart (`PET-946`). The play covers the guests nothing restarts: 240, 246, 110, 236 and 247.
 - **Order:** the list in `roles/guest-restart/defaults/main.yml`, one guest at a time, 247 last
   because its restart ends the Remote Control sessions. The first guest that does not come back
   healthy stops the play.

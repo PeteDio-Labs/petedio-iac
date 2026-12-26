@@ -2,7 +2,7 @@
 # deploy-hippocampus.sh: read hippocampus's secrets from Vault with YOUR Vault token and run
 # services/configure-hippocampus.yml against hippocampus-253 (PET-1152).
 #
-#   kv/services/hippocampus -> fields `token_claude` and `token_tidy` (and optionally `token_search`, `token_desk`, `token_codex`, `token_qwen_code`, `token_muse`)
+#   kv/services/hippocampus -> fields `token_claude` and `token_tidy` (and optionally `token_search`, `token_desk`, `token_codex`, `token_qwen_code`, `token_muse`, `token_wake`)
 #
 # Each value reaches the play as an extra var in a 0700 temp directory that the script deletes on
 # exit, and never on argv. A missing value is a hard stop, because a play that ran without it
@@ -48,7 +48,7 @@ else
 fi
 
 # Optional (CHG-0024): the merge desk, Codex and Qwen Code. Absent until seed-hippocampus-vault.sh add-callers has run.
-for pair in "desk:token_desk" "codex:token_codex" "qwen_code:token_qwen_code" "muse:token_muse"; do
+for pair in "desk:token_desk" "codex:token_codex" "qwen_code:token_qwen_code" "muse:token_muse" "wake:token_wake"; do
   if vault kv get -field="${pair#*:}" kv/services/hippocampus >/dev/null 2>&1; then
     read_secret "hippocampus_token_${pair%%:*}" "kv/services/hippocampus" "${pair#*:}"
   else

@@ -22,6 +22,24 @@ export ROTATE_LXC_SSH_SOURCE_ONLY=1
 set +e
 T="$(mktemp -d)"; trap 'rm -rf "$T"' EXIT
 
+echo "NODES covers every Proxmox node in ansible/inventory (PET-1349)"
+# A node is an inventory host whose name starts with "pve", in any group, block or inline style.
+# A group such as pve_gpu also starts with "pve"; it has no address until a host key follows it.
+node_addresses() {
+  awk 'FNR == 1 { d = -1 }
+       /^ *(#|$)/ { next }
+       { match($0, /^ */); n = RLENGTH }
+       d >= 0 && n <= d { d = -1 }
+       /^ *pve[A-Za-z0-9_-]*:/ { d = n }
+       d >= 0 && match($0, /ansible_host: *[0-9.]+/) { v = substr($0, RSTART, RLENGTH); sub(/.*: */, "", v); print v }' "$@" | sort -u
+}
+WANT="$(node_addresses "$HERE"/../ansible/inventory/*.yml | paste -sd' ' -)"
+GOT="$(printf '%s\n' "${NODES[@]#root@}" | sort -u | paste -sd' ' -)"
+# Fewer than three means the reader broke, which must not pass as a match.
+if [ "$(wc -w <<<"$WANT")" -ge 3 ]; then ok "inventory names $(wc -w <<<"$WANT" | tr -d ' ') nodes"
+else bad "inventory names at least 3 nodes" "3 or more" "[$WANT]"; fi
+eq "NODES is exactly the inventory's nodes" "$WANT" "$GOT"
+
 echo "config_ip"
 eq "net0 static" 192.168.50.112 "$(config_ip <<<$'arch: amd64\nnet0: name=eth0,bridge=vmbr0,gw=192.168.50.1,hwaddr=AA:BB,ip=192.168.50.112/24,type=veth')"
 eq "net1 static (seerr)" 192.168.50.101 "$(config_ip <<<$'net0: name=eth0,bridge=vmbr0,hwaddr=AA:BB,type=veth\nnet1: name=eth1,bridge=vmbr0,ip=192.168.50.101/24,type=veth')"
@@ -67,7 +85,7 @@ if [ "$(id -u)" -eq 0 ]; then skip "unreadable file: root reads it, so this case
 else eq "unreadable file is a fault (2)" 2 "$rc"; fi
 
 echo "remove_key (same stub; a grep read error must not rewrite the file)"
-TMP="$T"
+export TMP="$T"
 printf 'ssh-ed25519 KEEP1 a\nssh-ed25519 %s old\nssh-ed25519 KEEP2 b\n' "$MAT" > "$AUTH"
 remove_key 1 n "$MAT"; eq "removes the old line" 0 $?
 eq "keeps the other two" "ssh-ed25519 KEEP1 a|ssh-ed25519 KEEP2 b" "$(paste -sd'|' "$AUTH")"
@@ -79,6 +97,19 @@ printf 'ssh-ed25519 %s old\n' "$MAT" > "$AUTH"; before="$(cat "$AUTH")"
 remove_key 1 n "$MAT"; eq "would-empty file is refused (1)" 1 $?
 eq "file untouched when it would empty" "$before" "$(cat "$AUTH")"
 FAKE_RC=1; remove_key 1 n "$MAT"; eq "failed pct exec is refused (1)" 1 $?; FAKE_RC=0
+
+echo "node file (same stub, pointed at a temp file)"
+printf 'ssh-ed25519 KEEP1 a' > "$AUTH"; export NODE_AUTH="$AUTH"
+node_has_key n "$MAT"; eq "node without the key (1)" 1 $?
+printf 'ssh-ed25519 %s new\n' "$MAT" | node_append n; eq "append" 0 $?
+eq "append adds its own newline" "ssh-ed25519 KEEP1 a|ssh-ed25519 $MAT new" "$(paste -sd'|' "$AUTH")"
+node_has_key n "$MAT"; eq "node with the key (0)" 0 $?
+node_remove_key n "$MAT"; eq "remove" 0 $?
+eq "other lines stay" "ssh-ed25519 KEEP1 a" "$(cat "$AUTH")"
+printf 'ssh-ed25519 %s old\n' "$MAT" > "$AUTH"
+node_remove_key n "$MAT"; eq "would-empty node file is refused (1)" 1 $?
+FAKE_RC=0; on_node() { return 255; }; node_has_key n "$MAT"; eq "unreachable node is a fault (2)" 2 $?
+on_node() { shift; eval "$*"; }
 
 echo "live_ip (on_node stubbed with recorded output)"
 on_node() { case "$2" in *hostname*) printf '%s\n' "$HOSTNAME_I" ;; *"ip -4"*) printf '%s\n' "$IPA" ;; esac; }
@@ -100,6 +131,94 @@ eq "dhcp, first read" 192.168.50.110 "$(ctip n 102 none)"
 HOSTNAME_I="192.168.50.111"
 eq "dhcp, lease changed" 192.168.50.111 "$(ctip n 102 none)"
 
+echo "a whole run against a fake lab (ssh and vault stubbed; nothing leaves this machine)"
+unset -f on_node pct
+if command -v jq >/dev/null && command -v ssh-keygen >/dev/null; then
+  umask 077  # the fake lab holds throwaway keys
+  F="$T/fake"; mkdir -p "$F/bin" "$F/home/.ssh"
+  cat > "$F/bin/ssh" <<'STUB'
+#!/usr/bin/env bash
+# Fake ssh: "true" is a login with -i KEY; anything else is a command on a node.
+key=""; while [ $# -gt 0 ]; do case "$1" in -o|-F) shift 2 ;; -i) key="$2"; shift 2 ;; -n) shift ;; *) break ;; esac; done
+ip="${1#root@}"; shift; cmd="$*"
+dir_of() { case "$1" in 192.168.50.1[012]) echo "$F/nodes" ;; *) echo "$F/ct/${1##*.}" ;; esac; }
+if [ "$cmd" = true ]; then
+  mat="$(ssh-keygen -y -f "$key" | awk '{print $2}')"
+  grep -qsF "$mat" "$(dir_of "$ip")/authorized_keys" && exit 0
+  echo 'Permission denied (publickey).' >&2; exit 255
+fi
+n="${ip##*.}"
+case "$cmd" in
+  "pct list") printf 'VMID Status\n'; for c in $(cat "$F/on$n"); do echo "$c running"; done ;;
+  "pct config "*) echo "net0: name=eth0,ip=192.168.50.${cmd##* }/24" ;;
+  "pct exec "*) rest="${cmd#pct exec }"; id="${rest%% *}"; rest="${rest#* -- }"
+    eval "${rest//\/root\/.ssh\/authorized_keys/$F/ct/$id/authorized_keys}" ;;
+  *) c="${cmd//\/root\/.ssh\/authorized_keys/$F/nodes/authorized_keys}"
+     eval "${c//\/etc\/pve\/priv\/authorized_keys/$F/nodes/authorized_keys}" ;;
+esac
+STUB
+  cat > "$F/bin/vault" <<'STUB'
+#!/usr/bin/env bash
+case "$1 $2" in
+  "token lookup") exit 0 ;;
+  "kv get") case "$3" in -format=json) jq '{data:{data:.}}' "$F/kv.json" ;; -field=public_key) jq -r .public_key "$F/kv.json" ;; esac ;;
+  "kv put") cp "${4#@}" "$F/kv.json" ;;
+  *) exit 9 ;;
+esac
+STUB
+  chmod +x "$F/bin/ssh" "$F/bin/vault"
+  # fake_lab <nodes trust the key: 1 or 0>
+  fake_lab() {
+    rm -rf "$F/ct" "$F/nodes" "$F"/old "$F"/old.pub; mkdir -p "$F/nodes"
+    ssh-keygen -q -t ed25519 -N '' -C old -f "$F/old"
+    jq -n --rawfile pub "$F/old.pub" --rawfile priv "$F/old" '{public_key:($pub|rtrimstr("\n")),private_key:$priv}' > "$F/kv.json"
+    echo 246 > "$F/on12"; echo 110 > "$F/on11"; echo "223 231 245" > "$F/on10"
+    for c in 246 110 223 231 245; do mkdir -p "$F/ct/$c"; { echo "ssh-ed25519 KEEPCT c"; cat "$F/old.pub"; } > "$F/ct/$c/authorized_keys"; done
+    echo "ssh-ed25519 KEEPNODE n" > "$F/nodes/authorized_keys"
+    [ "$1" -eq 0 ] || cat "$F/old.pub" >> "$F/nodes/authorized_keys"
+    OLD="$(awk '{print $2}' "$F/old.pub")"
+  }
+  run() { env -u ROTATE_LXC_SSH_SOURCE_ONLY F="$F" HOME="$F/home" PATH="$F/bin:$PATH" TMPDIR="$T" VAULT_TOKEN=fake \
+    PVE_SSH_KEY="$F/home/.ssh/node" "$BASH" "$HERE/rotate-lxc-ssh.sh" "$@" > "$F/out" 2>&1; }
+  ssh-keygen -q -t ed25519 -N '' -C node -f "$F/home/.ssh/node"
+  new_mat() { jq -r .public_key "$F/kv.json" | awk '{print $2}'; }
+  count() { cat "$@" | grep -cF "$OLD"; }
+
+  fake_lab 1; before="$(cat "$F/nodes/authorized_keys")"; run --check; eq "--check exits 0" 0 $?
+  eq "--check reports the nodes" 1 "$(grep -c '5 containers and 3 nodes trust the key' "$F/out")"
+  eq "--check changes nothing" "$before" "$(cat "$F/nodes/authorized_keys")"
+  run; rc=$?; eq "rotation exits 0" 0 "$rc"; [ "$rc" -eq 0 ] || tail -5 "$F/out"
+  eq "old key gone from the nodes and every container" 0 "$(count "$F/nodes/authorized_keys" "$F"/ct/*/authorized_keys)"
+  eq "new key on the nodes" 1 "$(grep -cF "$(new_mat)" "$F/nodes/authorized_keys")"
+  eq "other node lines stay" 1 "$(grep -c KEEPNODE "$F/nodes/authorized_keys")"
+
+  fake_lab 0; run; eq "rotation with untrusting nodes exits 0" 0 $?
+  eq "node file left alone" "ssh-ed25519 KEEPNODE n" "$(cat "$F/nodes/authorized_keys")"
+
+  fake_lab 1; cp "$F/old" "$F/home/.ssh/node"; run; eq "logging in with the rotated key is refused" 1 $?
+  eq "and says why" 1 "$(grep -c 'is the key being rotated' "$F/out")"
+  eq "node file unchanged" 1 "$(count "$F/nodes/authorized_keys")"
+  ssh-keygen -q -t ed25519 -N '' -C node -f "$F/home/.ssh/node" <<<y >/dev/null
+
+  fake_lab 1; ssh-keygen -q -t ed25519 -N '' -f "$F/other"
+  jq --rawfile priv "$F/other" '.private_key=$priv' "$F/kv.json" > "$F/kv2" && mv "$F/kv2" "$F/kv.json"
+  run; eq "a private key that does not match is refused" 1 $?
+  eq "and says why" 1 "$(grep -c 'does not match' "$F/out")"
+  rm -f "$F/other" "$F/other.pub"
+
+  # A run that died after the Vault write: Vault holds the new pair and the previous public key.
+  fake_lab 1; ssh-keygen -q -t ed25519 -N '' -C new -f "$F/other"
+  for f in "$F/nodes/authorized_keys" "$F"/ct/*/authorized_keys; do [ -e "$f" ] || continue; cat "$F/other.pub" >> "$f"; done
+  jq -n --rawfile pub "$F/other.pub" --rawfile priv "$F/other" --rawfile prev "$F/old.pub" \
+    '{public_key:($pub|rtrimstr("\n")),private_key:$priv,previous_public_key:($prev|rtrimstr("\n"))}' > "$F/kv.json"
+  run; eq "a resume exits 0" 0 $?
+  eq "the resume removes the old key everywhere" 0 "$(count "$F/nodes/authorized_keys" "$F"/ct/*/authorized_keys)"
+  eq "and clears previous_public_key" false "$(jq 'has("previous_public_key")' "$F/kv.json")"
+  rm -f "$F/other" "$F/other.pub"
+else
+  skip "no jq or ssh-keygen: the whole-run cases did not run"
+fi
+
 echo
 echo "$PASS passed, $FAIL failed, $SKIPPED skipped."
-[ "$FAIL" -eq 0 ] && [ "$PASS" -ge 25 ] || exit 1
+[ "$FAIL" -eq 0 ] && [ "$PASS" -ge 63 ] || exit 1

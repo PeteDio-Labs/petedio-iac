@@ -164,6 +164,7 @@ jobs:
           scripts/test-lab-repo-vars.sh
           scripts/test-lab-loki-top.sh
           scripts/test-lab-node-tasks.sh
+          scripts/test-rotate-lxc-ssh.sh
           sh scripts/test-staging-power-node.sh
           sh scripts/test-staging-site.sh
           python3 scripts/test-staging-power.py
@@ -232,6 +233,15 @@ jobs:
 
       - name: Validate collector root
         working-directory: environments/collector
+        run: terraform validate
+
+      # environments/trace is the public trace view and account detection (PET-806).
+      - name: Init trace root (no backend)
+        working-directory: environments/trace
+        run: terraform init -input=false -backend=false
+
+      - name: Validate trace root
+        working-directory: environments/trace
         run: terraform validate
 
       # environments/docs is the AWS root of the docs site, built from modules/portfolio-site. Nothing else in CI

@@ -6,7 +6,7 @@ nobody approved (PET-993).
 
 ## Why the shared runners are not enough
 
-Runners 232 and 233 are long-lived services that every repository in the org can target. A job
+Runners 232 and 233 are long-lived services. Every repository in the org can target 233, and `petedio-iac` alone targets 232 (`PET-889`). A job
 runs as the `runner` user, which holds Docker, and it leaves files and processes behind. Some of
 those jobs run code that no one reviewed: a push to `main` in a repository with no review rule,
 or a branch's own copy of a workflow file. Code from such a job can wait on the box for the next

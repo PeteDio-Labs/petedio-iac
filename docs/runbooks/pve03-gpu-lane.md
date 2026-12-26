@@ -1,8 +1,12 @@
 # pve03 GPU lane (ollama-252)
 
 This runbook puts pve03's RTX 3050 Mobile in the GPU pool as the last-resort lane (PET-1067).
-llm-gateway tries the laptop, then the 3060 Ti on CT 246, and uses this card when both are down.
-The change needs one reboot of pve03, which holds 29 of the lab's 30 guests. A tap gates the reboot.
+Thalamus (the `llm-gateway`) uses this card as the last lane, after the laptop and the two cards on
+CT 246. The change needs one reboot of pve03, which holds most of the lab's guests. A tap gates the
+reboot.
+
+> **Status: done (`PET-1067`).** On 2026-12-25 `ollama-252` runs and Thalamus reports its `3050` lane
+> up. Keep these steps for a rebuild of the host or the card.
 
 ## What changes
 

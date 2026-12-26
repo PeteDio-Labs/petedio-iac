@@ -56,6 +56,12 @@ def score(status, beats, victims, since, undo_at):
             rows.append({"vmid": vmid, "error": "no Kuma monitor named decoy-*-%s" % vmid})
             continue
         bl = sorted(lists.get(ids[name], []), key=beat_time)
+        # The status page serves only the newest beats. A list that starts after the strike cannot show
+        # whether Kuma saw it, so that is missing data, not a missed detection.
+        if not bl or beat_time(bl[0]) > since:
+            first = beat_time(bl[0]).strftime("%Y-%m-%dT%H:%M:%SZ") if bl else "none"
+            rows.append({"vmid": vmid, "monitor": name, "beats": len(bl), "nodata": first})
+            continue
         down = next((b for b in bl if b["status"] == 0 and beat_time(b) >= since), None)
         row = {"vmid": vmid, "monitor": name, "beats": len(bl), "detected_s": None, "recovered_s": None}
         if down:
@@ -96,6 +102,9 @@ def main(argv=None):
     for r in rows:
         if "error" in r:
             print(f"  {r['vmid']}: FAIL {r['error']}"); bad = True
+        elif "nodata" in r:
+            print(f"  {r['vmid']} {r['monitor']}: NO DATA: the {r['beats']} beats start at {r['nodata']}, after the strike."
+                  " Detection is neither proven nor missed"); bad = True
         elif r["detected_s"] is None:
             print(f"  {r['vmid']} {r['monitor']}: FAIL never seen DOWN in {r['beats']} beats"); bad = True
         else:

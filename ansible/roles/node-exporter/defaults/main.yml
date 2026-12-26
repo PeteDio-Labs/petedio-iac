@@ -18,3 +18,8 @@ node_exporter_skip_guests: ["248"]
 # NOT-DEBIAN fails the play: a Debian guest with a broken os-release must not read as covered.
 # 112 is Alpine (PET-718).
 node_exporter_non_debian_guests: ["112"]
+
+# Mount points the host's exporter leaves out. Empty keeps the Debian package default, which skips
+# everything under /mnt and /media. A host whose alert rules read a volume under /mnt sets this in
+# host_vars/ (pve02: the media-space-* rules in roles/metric-alerts).
+node_exporter_mount_points_exclude: ""

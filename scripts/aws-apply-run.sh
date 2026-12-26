@@ -34,6 +34,8 @@ case "$ROOT" in
   authentik) VARS=(-var aws_profile=dash -var "permissions_boundary_arn=arn:aws:iam::$AWS_ACCOUNT:policy/petedio-authentik-boundary") ;;
   # The standby log collector (PET-1029). Same rule, its own boundary.
   collector) VARS=(-var aws_profile=dash -var "permissions_boundary_arn=arn:aws:iam::$AWS_ACCOUNT:policy/petedio-collector-boundary") ;;
+  # The public trace view (PET-806). Its public read route stays off: variables.tf, `public`.
+  trace) VARS=(-var aws_profile=dash -var "permissions_boundary_arn=arn:aws:iam::$AWS_ACCOUNT:policy/petedio-trace-boundary") ;;
   *) echo "ABORT: unknown root $ROOT."; exit 1 ;;
 esac
 echo "aws-$ROOT-$MODE: pet=${PET:-none} sha=$GITHUB_SHA attach_domain=${ATTACH:-false}"
@@ -58,9 +60,9 @@ prior="$(jq '[(.prior_state.values.root_module // {}) | .. | objects | select(ha
 # An empty prior state reads as "create everything". Dashboard may plan before its first apply.
 # Portfolio must already have state. Authentik may read an empty state only on the run that sets
 # first_apply, so a wrong backend key or MinIO scope later cannot build a second host.
-# Collector follows the authentik rule.
+# Collector and trace follow the authentik rule.
 if [ "$ROOT" = portfolio ] && [ "$prior" -eq 0 ]; then echo "ABORT: the plan read 0 resources from state, so it compared nothing. Check the backend key."; exit 1; fi
-if { [ "$ROOT" = authentik ] || [ "$ROOT" = collector ]; } && [ "$prior" -eq 0 ] && [ "${FIRST_APPLY:-false}" != "true" ]; then echo "ABORT: the plan read 0 resources from state, and first_apply is not set. Check the backend key, or set first_apply on the very first run."; exit 1; fi
+if { [ "$ROOT" = authentik ] || [ "$ROOT" = collector ] || [ "$ROOT" = trace ]; } && [ "$prior" -eq 0 ] && [ "${FIRST_APPLY:-false}" != "true" ]; then echo "ABORT: the plan read 0 resources from state, and first_apply is not set. Check the backend key, or set first_apply on the very first run."; exit 1; fi
 echo "$ROOT plan: read $prior resource(s) from state"
 changes="$(wc -l < "$T/changes.txt" | tr -d ' ')"
 del="$(grep -c 'delete' "$T/changes.txt" || true)"

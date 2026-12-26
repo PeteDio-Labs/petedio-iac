@@ -29,5 +29,6 @@ __pycache__/
 ansible/.ansible/
 environments/offsite-watchdog/.build/
 environments/dashboard/.build/
+environments/trace/.build/
 # Feature gates carry no secrets and are reviewed in a PR (PET-884).
 !environments/homelab/flags.auto.tfvars

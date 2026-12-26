@@ -106,7 +106,7 @@ plan: a policy and a role for itself that read every secret, or a write to
 policy's read-only stanza (proved on Vault 2.0.1; no policy can close it). Three things answer
 that:
 
-- runner-write-250 takes jobs from two workflow files on `main` and nothing else
+- runner-write-250 takes jobs from four workflow files on `main` and nothing else
   ([lab-write-runner.md](lab-write-runner.md)).
 - The audit watch lists what the token wrote, from Vault's own log. A write that is not in the
   plan job's list is the signal, and a write to a name with a capital, a space or any character outside a plain name is always a finding. `vault-config-watch.yml` also reports any policy or role in

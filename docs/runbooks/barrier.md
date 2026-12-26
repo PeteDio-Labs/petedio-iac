@@ -12,10 +12,31 @@ grants. The code is `src/barrier/` in `PeteDio-Labs/reflex`.
 | Service | Listens on `127.0.0.1:3021` | `roles/barrier` |
 | Tailnet | `tailscale serve` publishes HTTPS on the tailnet and forwards to the service. Nothing on the LAN can reach port 3021. A tailnet device also reaches ports 3021 and 22 on the node address, as far as the tailnet policy allows; both still need a key. | `roles/barrier`, userspace networking |
 | Secrets | `kv/services/barrier`: `muse_token`, `mtrace_token`, `grants`, and one optional login per other service | `scripts/seed-barrier.sh` |
-| tracerr | Barrier is caller `barrier`, not in `mtrace_write_callers`, so it can only read. | `playbooks/configure-media-dash.yml` allows `192.168.50.225` |
+| tracerr | Barrier is caller `barrier`. Its one write tool is `request_media`, which files a seerr request. It cannot delete, replace or update. | `playbooks/configure-media-dash.yml` allows `192.168.50.225` |
 
 The first permission list is `{"muse":{"media":"read"}}`: media only. Widen it with
 `scripts/seed-barrier.sh grant`, then deploy again. Only a person with Vault write access can widen it.
+
+## Media requests
+
+`media: write` adds `request_media`. The agent searches by title, then requests one result by its
+`tmdb_id`. A show needs season numbers. Barrier stops an agent after 10 requests in 24 hours, and a
+restart clears that count. seerr sends the request to Radarr or Sonarr with its own defaults.
+For a show Sonarr already holds, a new season request monitors that season and searches for it.
+
+To take the write away, run `scripts/seed-barrier.sh grant media read` and deploy Barrier. Do that before
+you roll `reflex` back, or the older Barrier refuses to start.
+
+Both `grant` commands refuse after the first `keys.yml` sync. From then on, change the `media` level in
+`secrets/barrier-grants.yml`, sync, and deploy a Barrier that reads the synced list. "The permission
+list", below, has the steps.
+
+Deploy in this order, or tracerr or Barrier refuses to start:
+
+1. `petedio-media-control` `main`, which adds the tool.
+2. `petedio-iac` `main`, then `petedio-media-control` `deploy.yml`, which gives caller `barrier` the scope.
+3. `reflex` `deploy.yml` with `barrier: true`, which adds the `media: write` level.
+4. `scripts/seed-barrier.sh grant media write`, then deploy Barrier again.
 
 ## First deploy
 
@@ -27,7 +48,7 @@ The merge applies Terraform and creates LXC 225. Run these in order.
 | 2 | Protected apply of `vault-config`: the `deploy-barrier` policy, JWT role and SSH role. | Thread, Pedro taps |
 | 3 | `scripts/seed-barrier.sh seed` | Pedro |
 | 4 | `scripts/deploy-media-dash.sh`, so tracerr accepts caller `barrier` from `.225`. | Pedro or a host session |
-| 5 | Deploy Barrier: `reflex` `deploy.yml` (needs its Barrier job), or `scripts/deploy-barrier.sh -e barrier_binary_src=/absolute/path/to/reflex/dist/barrier`. | CI, or Pedro |
+| 5 | Deploy Barrier: `reflex` `deploy.yml` with the input `barrier: true`, or `scripts/deploy-barrier.sh -e barrier_binary_src=/absolute/path/to/reflex/dist/barrier`. | CI, or Pedro |
 | 6 | Join the tailnet: on `barrier-225`, run `tailscale up --hostname=barrier` and open the login URL it prints. | Pedro |
 | 7 | Deploy Barrier again. The play runs `tailscale serve`. | CI, or Pedro |
 
@@ -66,7 +87,7 @@ Plane uses a copy of lab-agent's key, so the two share its limit of 120 calls a 
 |---|---|
 | Give the agent its key | `vault kv get -field=muse_token kv/services/barrier \| pbcopy` |
 | See the permission list | `scripts/seed-barrier.sh show` |
-| Change one permission | Edit `secrets/barrier-grants.yml`, merge, run `keys.yml` `action=sync`, tap, then deploy Barrier. See "The permission list" below. |
+| Change one permission | Edit `secrets/barrier-grants.yml`, merge, run `keys.yml` `action=sync`, tap, then deploy Barrier. Until the deploy reads the synced list (step 2 below), do not sync: `scripts/seed-barrier.sh grant` is the change that takes effect. See "The permission list" below. |
 | Replace the key | `scripts/seed-barrier.sh rotate`, then deploy. Move the `kv/services/barrier` expiry date in `secrets/register.yml` 90 days on. |
 | Prove the old key is dead | After the deploy, a call with the old key returns 401. |
 | Key age warning | The nightly secrets register run warns 30 days before the recorded date. Barrier itself keeps accepting the key. |
@@ -78,7 +99,7 @@ After the first deploy, record the host in `vault/Hosts/hosts-inventory.md` and 
 
 ## The permission list
 
-`secrets/barrier-grants.yml` is what each agent may do. `keys.yml action=sync` writes it to `kv/services/barrier-grants` after your tap (PET-1282). Barrier reads it at deploy, so deploy after a sync. The plan shows the whole list as a `set-grants` line.
+`secrets/barrier-grants.yml` is what each agent may do. `keys.yml action=sync` writes it to `kv/services/barrier-grants` after your tap (PET-1282). The deploy does not read that path yet: `reflex` `deploy.yml` and `scripts/deploy-barrier.sh` take `grants` from `kv/services/barrier` only, so a synced list has no effect until step 2 below merges. The plan shows the whole list as a `set-grants` line.
 
 Until the first sync writes that path, Barrier uses the `grants` field in `kv/services/barrier`, which `scripts/seed-barrier.sh grant` sets. After the first sync, `grant` refuses, and the `grants` field that `show` prints is not the live list.
 

@@ -16,13 +16,19 @@ key that Terraform reads from Vault shows up as no diff. To confirm, run a local
    changes nothing. It also tries the old private key on every container that does not list
    it, and fails if one still logs in.
 2. Run `./scripts/rotate-lxc-ssh.sh`. It needs a Vault token with write access to
-   `kv/iac/lxc-ssh` (`$VAULT_TOKEN` or the Keychain item) and the root key for pve02 and pve03.
+   `kv/iac/lxc-ssh` (`$VAULT_TOKEN` from `scripts/mint-root-change-token.sh`; the Keychain is read only with `VAULT_ALLOW_KEYCHAIN_ROOT=1`) and the root key for pve01, pve02 and pve03. If a node does not answer, the run stops and changes nothing.
 3. Read the last line. It names how many containers it examined and rotated.
 
 The script appends the new key, proves it logs in everywhere, writes Vault, removes the old key,
 then proves the old private key gets `Permission denied`. A stopped container stops the run before any change. If a
 run fails after Vault changes, re-run it: Vault's `previous_public_key` field lets it resume
 (it cannot test the old private key then, and says so).
+
+## The Proxmox nodes
+
+The nodes trust this key too (read 2026-12-25, `PET-1349`). They share
+`/etc/pve/priv/authorized_keys`, so the script edits that file once and reads each node back.
+`--check` prints how many nodes list the key. `PVE_SSH_KEY` must be a different key.
 
 ## How it finds addresses
 
@@ -33,6 +39,6 @@ parsing and exit codes without the lab, run `./scripts/test-rotate-lxc-ssh.sh`.
 
 ## What it does not reach
 
-VMs, bare-metal hosts, and any container that trusts the key from a file other than
-`/root/.ssh/authorized_keys`. CI reads the key from Vault at run time, so it needs no change.
+VMs, bare-metal hosts other than the Proxmox nodes, and any container that trusts the key from
+a file other than `/root/.ssh/authorized_keys`. CI reads the key from Vault at run time, so it needs no change.
 The script overwrites `~/.ssh/id_ed25519_ansible` without a backup. Delete other copies of the old private key.

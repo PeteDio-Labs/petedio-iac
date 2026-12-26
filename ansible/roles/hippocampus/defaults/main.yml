@@ -37,6 +37,8 @@ hippocampus_token_codex: ""
 hippocampus_token_qwen_code: ""
 # PET-1286: Muse, through Barrier. It reads and writes only the shared message space.
 hippocampus_token_muse: ""
+# PET-1371: the host watcher. It reads only the header line of one host's bus messages.
+hippocampus_token_wake: ""
 
 # Path on the control node of the compiled binary. The hippocampus repo's deploy.yml sets it. Blank
 # means the binary is already on the host.

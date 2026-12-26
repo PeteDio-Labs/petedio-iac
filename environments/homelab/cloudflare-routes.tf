@@ -122,7 +122,7 @@ module "cloudflare_ingress" {
       session_duration = "720h"
       # The Muse agents (PET-904). Each sends its service token in Authorization, and tracerr maps
       # the JWT's client id to the name through mtrace_mcp_access_agents.
-      agents = ["bobbert", "batsy"]
+      agents = ["batsy"]
 
       managed_oauth = {
         allowed_redirect_uris = [
