@@ -252,10 +252,15 @@ def stage_uptime_kuma() -> dict:
     # Optional, as in the script: a node with no token gets no backups-<node> monitor.
     tokens = kv("services/backup-health", False)
     print("backup push monitors: " + (", ".join("backups-" + n for n in sorted(tokens)) or "none"))
-    # Optional (PET-926): all three or none. Without them Kuma provisions no email channel.
-    smtp = {k: str(admin.get(k, "")) for k in ("smtp_user", "smtp_password", "email_to")}
-    if any(smtp.values()) and not all(smtp.values()):
-        raise Abort("kv/services/uptime-kuma holds only part of smtp_user, smtp_password and email_to.")
+    # Optional (PET-926): all three or none. Without them Kuma provisions no email channel. Pedro
+    # types them into kv/services/kuma-email (PET-1355). The older fields on uptime-kuma still count.
+    mail = kv("services/kuma-email", False)
+    source, path = (mail, "services/kuma-email") if mail else (admin, "services/uptime-kuma")
+    smtp = {k: str(source.get(k, "")).strip() for k in ("smtp_user", "smtp_password", "email_to")}
+    if (mail or any(smtp.values())) and not all(smtp.values()):
+        raise Abort(f"kv/{path} holds only part of smtp_user, smtp_password and email_to.")
+    smtp["smtp_password"] = "".join(smtp["smtp_password"].split())  # Gmail shows four groups.
+    mask(smtp["smtp_password"])
     print("email channel: " + ("on" if all(smtp.values()) else "off, not seeded"))
     return {
         "uptime_kuma_smtp_user": smtp["smtp_user"],

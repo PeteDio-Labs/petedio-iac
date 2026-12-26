@@ -73,6 +73,7 @@ locals {
     "uptime-kuma" = {
       kv = [
         "services/uptime-kuma",
+        "services/kuma-email",
         "services/pete-bot",
         "services/backup-health",
       ]

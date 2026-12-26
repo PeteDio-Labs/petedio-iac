@@ -21,6 +21,10 @@ Commands:
                      mint and write. Refuses unless the plan digest still equals D. Needs the
                      rotate-secret role.
   deploys NAME       print NAME's deploy workflows, one per line as `<file> <tap|no-tap>`.
+  seed-plan NAME     NAME is a `seeds` entry. Say which fields a seed would add, with a digest.
+                     It fails when any of them is present.
+  seed NAME --expect D
+                     mint and add the fields. It never replaces one. Needs the rotate-secret role.
 
 There is no undo, by design. Each consumer reads the record when its deploy runs, so a host
 keeps its old value until then. If a rotation's deploys fail, the hosts still agree with each
@@ -61,6 +65,9 @@ ALPHABETS = {
 MIN_LENGTH, MAX_LENGTH = 32, 128
 ENTRY_KEYS = {"name", "path", "fields", "mint", "deploys", "prove", "gap"}
 MAX_FIELDS = 64
+SEED_KEYS = {"name", "path", "record", "fields", "mint", "prefix", "then"}
+# `n8n=` in front of a value, for a consumer that reads `caller=token`.
+PREFIX_RE = re.compile(r"[a-z0-9-]{1,40}=\Z")
 
 
 class Fail(Exception):
@@ -109,6 +116,67 @@ def policy_paths(text: str, name: str) -> dict[str, set[str]] | None:
     return out
 
 
+def mint_problem(mint) -> str | None:
+    if not (isinstance(mint, dict) and set(mint) == {"alphabet", "length"} and mint["alphabet"] in ALPHABETS
+            and type(mint["length"]) is int and MIN_LENGTH <= mint["length"] <= MAX_LENGTH):
+        return f"mint must be {{alphabet: one of {sorted(ALPHABETS)}, length: {MIN_LENGTH} to {MAX_LENGTH}}}"
+    return None
+
+
+def validate_seeds(data: dict, registered: dict[str, str], taken: set[str]) -> tuple[list[str], dict[str, dict]]:
+    """Problems, and the valid `seeds` entries by name. `taken` holds the rotation names."""
+    problems: list[str] = []
+    seeds: dict[str, dict] = {}
+    rows = data.get("seeds", [])
+    if not isinstance(rows, list):
+        return ["seeds must be a list"], {}
+    owned: set[tuple[str, str]] = set()
+    records: dict[str, str] = {}
+    for i, e in enumerate(rows):
+        name = e.get("name") if isinstance(e, dict) else None
+        if not isinstance(name, str) or not NAME_RE.match(name):
+            problems.append(f"seeds[{i}]: each entry is a mapping with a name that matches {NAME_RE.pattern}")
+            continue
+        bad = []
+        extra = sorted(set(e) - SEED_KEYS)
+        if extra:
+            bad.append(f"unknown keys {extra}")
+        path, record, fields = e.get("path"), e.get("record"), e.get("fields")
+        if record not in ("new", "add"):
+            bad.append("record must be new (the run creates it) or add (it exists, and the run adds fields)")
+        if not isinstance(path, str) or not PATH_RE.match(path):
+            bad.append(f"path must match {PATH_RE.pattern}")
+        else:
+            if path not in registered:
+                bad.append(f"{path} is not in secrets/register.yml")
+            elif registered[path]:
+                bad.append(f"{path} is {registered[path]} in the register")
+            if path in records and (records[path] != record or record == "new"):
+                bad.append(f"{path}: entries share a record only when each one adds to it")
+            records[path] = record
+        if not (isinstance(fields, list) and fields and len(fields) <= MAX_FIELDS and len(set(map(str, fields))) == len(fields)
+                and all(isinstance(f, str) and FIELD_RE.match(f) for f in fields)):
+            bad.append("fields must be a list of distinct field names")
+        elif isinstance(path, str):
+            again = sorted(f for f in fields if (path, f) in owned)
+            if again:
+                bad.append(f"another entry already mints {again} at {path}")
+            owned.update((path, f) for f in fields)
+        if mint_problem(e.get("mint")):
+            bad.append(mint_problem(e.get("mint")))
+        if "prefix" in e and not (isinstance(e["prefix"], str) and PREFIX_RE.match(e["prefix"])):
+            bad.append(f"prefix must match {PREFIX_RE.pattern}")
+        if not (isinstance(e.get("then"), str) and 10 <= len(e["then"]) <= 400 and e["then"].isprintable()):
+            bad.append("then must be one printable sentence")
+        if name in taken or name in seeds:
+            bad.append("the name appears twice")
+        if bad:
+            problems += [f"{name}: {b}" for b in bad]
+        else:
+            seeds[name] = e
+    return problems, seeds
+
+
 def validate(data: dict, registered: dict[str, str], workflows: dict[str, str], tf: str | None) -> tuple[list[str], dict[str, dict]]:
     """Problems, and the valid entries by name."""
     problems: list[str] = []
@@ -148,10 +216,8 @@ def validate(data: dict, registered: dict[str, str], workflows: dict[str, str], 
         if fields != "all" and not (isinstance(fields, list) and fields and len(fields) <= MAX_FIELDS and len(set(fields)) == len(fields)
                                     and all(isinstance(f, str) and FIELD_RE.match(f) for f in fields)):
             bad.append("fields must be the word all, or a list of distinct field names")
-        mint = e.get("mint")
-        if not (isinstance(mint, dict) and set(mint) == {"alphabet", "length"} and mint["alphabet"] in ALPHABETS
-                and type(mint["length"]) is int and MIN_LENGTH <= mint["length"] <= MAX_LENGTH):
-            bad.append(f"mint must be {{alphabet: one of {sorted(ALPHABETS)}, length: {MIN_LENGTH} to {MAX_LENGTH}}}")
+        if mint_problem(e.get("mint")):
+            bad.append(mint_problem(e.get("mint")))
         deploys = e.get("deploys")
         if not isinstance(deploys, list) or not deploys:
             bad.append("deploys must list at least one workflow; a token nothing deploys is not in use")
@@ -184,22 +250,28 @@ def validate(data: dict, registered: dict[str, str], workflows: dict[str, str], 
             problems.append(f"{where}: the name appears twice")
         else:
             entries[name] = e
+    seed_problems, seeds = validate_seeds(data, registered, set(entries))
+    problems += seed_problems
     if tf is not None:
-        problems += policy_problems(tf, {e["path"]: e["fields"] for e in entries.values()})
+        problems += policy_problems(tf, list(entries.values()), list(seeds.values()))
     return problems, entries
 
 
-def policy_problems(tf: str, wanted: dict[str, object]) -> list[str]:
+def policy_problems(tf: str, rotations: list[dict], seeds: list[dict]) -> list[str]:
     """The Vault policies must grant exactly what the entries need: no path more, none less."""
     p = []
     plan, apply = policy_paths(tf, "rotate_secret_plan"), policy_paths(tf, "rotate_secret")
     if plan is None or apply is None:
         return ["vault-config/rotate-secret.tf does not declare both policies rotate_secret_plan and rotate_secret"]
-    sub = {"kv/subkeys/" + path[3:]: {"read"} for path in wanted}
-    want_apply = dict(sub)
-    for path, fields in wanted.items():
-        # A whole record is written; named fields are patched, so the others are never touched.
-        want_apply["kv/data/" + path[3:]] = {"create", "update"} if fields == "all" else {"patch"}
+    sub = {"kv/subkeys/" + e["path"][3:]: {"read"} for e in rotations + seeds}
+    want_apply: dict[str, set[str]] = dict(sub)
+    # A whole record is written; named fields are patched, so the others are never touched. A seed
+    # of a new record gets create alone, so Vault itself refuses to write over one.
+    writes = [(e["path"], {"create", "update"} if e["fields"] == "all" else {"patch"}) for e in rotations]
+    writes += [(e["path"], {"create"} if e["record"] == "new" else {"patch"}) for e in seeds]
+    for path, caps in writes:
+        key = "kv/data/" + path[3:]
+        want_apply[key] = want_apply.get(key, set()) | caps
     for label, have, want in (("rotate-secret-plan", plan, sub), ("rotate-secret", apply, want_apply)):
         for path in sorted(set(have) | set(want)):
             if have.get(path) != want.get(path):
@@ -229,18 +301,28 @@ def valid_entries() -> dict[str, dict]:
     return entries
 
 
+def valid_seeds() -> dict[str, dict]:
+    entries = valid_entries()  # Fails on any problem in the file, seeds and policies included.
+    problems, seeds = validate_seeds(load(ROTATIONS), register_paths(), set(entries))
+    if problems:
+        raise Fail("rotations.yml does not pass check: " + "; ".join(problems))
+    return seeds
+
+
 def cmd_check() -> int:
     try:
         with open(POLICY_TF, encoding="utf-8") as f:
             tf = f.read()
         registered, workflows = register_paths(), read_workflows()
-        problems, entries = validate(load(ROTATIONS), registered, workflows, tf)
+        data = load(ROTATIONS)
+        problems, entries = validate(data, registered, workflows, tf)
+        _, seeds = validate_seeds(data, registered, set(entries))
     except (Fail, OSError) as e:
         print(f"rotate-secret check: FAILED: {e}")
         return 1
     for p in problems:
         print(f"  PROBLEM  {p}")
-    print(f"rotate-secret check: read {len(entries)} valid entries, {len(registered)} register paths and "
+    print(f"rotate-secret check: read {len(entries)} valid entries, {len(seeds)} valid seeds, {len(registered)} register paths and "
           f"{len(workflows)} workflow files, and both policies in rotate-secret.tf: {len(problems)} problem(s)")
     return 1 if problems or not entries else 0
 
@@ -281,11 +363,32 @@ def cmd_self_test() -> int:
         if ok != want_ok:
             wrong += 1
             print(f"  WRONG  {label}: check {'passed' if ok else 'failed'}")
+    cases_run = len(cases) + 1
+    seed = {"name": "plant", "path": k + "services/x", "record": "add", "fields": ["a"], "mint": {"alphabet": "hex", "length": 64},
+            "then": "Run the consumer's deploy."}
+    for label, rows, want_ok in (
+        ("a good seed", [seed], True), ("a seed with an unknown key", [dict(seed, deploys=[])], False),
+        ("a seed with no record mode", [dict(seed, record="replace")], False), ("a seed of every field", [dict(seed, fields="all")], False),
+        ("a seed under the admin prefix", [dict(seed, path=k + "admin/root")], False), ("a short seed", [dict(seed, mint={"alphabet": "hex", "length": 8})], False),
+        ("a prefix with a comma", [dict(seed, prefix="a=b,c=")], False), ("two seeds of one field", [seed, dict(seed, name="other")], False),
+        ("two seeds that create one record", [dict(seed, record="new"), dict(seed, name="other", record="new", fields=["b"])], False),
+        ("a seed named like a rotation", [dict(seed, name="demo")], False),
+    ):
+        cases_run += 1
+        problems, _ = validate_seeds({"seeds": rows}, reg, {"demo"})
+        if (not problems) != want_ok:
+            wrong += 1
+            print(f"  WRONG  {label}: check {'passed' if not problems else 'failed'}")
+    cases_run += 1
+    if not validate({"version": 1, "rotations": [good], "seeds": [dict(seed, record="new", path=k + "services/y")]},
+                    dict(reg, **{k + "services/y": ""}), wfs, tf)[0]:
+        wrong += 1
+        print("  WRONG  a seed the policies do not grant: check passed")
     two, _ = validate({"version": 1, "rotations": [good, dict(good, name="other")]}, reg, wfs, tf)
     if not two:
         wrong += 1
         print("  WRONG  two entries for one path: check passed")
-    print(f"rotate-secret self-test: ran {len(cases) + 1} cases, {wrong} wrong")
+    print(f"rotate-secret self-test: ran {cases_run} cases, {wrong} wrong")
     return 1 if wrong else 0
 
 
@@ -300,7 +403,8 @@ class Vault:
         ca = os.environ.get("VAULT_CACERT")
         self.ctx = ssl.create_default_context(cafile=ca) if ca else ssl.create_default_context()
 
-    def _call(self, method: str, path: str, body: dict | None = None, content_type: str = "application/json") -> tuple[int, dict]:
+    def _call(self, method: str, path: str, body: dict | None = None, content_type: str = "application/json",
+              read_404: bool = False) -> tuple[int, dict]:
         data = json.dumps(body).encode() if body is not None else None
         req = urllib.request.Request(f"{self.addr}/v1/{path}", data=data, method=method, headers={"X-Vault-Token": self.token})
         if data is not None:
@@ -310,7 +414,13 @@ class Vault:
                 raw = r.read()
                 return r.status, (json.loads(raw) if raw else {})
         except urllib.error.HTTPError as e:
-            # Never the body: an error from a write could echo what was sent.
+            # Never the body: an error from a write could echo what was sent. The one exception is a
+            # 404 from a subkeys GET, which carries version metadata for a deleted record.
+            if read_404 and method == "GET" and e.code == 404:
+                try:
+                    return e.code, json.loads(e.read() or b"{}")
+                except ValueError:
+                    raise Fail("Vault answered 404 with a body this script cannot read")
             return e.code, {}
         except (urllib.error.URLError, OSError) as e:
             raise Fail(f"Vault is unreachable: {type(e).__name__}")
@@ -333,6 +443,15 @@ class Vault:
         if bad or len(keys) > MAX_FIELDS:
             raise Fail(f"{path} holds field names outside {FIELD_RE.pattern}, or more than {MAX_FIELDS} fields")
         return version, sorted(keys)
+
+    def look(self, path: str) -> tuple[int, list[str]]:
+        """As shape(), but a record that never existed is version 0 with no field."""
+        code, j = self._call("GET", "kv/subkeys/" + path[3:], read_404=True)
+        if code == 404:
+            if (j.get("data") or {}).get("metadata"):
+                raise Fail(f"{path}: the current version is deleted or destroyed. Restore or remove it in Vault first.")
+            return 0, []
+        return self.shape(path)
 
     def write(self, path: str, values: dict, version: int, whole: bool) -> int:
         body = {"options": {"cas": version}, "data": values}
@@ -425,6 +544,68 @@ def cmd_deploys(name: str) -> int:
     return 0
 
 
+def seed_for(name: str) -> dict:
+    if not NAME_RE.match(name):
+        raise Fail("the name is not a valid entry name")
+    seeds = valid_seeds()
+    if name not in seeds:
+        raise Fail(f"no seed named {name} in secrets/rotations.yml (it has: {', '.join(sorted(seeds)) or 'none'})")
+    return seeds[name]
+
+
+def seed_state(entry: dict, vault: Vault) -> tuple[int, list[str], str]:
+    """The record's version and field names, and the digest the approval is bound to."""
+    path, fields = entry["path"], sorted(entry["fields"])
+    version, have = vault.look(path)
+    if entry["record"] == "new" and version:
+        raise Fail(f"{path} is already present at version {version}. A seed never replaces a value.")
+    if entry["record"] == "add" and not version:
+        raise Fail(f"{path} is absent. This seed adds to a record that exists.")
+    present = sorted(set(fields) & set(have))
+    if present:
+        raise Fail(f"{path} already holds {present}. A seed never replaces a value; rotate it instead.")
+    canon = json.dumps({"seed": entry, "version": version, "have": have}, sort_keys=True)
+    return version, have, hashlib.sha256(canon.encode()).hexdigest()[:16]
+
+
+def cmd_seed_plan(name: str) -> int:
+    entry = seed_for(name)
+    version, have, digest = seed_state(entry, Vault())
+    how = "creates the record" if not version else f"adds to version {version}, keeping {len(have)} fields"
+    print(f"seed {entry['name']}: {entry['path']}")
+    print(f"  {how}: {', '.join(sorted(entry['fields']))}")
+    print(f"  mints {entry['mint']['length']} characters of {entry['mint']['alphabet']} per field")
+    print(f"  then: {entry['then']}")
+    print(f"rotate-secret: read 1 seed and 1 Vault record (field names only). plan-digest {digest}")
+    return 0
+
+
+def cmd_seed(name: str, expect: str) -> int:
+    for var in ("GITHUB_ACTOR", "GITHUB_RUN_ID"):
+        if not os.environ.get(var):
+            raise Fail(f"{var} is not set; a seed runs from rotate-secret.yml, which names who asked")
+    entry = seed_for(name)
+    vault = Vault()
+    version, have, digest = seed_state(entry, vault)
+    if digest != expect:
+        raise Fail(f"the plan changed since the approval (digest {digest}, approved {expect}). Nothing was written. Dispatch again.")
+    fields = sorted(entry["fields"])
+    alphabet, length = ALPHABETS[entry["mint"]["alphabet"]], entry["mint"]["length"]
+    values = {f: "".join(secrets.choice(alphabet) for _ in range(length)) for f in fields}
+    mask(values.values())  # The token alone, so a later line that drops the prefix stays masked.
+    stored = {f: entry.get("prefix", "") + v for f, v in values.items()}
+    wrote = vault.write(entry["path"], stored, version, whole=version == 0)
+    after, now = vault.shape(entry["path"])
+    want = sorted(set(have) | set(fields))
+    if wrote != version + 1 or after != version + 1 or now != want:
+        raise Fail(f"read-back disagrees: wrote version {wrote}, Vault holds version {after} with {len(now)} fields "
+                   f"(expected version {version + 1} with {len(want)}). Read {entry['path']} in the Vault UI before any deploy.")
+    print(f"seeded {entry['name']}: {entry['path']} version {after}; added {', '.join(fields)}, {length} characters each")
+    print(f"  then: {entry['then']}")
+    print(f"rotate-secret: asked by {os.environ['GITHUB_ACTOR']} in run {os.environ['GITHUB_RUN_ID']}. No value was read or printed.")
+    return 0
+
+
 def main(argv: list[str]) -> int:
     try:
         if argv == ["check"]:
@@ -435,8 +616,10 @@ def main(argv: list[str]) -> int:
             return cmd_plan(argv[1])
         if len(argv) == 2 and argv[0] == "deploys":
             return cmd_deploys(argv[1])
-        if len(argv) == 4 and argv[0] == "rotate" and argv[2] == "--expect" and re.fullmatch(r"[0-9a-f]{16}", argv[3]):
-            return cmd_rotate(argv[1], argv[3])
+        if len(argv) == 2 and argv[0] == "seed-plan":
+            return cmd_seed_plan(argv[1])
+        if len(argv) == 4 and argv[0] in ("rotate", "seed") and argv[2] == "--expect" and re.fullmatch(r"[0-9a-f]{16}", argv[3]):
+            return (cmd_rotate if argv[0] == "rotate" else cmd_seed)(argv[1], argv[3])
     except Fail as e:
         print(f"rotate-secret: FAILED: {e}")
         return 1

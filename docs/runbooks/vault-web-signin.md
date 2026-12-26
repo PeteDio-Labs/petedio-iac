@@ -4,7 +4,7 @@ Vault's OIDC method signs in through Authentik. The root token stays the break-g
 
 ## What a sign-in can do
 
-The `pedro` OIDC role grants the `keys-list` policy (`vault-config/keys.tf`). That policy lists and reads metadata under `kv/callers/edge`: agent names, versions and owners. It reads no secret value and no other path. To widen it, change `keys.tf` in its own PR.
+The `pedro` OIDC role grants the `keys-list` policy (`vault-config/keys.tf`). That policy lists and reads metadata under `kv/callers/edge`: agent names, versions and owners. It reads no secret value. It also grants `pedro-intake` (`vault-config/oidc.tf`), which writes the records under "Type in a vendor key" and cannot read them. To widen either, change it in its own PR.
 
 The role also sets `bound_audiences` to the public client ID of the Authentik `vault` application (PET-1015). If you recreate that application, update `vault-config/oidc.tf` and run `scripts/apply-vault-config.sh` in the same step. Until then, every Authentik sign-in fails. The break-glass login is unaffected.
 
@@ -22,7 +22,7 @@ The role also sets `bound_audiences` to the public client ID of the Authentik `v
 
 - **The tunnel verifies Vault's certificate.** The origin is `https://127.0.0.1:8200` with the public copy of Vault's certificate as `ca_pool` and `vault-223` as the server name. No rule sets `no_tls_verify`.
 - **The edge denies paths.** The tunnel answers 404 for the userpass, approle and GitHub JWT logins, token creation, and the administrative `sys` paths (init, seal, unseal, rekey, raw, storage, policies, mounts, audit and the rest in `vault_edge_deny`). The page's own calls (`sys/seal-status`, `sys/health`, `sys/internal/ui`, `auth/oidc`) stay open. This is defence in depth: Vault's policy is still the check.
-- **The login is OIDC only, for one account.** The `pedro` role binds to one verified Authentik email and grants only `keys-list`. The break-glass userpass login and its TOTP stay reachable on the Lab address, not on the public name.
+- **The login is OIDC only, for one account.** The `pedro` role binds to one verified Authentik email and grants only `keys-list` and the write-only `pedro-intake`. The break-glass userpass login and its TOTP stay reachable on the Lab address, not on the public name.
 - **Rate limits.** `vault-config/quotas.tf` caps each client at 50 requests a second overall and 5 per 10 seconds on `auth/oidc/`, with a block after a breach. The listener trusts `X-Forwarded-For` from loopback only, so a quota counts each visitor.
 
 ### Go live
@@ -46,3 +46,34 @@ Run `scripts/deploy-vault-tunnel.sh --rotate`. Reading a token does not change i
 ### Update cloudflared
 
 The connector's package is pinned in `ansible/playbooks/vault/configure-vault-tunnel.yml` by version and SHA-256 of the release's `cloudflared-linux-amd64.deb`. To update, change both values together in a reviewed PR, then run `scripts/deploy-vault-tunnel.sh`.
+
+## Type in a vendor key
+
+To give the lab a key that a vendor made, type it into Vault's own form. Your browser encrypts it,
+only Vault opens it, and no script, run or chat sees it (`PET-1355`). Your sign-in can write these
+records and cannot read them.
+
+| Key | Form | Fields | Then |
+|---|---|---|---|
+| Gmail app password for Uptime Kuma | [services/kuma-email](https://192.168.50.223:8200/ui/vault/secrets-engines/kv/kv/create?initialKey=services%2Fkuma-email) | `smtp_user`, `smtp_password`, `email_to` | Ask a thread to run `deploy-uptime-kuma.yml` |
+| Synapse Discord bot token | [services/synapse-bot](https://192.168.50.223:8200/ui/vault/secrets-engines/kv/kv/create?initialKey=services%2Fsynapse-bot) | `bot_token` | Ask a thread to run the `pete-bot` deploy |
+
+After a change to `pedro-intake` merges, run `scripts/apply-vault-config.sh` on the Mac first. Until then the
+form refuses the save, both tapped Vault applies refuse their whole plan, and the drift watch reports it.
+
+1. Connect Tailscale.
+2. Open the form's link and sign in with method OIDC, role `pedro`. Accept the lab's certificate if the browser asks.
+3. Enter every field in the table. A save replaces the whole record.
+4. Select **Save**.
+
+Use the Lab address, not `secrets.pdlab.dev`: the public name runs through Cloudflare, which can see
+what you type. Do not type a key in a browser that an agent drives.
+
+If the record exists, the create form refuses to save. Open the record instead, go to its **Secret** tab,
+select **Create new version**, and enter every field again.
+
+After a Synapse token, check that the `pete-bot` deploy log says `synapse token: present`. A wrong field
+name leaves the deploy green.
+
+To add a key, give it a record of its own and add the path to the `pedro-intake` policy in
+`vault-config/oidc.tf`. A change to the sign-in role applies from the Mac.
