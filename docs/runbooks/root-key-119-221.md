@@ -1,7 +1,7 @@
 # Restore collector access to LXC 119 and 221 (PET-787, PET-793)
 
 `playbooks/access/configure-root-key.yml` appends the inventory identity's public key to
-`/root/.ssh/authorized_keys` on authentik-119 and minio-221. Both refused it on 2026-11-02, so
+`/root/.ssh/authorized_keys` on minio-221. It and authentik-119 refused it on 2026-11-02, so
 `observability/collect-cve-inventory.yml` read 25 of 27 hosts.
 
 ## Why the key was missing
@@ -17,7 +17,7 @@ Authentik-119 and minio-221 both live on pve03, so the play changes only that no
 1. Run `cd ansible && ansible-playbook playbooks/access/configure-root-key.yml --check`.
 2. Run `ansible-playbook playbooks/access/configure-root-key.yml`.
 3. Read the last task: it names how many guests the nodes examined and which.
-4. Run `ansible-playbook playbooks/observability/collect-cve-inventory.yml` with no extra vars and confirm 27 of 27.
+4. Run `ansible-playbook playbooks/observability/collect-cve-inventory.yml` with no extra vars and compare the hosts it read with the hosts in the inventory.
 
 The play reaches each guest with `pct exec` on its node, derives the public key with
 `ssh-keygen -y` (override with `-e lxc_root_key_public=...`), and appends it once. It reads the
@@ -35,6 +35,6 @@ To run the collector, the controller needs the `paramiko` Python package and the
 
 1. Run `pip install paramiko`.
 2. Run `ansible-galaxy collection install -r ansible/requirements.yml`.
-3. Run `ansible-playbook playbooks/observability/collect-cve-inventory.yml` and confirm 27 of 27.
+3. Run `ansible-playbook playbooks/observability/collect-cve-inventory.yml` and compare the hosts it read with the hosts in the inventory.
 
 The controller needs root SSH to pve03, so run the collector from the Mac or a host with node access.

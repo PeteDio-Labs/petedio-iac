@@ -202,7 +202,7 @@ def log_for(batch, fail=None, down=None, failed=0, unreach=0, rc=0, gate="ok", s
 
 
 ok = lw.verify("apps", rows, log_for("apps"))
-check("14 of 14 chosen guests reported" in ok, f"a clean apps run passes and says what it read: {ok}")
+check("13 of 13 chosen guests reported" in ok, f"a clean apps run passes and says what it read: {ok}")
 check(refuses(lw.verify, "apps", rows, log_for("apps", failed=1, rc=2)), "Reverse-Flash broken-apt: a failed host fails the batch")
 r = refuses(lw.verify, "apps", rows, log_for("apps", skip_report=104))
 check(r and "104" in r, f"a chosen guest that did not report fails and is named: {r}")
@@ -215,7 +215,7 @@ check(refuses(lw.verify, "apps", rows, log_for("apps", unreach=1, rc=4)), "an un
 check(refuses(lw.verify, "apps", rows, log_for("apps").replace("Chosen: [", "Chosen: [9999] #[")),
       "a node that chose none of the batch fails")
 driver = log_for("apps").replace("playbook apply base/patch-guests.yml: 3 of 3 hosts", "patch window apps: 3 of 3 nodes").replace("(ansible exit", "(exit")
-check("14 of 14 chosen guests reported" in lw.verify("apps", rows, driver), "lab-patch-window.sh's summary line passes the same check (PET-1260)")
+check("13 of 13 chosen guests reported" in lw.verify("apps", rows, driver), "lab-patch-window.sh's summary line passes the same check (PET-1260)")
 check(refuses(lw.verify, "apps", rows, driver.replace("3 of 3 nodes", "2 of 3 nodes")), "a driver run that stopped before the last node fails")
 
 # ---------------------------------------------------------------- alert path

@@ -49,6 +49,9 @@ class FakeApi:
     def edit_monitor(self, monitor_id, **kw):
         self.edited.append((monitor_id, kw["name"]))
 
+    def get_monitor(self, monitor_id):
+        return {"id": monitor_id}
+
     def delete_monitor(self, monitor_id):
         if monitor_id in self.fail_ids:
             raise RuntimeError("boom")
@@ -92,6 +95,32 @@ api, res = FakeApi(fail_ids={26}), fresh()
 mod.retire_monitors(api, [], ["usaa"], BY_NAME, res)
 check("delete failure: reported failed with the error", res["failed"] == [{"name": "usaa", "error": "boom"}])
 check("delete failure: not reported retired", res["retired"] == [])
+
+# 4b. A delete that times out after Kuma did it counts as retired (PET-1373).
+class TimedOut(FakeApi):
+    def __init__(self, reread):
+        super().__init__()
+        self.reread = reread
+
+    def delete_monitor(self, monitor_id):
+        raise TimeoutError()
+
+    def get_monitor(self, monitor_id):
+        if self.reread is None:
+            return {"id": monitor_id}
+        raise self.reread
+
+
+for label, reread, gone in (
+    ("gone on reread", mod.UptimeKumaException("no such monitor"), True),
+    ("still there", None, False),
+    ("reread times out", TimeoutError(), False),
+    ("login lost", mod.UptimeKumaException("You are not logged in."), False),
+):
+    res = fresh()
+    mod.retire_monitors(TimedOut(reread), [], ["usaa"], BY_NAME, res)
+    check(f"delete timeout, {label}", (res["retired"] == ["usaa"]) is gone and (not res["failed"]) is gone)
+    check(f"delete timeout, {label}: never an empty error", all(f["error"] for f in res["failed"]))
 
 # 5. No retired list: nothing happens.
 api, res = FakeApi(), fresh()
