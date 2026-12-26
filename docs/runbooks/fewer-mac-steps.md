@@ -77,3 +77,44 @@ A change to `scripts/vault-config-guard.py`, `scripts/vault-config-watch.py`,
 `ansible/playbooks/services/configure-runner-write.yml` needs a Codex review on high or Pedro's
 own review. A Claude review does not stand in for either, because these files decide what every
 other review can miss.
+
+## December 2026 review (`PET-1351`)
+
+I read the comments headed `Host step` in the `petedio-pm` queue, dated December 1 to 26. Of 160, 36
+are results, so 124 ask a host for work. A revised step counts again. The sorting is by hand, so
+treat a count as approximate.
+
+| Kind | Dec 1-15 | Dec 16-26 | Total | What removes it |
+|---|---|---|---|---|
+| Playbook or deploy script on a host | 22 | 23 | 45 | Proposals 1 and 2 |
+| Vault config apply | 13 | 3 | 16 | Mostly done: the two Vault apply workflows. Sign-in changes stay on the Mac. |
+| Read-only check | 11 | 4 | 15 | Proposal 5 |
+| GPU and Windows laptop work | 0 | 14 | 14 | Nothing planned: the hardware is the point |
+| Placing or rotating a credential | 5 | 7 | 12 | Proposal 4 |
+| Terraform applied by hand | 9 | 1 | 10 | Mostly done: `aws-apply.yml` |
+| Browser settings | 1 | 9 | 10 | Proposal 3 |
+| Merge a PR | 2 | 0 | 2 | Done: threads merge |
+
+The 45 playbook and deploy steps, against the runner paths on December 25:
+
+| Today | Steps |
+|---|---|
+| `petedio-media-iac` role, which has no runner path | 9 |
+| Playbook or script the runner does not list, such as `code-ide-251`, Loki and n8n | 15 |
+| Commands typed on a host | 9 |
+| Part of the step has a runner path | 7 |
+| All of the step has a runner path | 5 |
+
+`queue.py add` in `petedio-pm` refuses a step of the last two rows unless it states why.
+
+### Proposals that wait on Pedro
+
+Each one widens what a runner or bot can do, or touches a credential, so none is built.
+
+| # | Proposal | Removes | Risk |
+|---|---|---|---|
+| 1 | `playbook_check`, and `playbook_apply` behind the tap, for `petedio-media-iac` roles | Up to 9 | The runner gets SSH to the media guests |
+| 2 | Add `configure-n8n.yml` and `configure-logs.yml` to the guest list, and a `deploy-code-ide-251.yml` | Up to 11 | The runner gets root on three more guests |
+| 3 | Declare GitHub rulesets and Cloudflare Access in Terraform, applied behind the tap | Some of 10 | A stored token that can change sign-in |
+| 4 | A tapped workflow that mints random internal tokens into Vault | Some of 12 | The runner can create a credential. Vendor keys stay manual. |
+| 5 | More `lab_probe` targets: unit state and GPU state on a guest | Some of 15 | A wider read on the runner |
