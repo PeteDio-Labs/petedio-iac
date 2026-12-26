@@ -1,0 +1,5 @@
+---
+# pve02 serves /mnt/media and /mnt/downloads, and the media-space-* alert rules read both. The
+# Debian package default skips /mnt, so the rules had no series to read. This is the default
+# without `mnt`.
+node_exporter_mount_points_exclude: '^/(dev|proc|run|sys|media|var/lib/docker/.+|var/lib/containers/storage/.+)($|/)'
