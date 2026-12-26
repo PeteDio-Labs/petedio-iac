@@ -27,6 +27,10 @@ For a show Sonarr already holds, a new season request monitors that season and s
 To take the write away, run `scripts/seed-barrier.sh grant media read` and deploy Barrier. Do that before
 you roll `reflex` back, or the older Barrier refuses to start.
 
+Both `grant` commands refuse after the first `keys.yml` sync. From then on, change the `media` level in
+`secrets/barrier-grants.yml`, sync, and deploy a Barrier that reads the synced list. "The permission
+list", below, has the steps.
+
 Deploy in this order, or tracerr or Barrier refuses to start:
 
 1. `petedio-media-control` `main`, which adds the tool.
