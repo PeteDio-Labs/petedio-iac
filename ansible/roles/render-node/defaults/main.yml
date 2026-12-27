@@ -1,0 +1,11 @@
+---
+# render-node: one card of the frame farm (PET-1383). petedio-workspace lab-scene/README.md, "Share a job between GPUs".
+render_node_blender_version: "5.2.6"  # the version on Pete-AI, so every card draws a frame the same way
+render_node_blender_url: "https://download.blender.org/release/Blender5.2/blender-{{ render_node_blender_version }}-linux-x64.tar.xz"
+render_node_blender_checksum: sha256:cb46b4a3f2cb033e4a1813d024ca5b184bd8738194e5aca8e6d313cd8a4cde4e  # blender-5.2.6.sha256, read 2026-12-26
+render_node_blender_dir: "/opt/blender-{{ render_node_blender_version }}-linux-x64"
+render_node_farm_url: http://192.168.50.182:8530
+render_node_user: render-node
+render_node_home: /opt/render-node
+render_node_state: /var/lib/render-node
+render_node_cards: []  # {name: the Cortex lane id, uuid: the card, ollama_port: its Ollama}
