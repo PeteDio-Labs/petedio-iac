@@ -6,7 +6,7 @@ After=nvidia-dev-nodes.service
 
 [Service]
 Type=forking
-ExecStart=/usr/bin/nvidia-persistenced --persistence-mode --verbose
+ExecStart=/usr/bin/nvidia-persistenced --user nvidia-persistenced --persistence-mode --verbose
 ExecStopPost=/bin/rm -rf /var/run/nvidia-persistenced
 Restart=on-failure
 

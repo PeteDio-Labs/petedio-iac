@@ -14,13 +14,7 @@
     fail_msg: /usr/bin/nvidia-persistenced is missing. Run proxmox/configure-pve03-gpu.yml first.
     quiet: true
 
-- name: Read the card state
-  ansible.builtin.command: >-
-    nvidia-smi --query-gpu=persistence_mode,pstate,power.draw,memory.used --format=csv,noheader
-  register: nvidia_persistenced_card
-  changed_when: false
-  check_mode: false  # lab-action: read-only
-
+# sysfs first: nvidia-smi wakes a suspended card, so a later read would show the state the probe caused.
 - name: Read the PCI runtime power setting of each NVIDIA function
   ansible.builtin.shell: |
     set -eu
@@ -29,6 +23,13 @@
       echo "${d##*/} control=$(cat "$d/power/control") status=$(cat "$d/power/runtime_status")"
     done
   register: nvidia_persistenced_pci
+  changed_when: false
+  check_mode: false  # lab-action: read-only
+
+- name: Read the card state
+  ansible.builtin.command: >-
+    nvidia-smi --query-gpu=persistence_mode,pstate,power.draw,memory.used --format=csv,noheader
+  register: nvidia_persistenced_card
   changed_when: false
   check_mode: false  # lab-action: read-only
 
@@ -48,6 +49,15 @@
         NV_ERR_NO_MEMORY lines in the last 30 minutes:
         {{ nvidia_persistenced_klog.stdout_lines | select('search', 'NV_ERR_NO_MEMORY') | list | length }}
         of {{ nvidia_persistenced_klog.stdout_lines | length }} kernel lines read
+
+# NVIDIA's advice: the daemon starts as root, makes /var/run/nvidia-persistenced, then drops to this account.
+- name: Create the account the daemon drops to
+  ansible.builtin.user:
+    name: nvidia-persistenced
+    system: true
+    shell: /usr/sbin/nologin
+    home: /nonexistent
+    create_home: false
 
 - name: Install the persistence daemon unit
   ansible.builtin.template:
