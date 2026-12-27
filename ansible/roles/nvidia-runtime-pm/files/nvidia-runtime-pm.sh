@@ -3,7 +3,7 @@
 #   nvidia-runtime-pm on    the card stays powered
 #   nvidia-runtime-pm auto  the card may suspend when idle
 set -eu
-case "${1:-}" in on|auto) ;; *) echo "usage: $0 on|auto" >&2; exit 2 ;; esac
+if [ "${1:-}" != on ] && [ "${1:-}" != auto ]; then echo "usage: $0 on or auto" >&2; exit 2; fi
 n=0
 for d in /sys/bus/pci/devices/*; do
   [ "$(cat "$d/vendor")" = 0x10de ] || continue
