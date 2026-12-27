@@ -1,6 +1,6 @@
 """Render frames of another host's job on one card (PET-1383). One process per card.
 
-    python3 node.py --farm http://192.168.50.182:8530 --lane 1660s --gpu GPU-<uuid> \
+    python3 node.py --farm http://192.168.50.246:8530 --lane 1660s --gpu GPU-<uuid> \
         --ollama http://127.0.0.1:11435 --blender /opt/blender/blender --root /var/lib/render-node
 
 It holds no credential and pushes nothing. While no farm answers, it waits. It starts Blender only when no

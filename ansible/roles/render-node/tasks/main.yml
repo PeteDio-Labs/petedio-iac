@@ -97,6 +97,35 @@
     mode: "0644"
   notify: Restart the render nodes
 
+- name: Place the frame relay
+  when: render_node_relay
+  ansible.builtin.copy:
+    src: farm.py
+    dest: "{{ render_node_home }}/farm.py"
+    owner: root
+    group: root
+    mode: "0644"
+  notify: Restart the frame relay
+
+- name: Create the relay's frame directory
+  when: render_node_relay
+  ansible.builtin.file:
+    path: "{{ render_node_state }}/relay"
+    state: directory
+    owner: "{{ render_node_user }}"
+    group: "{{ render_node_user }}"
+    mode: "0750"
+
+- name: Install the relay service
+  when: render_node_relay
+  ansible.builtin.template:
+    src: render-relay.service.j2
+    dest: /etc/systemd/system/render-relay.service
+    owner: root
+    group: root
+    mode: "0644"
+  notify: Restart the frame relay
+
 # A green converge that never touched a card is this repo's recurring bug: Blender must list an OptiX
 # device on each card, as the service user. runuser, because the LXC template has no sudo.
 - name: List the OptiX devices Blender sees on each card
@@ -134,3 +163,23 @@
     state: started
     daemon_reload: true
   loop: "{{ render_node_cards }}"
+
+- name: Start the frame relay
+  when: render_node_relay and not ansible_check_mode
+  ansible.builtin.systemd_service:
+    name: render-relay.service
+    enabled: true
+    state: started
+    daemon_reload: true
+
+# Thalamus reads this address, so a started unit is not proof: ask it.
+- name: Ask the relay which cards are held
+  when: render_node_relay and not ansible_check_mode
+  ansible.builtin.uri:
+    url: "http://127.0.0.1:{{ render_node_relay_port }}/holds"
+    return_content: true
+  register: render_node_holds
+  failed_when: "render_node_holds.status != 200 or 'holds' not in render_node_holds.content"
+  until: render_node_holds is success
+  retries: 5
+  delay: 2
