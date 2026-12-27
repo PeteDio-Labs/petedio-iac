@@ -45,6 +45,8 @@ on:
     branches: [main]
     paths:
       - "ansible/**"
+      - "scripts/check-vendored-collections.sh"
+      - "scripts/update-collections*"
       - ".github/workflows/ansible-validate.yml"
 
 # A newer push to the same PR cancels the older run. A push to main gets its own group, so no
@@ -90,17 +92,17 @@ jobs:
       # nothing and ansible-lint reports nine `syntax-check[unknown-module]` errors that are
       # not real. They are NOT in the ignore file, deliberately: if this step ever silently
       # fails, the lint step goes red rather than quietly skipping those files.
+      # requirements.yml installs only the copies in vendor/, so Galaxy being down can't fail
+      # this job. The check runs first, so a damaged or unlisted copy is named as such.
+      - name: Check the vendored collections
+        run: ../scripts/check-vendored-collections.sh
+
+      - name: Test the collection upgrade tool
+        working-directory: .
+        run: docker run --rm -v "$PWD:/w:ro" -w /w oven/bun:1.3.3-alpine@sha256:d2bc1fbc3afcd3d70afc2bb2544235bf559caae2a3084e9abed126e233797511 bun test scripts/update-collections.test.ts
+
       - name: Install the collections this repo declares
-        # Galaxy resets a download now and then. Three tries, then the step fails: a refusal
-        # that repeats is a real failure, so the loop never turns a failed install into a pass.
-        run: |
-          for attempt in 1 2 3; do
-            if ansible-galaxy collection install -r requirements.yml; then exit 0; fi
-            echo "::warning::collection install failed (attempt $attempt of 3)"
-            sleep $((attempt * 10))
-          done
-          echo "::error::collection install failed 3 times"
-          exit 1
+        run: ansible-galaxy collection install -r requirements.yml
 
       # PET-613: `inject_facts_as_vars = False` makes a legacy fact read fail only when its task
       # runs, and `--syntax-check` runs nothing. This step fails on any top-level injected fact

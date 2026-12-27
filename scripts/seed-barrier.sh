@@ -11,11 +11,11 @@
 #                                         A source that does not exist is skipped and named. Safe to rerun.
 #   seed-barrier.sh grant <service> <level>
 #                                         service: health, media, search, plane or journal. level: read or
-#                                         off, and write for journal only. A grant needs its login first.
+#                                         off, and write for media and journal only. A grant needs its login first.
 #   seed-barrier.sh show                  print the permission list (no tokens)
 #
 # `seed` also creates tracerr's caller `barrier` with mtrace-caller-token.sh when it is missing. That
-# caller is not in mtrace_write_callers, so it can read and cannot change anything.
+# caller is in mtrace_write_callers for request_media only, so it cannot delete, replace or update.
 # No token reaches argv, stdout or stderr. After any change, redeploy: docs/runbooks/barrier.md.
 # To hand Muse the key: vault kv get -field=muse_token kv/services/barrier | pbcopy
 set -euo pipefail
@@ -44,7 +44,7 @@ case "$ACTION" in
     case " $SERVICES " in *" $2 "*) ;; *) usage ;; esac
     case "$3" in
       read|off) ;;
-      write) [ "$2" = journal ] || die "only journal has a write level." ;;
+      write) case "$2" in media|journal) ;; *) die "only media and journal have a write level." ;; esac ;;
       *) usage ;;
     esac
     ;;

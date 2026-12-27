@@ -74,6 +74,7 @@ TIER2_PATTERNS = [
     ("scripts/lab-ansible-requirements.txt", "changes the Ansible the unattended patch window runs as root"),
     ("ansible/ansible.cfg", "changes how the unattended patch window runs Ansible"),
     ("ansible/requirements.yml", "changes the collections Ansible runs"),
+    ("ansible/vendor/**", "changes the collections Ansible runs"),
     # The executor runs `ansible-playbook -i inventory/`, which loads every file under it and merges
     # repeated hosts, so any inventory file can change how the window reaches a node.
     ("ansible/inventory/**", "changes inventory the unattended patch window loads as root"),

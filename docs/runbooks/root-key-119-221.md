@@ -34,7 +34,7 @@ runs each command with `pct exec 119`. No key goes into 119.
 To run the collector, the controller needs the `paramiko` Python package and the collection:
 
 1. Run `pip install paramiko`.
-2. Run `ansible-galaxy collection install -r ansible/requirements.yml`.
+2. Run `(cd ansible && ansible-galaxy collection install -r requirements.yml)`.
 3. Run `ansible-playbook playbooks/observability/collect-cve-inventory.yml` and compare the hosts it read with the hosts in the inventory.
 
 The controller needs root SSH to pve03, so run the collector from the Mac or a host with node access.

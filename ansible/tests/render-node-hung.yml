@@ -1,0 +1,18 @@
+---
+# PET-1383: a hung Blender must not keep a card after its job ends. Localhost only, no Blender and no GPU.
+- name: A render node stops a hung Blender once its job is over
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  tasks:
+    - name: Run the hung-Blender case against the role's copy of node.py
+      ansible.builtin.command:
+        argv:
+          - python3
+          - "{{ playbook_dir }}/files/render_node_hung.py"
+      register: render_node_hung
+      changed_when: false
+
+    - name: Say what was examined
+      ansible.builtin.debug:
+        msg: "{{ render_node_hung.stdout }}"

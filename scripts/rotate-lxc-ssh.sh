@@ -152,8 +152,8 @@ pick_ip() {
   grep -m1 -E '^192\.168\.50\.[0-9]+$' || true
 }
 
-# live_ip <vmid> <node>: asks the running container for its address, for DHCP containers
-# (flaresolverr 102). Prints nothing when no LAN address comes back.
+# live_ip <vmid> <node>: asks the running container for its address, for DHCP containers.
+# Prints nothing when no LAN address comes back.
 live_ip() {
   local out
   out="$(on_node "$2" "pct exec $1 -- hostname -I" 2>/dev/null | tr ' ' '\n' || true)"

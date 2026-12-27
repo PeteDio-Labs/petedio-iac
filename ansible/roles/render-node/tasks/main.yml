@@ -1,0 +1,136 @@
+---
+# render-node role. It places no credential: a node only reads from the farm on the LAN and sends frames back.
+
+- name: Assert the cards and the pinned download are declared
+  ansible.builtin.assert:
+    that:
+      - render_node_cards | length > 0
+      - render_node_blender_checksum is match('^sha256:[0-9a-f]{64}$')
+    fail_msg: Declare render_node_cards and render_node_blender_checksum.
+    quiet: true
+
+- name: Install Python and the libraries Blender loads
+  ansible.builtin.apt:
+    name: [python3, xz-utils, libx11-6, libxi6, libxrender1, libxfixes3, libxxf86vm1, libxkbcommon0, libsm6, libice6, libgl1]
+    state: present
+    update_cache: true
+    cache_valid_time: 3600
+
+- name: Download Blender
+  ansible.builtin.get_url:
+    url: "{{ render_node_blender_url }}"
+    dest: "/var/tmp/blender-{{ render_node_blender_version }}.tar.xz"
+    checksum: "{{ render_node_blender_checksum }}"
+    mode: "0644"
+
+# Check mode downloads nothing, so there is no archive to unpack.
+- name: Unpack Blender
+  when: not ansible_check_mode
+  ansible.builtin.unarchive:
+    src: "/var/tmp/blender-{{ render_node_blender_version }}.tar.xz"
+    dest: /opt
+    remote_src: true
+    creates: "{{ render_node_blender_dir }}/blender"
+
+- name: Create the render group
+  ansible.builtin.group:
+    name: "{{ render_node_user }}"
+    system: true
+
+- name: Create the render user
+  ansible.builtin.user:
+    name: "{{ render_node_user }}"
+    group: "{{ render_node_user }}"
+    system: true
+    shell: /usr/sbin/nologin
+    home: "{{ render_node_state }}"
+    create_home: false
+
+# Root owns the code, so the service cannot replace it. It writes only under its state directory.
+- name: Create the code and config directories
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+  loop:
+    - "{{ render_node_home }}"
+    - /etc/render-node
+    - "{{ render_node_state }}"
+
+- name: Create one state directory per card
+  ansible.builtin.file:
+    path: "{{ render_node_state }}/{{ item.name }}"
+    state: directory
+    owner: "{{ render_node_user }}"
+    group: "{{ render_node_user }}"
+    mode: "0750"
+  loop: "{{ render_node_cards }}"
+
+- name: Place the render code
+  ansible.builtin.copy:
+    src: "{{ item }}"
+    dest: "{{ render_node_home }}/{{ item }}"
+    owner: root
+    group: root
+    mode: "0644"
+  loop: [node.py, farm_client.py, render_anim.py, anim_job.py, assemble.py]
+  notify: Restart the render nodes
+
+- name: Render one environment file per card
+  ansible.builtin.template:
+    src: card.env.j2
+    dest: "/etc/render-node/{{ item.name }}.env"
+    owner: root
+    group: root
+    mode: "0644"
+  loop: "{{ render_node_cards }}"
+  notify: Restart the render nodes
+
+- name: Install the service template
+  ansible.builtin.template:
+    src: render-node@.service.j2
+    dest: /etc/systemd/system/render-node@.service
+    owner: root
+    group: root
+    mode: "0644"
+  notify: Restart the render nodes
+
+# A green converge that never touched a card is this repo's recurring bug: Blender must list an OptiX
+# device on each card, as the service user. runuser, because the LXC template has no sudo.
+- name: List the OptiX devices Blender sees on each card
+  when: not ansible_check_mode
+  ansible.builtin.command:
+    argv:
+      - runuser
+      - -u
+      - "{{ render_node_user }}"
+      - --
+      - env
+      - "HOME={{ render_node_state }}/{{ item.name }}"
+      - "CUDA_VISIBLE_DEVICES={{ item.uuid }}"
+      - "{{ render_node_blender_dir }}/blender"
+      - -b
+      - --factory-startup
+      - --python-exit-code
+      - "2"
+      - --python-expr
+      - >-
+        import bpy; p = bpy.context.preferences.addons["cycles"].preferences; p.compute_device_type = "OPTIX";
+        p.get_devices(); print("OPTIX-DEVICES", [d.name for d in p.devices if d.type == "OPTIX"])
+  register: render_node_optix
+  changed_when: false
+  failed_when: "render_node_optix.rc != 0 or 'OPTIX-DEVICES [\\'' not in render_node_optix.stdout"
+  loop: "{{ render_node_cards }}"
+  loop_control:
+    label: "{{ item.name }}"
+
+- name: Start one node per card
+  when: not ansible_check_mode
+  ansible.builtin.systemd_service:
+    name: "render-node@{{ item.name }}.service"
+    enabled: true
+    state: started
+    daemon_reload: true
+  loop: "{{ render_node_cards }}"

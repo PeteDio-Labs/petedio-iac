@@ -63,7 +63,7 @@
     quiet: true
 
 # The same rule for the three CHG-0024 callers: a deploy that could not read one must not drop it.
-- name: Look for installed desk, codex, qwen-code and muse callers
+- name: Look for installed desk, codex, qwen-code, muse and wake callers
   ansible.builtin.command: grep -q {{ (',' ~ item.name ~ ':.') | quote }} {{ (hippocampus_home ~ '/hippocampus.env') | quote }}
   register: hippocampus_caller_installed
   changed_when: false
@@ -75,6 +75,7 @@
     - { name: codex, token: "{{ hippocampus_token_codex }}" }
     - { name: qwen-code, token: "{{ hippocampus_token_qwen_code }}" }
     - { name: muse, token: "{{ hippocampus_token_muse }}" }
+    - { name: wake, token: "{{ hippocampus_token_wake }}" }
   loop_control:
     label: "{{ item.name }}"
 

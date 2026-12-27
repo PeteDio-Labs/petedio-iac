@@ -67,7 +67,6 @@ lxc_features_default:
 # YAML bare 109 is an integer. A silently-missed lookup here reads as "undeclared".
 lxc_features_declared:
   "101": { nesting: "1", keyctl: "1" }   # seerr — Docker LXC
-  "102": { nesting: "1", keyctl: "1" }   # flaresolverr — Docker LXC
   "104": { nesting: "1", keyctl: "1" }   # sonarr
   "105": { nesting: "1", keyctl: "1" }   # radarr
   "109": { nesting: "1", keyctl: "1" }   # prowlarr — HAS NEITHER. PET-377's 25 s SSH stall.
