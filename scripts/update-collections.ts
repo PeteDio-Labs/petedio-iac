@@ -5,7 +5,8 @@
 //   bun scripts/update-collections.ts apply [--major]  # build them, rewrite the lock and sums
 //   bun scripts/update-collections.ts sync <repo>      # give another repo the same copies
 //
-// A release must be MIN_AGE_DAYS old, so a bad or hijacked tag has time to be noticed. A new
+// A release must be MIN_AGE_DAYS old by its commit date. That filters fresh releases, but a
+// hijacked tag can backdate the date, so review of the tag and commit is the guard there. A new
 // major version is reported and left alone unless you pass --major. `apply` needs
 // `ansible-galaxy` on PATH. The builds read github.com, never galaxy.ansible.com.
 import { createHash } from "node:crypto";
