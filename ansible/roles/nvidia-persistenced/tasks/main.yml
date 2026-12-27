@@ -1,0 +1,84 @@
+---
+# Every read below runs in check mode too, so a `playbook_check` is the "before" reading and, after an apply,
+# the "after" reading. The run log is public: these tasks print card state and counts, never journal lines.
+#
+# Opening an idle card can itself log one NV_ERR_NO_MEMORY line, so one check adds at most a few to the count.
+- name: Read the persistence daemon binary
+  ansible.builtin.stat:
+    path: /usr/bin/nvidia-persistenced
+  register: nvidia_persistenced_binary
+
+- name: Refuse a node without the daemon binary
+  ansible.builtin.assert:
+    that: nvidia_persistenced_binary.stat.exists
+    fail_msg: /usr/bin/nvidia-persistenced is missing. Run proxmox/configure-pve03-gpu.yml first.
+    quiet: true
+
+- name: Read the card state
+  ansible.builtin.command: >-
+    nvidia-smi --query-gpu=persistence_mode,pstate,power.draw,memory.used --format=csv,noheader
+  register: nvidia_persistenced_card
+  changed_when: false
+  check_mode: false  # lab-action: read-only
+
+- name: Read the PCI runtime power setting of each NVIDIA function
+  ansible.builtin.shell: |
+    set -eu
+    for d in /sys/bus/pci/devices/*; do
+      [ "$(cat "$d/vendor")" = 0x10de ] || continue
+      echo "${d##*/} control=$(cat "$d/power/control") status=$(cat "$d/power/runtime_status")"
+    done
+  register: nvidia_persistenced_pci
+  changed_when: false
+  check_mode: false  # lab-action: read-only
+
+- name: Read the kernel log of the last 30 minutes
+  ansible.builtin.command: journalctl -k --since "30 min ago" --no-pager -o cat
+  register: nvidia_persistenced_klog
+  changed_when: false
+  no_log: true
+  check_mode: false  # lab-action: read-only
+
+- name: Report the state before any change
+  ansible.builtin.debug:
+    msg:
+      - "persistence_mode, pstate, power.draw, memory.used: {{ nvidia_persistenced_card.stdout_lines | join(' | ') }}"
+      - "PCI runtime power: {{ nvidia_persistenced_pci.stdout_lines | join(' | ') }}"
+      - >-
+        NV_ERR_NO_MEMORY lines in the last 30 minutes:
+        {{ nvidia_persistenced_klog.stdout_lines | select('search', 'NV_ERR_NO_MEMORY') | list | length }}
+        of {{ nvidia_persistenced_klog.stdout_lines | length }} kernel lines read
+
+- name: Install the persistence daemon unit
+  ansible.builtin.template:
+    src: nvidia-persistenced.service.j2
+    dest: /etc/systemd/system/nvidia-persistenced.service
+    owner: root
+    group: root
+    mode: "0644"
+  register: nvidia_persistenced_unit
+
+# A check writes no unit, so systemd cannot find the service on a first run.
+- name: Set the daemon to its declared state
+  when: not ansible_check_mode
+  ansible.builtin.systemd_service:
+    name: nvidia-persistenced.service
+    enabled: "{{ nvidia_persistenced_enabled | bool }}"
+    state: >-
+      {{ 'stopped' if not (nvidia_persistenced_enabled | bool)
+         else ('restarted' if nvidia_persistenced_unit is changed else 'started') }}
+    daemon_reload: true
+
+- name: Read the persistence mode back
+  when: not ansible_check_mode and (nvidia_persistenced_enabled | bool)
+  ansible.builtin.command: nvidia-smi --query-gpu=persistence_mode,pstate,power.draw --format=csv,noheader
+  register: nvidia_persistenced_after
+  changed_when: false
+
+- name: Assert persistence mode is on
+  when: not ansible_check_mode and (nvidia_persistenced_enabled | bool)
+  ansible.builtin.assert:
+    that:
+      - nvidia_persistenced_after.stdout_lines | length > 0
+      - nvidia_persistenced_after.stdout_lines | map('split', ',') | map('first') | map('trim') | unique == ['Enabled']
+    success_msg: "persistence_mode, pstate, power.draw: {{ nvidia_persistenced_after.stdout_lines | join(' | ') }}"

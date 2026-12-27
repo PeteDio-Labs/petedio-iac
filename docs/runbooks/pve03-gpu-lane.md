@@ -65,6 +65,26 @@ and the lab's public address. Read the Kuma `vault` monitor after the node retur
   run `dkms remove nvidia/580.178.04 --all`, delete `/etc/modules-load.d/nvidia.conf` and the nouveau blacklist, run
   `update-initramfs -u -k all`, and reboot in a window.
 
+## Idle-card memory warnings
+
+An idle card logs `NVRM: ... Out of memory [NV_ERR_NO_MEMORY]` on pve03 each time CT 252's metrics timer runs
+`nvidia-smi`, about every 30 seconds. The lines stop while a model is loaded. The model loads and the metrics
+read, so the lane works (read 2026-12-27, `PET-1387`).
+
+`proxmox/configure-pve03-gpu-persistence.yml` runs `nvidia-persistenced` on pve03. Whether it stops the lines
+is not proven: the same on and off pattern fits PCI runtime power management, which the play reads and does not
+change. Check and apply it with the `lab-action` workflow:
+
+1. Leave the card idle for 30 minutes. Run `playbook_check`, and record the persistence mode, P-state, power
+   draw, PCI runtime power and line count it prints.
+2. Run `playbook_apply`.
+3. After 30 idle minutes, run `playbook_check` again and compare. The expected line count is 0 to 2.
+
+If the count stays near 60, the daemon did not fix it. Roll back, and test PCI runtime power next.
+
+To roll back, set `nvidia_persistenced_enabled: false` in the role's defaults, merge, and apply the play again.
+If the first check read persistence mode `Enabled`, also run `nvidia-smi -pm 1` on pve03.
+
 ## Limits
 
 - The card has about 4 GB. HP ships this model with 4 GB, and nouveau could not read the memory, so the first

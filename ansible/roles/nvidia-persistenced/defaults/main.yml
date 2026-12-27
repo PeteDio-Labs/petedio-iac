@@ -1,0 +1,4 @@
+---
+# nvidia-persistenced (PET-1387): run NVIDIA's persistence daemon on a node, so an idle card stays initialized
+# between nvidia-smi polls. Set this to false and apply again to stop and disable the daemon.
+nvidia_persistenced_enabled: true

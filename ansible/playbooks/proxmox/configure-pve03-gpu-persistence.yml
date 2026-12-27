@@ -1,0 +1,15 @@
+---
+# proxmox/configure-pve03-gpu-persistence.yml: run nvidia-persistenced on pve03 (PET-1387).
+#
+# pve03's idle RTX 3050 logs "NVRM: ... Out of memory [NV_ERR_NO_MEMORY]" each time CT 252's metrics timer opens
+# it. This play starts one host daemon. It restarts no guest, reloads no driver and reboots nothing, so it is
+# separate from configure-pve03-gpu.yml, which can restart CT 252. A check reads the card and changes nothing.
+#
+#   ansible-playbook playbooks/proxmox/configure-pve03-gpu-persistence.yml --check
+#   ansible-playbook playbooks/proxmox/configure-pve03-gpu-persistence.yml
+
+- name: Keep pve03's GPU initialized
+  hosts: pve03
+  become: true
+  roles:
+    - nvidia-persistenced
