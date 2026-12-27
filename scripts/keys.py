@@ -224,7 +224,7 @@ def mtrace_writers() -> list[str] | None:
 # Barrier's permission list (PET-1281). The services mirror BARRIER_SERVICES in reflex src/barrier/door.ts.
 GRANTS = os.environ.get("KEYS_BARRIER_GRANTS") or os.path.join(REPO_ROOT, "secrets", "barrier-grants.yml")
 GRANT_SERVICES = ("health", "media", "search", "plane", "journal")
-WRITABLE_SERVICES = ("journal",)
+WRITABLE_SERVICES = ("media", "journal")
 # Where sync puts the list for Barrier's deploy (PET-1282). It holds levels only, no secret.
 GRANTS_PATH = "services/barrier-grants"
 # The callers Barrier has a key for (ansible/roles/barrier/templates/barrier.env.j2). Barrier refuses
@@ -377,10 +377,10 @@ def cmd_self_test() -> int:
         return 1
     bad_grants = {"version": 1, "agents": [
         {"name": "stranger", "grants": {"media": "read"}},
-        {"name": "muse", "grants": {"villain": "read", "media": "write", "plane": "admin"}},
+        {"name": "muse", "grants": {"villain": "read", "search": "write", "plane": "admin"}},
     ]}
     gproblems, _ = validate_grants(bad_grants, {"muse"})
-    gwant = ["'stranger' is not in callers.yml", "no such service: 'villain'", "muse.media cannot be 'write'", "muse.plane cannot be 'admin'"]
+    gwant = ["'stranger' is not in callers.yml", "no such service: 'villain'", "muse.search cannot be 'write'", "muse.plane cannot be 'admin'"]
     gmissing = [w for w in gwant if not any(w in p for p in gproblems)]
     if gmissing:
         print(f"keys self-test: FAILED, check did not catch {gmissing}")
