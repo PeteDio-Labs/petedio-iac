@@ -17,7 +17,7 @@ because one PR can change both. Review a change here against the tag and commit.
 
 ## Upgrade
 
-Run these from the repository root. `apply` needs `ansible-galaxy` on `PATH`.
+Run these from the repository root. `apply` and `sync` need `ansible-galaxy` on `PATH`.
 
 1. `bun scripts/update-collections.ts check` lists newer releases.
 2. `bun scripts/update-collections.ts apply` builds the releases that are at least 7 days old.
