@@ -22,6 +22,7 @@ import farm_client  # noqa: E402
 ANIMATOR = Path(__file__).resolve().parent / "render_anim.py"
 IDLE = 15
 POLL = 5
+LOST = 12  # failed check-ins in a row, about a minute, before a hung Blender is stopped
 
 
 def step(client: farm_client.Client, root: Path, blender: Path, gpu: str) -> str:
@@ -54,13 +55,15 @@ def step(client: farm_client.Client, root: Path, blender: Path, gpu: str) -> str
         cmd += ["--ollama", client.ollama]
     env = {**os.environ, "CUDA_VISIBLE_DEVICES": gpu}
     p = subprocess.Popen(cmd, env=env)
+    lost = 0
     try:
-        while p.poll() is None:
+        while p.poll() is None and lost < LOST:
             time.sleep(POLL)
             try:
                 client.hello()
+                lost = 0
             except (OSError, http.client.HTTPException):
-                pass  # the farm closed: Blender's next call ends it
+                lost += 1  # the farm closed: a Blender that does not end by itself is stopped
     finally:
         if p.poll() is None:
             p.kill()
