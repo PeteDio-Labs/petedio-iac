@@ -10,7 +10,7 @@
 // major version is reported and left alone unless you pass --major. `apply` needs
 // `ansible-galaxy` on PATH. The builds read github.com, never galaxy.ansible.com.
 import { createHash } from "node:crypto";
-import { copyFileSync, existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { copyFileSync, cpSync, existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 
@@ -59,6 +59,36 @@ const readLock = (root: string): Entry[] => {
   return lock;
 };
 
+const digest = (path: string) => createHash("sha256").update(readFileSync(path)).digest("hex");
+
+/** Stops before `save` can write a new sum for a copy that no longer matches its old one. */
+function verifySums(root: string) {
+  const vendor = vendorOf(root);
+  for (const line of readFileSync(join(vendor, "SHA256SUMS"), "utf8").trim().split("\n")) {
+    const [sum, file] = line.split(/\s+/);
+    if (digest(join(vendor, file!)) !== sum) throw new Error(`${file} doesn't match SHA256SUMS`);
+  }
+}
+
+/**
+ * Runs `work` on a scratch copy of the vendor directory and requirements.yml. The copy replaces
+ * the real files only when `work` returns, so a failed build or proof changes nothing.
+ */
+export function staged(root: string, work: (stage: string) => boolean) {
+  const stage = mkdtempSync(join(tmpdir(), "stage-"));
+  const req = join("ansible", "requirements.yml");
+  try {
+    cpSync(vendorOf(root), vendorOf(stage), { recursive: true });
+    copyFileSync(join(root, req), join(stage, req));
+    if (!work(stage)) return;
+    rmSync(vendorOf(root), { recursive: true });
+    cpSync(vendorOf(stage), vendorOf(root), { recursive: true });
+    copyFileSync(join(stage, req), join(root, req));
+  } finally {
+    rmSync(stage, { recursive: true, force: true });
+  }
+}
+
 /** Writes the lock and SHA256SUMS, and renames the changed files in requirements.yml. */
 export function save(root: string, before: Entry[], after: Entry[]) {
   const vendor = vendorOf(root);
@@ -77,7 +107,7 @@ export function save(root: string, before: Entry[], after: Entry[]) {
   const sums = readdirSync(vendor)
     .filter((f) => f.endsWith(".tar.gz"))
     .sort()
-    .map((f) => `${createHash("sha256").update(readFileSync(join(vendor, f))).digest("hex")}  ${f}`);
+    .map((f) => `${digest(join(vendor, f))}  ${f}`);
   writeFileSync(join(vendor, "SHA256SUMS"), `${sums.join("\n")}\n`);
 }
 
@@ -98,17 +128,24 @@ function build(root: string, e: Entry, version: string): Entry | null {
   }
 }
 
-/** --offline fails on a dependency that isn't vendored, instead of fetching it. */
+/**
+ * --offline fails on a dependency that isn't vendored, instead of fetching it. The empty search
+ * path stops a collection already installed on this machine from satisfying that dependency.
+ */
 function proveOffline(root: string) {
   const out = mkdtempSync(join(tmpdir(), "collections-"));
   try {
-    run(["ansible-galaxy", "collection", "install", "--offline", "-r", "requirements.yml", "-p", out], join(root, "ansible"));
+    run(["ansible-galaxy", "collection", "install", "--offline", "-r", "requirements.yml", "-p", out], join(root, "ansible"), {
+      ANSIBLE_COLLECTIONS_PATH: out,
+      ANSIBLE_COLLECTIONS_SCAN_SYS_PATH: "False",
+    });
   } finally {
     rmSync(out, { recursive: true, force: true });
   }
 }
 
-function update(root: string, write: boolean, allowMajor: boolean) {
+function update(root: string, write: boolean, allowMajor: boolean): boolean {
+  if (write) verifySums(root);
   const before = readLock(root);
   let changed = 0;
   const after = before.map((e) => {
@@ -136,15 +173,18 @@ function update(root: string, write: boolean, allowMajor: boolean) {
     proveOffline(root);
   }
   console.log(`read ${before.length} collections; ${write ? "updated" : "newer releases for"} ${changed}`);
+  return write && changed > 0;
 }
 
 /** Gives `target` the source repo's version of every collection its own lock lists. */
 export function sync(source: string, target: string) {
   const from = readLock(source);
   const before = readLock(target);
+  verifySums(source);
+  const missing = before.filter((e) => !from.some((f) => f.name === e.name));
+  if (missing[0]) throw new Error(`${missing[0].name} isn't in the source lock`);
   const after = before.map((e) => {
-    const s = from.find((f) => f.name === e.name);
-    if (!s) throw new Error(`${e.name} isn't in the source lock`);
+    const s = from.find((f) => f.name === e.name)!;
     copyFileSync(join(vendorOf(source), fileName(s)), join(vendorOf(target), fileName(s)));
     return s;
   });
@@ -157,7 +197,7 @@ if (import.meta.main) {
   const root = resolve(import.meta.dir, "..");
   const [cmd, ...rest] = process.argv.slice(2);
   if (cmd === "check") update(root, false, rest.includes("--major"));
-  else if (cmd === "apply") update(root, true, rest.includes("--major"));
+  else if (cmd === "apply") staged(root, (stage) => update(stage, true, rest.includes("--major")));
   else if (cmd === "sync" && rest[0]) sync(root, resolve(rest[0]));
   else {
     console.error("usage: update-collections.ts check | apply [--major] | sync <repo>");
