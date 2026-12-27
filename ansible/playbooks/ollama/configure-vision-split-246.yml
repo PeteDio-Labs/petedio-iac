@@ -1,0 +1,15 @@
+---
+# ollama/configure-vision-split-246.yml: the picture reader for PETE-AI's model, on CT 246's RTX 3060 Ti
+# (PET-1382). PETE-AI sends a picture and gets the model's embeddings back. It places no credential:
+# only the addresses in vision_split_callers may call. Run from ansible/:
+#
+#   ansible-playbook playbooks/ollama/configure-vision-split-246.yml
+#
+# The apply reads one picture on the card and prints the card's memory, so green means it ran there.
+# Off switch: systemctl disable --now vision-split.
+
+- name: Install the picture reader
+  hosts: "{{ ollama_target | default('ollama') }}"
+  become: true
+  roles:
+    - vision-split

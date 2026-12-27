@@ -103,3 +103,5 @@ services/configure-barrier.yml
 access/configure-ssh-no-password.yml
 # Frame-farm render nodes (PET-1383). Its tree has no check_mode: false task, and it places no credential.
 ollama/configure-render-node.yml
+# The picture reader for PETE-AI's model on CT 246 (PET-1382). It places no credential.
+ollama/configure-vision-split-246.yml

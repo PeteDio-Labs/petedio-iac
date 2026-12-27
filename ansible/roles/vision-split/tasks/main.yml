@@ -1,0 +1,157 @@
+---
+- name: Read free space on the root disk
+  ansible.builtin.command: df --output=avail -BG /
+  register: vision_split_df
+  changed_when: false
+  check_mode: false # lab-action: read-only
+
+- name: Say how much space there is, and stop when it is too little
+  ansible.builtin.assert:
+    that: (vision_split_df.stdout_lines[-1] | trim | regex_replace('G$', '') | int) >= vision_split_min_free_gb
+    success_msg: "Free space: {{ vision_split_df.stdout_lines[-1] | trim }}"
+    fail_msg: "Only {{ vision_split_df.stdout_lines[-1] | trim }} free. The install needs {{ vision_split_min_free_gb }}G."
+
+- name: Install the packages the install needs
+  ansible.builtin.apt:
+    name: [git, unzip, python3, python3-numpy, python3-zstandard, python3-yaml, python3-tqdm]
+    state: present
+    update_cache: true
+    cache_valid_time: 3600
+
+- name: Create the service user
+  ansible.builtin.user:
+    name: "{{ vision_split_user }}"
+    system: true
+    shell: /usr/sbin/nologin
+    home: "{{ vision_split_home }}"
+    create_home: false
+
+# Root owns everything, so a compromised service cannot replace its own code.
+- name: Create the directories
+  ansible.builtin.file:
+    path: "{{ vision_split_home }}/{{ item }}"
+    state: directory
+    mode: "0755"
+  loop: [dl, app, engine, model, src]
+
+# A check downloads nothing, so it stops here on a host that has no install yet.
+- name: Install the reader, the vision file, the service and prove it on the card
+  when: not ansible_check_mode
+  block:
+    - name: Download Bun
+      ansible.builtin.get_url:
+        url: "https://github.com/oven-sh/bun/releases/download/bun-v{{ vision_split_bun_version }}/bun-linux-x64.zip"
+        dest: "{{ vision_split_home }}/dl/bun-{{ vision_split_bun_version }}.zip"
+        checksum: "sha256:{{ vision_split_bun_sha256 }}"
+        mode: "0644"
+
+    - name: Create the version-named Bun directory
+      ansible.builtin.file:
+        path: "{{ vision_split_home }}/dl/bun-{{ vision_split_bun_version }}"
+        state: directory
+        mode: "0755"
+
+    - name: Unpack Bun
+      ansible.builtin.unarchive:
+        src: "{{ vision_split_home }}/dl/bun-{{ vision_split_bun_version }}.zip"
+        dest: "{{ vision_split_home }}/dl/bun-{{ vision_split_bun_version }}"
+        remote_src: true
+        creates: "{{ vision_split_home }}/dl/bun-{{ vision_split_bun_version }}/bun-linux-x64/bun"
+
+    - name: Install Bun
+      ansible.builtin.copy:
+        src: "{{ vision_split_home }}/dl/bun-{{ vision_split_bun_version }}/bun-linux-x64/bun"
+        dest: "{{ vision_split_home }}/bun"
+        remote_src: true
+        mode: "0755"
+      notify: Restart vision-split
+
+    - name: Download the engine package
+      ansible.builtin.get_url:
+        url: "{{ vision_split_engine_url }}"
+        dest: "{{ vision_split_home }}/dl/engine.tar.gz"
+        checksum: "sha256:{{ vision_split_engine_sha256 }}"
+        mode: "0644"
+
+    - name: Unpack the picture reader and its libraries
+      ansible.builtin.unarchive:
+        src: "{{ vision_split_home }}/dl/engine.tar.gz"
+        dest: "{{ vision_split_home }}/engine"
+        remote_src: true
+        include: "{{ vision_split_engine_files }}"
+      notify: Restart vision-split
+
+    - name: Download the model's vision file
+      ansible.builtin.get_url:
+        url: "{{ vision_split_weights_url }}"
+        dest: "{{ vision_split_home }}/model/Vision.strata"
+        checksum: "sha256:{{ vision_split_weights_sha256 }}"
+        mode: "0644"
+
+    - name: Fetch Strata's source at the pinned commit
+      ansible.builtin.git:
+        repo: https://github.com/Niko1221/Strata.git
+        dest: "{{ vision_split_home }}/src/strata"
+        version: "{{ vision_split_strata_commit }}"
+        depth: 1
+
+    - name: Turn the vision file into the one the reader takes
+      ansible.builtin.command: >-
+        python3 {{ vision_split_home }}/src/strata/terminal/tools/qwen4_vision_strata_to_gguf.py
+        --strata {{ vision_split_home }}/model/Vision.strata --out {{ vision_split_home }}/model/mmproj-{{ vision_split_weights_sha256[:12] }}.gguf
+      args:
+        creates: "{{ vision_split_home }}/model/mmproj-{{ vision_split_weights_sha256[:12] }}.gguf"
+      environment:
+        PYTHONDONTWRITEBYTECODE: "1"
+      notify: Restart vision-split
+
+    - name: Install the service code
+      ansible.builtin.copy:
+        src: "{{ item }}"
+        dest: "{{ vision_split_home }}/app/{{ item }}"
+        mode: "0644"
+      loop: [serve.ts, lib.ts, selftest.py]
+      notify: Restart vision-split
+
+    - name: Install the unit
+      ansible.builtin.template:
+        src: vision-split.service.j2
+        dest: /etc/systemd/system/vision-split.service
+        mode: "0644"
+      notify: Restart vision-split
+
+    - name: Start the service now, so it can be proven
+      ansible.builtin.meta: flush_handlers
+
+    - name: Enable and start the service
+      ansible.builtin.systemd_service:
+        name: vision-split
+        enabled: true
+        state: started
+        daemon_reload: true
+
+    - name: Wait for the service to answer
+      ansible.builtin.uri:
+        url: "http://{{ vision_split_host }}:{{ vision_split_port }}/ready"
+        return_content: true
+      register: vision_split_ready
+      until: vision_split_ready.status == 200
+      retries: 30
+      delay: 2
+
+    - name: Read the vision file's hash, which PETE-AI's file must match
+      ansible.builtin.stat:
+        path: "{{ vision_split_home }}/model/mmproj-{{ vision_split_weights_sha256[:12] }}.gguf"
+        checksum_algorithm: sha256
+      register: vision_split_mmproj
+
+    - name: Read one picture on the card
+      ansible.builtin.command: python3 {{ vision_split_home }}/app/selftest.py {{ vision_split_host }} {{ vision_split_port }}
+      register: vision_split_selftest
+      changed_when: false
+
+    - name: Say what was proven
+      ansible.builtin.debug:
+        msg: >-
+          {{ vision_split_selftest.stdout_lines
+             + ['mmproj sha256 ' ~ vision_split_mmproj.stat.checksum ~ ', ' ~ vision_split_mmproj.stat.size ~ ' bytes'] }}
