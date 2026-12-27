@@ -66,8 +66,8 @@ villain/ultron.yml
 # pve03's RTX 3050 (GPU pool lane D). The first run only prepares: it blacklists nouveau and stops, with no
 # reboot. The reboot is a Host step, because runner-232 is a guest of pve03. The second run installs the driver.
 proxmox/configure-pve03-gpu.yml
-# nvidia-persistenced on pve03 (PET-1387). Its check reads the card, sysfs and the kernel log. It restarts no guest.
-proxmox/configure-pve03-gpu-persistence.yml
+# Keeps pve03's GPU out of runtime suspend (PET-1387). Its check reads sysfs, the card and the kernel log. It restarts no guest.
+proxmox/configure-pve03-gpu-power.yml
 # LXC 253 trusts the Vault SSH CA so the hippocampus repo deploy can log in (PET-1152). Installs sshd, writes the CA and one principal.
 access/ssh-ca-hippocampus-253.yml
 ollama/ollama-models.yml

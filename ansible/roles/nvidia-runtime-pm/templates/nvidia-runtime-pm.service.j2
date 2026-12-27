@@ -1,0 +1,14 @@
+# Managed by ansible role nvidia-runtime-pm (PET-1387).
+[Unit]
+Description=Keep NVIDIA cards out of PCI runtime suspend
+After=nvidia-dev-nodes.service
+Before=pve-guests.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/local/sbin/nvidia-runtime-pm on
+ExecStop=/usr/local/sbin/nvidia-runtime-pm auto
+
+[Install]
+WantedBy=multi-user.target

@@ -68,22 +68,23 @@ and the lab's public address. Read the Kuma `vault` monitor after the node retur
 ## Idle-card memory warnings
 
 An idle card logs `NVRM: ... Out of memory [NV_ERR_NO_MEMORY]` on pve03 each time CT 252's metrics timer runs
-`nvidia-smi`, about every 30 seconds. The lines stop while a model is loaded. The model loads and the metrics
-read, so the lane works (read 2026-12-27, `PET-1387`).
+`nvidia-smi`, about every 30 seconds. The lines stop while a model is loaded, and the lane works.
 
-`proxmox/configure-pve03-gpu-persistence.yml` runs `nvidia-persistenced` on pve03. Whether it stops the lines
-is not proven: the same on and off pattern fits PCI runtime power management, which the play reads and does not
-change. Check and apply it with the `lab-action` workflow:
+Read on pve03 on 2026-12-27 with the card idle (`PET-1387`): PCI runtime power `control=auto` with about 154
+hours suspended, driver runtime D3 fine-grained, legacy persistence mode already on, 64 lines in 30 minutes. So
+persistence mode does not stop the lines. The likely cause is the card waking from runtime suspend.
 
-1. Leave the card idle for 30 minutes. Run `playbook_check`, and record the persistence mode, P-state, power
-   draw, PCI runtime power and line count it prints.
+`proxmox/configure-pve03-gpu-power.yml` sets `control=on` for the card and holds it with
+`nvidia-runtime-pm.service`. That this stops the lines is not proven. An awake idle card drew 11.9 W in one
+sample, so expect pve03 to use more power. Check and apply it with the `lab-action` workflow:
+
+1. Leave the card idle for 30 minutes. Run `playbook_check`, and record what it prints.
 2. Run `playbook_apply`.
-3. After 30 idle minutes, run `playbook_check` again and compare. The expected line count is 0 to 2.
+3. After 30 idle minutes, run `playbook_check` again. The expected line count is 0 to 2.
 
-If the count stays near 60, the daemon did not fix it. Roll back, and test PCI runtime power next.
+If the count stays near 60, roll back.
 
-To roll back, set `nvidia_persistenced_enabled: false` in the role's defaults, merge, and apply the play again.
-If the first check read persistence mode `Enabled`, also run `nvidia-smi -pm 1` on pve03.
+To roll back, set `nvidia_runtime_pm_keep_awake: false` in the role's defaults, merge, and apply the play again.
 
 ## Limits
 

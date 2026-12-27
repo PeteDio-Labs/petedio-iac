@@ -1,0 +1,98 @@
+---
+# Every read below runs in check mode too, so a `playbook_check` is the "before" reading and, after an apply,
+# the "after" reading. The run log is public: these tasks print card state and counts, never journal lines.
+#
+# An idle card logs one NV_ERR_NO_MEMORY line when nvidia-smi wakes it, so one check can add one to the count.
+
+# sysfs first: nvidia-smi wakes a suspended card, so a later read would show the state the probe caused.
+- name: Read the PCI runtime power of each NVIDIA function
+  ansible.builtin.shell: |
+    set -eu
+    for d in /sys/bus/pci/devices/*; do
+      [ "$(cat "$d/vendor")" = 0x10de ] || continue
+      echo "${d##*/} control=$(cat "$d/power/control") status=$(cat "$d/power/runtime_status") suspended_ms=$(cat "$d/power/runtime_suspended_time")"
+    done
+  register: nvidia_runtime_pm_before
+  changed_when: false
+  check_mode: false  # lab-action: read-only
+
+- name: Refuse a node with no NVIDIA function
+  ansible.builtin.assert:
+    that: nvidia_runtime_pm_before.stdout_lines | length > 0
+    fail_msg: No NVIDIA PCI function on this node, so there is nothing to keep awake.
+    quiet: true
+
+- name: Read the card state
+  ansible.builtin.command: >-
+    nvidia-smi --query-gpu=persistence_mode,pstate,power.draw,memory.used --format=csv,noheader
+  register: nvidia_runtime_pm_card
+  changed_when: false
+  check_mode: false  # lab-action: read-only
+
+- name: Read the kernel log of the last 30 minutes
+  ansible.builtin.command: journalctl -k --since "30 min ago" --no-pager -o cat
+  register: nvidia_runtime_pm_klog
+  changed_when: false
+  no_log: true
+  check_mode: false  # lab-action: read-only
+
+- name: Report the state before any change
+  ansible.builtin.debug:
+    msg:
+      - "PCI runtime power: {{ nvidia_runtime_pm_before.stdout_lines | join(' | ') }}"
+      - "persistence_mode, pstate, power.draw, memory.used: {{ nvidia_runtime_pm_card.stdout_lines | join(' | ') }}"
+      - >-
+        NV_ERR_NO_MEMORY lines in the last 30 minutes:
+        {{ nvidia_runtime_pm_klog.stdout_lines | select('search', 'NV_ERR_NO_MEMORY') | list | length }}
+        of {{ nvidia_runtime_pm_klog.stdout_lines | length }} kernel lines read
+
+- name: Install the script
+  ansible.builtin.copy:
+    src: nvidia-runtime-pm.sh
+    dest: /usr/local/sbin/nvidia-runtime-pm
+    owner: root
+    group: root
+    mode: "0755"
+  register: nvidia_runtime_pm_script
+
+- name: Install the unit
+  ansible.builtin.template:
+    src: nvidia-runtime-pm.service.j2
+    dest: /etc/systemd/system/nvidia-runtime-pm.service
+    owner: root
+    group: root
+    mode: "0644"
+  register: nvidia_runtime_pm_unit
+
+# A check writes no unit, so systemd cannot find the service on a first run.
+- name: Set the unit to its declared state
+  when: not ansible_check_mode
+  ansible.builtin.systemd_service:
+    name: nvidia-runtime-pm.service
+    enabled: "{{ nvidia_runtime_pm_keep_awake | bool }}"
+    state: >-
+      {{ 'stopped' if not (nvidia_runtime_pm_keep_awake | bool)
+         else ('restarted' if (nvidia_runtime_pm_unit is changed or nvidia_runtime_pm_script is changed) else 'started') }}
+    daemon_reload: true
+
+- name: Read PCI runtime power back
+  when: not ansible_check_mode
+  ansible.builtin.shell: |
+    set -eu
+    for d in /sys/bus/pci/devices/*; do
+      [ "$(cat "$d/vendor")" = 0x10de ] || continue
+      echo "control=$(cat "$d/power/control") status=$(cat "$d/power/runtime_status")"
+    done
+  register: nvidia_runtime_pm_after
+  changed_when: false
+
+- name: Assert the card is in the declared state
+  when: not ansible_check_mode
+  ansible.builtin.assert:
+    that:
+      - nvidia_runtime_pm_after.stdout_lines | length > 0
+      - >-
+        nvidia_runtime_pm_after.stdout_lines
+        | reject('search', 'control=on status=active' if (nvidia_runtime_pm_keep_awake | bool) else 'control=auto')
+        | list | length == 0
+    success_msg: "{{ nvidia_runtime_pm_after.stdout_lines | join(' | ') }}"
