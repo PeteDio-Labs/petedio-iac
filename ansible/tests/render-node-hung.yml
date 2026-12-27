@@ -1,6 +1,6 @@
 ---
-# PET-1383: a hung Blender must not keep a card after the farm closes. Localhost only, no Blender and no GPU.
-- name: A render node stops a hung Blender once the farm is gone
+# PET-1383: a hung Blender must not keep a card after its job ends. Localhost only, no Blender and no GPU.
+- name: A render node stops a hung Blender once its job is over
   hosts: localhost
   connection: local
   gather_facts: false

@@ -22,7 +22,8 @@ import farm_client  # noqa: E402
 ANIMATOR = Path(__file__).resolve().parent / "render_anim.py"
 IDLE = 15
 POLL = 5
-LOST = 12  # failed check-ins in a row, about a minute, before a hung Blender is stopped
+LOST = 60  # seconds without finding this job on the farm before Blender is stopped
+STALL = 600  # seconds with no change in the frames folder before Blender counts as hung: the farm's claim expiry
 
 
 def step(client: farm_client.Client, root: Path, blender: Path, gpu: str) -> str:
@@ -48,22 +49,29 @@ def step(client: farm_client.Client, root: Path, blender: Path, gpu: str) -> str
         for name, data in files.items():
             (part / name).write_bytes(data)
         part.replace(src)
-    out.mkdir(parents=True, exist_ok=True)
+    (out / "frames").mkdir(parents=True, exist_ok=True)
     cmd = [str(blender), "-b", "--factory-startup", "--python-exit-code", "2", "-P", str(ANIMATOR), "--",
            str(src), str(out), "--farm", client.base, "--lane", client.lane, "--key", key]
     if client.ollama:
         cmd += ["--ollama", client.ollama]
     env = {**os.environ, "CUDA_VISIBLE_DEVICES": gpu}
     p = subprocess.Popen(cmd, env=env)
-    lost = 0
+    seen, mark, moved = time.monotonic(), 0, 0.0
     try:
-        while p.poll() is None and lost < LOST:
+        while p.poll() is None and time.monotonic() - seen < LOST:
             time.sleep(POLL)
+            now, changed = time.monotonic(), (out / "frames").stat().st_mtime_ns  # a frame was written or removed
+            if changed != mark:
+                mark, moved = changed, now
+            elif now - moved > STALL:
+                break  # hung while the farm still serves this job, or serves it again
             try:
+                if (client.job() or {}).get("key") != key:
+                    continue  # another job: this one is over, so send no check-in that holds the card
                 client.hello()
-                lost = 0
+                seen = time.monotonic()
             except (OSError, http.client.HTTPException):
-                lost += 1  # the farm closed: a Blender that does not end by itself is stopped
+                pass  # the farm closed, or its job is complete (404)
     finally:
         if p.poll() is None:
             p.kill()
