@@ -76,7 +76,9 @@
     group: root
     mode: "0644"
   loop: [node.py, farm_client.py, render_anim.py, anim_job.py, assemble.py]
-  notify: Restart the render nodes
+  notify:
+    - Restart the render nodes
+    - Restart the frame relay  # farm.py imports anim_job.py; the handler skips a host with no relay
 
 - name: Render one environment file per card
   ansible.builtin.template:
@@ -163,6 +165,10 @@
     state: started
     daemon_reload: true
   loop: "{{ render_node_cards }}"
+
+# Restart first, so the check below asks the new code and not the process it replaces.
+- name: Restart what changed before asking it anything
+  ansible.builtin.meta: flush_handlers
 
 - name: Start the frame relay
   when: render_node_relay and not ansible_check_mode
