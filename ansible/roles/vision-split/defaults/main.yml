@@ -9,8 +9,8 @@ vision_split_port: 8790
 vision_split_host: 192.168.50.246
 # The only addresses that may call: PETE-AI, and this host for the self-test. No token, so no credential.
 vision_split_callers: ["192.168.50.182", "127.0.0.1"]
-# Must equal vision.max_tokens in PETE-AI's run config, or the laptop reads the pictures itself.
-vision_split_max_tokens: 300
+# Must equal vision.max_tokens in PETE-AI's run config. Strata writes 1024 for this model when pictures are on.
+vision_split_max_tokens: 1024
 vision_split_idle_s: 120
 vision_split_gpu: "{{ ollama_coder_gpu }}"
 
