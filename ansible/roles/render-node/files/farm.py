@@ -8,6 +8,8 @@ anyone may read `/holds`, which names lanes and nothing else.
     python3 farm.py --root /var/lib/render-node/relay --owner 192.168.50.182 --allow 192.168.50.246,192.168.50.252
 
     GET  /holds                  {"holds": [lane, ...]}: the cards in use. Thalamus reads it and moves Qwen off them.
+                                 While a test is on, it adds "away": [lane]: Thalamus moves live calls off that
+                                 card and leaves its models loaded (PET-1382).
     GET  /job                    {"id", "key", "files"}: 404 when there is no job or it is complete.
     GET  /file/<name>            one job file.
     POST /hello?lane=L           the card is still here.
@@ -22,6 +24,8 @@ The owner alone:
     GET  /jpeg/<n>?key=K         a finished frame.
     POST /release?lane=L&key=K   give the card's claimed frame back.
     POST /close?key=K            drop the job. A job whose owner is quiet for two minutes is dropped too.
+    POST /away?minutes=N         a test is on for up to N minutes (1 to 60). Send it again to stay away.
+    POST /back                   the test is over.
 """
 import argparse
 import base64
@@ -47,6 +51,8 @@ CLAIM_S = 600        # a claimed frame with no result goes back after this long
 OWNER_S = 120        # a job whose owner has not asked for this long is dropped, so no card stays held
 MAX_FRAME = 20 << 20
 MAX_OPEN = 200 << 20  # one job's files as base64 in JSON
+MAX_AWAY_MIN = 60     # a test that stops renewing gives the card back after at most this long
+AWAY_LANE = "laptop"  # the owner's card, and the only one it can take out of the chat lanes
 
 
 class Farm:
@@ -121,7 +127,11 @@ class Relay:
         self.root, self.owner, self.clock = root, owner, clock
         self.farm: Farm | None = None
         self.heard = 0.0
+        self.away_until = 0.0
         self.lock = threading.Lock()
+
+    def away(self) -> bool:
+        return self.clock() < self.away_until
 
     def current(self) -> Farm | None:
         with self.lock:
@@ -189,6 +199,9 @@ def serve(pool: "Farm | Relay", port: int, allow: set[str], host: str = "0.0.0.0
                 except (ValueError, KeyError, TypeError, AttributeError, RecursionError):
                     return self.reply(400)
                 return self.reply(200, b"{}")
+            if self.command == "POST" and head == "back":
+                relay.away_until = 0.0
+                return self.reply(200, b"{}")
             if self.command == "POST" and head == "close":
                 relay.close(key)
                 return self.reply(200, b"{}")
@@ -206,11 +219,21 @@ def serve(pool: "Farm | Relay", port: int, allow: set[str], host: str = "0.0.0.0
                 return self.reply(200, b"{}")
             return self.reply(404)
 
+        def away_route(self, query: dict):
+            minutes = (query.get("minutes") or [""])[0]
+            if not re.fullmatch(r"\d{1,2}", minutes) or not 1 <= int(minutes) <= MAX_AWAY_MIN:
+                return self.reply(400)
+            relay.away_until = relay.clock() + int(minutes) * 60
+            return self.reply(200, b"{}")
+
         def route(self):
             url = urlsplit(self.path)
             farm = pool.current()
             if self.command == "GET" and url.path == "/holds":
-                return self.reply(200, json.dumps({"holds": farm.holds() if farm else []}).encode())
+                holds: dict[str, list[str]] = {"holds": farm.holds() if farm else []}
+                if relay and relay.away():
+                    holds["away"] = [AWAY_LANE]
+                return self.reply(200, json.dumps(holds).encode())
             if self.client_address[0] not in allow:
                 return self.reply(403)
             _, head, *rest = url.path.split("/", 2)
@@ -220,9 +243,11 @@ def serve(pool: "Farm | Relay", port: int, allow: set[str], host: str = "0.0.0.0
             lane = lane if LANE.fullmatch(lane) else ""
             key = (query.get("key") or [""])[0]
             frame = int(arg) if re.fullmatch(r"\d{1,6}", arg) else None
-            if head in ("open", "close", "status", "jpeg", "release"):
+            if head in ("open", "close", "status", "jpeg", "release", "away", "back"):
                 if not relay or self.client_address[0] != relay.owner:
                     return self.reply(403)
+                if head == "away" and self.command == "POST":
+                    return self.away_route(query)
                 return self.owner_route(head, frame, key, lane)
             if not farm:
                 return self.reply(404)
