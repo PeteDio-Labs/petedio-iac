@@ -31,6 +31,8 @@ The gateway alone (`--gateway`):
 
     POST /all?minutes=N          render mode is on for N minutes (0 to 5, 0 ends it): a spare card may render
                                  too, and /holds says "all": true. The gateway renews it while the mode is on.
+                                 0 answers 409 until the spare card drops, so no Qwen call loads beside Blender.
+    POST /all?minutes=N&lend=L   the same, and the spare card L goes back to Qwen: /holds says "lent": L.
 """
 import argparse
 import base64
@@ -131,6 +133,9 @@ class Relay:
     def __init__(self, root: Path, owner: str, clock=time.monotonic, gateway: str = ""):
         self.root, self.owner, self.clock, self.gateway = root, owner, clock, gateway
         self.all_until = 0.0
+        self.lent = ""  # the spare card the gateway has taken back for now
+        self.cards: dict[str, float] = {}  # each card's last check-in, whatever job it was for
+        self.spares: set[str] = set()  # the cards that said they render only in render mode
         self.farm: Farm | None = None
         self.heard = 0.0
         self.away_until = 0.0
@@ -244,7 +249,12 @@ def serve(pool: "Farm | Relay", port: int, allow: set[str], host: str = "0.0.0.0
                     holds["away"] = [AWAY_LANE]
                 if relay and relay.all_cards():
                     holds["all"] = True
-                if relay and holds["holds"]:  # changes with each frame that arrives, so the gateway sees a stall
+                    if relay.lent:
+                        holds["lent"] = relay.lent
+                        # A lent card is free only when it says so, even after its job closed or changed.
+                        if relay.clock() - relay.cards.get(relay.lent, -SEEN_S) < SEEN_S and relay.lent not in holds["holds"]:
+                            holds["holds"].append(relay.lent)
+                if relay and farm and holds["holds"]:  # changes with each frame that arrives, so the gateway sees a stall
                     holds["progress"] = f"{farm.key}:{sum(farm.count.values())}"
                 return self.reply(200, json.dumps(holds).encode())
             if relay and self.command == "POST" and url.path == "/all":
@@ -253,8 +263,14 @@ def serve(pool: "Farm | Relay", port: int, allow: set[str], host: str = "0.0.0.0
                 minutes = (parse_qs(url.query).get("minutes") or [""])[0]
                 if not re.fullmatch(r"[0-5]", minutes):
                     return self.reply(400)
+                lend = (parse_qs(url.query).get("lend") or [""])[0]
+                if lend and not LANE.fullmatch(lend):
+                    return self.reply(400)
+                relay.lent = lend
                 relay.all_until = relay.clock() + int(minutes) * 60
-                return self.reply(200, b"{}")
+                now = relay.clock()
+                busy = not int(minutes) and any(now - relay.cards.get(c, -SEEN_S) < SEEN_S for c in list(relay.spares))
+                return self.reply(409 if busy else 200, b"{}")
             if self.client_address[0] not in allow:
                 return self.reply(403)
             _, head, *rest = url.path.split("/", 2)
@@ -262,6 +278,18 @@ def serve(pool: "Farm | Relay", port: int, allow: set[str], host: str = "0.0.0.0
             query = parse_qs(url.query)
             lane = (query.get("lane") or [""])[0]
             lane = lane if LANE.fullmatch(lane) else ""
+            if relay and lane and self.command == "POST":
+                if head == "hello" and query.get("spare") == ["1"]:
+                    if not relay.all_cards() or relay.lent == lane:  # the mode ended since this card asked
+                        return self.reply(409)
+                    relay.spares.add(lane)
+                if head in ("hello", "claim"):
+                    relay.cards[lane] = relay.clock()
+                elif head == "drop":  # Blender has stopped on this card, whatever became of its job
+                    relay.cards.pop(lane, None)
+                    if farm:
+                        farm.leave(lane)
+                    return self.reply(200, b"{}")
             key = (query.get("key") or [""])[0]
             frame = int(arg) if re.fullmatch(r"\d{1,6}", arg) else None
             if head in ("open", "close", "status", "jpeg", "release", "away", "back"):
@@ -283,9 +311,6 @@ def serve(pool: "Farm | Relay", port: int, allow: set[str], host: str = "0.0.0.0
                 return self.reply(200 if farm.done(frame) else 204)
             if self.command == "POST" and head == "hello" and lane:
                 farm.hello(lane)
-                return self.reply(200, b"{}")
-            if self.command == "POST" and head == "drop" and lane and key == farm.key:
-                farm.release(lane)  # a card that stops early gives its frame back
                 return self.reply(200, b"{}")
             if self.command == "POST" and head == "claim" and frame is not None and lane:
                 return self.reply(200, json.dumps({"ok": farm.claim(frame, lane)}).encode())

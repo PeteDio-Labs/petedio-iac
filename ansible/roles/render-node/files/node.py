@@ -28,8 +28,11 @@ STALL = 600  # seconds with no change in the frames folder before Blender counts
 
 def step(client: farm_client.Client, root: Path, blender: Path, gpu: str, spare: bool = False) -> str:
     """Join the job the farm serves, once. Returns idle, busy, ran or failed."""
+    if spare and not client.all_cards():  # a spare card serves Qwen unless render mode is on
+        client.drop()  # no Blender runs here now, so Qwen may have the card
+        return "idle"
     info = client.job()
-    if not info or (spare and not client.all_cards()):  # a spare card serves Qwen unless render mode is on
+    if not info:
         return "idle"
     client.hello()  # Thalamus sees this and unloads the card
     if client.busy():
@@ -55,6 +58,8 @@ def step(client: farm_client.Client, root: Path, blender: Path, gpu: str, spare:
     if client.ollama:
         cmd += ["--ollama", client.ollama]
     env = {**os.environ, "CUDA_VISIBLE_DEVICES": gpu}
+    if spare:
+        client.hello()  # again, after the files: the farm refuses it if the mode has ended, and Blender stays off
     p = subprocess.Popen(cmd, env=env)
     seen, mark, moved = time.monotonic(), 0, 0.0
     stopped = False
@@ -67,11 +72,11 @@ def step(client: farm_client.Client, root: Path, blender: Path, gpu: str, spare:
             elif now - moved > STALL:
                 break  # hung while the farm still serves this job, or serves it again
             try:
+                if spare and not client.all_cards():  # asked first: it answers even after the job has closed
+                    stopped = True
+                    break  # render mode ended or Qwen borrowed the card, so it goes back now
                 if (client.job() or {}).get("key") != key:
                     continue  # another job: this one is over, so send no check-in that holds the card
-                if spare and not client.all_cards():
-                    stopped = True
-                    break  # render mode ended, so this card goes back to Qwen now
                 client.hello()
                 seen = time.monotonic()
             except (OSError, http.client.HTTPException):
@@ -81,7 +86,6 @@ def step(client: farm_client.Client, root: Path, blender: Path, gpu: str, spare:
             p.kill()
             p.wait()
     if stopped:  # after the kill, so Blender cannot claim another frame behind it
-        client.key = key
         try:
             client.drop()
         except (OSError, http.client.HTTPException):
@@ -100,6 +104,7 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--spare", action="store_true", help="render only while render mode is on")
     a = ap.parse_args(argv)
     client = farm_client.Client(a.farm, a.lane, a.ollama)
+    client.spare = a.spare
     said = ""
     while True:
         try:
