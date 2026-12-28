@@ -138,11 +138,30 @@ class Relay:
         self.all_until = 0.0
         self.lent = ""  # the spare card the gateway has taken back for now
         self.cards: dict[str, float] = {}  # each card's last check-in, whatever job it was for
-        self.spares: set[str] = set()  # the cards that said they render only in render mode
+        self.spares: set[str] = set()  # spare cards that checked in and have not dropped, kept on disk
         self.farm: Farm | None = None
         self.heard = 0.0
         self.away_until = 0.0
         self.lock = threading.Lock()
+        # Blender outlives a restart of this relay, so a spare card it was holding is held again from now.
+        self.held_file = root / "spares.json"
+        try:
+            self.spares = {str(c) for c in json.loads(self.held_file.read_text())}
+        except FileNotFoundError:
+            pass
+        self.cards = {c: clock() for c in self.spares}
+
+    def hold_spare(self, lane: str, held: bool) -> None:
+        """Note a spare card on disk, or forget it. A write that fails raises, so the card gets no answer and stays off."""
+        with self.lock:
+            spares = self.spares | {lane} if held else self.spares - {lane}
+            if spares == self.spares:
+                return
+            self.root.mkdir(parents=True, exist_ok=True)
+            part = self.held_file.with_suffix(".part")
+            part.write_text(json.dumps(sorted(spares)))
+            part.replace(self.held_file)
+            self.spares = spares
 
     def spare_held(self, lane: str) -> bool:
         """True while a spare card may still run Blender: it checked in and has not dropped."""
@@ -288,11 +307,12 @@ def serve(pool: "Farm | Relay", port: int, allow: set[str], host: str = "0.0.0.0
                 if head == "hello" and query.get("spare") == ["1"]:
                     if not relay.all_cards() or relay.lent == lane:  # the mode ended since this card asked
                         return self.reply(409)
-                    relay.spares.add(lane)
+                    relay.hold_spare(lane, True)
                 if head in ("hello", "claim"):
                     relay.cards[lane] = relay.clock()
                 elif head == "drop":  # Blender has stopped on this card, whatever became of its job
                     relay.cards.pop(lane, None)
+                    relay.hold_spare(lane, False)
                     if farm:
                         farm.leave(lane)
                     return self.reply(200, b"{}")
