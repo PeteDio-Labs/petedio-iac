@@ -11,7 +11,7 @@ Environment=CUDA_VISIBLE_DEVICES={{ vision_split_gpu }}
 Environment=LD_LIBRARY_PATH={{ vision_split_home }}/engine
 ExecStart={{ vision_split_home }}/bun {{ vision_split_home }}/app/serve.ts \
   --exe {{ vision_split_home }}/engine/strata-vision --mmproj {{ vision_split_home }}/model/mmproj-{{ vision_split_weights_sha256[:12] }}.gguf \
-  --gpu --max-tokens {{ vision_split_max_tokens }} --idle-s {{ vision_split_idle_s }} \
+  --gpu --max-tokens {{ vision_split_max_tokens }} --idle-s {{ vision_split_idle_s }} --hold-url {{ vision_split_hold_url }} \
   --host {{ vision_split_host }} --port {{ vision_split_port }} --only {{ (vision_split_callers + [vision_split_host]) | join(',') }}
 Restart=on-failure
 RestartSec=10

@@ -12,6 +12,9 @@ vision_split_callers: ["192.168.50.182", "127.0.0.1"]
 # Must equal vision.max_tokens in PETE-AI's run config. Strata writes 1024 for this model when pictures are on.
 vision_split_max_tokens: 1024
 vision_split_idle_s: 120
+# Render mode (PET-1389) gives this card to Blender. While the frame relay on this host says so, the reader stops
+# and PETE-AI reads its own pictures. A relay that does not answer, or has no hold, counts as off.
+vision_split_hold_url: http://127.0.0.1:8530/holds
 vision_split_gpu: "{{ ollama_coder_gpu }}"
 
 # Strata's picture reader, from engine 0.1.94: the newest strata-engine package in v0.2.44's feed, the release PETE-AI runs.

@@ -2,6 +2,7 @@
 //   bun serve.ts --exe ./strata-vision --mmproj <file> --gpu --max-tokens 1024 --idle-s 120 --host <ip> --only <caller ip>
 // A caller needs VISION_TOKEN when it is set. Without it, --only must list the addresses that may call.
 // The reader holds the graphics card only while pictures arrive: it stops after --idle-s seconds without one.
+// --hold-url names a JSON read. While it says "all": true (render mode), pictures are refused and the reader stops.
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
@@ -39,11 +40,34 @@ let idle: ReturnType<typeof setTimeout> | undefined;
 let queue: Promise<unknown> = Promise.resolve();
 let count = 0;
 
+const holdUrl = flag(argv, "--hold-url");
+/** No answer means not held: the holder may not be installed. */
+async function held(): Promise<boolean> {
+  if (!holdUrl) return false;
+  try {
+    const res = await fetch(holdUrl, { signal: AbortSignal.timeout(1000) });
+    return ((await res.json()) as { all?: boolean }).all === true;
+  } catch {
+    return false;
+  }
+}
+
+function stop(why: string): void {
+  if (!reader) return;
+  reader.close();
+  reader = null;
+  console.log(`${why}: the picture reader is stopped`);
+}
+
 const digest = (s: string) => createHash("sha256").update(s).digest();
 const bearer = (req: Request) => !token || timingSafeEqual(digest(req.headers.get("authorization") ?? ""), digest(`Bearer ${token}`));
 const listed = (ip: string) => !only.length || only.includes(ip.replace(/^::ffff:/, ""));
 
 async function encode(data: Uint8Array): Promise<Response> {
+  if (await held()) {
+    stop("render mode");
+    return new Response("render mode holds the card", { status: 503 });
+  }
   clearTimeout(idle);
   if (!reader?.alive) reader = await LocalReader.start([exe!], gpuArgs, dir, startMs);
   const n = ++count;
@@ -59,11 +83,7 @@ async function encode(data: Uint8Array): Promise<Response> {
     await rm(img, { force: true });
     await rm(out, { force: true });
     if (idleMs) {
-      idle = setTimeout(() => {
-        reader?.close();
-        reader = null;
-        console.log("idle: the picture reader is stopped");
-      }, idleMs);
+      idle = setTimeout(() => stop("idle"), idleMs);
     }
   }
 }
@@ -91,3 +111,10 @@ const server = Bun.serve({
   },
 });
 console.log(`vision-split: serving on ${server.hostname}:${server.port}, projector ${mmprojSha.slice(0, 12)}`);
+
+if (holdUrl) {
+  // Free the card when render mode starts, not only at the next picture. The queue keeps this off a running encode.
+  setInterval(async () => {
+    if (reader && (await held())) queue = queue.then(() => stop("render mode"));
+  }, Number(process.env.VISION_HOLD_MS ?? 5_000));
+}
