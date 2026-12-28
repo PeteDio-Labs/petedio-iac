@@ -162,6 +162,8 @@ jobs:
           # Pedro's Lab Villains kill switch, as this job reads it at start. lab-playbook.sh passes it
           # only to a villain playbook. Missing reads as empty, which is off.
           VILLAINS_SWITCH_SNAPSHOT: ${{ vars.VILLAINS_ENABLED }}
+          # The one play that needs an address, and only after its tap (PET-1390).
+          FILEBROWSER_ADMIN: ${{ inputs.action == 'playbook_apply' && inputs.target == 'services/configure-filebrowser.yml' && secrets.ACCESS_OWNER_EMAIL || '' }}
           # lab-verify.sh reads the org's runners with gh. This token can't list them, so that
           # check reports the refusal rather than a dead runner (PET-500).
           GH_TOKEN: ${{ github.token }}

@@ -218,6 +218,7 @@ docker run --rm ${NAME_ARGS[@]+"${NAME_ARGS[@]}"} --network host --cap-drop ALL 
   ${LIVE:+-v "$LIVE:/lab-live.json:ro"} \
   -w /repo/ansible \
   -e LIMIT="$LIMIT" \
+  -e FILEBROWSER_ADMIN \
   -e GUEST_GROUPS="$GUEST_GROUPS" \
   -e ANSIBLE_SSH_ARGS="-F $HOME/.ssh/config -o ControlMaster=auto -o ControlPersist=60s" \
   -e ANSIBLE_TRANSFORM_INVALID_GROUP_CHARS=ignore \
