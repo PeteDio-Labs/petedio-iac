@@ -1,0 +1,15 @@
+---
+- name: Restart the render nodes
+  when: not ansible_check_mode
+  ansible.builtin.systemd_service:
+    name: "render-node@{{ item.name }}.service"
+    state: restarted
+    daemon_reload: true
+  loop: "{{ render_node_cards }}"
+
+- name: Restart the frame relay
+  when: render_node_relay and not ansible_check_mode
+  ansible.builtin.systemd_service:
+    name: render-relay.service
+    state: restarted
+    daemon_reload: true

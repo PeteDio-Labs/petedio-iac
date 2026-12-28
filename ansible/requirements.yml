@@ -1,8 +1,14 @@
 ---
-# Ansible Galaxy collections used by this repo. Install with:
+# Ansible Galaxy collections used by this repo. Install with, from this directory:
 #   ansible-galaxy collection install -r requirements.yml
+# Every entry is a copy in vendor/, so the install reads nothing from galaxy.ansible.com.
+# A Galaxy outage on 2026-12-26 blocked CI and deploys. vendor/README.md says how to
+# change a version. List every dependency here too, or the install asks Galaxy for it.
 collections:
-  - name: community.general    # ufw (ollama-service firewall), misc modules
+  # community.general: ufw (ollama-service firewall), misc modules
+  - name: vendor/community-general-14.1.0.tar.gz
+    type: file
+  # ansible.posix: authorized_key (claude-code).
   # ⚠ FLOOR, not decoration. ansible.posix 2.1.0's authorized_key does
   #   from ansible.module_utils._text import to_native
   # which ansible-core deprecates and REMOVES in 2.24 — so today it prints a deprecation
@@ -10,9 +16,17 @@ collections:
   # importing at all. 2.2.2 uses ansible.module_utils.common.text.converters instead.
   # Do NOT answer this with deprecation_warnings=False in ansible.cfg: that hides the
   # warnings about our own code too, and this one is a countdown, not noise.
-  - name: ansible.posix        # authorized_key (claude-code)
-    version: ">=2.2.2"
-  - name: community.postgresql # services/configure-postgres.yml (postgres-rds, PET-19)
-  - name: community.proxmox    # proxmox_pct_remote connection to LXC 119 (PET-793; also needs paramiko)
-    version: "2.0.0"           # the version syntax-checked and linted against
-  - name: community.docker     # configure-poker-api.yml (docker_image pull, PET-44)
+  - name: vendor/ansible-posix-2.2.2.tar.gz
+    type: file
+  # community.postgresql: services/configure-postgres.yml (postgres-rds, PET-19)
+  - name: vendor/community-postgresql-5.1.5.tar.gz
+    type: file
+  # community.proxmox: proxmox_pct_remote connection to LXC 119 (PET-793; also needs paramiko)
+  - name: vendor/community-proxmox-2.0.0.tar.gz
+    type: file
+  # community.docker: configure-poker-api.yml (docker_image pull, PET-44)
+  - name: vendor/community-docker-5.4.2.tar.gz
+    type: file
+  # A dependency of community.docker and community.general.
+  - name: vendor/community-library_inventory_filtering_v1-1.1.5.tar.gz
+    type: file

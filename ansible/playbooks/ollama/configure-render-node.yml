@@ -1,0 +1,30 @@
+---
+# ollama/configure-render-node.yml: make each card on CT 246 and CT 252 a render node (PET-1383).
+#
+# CT 246 also runs the frame relay. A node idles until the worker on Pete-AI sends it a job, and starts no frame while Qwen has a model on its
+# card. Run it from ansible/:
+#
+#   ansible-playbook playbooks/ollama/configure-render-node.yml
+#
+# Off switch: touch /etc/render-node/disabled and restart, or systemctl disable --now render-node@<lane>.
+
+- name: Render nodes on CT 246 (GTX 1660 Super)
+  hosts: ollama
+  become: true
+  force_handlers: true  # a failed run still restarts what it changed, or the next run leaves old code running
+  vars:
+    render_node_cards:
+      - { name: 1660s, uuid: "{{ ollama_gemma_gpu }}", ollama_port: 11435 }
+    render_node_relay: true
+  roles:
+    - render-node
+
+- name: Render nodes on CT 252 (RTX 3050)
+  hosts: ollama_pve03
+  become: true
+  force_handlers: true  # a failed run still restarts what it changed, or the next run leaves old code running
+  vars:
+    render_node_cards:
+      - { name: "3050", uuid: "{{ ollama_coder_gpu }}", ollama_port: 11434 }
+  roles:
+    - render-node

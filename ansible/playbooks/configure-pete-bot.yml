@@ -290,6 +290,10 @@
       {"id":"3060ti","url":"http://192.168.50.246:11434","role":"floor","models":{"short":"qwen3:8b","long":"qwen3:8b"}},
       {"id":"1660s","url":"http://192.168.50.246:11435","role":"floor","models":{"short":"qwen3:4b-instruct"}},
       {"id":"3050","url":"http://192.168.50.252:11434","role":"last","models":{"short":"qwen3:4b-instruct"}}]
+    # Render holds (PET-1383): while a job renders, Cortex reads from the frame relay on CT 246 which cards it holds and moves
+    # Qwen off them. Only these lanes can be held, so the 3060 Ti always stays on Qwen. Change the list to change that card.
+    llm_gateway_render_status_url: http://192.168.50.246:8530/holds
+    llm_gateway_render_lanes: laptop,1660s,3050
     # name=token for POST /v1/chat/completions, from kv/services/llm-gateway coder_token_qwen_code through the deploy. Empty leaves the coder route closed.
     llm_gateway_coder_tokens: ""
     # The lab MCP's bearer for the embedding and Whisper doors (PET-1077), from kv/services/llm-gateway-mcp-lab token through the
