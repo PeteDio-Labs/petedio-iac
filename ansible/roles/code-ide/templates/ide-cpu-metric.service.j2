@@ -1,0 +1,7 @@
+# Managed by Ansible (roles/code-ide).
+[Unit]
+Description=Write code-ide's own CPU time for the node exporter
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/ide-cpu-metric

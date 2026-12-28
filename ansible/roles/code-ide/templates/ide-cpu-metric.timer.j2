@@ -1,0 +1,11 @@
+# Managed by Ansible (roles/code-ide).
+[Unit]
+Description=Read code-ide's CPU time every 30 seconds
+
+[Timer]
+OnBootSec=30s
+OnUnitActiveSec=30s
+AccuracySec=1s
+
+[Install]
+WantedBy=timers.target

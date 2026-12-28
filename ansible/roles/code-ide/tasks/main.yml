@@ -637,3 +637,35 @@
       - "coder reaches Ollama directly: no"
       - "coder reaches Ollama: yes (through the loopback proxy, which refuses /api/pull)"
       - "coder reaches {{ code_ide_public_probe }}:443: yes"
+
+# --- own CPU time for the miner alert ----------------------------------------------------
+- name: Create the node exporter textfile directory
+  ansible.builtin.file:
+    path: "{{ code_ide_textfile_dir }}"
+    state: directory
+    mode: "0755"
+
+- name: Install the CPU metric script and its units
+  ansible.builtin.template:
+    src: "{{ item.src }}"
+    dest: "{{ item.dest }}"
+    owner: root
+    group: root
+    mode: "{{ item.mode }}"
+  loop:
+    - { src: ide-cpu-metric.sh.j2, dest: /usr/local/sbin/ide-cpu-metric, mode: "0755" }
+    - { src: ide-cpu-metric.service.j2, dest: /etc/systemd/system/ide-cpu-metric.service, mode: "0644" }
+    - { src: ide-cpu-metric.timer.j2, dest: /etc/systemd/system/ide-cpu-metric.timer, mode: "0644" }
+
+- name: Run the CPU metric timer
+  ansible.builtin.systemd:
+    name: ide-cpu-metric.timer
+    enabled: true
+    state: started
+    daemon_reload: true
+  when: not ansible_check_mode
+
+- name: Write the CPU metric once, which fails the play when the cgroup gives no number
+  ansible.builtin.command: /usr/local/sbin/ide-cpu-metric
+  changed_when: false
+  when: not ansible_check_mode
