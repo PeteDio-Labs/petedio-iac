@@ -162,8 +162,6 @@ jobs:
           # Pedro's Lab Villains kill switch, as this job reads it at start. lab-playbook.sh passes it
           # only to a villain playbook. Missing reads as empty, which is off.
           VILLAINS_SWITCH_SNAPSHOT: ${{ vars.VILLAINS_ENABLED }}
-          # The one play that needs an address, and only after its tap (PET-1390).
-          FILEBROWSER_ADMIN: ${{ inputs.action == 'playbook_apply' && inputs.target == 'services/configure-filebrowser.yml' && secrets.ACCESS_OWNER_EMAIL || '' }}
           # lab-verify.sh reads the org's runners with gh. This token can't list them, so that
           # check reports the refusal rather than a dead runner (PET-500).
           GH_TOKEN: ${{ github.token }}
@@ -257,6 +255,8 @@ jobs:
           # A strike's hold reads this every 30 seconds. It cannot change during the job, so to end a
           # hold early, cancel the run: the steps below stop the play and put the decoys back.
           VILLAINS_SWITCH_SNAPSHOT: ${{ vars.VILLAINS_ENABLED }}
+          # The one play that needs an address. Only this job, behind the tap, is given it (PET-1390).
+          FILEBROWSER_ADMIN: ${{ inputs.action == 'playbook_apply' && inputs.target == 'services/configure-filebrowser.yml' && secrets.ACCESS_OWNER_EMAIL || '' }}
         # The action runs in its own process group, and the group's id goes to a file, so a cancel
         # can stop every process under it. A cancel signals only this step's shell.
         # The new session's leader writes its own pid, which is the group id, before it becomes
