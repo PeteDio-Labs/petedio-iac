@@ -9,6 +9,8 @@ rules load from `.claude/rules/` by path, and `docs/GOTCHAS.md` holds the detail
 
 ## How to work here
 
+- **Plan first** for work of three or more steps. Ask Pedro before implementing only when it is risky.
+  When something goes sideways, stop and re-plan.
 - **Declare it, don't run it.** Express a repair as config: `import`, `removed` or `moved` blocks, or
   Ansible. Write a script only for what the language can't say, and record the refusal in it. See
   `docs/GOTCHAS.md`, "Declare it, don't run it".
