@@ -22,6 +22,10 @@ module "code_ide" {
   memory_dedicated = 3072
   disk_size        = 16
 
+  # Stopped on purpose since 2026-12-28 (PET-1061, AL-0H085). Without this, an apply sets start on boot
+  # again and a pve03 reboot starts the guest. Set it back to true when the IDE is wanted again.
+  start_on_boot = false
+
   datastore_id     = "local"
   target_node      = "pve03"
   template_file_id = "local:vztmpl/debian-13-standard_13.6-1_amd64.tar.zst"
