@@ -240,7 +240,7 @@ metric_alerts_rules:
   # This fires on 40 percent for 30 minutes (six runs). A bun test or an install ends well inside that.
   # Read the container's own cgroup, never node_cpu_seconds_total: in an LXC that metric shows the load of the
   # node's cores, so the nightly pve03 backup fired this rule on an idle guest (AL-0H085, 2026-12-28).
-  # roles/code-ide writes the metric. ide-cpu-unread stops a missing or stale file from reading green.
+  # The IDE role writes the metric. ide-cpu-unread stops a missing or stale file from reading green.
   - name: ide-cpu-sustained
     severity: page
     summary: "code-ide-251 has used over 40 percent of its own CPU for 30 minutes, which a practice session does not. Check for a miner"
