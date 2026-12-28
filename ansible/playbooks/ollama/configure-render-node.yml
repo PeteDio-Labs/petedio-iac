@@ -8,13 +8,15 @@
 #
 # Off switch: touch /etc/render-node/disabled and restart, or systemctl disable --now render-node@<lane>.
 
-- name: Render nodes on CT 246 (GTX 1660 Super)
+- name: Render nodes on CT 246 (GTX 1660 Super and RTX 3060 Ti)
   hosts: ollama
   become: true
   force_handlers: true  # a failed run still restarts what it changed, or the next run leaves old code running
   vars:
     render_node_cards:
       - { name: 1660s, uuid: "{{ ollama_gemma_gpu }}", ollama_port: 11435 }
+      # The RTX 3060 Ti serves Qwen, so it renders only while render mode is on (PET-1389).
+      - { name: 3060ti, uuid: "{{ ollama_coder_gpu }}", ollama_port: 11434, spare: true }
     render_node_relay: true
   roles:
     - render-node

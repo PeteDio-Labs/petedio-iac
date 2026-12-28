@@ -26,10 +26,10 @@ LOST = 60  # seconds without finding this job on the farm before Blender is stop
 STALL = 600  # seconds with no change in the frames folder before Blender counts as hung: the farm's claim expiry
 
 
-def step(client: farm_client.Client, root: Path, blender: Path, gpu: str) -> str:
+def step(client: farm_client.Client, root: Path, blender: Path, gpu: str, spare: bool = False) -> str:
     """Join the job the farm serves, once. Returns idle, busy, ran or failed."""
     info = client.job()
-    if not info:
+    if not info or (spare and not client.all_cards()):  # a spare card serves Qwen unless render mode is on
         return "idle"
     client.hello()  # Thalamus sees this and unloads the card
     if client.busy():
@@ -57,6 +57,7 @@ def step(client: farm_client.Client, root: Path, blender: Path, gpu: str) -> str
     env = {**os.environ, "CUDA_VISIBLE_DEVICES": gpu}
     p = subprocess.Popen(cmd, env=env)
     seen, mark, moved = time.monotonic(), 0, 0.0
+    stopped = False
     try:
         while p.poll() is None and time.monotonic() - seen < LOST:
             time.sleep(POLL)
@@ -68,6 +69,9 @@ def step(client: farm_client.Client, root: Path, blender: Path, gpu: str) -> str
             try:
                 if (client.job() or {}).get("key") != key:
                     continue  # another job: this one is over, so send no check-in that holds the card
+                if spare and not client.all_cards():
+                    stopped = True
+                    break  # render mode ended, so this card goes back to Qwen now
                 client.hello()
                 seen = time.monotonic()
             except (OSError, http.client.HTTPException):
@@ -76,6 +80,12 @@ def step(client: farm_client.Client, root: Path, blender: Path, gpu: str) -> str
         if p.poll() is None:
             p.kill()
             p.wait()
+    if stopped:  # after the kill, so Blender cannot claim another frame behind it
+        client.key = key
+        try:
+            client.drop()
+        except (OSError, http.client.HTTPException):
+            pass  # the claim runs out on its own
     return "ran" if p.returncode == 0 else "failed"
 
 
@@ -87,12 +97,13 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--ollama", required=True, help="the Ollama on this card")
     ap.add_argument("--blender", type=Path, required=True)
     ap.add_argument("--root", type=Path, required=True)
+    ap.add_argument("--spare", action="store_true", help="render only while render mode is on")
     a = ap.parse_args(argv)
     client = farm_client.Client(a.farm, a.lane, a.ollama)
     said = ""
     while True:
         try:
-            ran = step(client, a.root, a.blender, a.gpu)
+            ran = step(client, a.root, a.blender, a.gpu, a.spare)
         except (OSError, ValueError, http.client.HTTPException) as e:
             ran = "idle" if isinstance(e, OSError) else "failed"
         if ran != said:
