@@ -62,7 +62,6 @@ def step(client: farm_client.Client, root: Path, blender: Path, gpu: str, spare:
         client.hello()  # again, after the files: the farm refuses it if the mode has ended, and Blender stays off
     p = subprocess.Popen(cmd, env=env)
     seen, mark, moved = time.monotonic(), 0, 0.0
-    stopped = False
     try:
         while p.poll() is None and time.monotonic() - seen < LOST:
             time.sleep(POLL)
@@ -73,7 +72,6 @@ def step(client: farm_client.Client, root: Path, blender: Path, gpu: str, spare:
                 break  # hung while the farm still serves this job, or serves it again
             try:
                 if spare and not client.all_cards():  # asked first: it answers even after the job has closed
-                    stopped = True
                     break  # render mode ended or Qwen borrowed the card, so it goes back now
                 if (client.job() or {}).get("key") != key:
                     continue  # another job: this one is over, so send no check-in that holds the card
@@ -85,7 +83,7 @@ def step(client: farm_client.Client, root: Path, blender: Path, gpu: str, spare:
         if p.poll() is None:
             p.kill()
             p.wait()
-    if stopped:  # after the kill, so Blender cannot claim another frame behind it
+    if spare:  # Blender is dead, however it ended, so Qwen may have the card. After the kill: no late claim.
         try:
             client.drop()
         except (OSError, http.client.HTTPException):

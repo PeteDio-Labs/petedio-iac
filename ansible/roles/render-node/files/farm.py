@@ -54,6 +54,9 @@ except ImportError:
 
 LANE = re.compile(r"[a-z0-9][a-z0-9-]{0,23}")
 SEEN_S = 45          # a card that has not checked in for this long no longer holds its lane
+# A spare card is held for Qwen's sake until it drops. This outlasts node.py's LOST wait and three slow calls, so
+# Blender is dead before the relay forgets a card that never said so.
+SPARE_HELD_S = 180
 CLAIM_S = 600        # a claimed frame with no result goes back after this long
 OWNER_S = 120        # a job whose owner has not asked for this long is dropped, so no card stays held
 MAX_FRAME = 20 << 20
@@ -140,6 +143,10 @@ class Relay:
         self.heard = 0.0
         self.away_until = 0.0
         self.lock = threading.Lock()
+
+    def spare_held(self, lane: str) -> bool:
+        """True while a spare card may still run Blender: it checked in and has not dropped."""
+        return self.clock() - self.cards.get(lane, -SPARE_HELD_S) < SPARE_HELD_S
 
     def all_cards(self) -> bool:
         return self.clock() < self.all_until
@@ -252,7 +259,7 @@ def serve(pool: "Farm | Relay", port: int, allow: set[str], host: str = "0.0.0.0
                     if relay.lent:
                         holds["lent"] = relay.lent
                         # A lent card is free only when it says so, even after its job closed or changed.
-                        if relay.clock() - relay.cards.get(relay.lent, -SEEN_S) < SEEN_S and relay.lent not in holds["holds"]:
+                        if relay.spare_held(relay.lent) and relay.lent not in holds["holds"]:
                             holds["holds"].append(relay.lent)
                 if relay and farm and holds["holds"]:  # changes with each frame that arrives, so the gateway sees a stall
                     holds["progress"] = f"{farm.key}:{sum(farm.count.values())}"
@@ -268,8 +275,7 @@ def serve(pool: "Farm | Relay", port: int, allow: set[str], host: str = "0.0.0.0
                     return self.reply(400)
                 relay.lent = lend
                 relay.all_until = relay.clock() + int(minutes) * 60
-                now = relay.clock()
-                busy = not int(minutes) and any(now - relay.cards.get(c, -SEEN_S) < SEEN_S for c in list(relay.spares))
+                busy = not int(minutes) and any(relay.spare_held(c) for c in list(relay.spares))
                 return self.reply(409 if busy else 200, b"{}")
             if self.client_address[0] not in allow:
                 return self.reply(403)
