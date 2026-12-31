@@ -27,7 +27,7 @@ check "exits 0 on a task list" "$RC" 0
 check "a token caller keeps its token id" "$(grep -c 'user=petedio@pam!automation ' <<<"$OUT")" 1
 check "a caller with no token prints the user alone" "$(grep -c 'user=root@pam ' <<<"$OUT")" 1
 check "the summary says how many tasks were read" "$(grep -c '^probe node_tasks: read 2 task(s) for guest 249 on pve03$' <<<"$OUT")" 1
-check "the remote command carries the vmid and limit" "$(grep -c -e '--vmid 249 --limit 5' "$T/cmd")" 1
+check "the remote command is the fixed lab-read verb with the vmid and limit" "$(grep -cx 'lab-read node-tasks pve03 vmid 249 5' "$T/cmd")" 1
 
 echo '[]' > "$T/reply"
 run "node=pve03 vmid=249"

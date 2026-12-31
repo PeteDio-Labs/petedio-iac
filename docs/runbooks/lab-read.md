@@ -33,7 +33,9 @@ named after the account, so `lab-read` reaches only `lab-read` and `lab-patch` r
 | `patch <plan\|apply> <vmid>` | `security-patch.sh` inside one running container, through `pct exec` |
 
 The role installs `backup-gate.py` and `security-patch.sh` from `ansible/playbooks/files/` to
-`/usr/local/lib/lab-patch/`, so the window and a manual `base/patch-guests.yml` run share one copy.
+`/usr/local/lib/lab-patch/`. The window runs those node copies, while a manual `base/patch-guests.yml`
+run reads the repository's. So a change to either file reaches the window only after
+`access/configure-lab-read.yml` runs again, and a `playbook_check` of that play shows the drift.
 `lab-patch` itself does not read the batch file or the backup gate before `patch apply`: the driver
 does. So a stolen `lab-patch` certificate can install pending security updates in any running container
 on a node, without a fresh backup. It cannot run anything else. That is the accepted limit (review of

@@ -65,6 +65,8 @@ TIER2_PATTERNS = [
     ("ansible/playbooks/files/security-patch.sh", "changes what the unattended patch window runs"),
     ("ansible/playbooks/files/backup-gate.py", "changes the backup gate of the unattended patch window"),
     ("scripts/lab-window*", "changes the unattended patch window"),
+    ("scripts/lab-patch-window.sh", "changes what the unattended patch window runs (PET-1260)"),
+    ("ansible/roles/lab-read/**", "changes what the lab-read and lab-patch node accounts may run as root"),
     ("scripts/lab-action.sh", "changes what a scheduled or dispatched lab action may run"),
     ("scripts/lab-playbook.sh", "changes how lab playbooks run on the nodes"),
     ("scripts/lab-playbook-guard.py", "changes which playbooks lab actions may run"),
