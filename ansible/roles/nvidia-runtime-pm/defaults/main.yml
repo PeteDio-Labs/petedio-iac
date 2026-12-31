@@ -1,0 +1,4 @@
+---
+# nvidia-runtime-pm (PET-1387): hold a node's NVIDIA card out of PCI runtime suspend. Set this to false and apply
+# again to give the card back to runtime power management (`auto`).
+nvidia_runtime_pm_keep_awake: true

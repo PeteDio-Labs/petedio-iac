@@ -1,0 +1,15 @@
+---
+# proxmox/configure-pve03-gpu-power.yml: keep pve03's RTX 3050 out of PCI runtime suspend (PET-1387).
+#
+# The sleeping card logs "NVRM: ... Out of memory [NV_ERR_NO_MEMORY]" each time CT 252's metrics timer wakes it.
+# This play writes one sysfs setting and holds it with a unit. It restarts no guest, reloads no driver and reboots
+# nothing, so it is separate from configure-pve03-gpu.yml, which can restart CT 252. A check changes nothing.
+#
+#   ansible-playbook playbooks/proxmox/configure-pve03-gpu-power.yml --check
+#   ansible-playbook playbooks/proxmox/configure-pve03-gpu-power.yml
+
+- name: Keep pve03's GPU awake
+  hosts: pve03
+  become: true
+  roles:
+    - nvidia-runtime-pm

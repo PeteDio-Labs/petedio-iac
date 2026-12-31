@@ -65,6 +65,27 @@ and the lab's public address. Read the Kuma `vault` monitor after the node retur
   run `dkms remove nvidia/580.178.04 --all`, delete `/etc/modules-load.d/nvidia.conf` and the nouveau blacklist, run
   `update-initramfs -u -k all`, and reboot in a window.
 
+## Idle-card memory warnings
+
+An idle card logs `NVRM: ... Out of memory [NV_ERR_NO_MEMORY]` on pve03 each time CT 252's metrics timer runs
+`nvidia-smi`, about every 30 seconds. The lines stop while a model is loaded, and the lane works.
+
+Read on pve03 on 2026-12-27 with the card idle (`PET-1387`): PCI runtime power `control=auto` with about 154
+hours suspended, driver runtime D3 fine-grained, legacy persistence mode already on, 64 lines in 30 minutes. So
+persistence mode does not stop the lines. The likely cause is the card waking from runtime suspend.
+
+`proxmox/configure-pve03-gpu-power.yml` sets `control=on` for the card and holds it with
+`nvidia-runtime-pm.service`. That this stops the lines is not proven. An awake idle card drew 11.9 W in one
+sample, so expect pve03 to use more power. Check and apply it with the `lab-action` workflow:
+
+1. Leave the card idle for 30 minutes. Run `playbook_check`, and record what it prints.
+2. Run `playbook_apply`.
+3. After 30 idle minutes, run `playbook_check` again. The expected line count is 0 to 2.
+
+If the count stays near 60, roll back.
+
+To roll back, set `nvidia_runtime_pm_keep_awake: false` in the role's defaults, merge, and apply the play again.
+
 ## Limits
 
 - The card has about 4 GB. HP ships this model with 4 GB, and nouveau could not read the memory, so the first
