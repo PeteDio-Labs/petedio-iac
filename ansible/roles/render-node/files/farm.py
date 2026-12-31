@@ -3,11 +3,13 @@
 It runs on a lab host, so the job's host opens no inbound port: the worker sends the job here, its own card
 claims frames like any other, and it fetches the frames the others send. Nothing here carries a credential:
 only the owner's address may open or close a job, only listed addresses may read it or send a frame, and
-anyone may read `/holds`, which names lanes and nothing else.
+anyone may read `/holds`, which names lanes and nothing else; the gateway and the listed addresses also get the
+held job's id and frame counts there.
 
     python3 farm.py --root /var/lib/render-node/relay --owner 192.168.50.182 --allow 192.168.50.246,192.168.50.252
 
     GET  /holds                  {"holds": [lane, ...]}: the cards in use. Thalamus reads it and moves Qwen off them.
+                                 For the gateway and listed addresses it adds "job": {"id", "done", "total", "secondsLeft"}, or null.
                                  While a test is on, it adds "away": [lane]: Thalamus moves live calls off that
                                  card and leaves its models loaded (PET-1382).
     GET  /job                    {"id", "key", "files"}: 404 when there is no job or it is complete.
@@ -73,6 +75,8 @@ class Farm:
         self.claims: dict[int, tuple[str, float]] = {}
         self.seen: dict[str, float] = {}
         self.count: dict[str, int] = {}
+        # Frames a restarted relay finds on disk took no time here, so the rate leaves them out.
+        self.opened, self.had = clock(), self.finished()
 
     def current(self) -> "Farm":
         return self
@@ -82,6 +86,17 @@ class Farm:
 
     def done(self, n: int) -> bool:
         return self.path(n).exists()
+
+    def finished(self) -> int:
+        return sum(self.done(n) for n in range(self.total))
+
+    def progress(self) -> dict:
+        """What anyone may read about the job: its id, frames done and total, and the seconds left once a frame has arrived."""
+        done = self.finished()
+        out = {"id": self.job_id, "done": done, "total": self.total}
+        if self.had < done:
+            out["secondsLeft"] = round((self.clock() - self.opened) * (self.total - done) / (done - self.had))
+        return out
 
     def complete(self) -> bool:
         return all(self.done(n) for n in range(self.total))
@@ -270,7 +285,7 @@ def serve(pool: "Farm | Relay", port: int, allow: set[str], host: str = "0.0.0.0
             url = urlsplit(self.path)
             farm = pool.current()
             if self.command == "GET" and url.path == "/holds":
-                holds: dict[str, list[str]] = {"holds": farm.holds() if farm else []}
+                holds: dict = {"holds": farm.holds() if farm else []}
                 if relay and relay.away():
                     holds["away"] = [AWAY_LANE]
                 if relay and relay.all_cards():
@@ -282,6 +297,10 @@ def serve(pool: "Farm | Relay", port: int, allow: set[str], host: str = "0.0.0.0
                             holds["holds"].append(relay.lent)
                 if relay and farm and holds["holds"]:  # changes with each frame that arrives, so the gateway sees a stall
                     holds["progress"] = f"{farm.key}:{sum(farm.count.values())}"
+                # The job is for the gateway and the addresses that may read it. Null is "no job", so a reader can tell
+                # it from a relay that does not say.
+                if relay and self.client_address[0] in allow | {relay.gateway}:
+                    holds["job"] = farm.progress() if farm else None
                 return self.reply(200, json.dumps(holds).encode())
             if relay and self.command == "POST" and url.path == "/all":
                 if self.client_address[0] != relay.gateway:
