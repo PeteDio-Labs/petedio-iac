@@ -93,12 +93,9 @@ Secret Sharing: any **3 of the 5** shares can unseal Vault.
 > full compromise of every secret.
 
 **Why this can't be GitOps / automated:** `vault operator init` returns
-root-equivalent material a single time with no second chance, and unsealing is
-intentionally gated behind a **human key quorum** (3 distinct holders/shares). Putting
-either into Terraform, Ansible, or CI would mean committing or logging that material —
-exactly what the quorum design exists to prevent. So init/unseal stays a manual
-operator ritual; auto-unseal via a cloud KMS is deferred to the AWS graduation (see
-*What's deferred* and PET-29).
+root-equivalent material a single time with no second chance. Putting it into Terraform,
+Ansible, or CI would mean committing or logging that material. So init stays a manual operator
+step, and Step 3 unseals by hand once, before the KMS seal exists.
 
 ---
 
@@ -298,7 +295,7 @@ vault write -f auth/approle/role/terraform-local/secret-id
 > [!NOTE]
 > `secret_id`s are rotatable: re-run `write -f .../secret-id` to mint a new one and
 > revoke the old. CI does **not** use these AppRole files — it will authenticate via the
-> **GitHub OIDC** (`jwt-github/`) role once that cutover happens (deferred — see below).
+> **GitHub OIDC** (`jwt-github/`) role (`PET-29`).
 
 ---
 
@@ -331,15 +328,3 @@ keep operating as the consumer.
 
 Vault unseals itself through AWS KMS, so you repeat nothing. If it stays sealed, check AWS and the
 internet ([vault-kms-seal.md](vault-kms-seal.md)).
-
----
-
-## What's deferred
-
-- **CI OIDC cutover** — moving CI off any static creds onto the GitHub OIDC (`jwt-github/`)
-  Vault role created in Step 6, so the runner gets short-lived tokens with no stored
-  secret_id.
-- **Proxmox API token rotation** — rotating the seeded `kv/iac/proxmox` token and
-  wiring rotation into the workflow.
-- **Auto-unseal** — replacing the manual 3-share unseal with cloud-KMS auto-unseal at
-  AWS graduation, so reboots no longer require a human quorum. Tracked in **PET-29**.
