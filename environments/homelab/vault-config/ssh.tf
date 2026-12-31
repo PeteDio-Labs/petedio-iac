@@ -200,8 +200,8 @@ resource "vault_ssh_secret_backend_role" "lab_read" {
 # lab-patch (PET-1260, CHG-0030): the weekly patch window logs in to the nodes as the lab-patch account,
 # not as root. The certificate forces the same /usr/local/sbin/lab-read-ssh, which runs lab-patch for
 # this account: list guests, read the backup gate, and run security-patch.sh in one running guest. A
-# stolen certificate cannot run a shell, stop a guest or read a secret. lab-window signs it; lab-runner
-# stays in the lab-window policy until scripts/lab-action.sh switches the window to lab-patch.
+# stolen certificate cannot run a shell, stop a guest or read a secret. lab-window signs it and no
+# other SSH role.
 resource "vault_ssh_secret_backend_role" "lab_patch" {
   backend  = vault_mount.ssh_client_signer.path
   name     = "lab-patch"
@@ -350,26 +350,21 @@ output "ssh_ca_public_key" {
 
 # lab-window policy and role: the unattended weekly guest patch (lab-window.yml).
 #
-# ⚠ THIS ROLE APPLIES A WRITE WITH NO TAP. lab-action-read signs the lab-runner certificate for
-# `workflow_dispatch` only, and the apply behind it waits for Pedro on the lab-write environment.
-# This role signs the same certificate for the `schedule` event, so a scheduled run reaches the
-# nodes with root. Three limits hold it:
+# ⚠ THIS ROLE APPLIES A WRITE WITH NO TAP. It signs the lab-patch certificate for the `schedule`
+# event, so a scheduled run patches guests through the node's fixed lab-patch verbs, with no root
+# login and no shell (PET-1260). Three limits hold it besides the principal:
 #   1. workflow_ref pins lab-window.yml on main and event_name pins `schedule`, so a push, a
 #      dispatch, a pull request or another workflow mints nothing.
-#   2. lab-window.yml runs `scripts/lab-action.sh playbook_window`, which can run only
-#      base/patch-guests.yml with VMIDs from scripts/lab-window-batches.txt, and refuses any run
-#      whose GITHUB_WORKFLOW_REF is another file.
-#   3. A change to lab-window.yml, lab-window-batches.txt, lab-action.sh or patch-guests.yml is a
-#      trust-boundary change and needs a clean high review before it merges.
+#   2. lab-window.yml runs `scripts/lab-action.sh playbook_window`, which runs only
+#      scripts/lab-patch-window.sh with VMIDs from scripts/lab-window-batches.txt, and refuses any
+#      run whose GITHUB_WORKFLOW_REF is another file.
+#   3. A change to lab-window.yml, lab-window-batches.txt, lab-action.sh, lab-patch-window.sh or
+#      roles/lab-read is a trust-boundary change and needs a clean high review before it merges.
 # The policy also reads one KV path, for the failure message's notify token. It lists nothing.
 resource "vault_policy" "lab_window" {
   name = "lab-window"
 
   policy = <<-EOT
-    path "${vault_mount.ssh_client_signer.path}/sign/${vault_ssh_secret_backend_role.lab_runner.name}" {
-      capabilities = ["update"]
-    }
-
     path "${vault_mount.ssh_client_signer.path}/sign/${vault_ssh_secret_backend_role.lab_patch.name}" {
       capabilities = ["update"]
     }

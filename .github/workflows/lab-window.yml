@@ -143,7 +143,7 @@ jobs:
       - name: Patch the batch
         if: steps.plan.outputs.batch != 'none'
         id: run
-        # The lab-runner certificate lasts 30 minutes. A run that outlasts it would strand its
+        # The lab-patch certificate lasts 30 minutes. A run that outlasts it would strand its
         # last nodes, so the step stops itself at 28 minutes and the failure message names it.
         timeout-minutes: 28
         shell: bash
