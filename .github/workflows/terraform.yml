@@ -334,6 +334,8 @@ jobs:
       VAULT_ADDR: https://192.168.50.223:8200
       VAULT_CACERT: ${{ github.workspace }}/environments/homelab/vault-ca.crt
       TF_VAR_postgres_db_password_versions: ${{ vars.POSTGRES_DB_PASSWORD_VERSIONS || '{}' }}
+      TF_VAR_access_owner_email: ${{ secrets.ACCESS_OWNER_EMAIL }}
+      TF_VAR_access_sonia_email: ${{ secrets.ACCESS_SONIA_EMAIL }}
     outputs:
       safe: ${{ steps.gate.outputs.safe }}
       needs_approval: ${{ steps.gate.outputs.needs_approval }}
@@ -497,6 +499,8 @@ jobs:
       # Added because a Plane secret was exposed in a process listing on 2026-08-13 and
       # had to be rotated; reseeding Vault alone left the OLD password live on Postgres.
       TF_VAR_postgres_db_password_versions: ${{ vars.POSTGRES_DB_PASSWORD_VERSIONS || '{}' }}
+      TF_VAR_access_owner_email: ${{ secrets.ACCESS_OWNER_EMAIL }}
+      TF_VAR_access_sonia_email: ${{ secrets.ACCESS_SONIA_EMAIL }}
       # NB: there is no longer a per-database gate. Every Postgres database in databases.tf
       # is gated by var.postgres_ready alone, so adding one needs no workflow change — but
       # its secret must be readable by ci-read (vault-config/policies.tf, operator-applied)

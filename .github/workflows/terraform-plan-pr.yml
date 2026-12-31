@@ -308,6 +308,8 @@ jobs:
         env:
           VAULT_CACERT: ${{ github.workspace }}/environments/homelab/vault-ca.crt
           TF_CLI_CONFIG_FILE: ${{ steps.mirror.outputs.rc }}
+          TF_VAR_access_owner_email: ${{ secrets.ACCESS_OWNER_EMAIL }}
+          TF_VAR_access_sonia_email: ${{ secrets.ACCESS_SONIA_EMAIL }}
         shell: bash
         run: |
           set -euo pipefail
