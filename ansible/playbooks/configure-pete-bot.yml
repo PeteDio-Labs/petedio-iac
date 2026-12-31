@@ -327,10 +327,12 @@
     llm_gateway_kafka_brokers: "192.168.50.254:9094"
     # The audit pushes straight to Loki, so shipping does not depend on Alloy's journal filter on 237.
     llm_gateway_loki_url: http://192.168.50.240:3100/loki/api/v1/push
-    # The model doors (thalamus#16, PET-1075): /v1/embeddings, one lane on the GTX 1660 SUPER's :11435 server, which already
-    # holds qwen3-embedding:0.6b. They switch on only when the deploy passes llm_gateway_door_tokens (kv/services/llm-gateway
-    # door_tokens, `name=token,...`). Thalamus refuses to start with a lane and no token, so the lane renders only with the tokens.
-    llm_gateway_embed_lanes: "1660s=http://192.168.50.246:11435"
+    # The model doors (thalamus#16, PET-1075): /v1/embeddings. The lanes are a failover order (thalamus#47): the GTX
+    # 1660 SUPER's :11435 server serves, and the RTX 3050 on CT 252 takes over while it refuses. Both hold
+    # qwen3-embedding:0.6b. They switch on only when the deploy passes llm_gateway_door_tokens
+    # (kv/services/llm-gateway door_tokens, `name=token,...`). Thalamus refuses to start with a lane and no token,
+    # so the lane renders only with the tokens.
+    llm_gateway_embed_lanes: "1660s=http://192.168.50.246:11435,3050=http://192.168.50.252:11434"
     llm_gateway_embed_model: qwen3-embedding:0.6b
     # The Whisper door (thalamus#16, PET-1084): /v1/audio/transcriptions forwards to the CPU server on CT 246 (roles/whisper-service).
     # It renders with the other doors, so it needs llm_gateway_door_tokens. Empty leaves the door off.
