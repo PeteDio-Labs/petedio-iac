@@ -22,6 +22,7 @@ def bound(source: str):
 class Client:
     def __init__(self, base: str, lane: str, ollama: str | None = None, opener=None, key: str = "", source: str | None = None):
         self.key = key
+        self.spare = False  # set on a card that renders only in render mode
         self.base, self.lane, self.ollama = base.rstrip("/"), lane, ollama.rstrip("/") if ollama else None
         self.opener = opener or (bound(source) if source else _OPENER)
         self.local = opener or _OPENER  # this card's Ollama, which no source address applies to
@@ -37,8 +38,16 @@ class Client:
     def file(self, name: str) -> bytes:
         return self.call("GET", f"/file/{name}")[1]
 
+    def all_cards(self) -> bool:
+        """True while render mode is on and Qwen has not borrowed this card back, so a spare card may take frames."""
+        holds = json.loads(self.call("GET", "/holds")[1])
+        return holds.get("all") is True and holds.get("lent") != self.lane
+
+    def drop(self) -> None:
+        self.call("POST", f"/drop?lane={self.lane}", b"")
+
     def hello(self) -> None:
-        self.call("POST", f"/hello?lane={self.lane}", b"")
+        self.call("POST", f"/hello?lane={self.lane}{'&spare=1' if self.spare else ''}", b"")
 
     def needed(self, n: int) -> bool:
         return self.call("GET", f"/frame/{n}?key={self.key}")[0] == 204
