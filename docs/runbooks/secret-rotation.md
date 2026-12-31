@@ -32,6 +32,30 @@ flowchart TD
     H --> I[Hosts take the new value as each deploy finishes]
 ```
 
+## Seed a token for the first time
+
+A `seeds` entry in `secrets/rotations.yml` is a random token that Vault does not hold yet. You do not
+need a seed script or the Mac for it (`PET-1358`).
+
+1. Dispatch [rotate-secret.yml](https://github.com/PeteDio-Labs/petedio-iac/actions/workflows/rotate-secret.yml)
+   on `main` with `action = seed` and the entry's name.
+2. Read the plan in the run summary: the record and the fields it adds.
+3. Approve the `lab-write` environment on the run page.
+4. Do what the entry's `then` line says. A seed dispatches no deploy.
+
+A seed adds fields and never replaces one. It fails in the plan when a field is present, so a second
+dispatch writes nothing. To replace a value, rotate it.
+
+| Entry key | Value |
+|---|---|
+| `record` | `new` when the run creates the record. `add` when the record exists |
+| `fields` | A list of field names |
+| `prefix` | Optional. Text such as `n8n=` in front of the value |
+| `then` | The one step that makes a consumer read the value |
+
+To add a seed, add the entry, then add `kv/subkeys/<path>` with `read` to both policies. Add
+`kv/data/<path>` to `rotate-secret` with `create` for a `new` record, or `patch` for `add`.
+
 ## What holds it
 
 | Control | What it does |

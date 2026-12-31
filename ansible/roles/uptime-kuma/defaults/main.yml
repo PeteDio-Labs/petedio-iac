@@ -91,7 +91,7 @@ uptime_kuma_pete_bot_bearer: ""
 
 # A second path that does not pass through pete-bot (PET-926): email, sent by Kuma on the Pi through
 # Gmail. Off while the password is empty. The three values come from kv/services/uptime-kuma
-# (smtp_user, smtp_password, email_to); scripts/seed-kuma-email.sh writes them. Only the monitors
+# (smtp_user, smtp_password, email_to); Pedro types them into Vault's web form. Only the monitors
 # below email, because they cover the pete-bot path itself: tracerr runs on 237 with pete-bot,
 # pve03 holds 237, and a sealed Vault stops it. Every monitor still posts to pete-bot.
 uptime_kuma_smtp_user: ""

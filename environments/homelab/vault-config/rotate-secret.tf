@@ -4,6 +4,8 @@
 # names and version with every value replaced by null. The apply role also writes the records
 # secrets/rotations.yml lists: a whole record with create and update, or named fields with patch.
 # Both writes carry check-and-set on the version the plan read, so a second writer is never lost.
+# A seed (`action = seed`) adds a lab-made token for the first time. A seed of a new record gets
+# `create` alone; a seed that adds a field gets `patch`, and the script refuses a present field.
 #
 # ONE PATH PER ENTRY. `scripts/rotate-secret.py check` reads this file on every pull request and
 # fails when a policy grants a path more or a path less than rotations.yml needs. To add a token,
@@ -24,6 +26,15 @@ resource "vault_policy" "rotate_secret_plan" {
     path "kv/subkeys/services/backup-health" {
       capabilities = ["read"]
     }
+    path "kv/subkeys/services/llm-gateway-coder" {
+      capabilities = ["read"]
+    }
+    path "kv/subkeys/services/llm-gateway" {
+      capabilities = ["read"]
+    }
+    path "kv/subkeys/services/hippocampus" {
+      capabilities = ["read"]
+    }
   EOT
 }
 
@@ -36,6 +47,24 @@ resource "vault_policy" "rotate_secret" {
     }
     path "kv/data/services/backup-health" {
       capabilities = ["create", "update"]
+    }
+    path "kv/subkeys/services/llm-gateway-coder" {
+      capabilities = ["read"]
+    }
+    path "kv/data/services/llm-gateway-coder" {
+      capabilities = ["create"]
+    }
+    path "kv/subkeys/services/llm-gateway" {
+      capabilities = ["read"]
+    }
+    path "kv/data/services/llm-gateway" {
+      capabilities = ["patch"]
+    }
+    path "kv/subkeys/services/hippocampus" {
+      capabilities = ["read"]
+    }
+    path "kv/data/services/hippocampus" {
+      capabilities = ["patch"]
     }
   EOT
 }
