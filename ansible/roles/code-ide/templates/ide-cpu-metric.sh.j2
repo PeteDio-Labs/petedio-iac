@@ -1,0 +1,20 @@
+#!/usr/bin/env bash
+# Managed by Ansible (roles/code-ide). Write this container's own CPU time for the node exporter.
+#
+# node_cpu_seconds_total inside an LXC shows the load of the node's cores, not the container's. The
+# container's cgroup root holds its own total. On a failed read this removes the file, so
+# ide-cpu-unread fires instead of a stale value reading as idle.
+set -euo pipefail
+
+OUT={{ code_ide_textfile_dir }}/code_ide_cpu.prom
+usec="$(awk '$1 == "usage_usec" { print $2 }' /sys/fs/cgroup/cpu.stat)" || usec=""
+if ! [[ "$usec" =~ ^[0-9]+$ ]]; then
+  rm -f "$OUT"
+  echo "ide-cpu-metric: no usage_usec in /sys/fs/cgroup/cpu.stat" >&2
+  exit 1
+fi
+tmp="$(mktemp "$OUT.XXXXXX")"
+printf '# TYPE code_ide_cgroup_cpu_seconds_total counter\ncode_ide_cgroup_cpu_seconds_total %d.%06d\n' \
+  "$((usec / 1000000))" "$((usec % 1000000))" >"$tmp"
+chmod 0644 "$tmp"
+mv -f "$tmp" "$OUT"
