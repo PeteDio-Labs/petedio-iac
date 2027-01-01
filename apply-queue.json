@@ -4,6 +4,7 @@
     { "id": "timezone-989-2", "change": "CHG-0023", "steps": [{ "target": "base/configure-timezone.yml", "pet": "PET-989" }] },
     { "id": "render-nodes-1", "change": "CHG-0041", "steps": [{ "target": "ollama/configure-render-node.yml", "pet": "PET-1383" }] },
     { "id": "render-nodes-2", "change": "solo", "steps": [{ "target": "ollama/configure-render-node.yml", "pet": "PET-1382" }] },
-    { "id": "render-mode-nodes-1", "change": "CHG-0042", "steps": [{ "target": "ollama/configure-render-node.yml", "pet": "PET-1389" }] }
+    { "id": "render-mode-nodes-1", "change": "CHG-0042", "steps": [{ "target": "ollama/configure-render-node.yml", "pet": "PET-1389" }] },
+    { "id": "vision-split-1", "change": "solo", "steps": [{ "target": "ollama/configure-vision-split-246.yml", "pet": "PET-1382" }] }
   ]
 }

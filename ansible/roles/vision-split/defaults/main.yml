@@ -1,0 +1,35 @@
+---
+# vision-split role (PET-1382): reads pictures for the model on PETE-AI, on CT 246's RTX 3060 Ti.
+# The service holds the card only while pictures arrive (vision_split_idle_s), because Ollama's lane
+# serves live lab calls on the same card.
+vision_split_user: vision-split
+vision_split_home: /opt/vision-split
+vision_split_port: 8790
+# The container's own address. ansible_host is the node's when a play reaches the guest with pct.
+vision_split_host: 192.168.50.246
+# The only addresses that may call: PETE-AI, and this host for the self-test. No token, so no credential.
+vision_split_callers: ["192.168.50.182", "127.0.0.1"]
+# Must equal vision.max_tokens in PETE-AI's run config. Strata writes 1024 for this model when pictures are on.
+vision_split_max_tokens: 1024
+vision_split_idle_s: 120
+# Render mode (PET-1389) gives this card to Blender. While the frame relay on this host says so, the reader stops
+# and PETE-AI reads its own pictures. A relay that does not answer, or has no hold, counts as off.
+vision_split_hold_url: http://127.0.0.1:8530/holds
+vision_split_gpu: "{{ ollama_coder_gpu }}"
+
+# Strata's picture reader, from engine 0.1.94: the newest strata-engine package in v0.2.44's feed, the release PETE-AI runs.
+vision_split_engine_url: >-
+  https://github.com/Niko1221/Strata/releases/download/v0.2.42/strata-engine-0.1.94-linux-x86_64-cuda-cuda12.tar.gz
+vision_split_engine_sha256: d0e042c84f7033902ebb42336cf31bd5330564ad9edef7791a0fafae67aa1260
+vision_split_engine_files: [strata-vision, libcublas.so.12, libcublasLt.so.12, libcudart.so.12]
+
+# The model's vision file, and the Strata commit whose tool turns it into the file the reader takes.
+vision_split_weights_url: >-
+  https://huggingface.co/strata-engine/Qwen4-35B-A3B-Strata/resolve/7075570aadec5c33168c9295521d032bc2b83c48/Qwen4-35B-A3B-Vision.strata
+vision_split_weights_sha256: 950cf1924f70cc7022d77a8608e2530441c877c4668095571392ded39f2005b0
+vision_split_strata_commit: 464a7bde8c67caf98a65a971fa8bc9856720941c
+
+vision_split_bun_version: "1.4.2"
+vision_split_bun_sha256: 36368faef7527875d5ffa52e53cd48021741f2a83eb6208a8dd64068d422a913
+
+vision_split_min_free_gb: 6
