@@ -8,6 +8,8 @@ anyone may read `/holds`, which names lanes and nothing else.
     python3 farm.py --root /var/lib/render-node/relay --owner 192.168.50.182 --allow 192.168.50.246,192.168.50.252
 
     GET  /holds                  {"holds": [lane, ...]}: the cards in use. Thalamus reads it and moves Qwen off them.
+                                 While a test is on, it adds "away": [lane]: Thalamus moves live calls off that
+                                 card and leaves its models loaded (PET-1382).
     GET  /job                    {"id", "key", "files"}: 404 when there is no job or it is complete.
     GET  /file/<name>            one job file.
     POST /hello?lane=L           the card is still here.
@@ -22,6 +24,15 @@ The owner alone:
     GET  /jpeg/<n>?key=K         a finished frame.
     POST /release?lane=L&key=K   give the card's claimed frame back.
     POST /close?key=K            drop the job. A job whose owner is quiet for two minutes is dropped too.
+    POST /away?minutes=N         a test is on for up to N minutes (1 to 60). Send it again to stay away.
+    POST /back                   the test is over.
+
+The gateway alone (`--gateway`):
+
+    POST /all?minutes=N          render mode is on for N minutes (0 to 5, 0 ends it): a spare card may render
+                                 too, and /holds says "all": true. The gateway renews it while the mode is on.
+                                 0 answers 409 until the spare card drops, so no Qwen call loads beside Blender.
+    POST /all?minutes=N&lend=L   the same, and the spare card L goes back to Qwen: /holds says "lent": L.
 """
 import argparse
 import base64
@@ -43,10 +54,15 @@ except ImportError:
 
 LANE = re.compile(r"[a-z0-9][a-z0-9-]{0,23}")
 SEEN_S = 45          # a card that has not checked in for this long no longer holds its lane
+# A spare card is held for Qwen's sake until it drops. This outlasts node.py's LOST wait and three slow calls, so
+# Blender is dead before the relay forgets a card that never said so.
+SPARE_HELD_S = 180
 CLAIM_S = 600        # a claimed frame with no result goes back after this long
 OWNER_S = 120        # a job whose owner has not asked for this long is dropped, so no card stays held
 MAX_FRAME = 20 << 20
 MAX_OPEN = 200 << 20  # one job's files as base64 in JSON
+MAX_AWAY_MIN = 60     # a test that stops renewing gives the card back after at most this long
+AWAY_LANE = "laptop"  # the owner's card, and the only one it can take out of the chat lanes
 
 
 class Farm:
@@ -117,11 +133,45 @@ class Farm:
 class Relay:
     """Holds at most one job, which its owner opens, keeps alive by asking, and closes."""
 
-    def __init__(self, root: Path, owner: str, clock=time.monotonic):
-        self.root, self.owner, self.clock = root, owner, clock
+    def __init__(self, root: Path, owner: str, clock=time.monotonic, gateway: str = ""):
+        self.root, self.owner, self.clock, self.gateway = root, owner, clock, gateway
+        self.all_until = 0.0
+        self.lent = ""  # the spare card the gateway has taken back for now
+        self.cards: dict[str, float] = {}  # each card's last check-in, whatever job it was for
+        self.spares: set[str] = set()  # spare cards that checked in and have not dropped, kept on disk
         self.farm: Farm | None = None
         self.heard = 0.0
+        self.away_until = 0.0
         self.lock = threading.Lock()
+        # Blender outlives a restart of this relay, so a spare card it was holding is held again from now.
+        self.held_file = root / "spares.json"
+        try:
+            self.spares = {str(c) for c in json.loads(self.held_file.read_text())}
+        except FileNotFoundError:
+            pass
+        self.cards = {c: clock() for c in self.spares}
+
+    def hold_spare(self, lane: str, held: bool) -> None:
+        """Note a spare card on disk, or forget it. A write that fails raises, so the card gets no answer and stays off."""
+        with self.lock:
+            spares = self.spares | {lane} if held else self.spares - {lane}
+            if spares == self.spares:
+                return
+            self.root.mkdir(parents=True, exist_ok=True)
+            part = self.held_file.with_suffix(".part")
+            part.write_text(json.dumps(sorted(spares)))
+            part.replace(self.held_file)
+            self.spares = spares
+
+    def spare_held(self, lane: str) -> bool:
+        """True while a spare card may still run Blender: it checked in and has not dropped."""
+        return self.clock() - self.cards.get(lane, -SPARE_HELD_S) < SPARE_HELD_S
+
+    def all_cards(self) -> bool:
+        return self.clock() < self.all_until
+
+    def away(self) -> bool:
+        return self.clock() < self.away_until
 
     def current(self) -> Farm | None:
         with self.lock:
@@ -189,6 +239,9 @@ def serve(pool: "Farm | Relay", port: int, allow: set[str], host: str = "0.0.0.0
                 except (ValueError, KeyError, TypeError, AttributeError, RecursionError):
                     return self.reply(400)
                 return self.reply(200, b"{}")
+            if self.command == "POST" and head == "back":
+                relay.away_until = 0.0
+                return self.reply(200, b"{}")
             if self.command == "POST" and head == "close":
                 relay.close(key)
                 return self.reply(200, b"{}")
@@ -206,11 +259,43 @@ def serve(pool: "Farm | Relay", port: int, allow: set[str], host: str = "0.0.0.0
                 return self.reply(200, b"{}")
             return self.reply(404)
 
+        def away_route(self, query: dict):
+            minutes = (query.get("minutes") or [""])[0]
+            if not re.fullmatch(r"\d{1,2}", minutes) or not 1 <= int(minutes) <= MAX_AWAY_MIN:
+                return self.reply(400)
+            relay.away_until = relay.clock() + int(minutes) * 60
+            return self.reply(200, b"{}")
+
         def route(self):
             url = urlsplit(self.path)
             farm = pool.current()
             if self.command == "GET" and url.path == "/holds":
-                return self.reply(200, json.dumps({"holds": farm.holds() if farm else []}).encode())
+                holds: dict[str, list[str]] = {"holds": farm.holds() if farm else []}
+                if relay and relay.away():
+                    holds["away"] = [AWAY_LANE]
+                if relay and relay.all_cards():
+                    holds["all"] = True
+                    if relay.lent:
+                        holds["lent"] = relay.lent
+                        # A lent card is free only when it says so, even after its job closed or changed.
+                        if relay.spare_held(relay.lent) and relay.lent not in holds["holds"]:
+                            holds["holds"].append(relay.lent)
+                if relay and farm and holds["holds"]:  # changes with each frame that arrives, so the gateway sees a stall
+                    holds["progress"] = f"{farm.key}:{sum(farm.count.values())}"
+                return self.reply(200, json.dumps(holds).encode())
+            if relay and self.command == "POST" and url.path == "/all":
+                if self.client_address[0] != relay.gateway:
+                    return self.reply(403)
+                minutes = (parse_qs(url.query).get("minutes") or [""])[0]
+                if not re.fullmatch(r"[0-5]", minutes):
+                    return self.reply(400)
+                lend = (parse_qs(url.query).get("lend") or [""])[0]
+                if lend and not LANE.fullmatch(lend):
+                    return self.reply(400)
+                relay.lent = lend
+                relay.all_until = relay.clock() + int(minutes) * 60
+                busy = not int(minutes) and any(relay.spare_held(c) for c in list(relay.spares))
+                return self.reply(409 if busy else 200, b"{}")
             if self.client_address[0] not in allow:
                 return self.reply(403)
             _, head, *rest = url.path.split("/", 2)
@@ -218,11 +303,26 @@ def serve(pool: "Farm | Relay", port: int, allow: set[str], host: str = "0.0.0.0
             query = parse_qs(url.query)
             lane = (query.get("lane") or [""])[0]
             lane = lane if LANE.fullmatch(lane) else ""
+            if relay and lane and self.command == "POST":
+                if head == "hello" and query.get("spare") == ["1"]:
+                    if not relay.all_cards() or relay.lent == lane:  # the mode ended since this card asked
+                        return self.reply(409)
+                    relay.hold_spare(lane, True)
+                if head in ("hello", "claim"):
+                    relay.cards[lane] = relay.clock()
+                elif head == "drop":  # Blender has stopped on this card, whatever became of its job
+                    relay.cards.pop(lane, None)
+                    relay.hold_spare(lane, False)
+                    if farm:
+                        farm.leave(lane)
+                    return self.reply(200, b"{}")
             key = (query.get("key") or [""])[0]
             frame = int(arg) if re.fullmatch(r"\d{1,6}", arg) else None
-            if head in ("open", "close", "status", "jpeg", "release"):
+            if head in ("open", "close", "status", "jpeg", "release", "away", "back"):
                 if not relay or self.client_address[0] != relay.owner:
                     return self.reply(403)
+                if head == "away" and self.command == "POST":
+                    return self.away_route(query)
                 return self.owner_route(head, frame, key, lane)
             if not farm:
                 return self.reply(404)
@@ -259,10 +359,11 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--root", type=Path, required=True, help="where the held job's frames go")
     ap.add_argument("--owner", required=True, help="the one address that may open and close a job")
     ap.add_argument("--allow", default="", help="the addresses of the other cards' hosts, comma-separated")
+    ap.add_argument("--gateway", default="", help="the one address that may turn render mode on, so a spare card joins")
     ap.add_argument("--port", type=int, default=8530)
     a = ap.parse_args(argv)
     allow = {x.strip() for x in a.allow.split(",") if x.strip()}
-    serve(Relay(a.root, a.owner), a.port, allow)
+    serve(Relay(a.root, a.owner, gateway=a.gateway), a.port, allow)
     print(f"farm: listening on {a.port}; owner {a.owner}; {len(allow)} card host(s)", flush=True)
     threading.Event().wait()
     return 0

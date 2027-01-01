@@ -25,6 +25,7 @@ ap.add_argument("--farm", help="share the frames: render only those this card cl
 ap.add_argument("--lane")
 ap.add_argument("--ollama")
 ap.add_argument("--key", help="the farm's id for this job")
+ap.add_argument("--source", help="the address farm calls leave from")
 args = ap.parse_args(sys.argv[sys.argv.index("--") + 1:] if "--" in sys.argv else sys.argv[1:])
 HERE = Path(args.job_dir).resolve()
 checked = anim_job.check({p.name: p.read_bytes() for p in HERE.iterdir() if p.is_file() and not p.is_symlink()})
@@ -150,7 +151,7 @@ def ask(call, *a):
         sys.exit(farm_client.FARM_GONE)
 
 
-farm = farm_client.Client(args.farm, args.lane, args.ollama, key=args.key) if args.farm else None
+farm = farm_client.Client(args.farm, args.lane, args.ollama, key=args.key, source=args.source) if args.farm else None
 for f in frames:
     path = out / "frames" / f"{f:04d}.jpg"
     d = anim["frames"][f]

@@ -31,6 +31,10 @@ ExecStart={{ llm_gateway_bin }}
 Restart=on-failure
 RestartSec=5s
 
+# Jobs left for later wait here (PET-1389). Only the gateway's user reads it.
+StateDirectory=llm-gateway
+StateDirectoryMode=0700
+
 # 237 has little memory and pete-bot shares it. The gateway is killed before pete-bot is.
 MemoryMax=128M
 OOMScoreAdjust=500

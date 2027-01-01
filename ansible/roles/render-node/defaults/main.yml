@@ -10,6 +10,7 @@ render_node_relay: false
 render_node_relay_port: 8530
 render_node_relay_owner: 192.168.50.182  # Pete-AI: the one address that opens and closes a job
 render_node_relay_allow: 192.168.50.246,192.168.50.252  # the cards' hosts
+render_node_relay_gateway: 192.168.50.237  # the model gateway: the one address that turns render mode on (PET-1389)
 render_node_user: render-node
 render_node_home: /opt/render-node
 render_node_state: /var/lib/render-node
