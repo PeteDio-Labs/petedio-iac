@@ -176,19 +176,24 @@ function update(root: string, write: boolean, allowMajor: boolean): boolean {
   return write && changed > 0;
 }
 
-/** Gives `target` the source repo's version of every collection its own lock lists. */
-export function sync(source: string, target: string) {
+/**
+ * Gives `target` the source repo's version of every collection its own lock lists. The work runs
+ * on a scratch copy and must pass the offline proof, because `target` can vendor fewer
+ * collections than the source and so miss a new dependency.
+ */
+export function sync(source: string, target: string, prove: (root: string) => void = proveOffline) {
   const from = readLock(source);
   const before = readLock(target);
   verifySums(source);
   const missing = before.filter((e) => !from.some((f) => f.name === e.name));
   if (missing[0]) throw new Error(`${missing[0].name} isn't in the source lock`);
-  const after = before.map((e) => {
-    const s = from.find((f) => f.name === e.name)!;
-    copyFileSync(join(vendorOf(source), fileName(s)), join(vendorOf(target), fileName(s)));
-    return s;
+  const after = before.map((e) => from.find((f) => f.name === e.name)!);
+  staged(target, (stage) => {
+    for (const e of after) copyFileSync(join(vendorOf(source), fileName(e)), join(vendorOf(stage), fileName(e)));
+    save(stage, before, after);
+    prove(stage);
+    return true;
   });
-  save(target, before, after);
   const changed = after.filter((e, i) => e.version !== before[i]!.version).length;
   console.log(`read ${before.length} collections in ${target}; updated ${changed}`);
 }
