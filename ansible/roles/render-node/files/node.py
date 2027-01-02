@@ -1,6 +1,6 @@
 """Render frames of another host's job on one card (PET-1383). One process per card.
 
-    python3 node.py --farm http://192.168.50.182:8530 --lane 1660s --gpu GPU-<uuid> \
+    python3 node.py --farm http://192.168.50.246:8530 --lane 1660s --gpu GPU-<uuid> \
         --ollama http://127.0.0.1:11435 --blender /opt/blender/blender --root /var/lib/render-node
 
 It holds no credential and pushes nothing. While no farm answers, it waits. It starts Blender only when no
@@ -26,8 +26,11 @@ LOST = 60  # seconds without finding this job on the farm before Blender is stop
 STALL = 600  # seconds with no change in the frames folder before Blender counts as hung: the farm's claim expiry
 
 
-def step(client: farm_client.Client, root: Path, blender: Path, gpu: str) -> str:
+def step(client: farm_client.Client, root: Path, blender: Path, gpu: str, spare: bool = False) -> str:
     """Join the job the farm serves, once. Returns idle, busy, ran or failed."""
+    if spare and not client.all_cards():  # a spare card serves Qwen unless render mode is on
+        client.drop()  # no Blender runs here now, so Qwen may have the card
+        return "idle"
     info = client.job()
     if not info:
         return "idle"
@@ -55,6 +58,8 @@ def step(client: farm_client.Client, root: Path, blender: Path, gpu: str) -> str
     if client.ollama:
         cmd += ["--ollama", client.ollama]
     env = {**os.environ, "CUDA_VISIBLE_DEVICES": gpu}
+    if spare:
+        client.hello()  # again, after the files: the farm refuses it if the mode has ended, and Blender stays off
     p = subprocess.Popen(cmd, env=env)
     seen, mark, moved = time.monotonic(), 0, 0.0
     try:
@@ -66,6 +71,8 @@ def step(client: farm_client.Client, root: Path, blender: Path, gpu: str) -> str
             elif now - moved > STALL:
                 break  # hung while the farm still serves this job, or serves it again
             try:
+                if spare and not client.all_cards():  # asked first: it answers even after the job has closed
+                    break  # render mode ended or Qwen borrowed the card, so it goes back now
                 if (client.job() or {}).get("key") != key:
                     continue  # another job: this one is over, so send no check-in that holds the card
                 client.hello()
@@ -76,6 +83,11 @@ def step(client: farm_client.Client, root: Path, blender: Path, gpu: str) -> str
         if p.poll() is None:
             p.kill()
             p.wait()
+    if spare:  # Blender is dead, however it ended, so Qwen may have the card. After the kill: no late claim.
+        try:
+            client.drop()
+        except (OSError, http.client.HTTPException):
+            pass  # the claim runs out on its own
     return "ran" if p.returncode == 0 else "failed"
 
 
@@ -87,12 +99,14 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--ollama", required=True, help="the Ollama on this card")
     ap.add_argument("--blender", type=Path, required=True)
     ap.add_argument("--root", type=Path, required=True)
+    ap.add_argument("--spare", action="store_true", help="render only while render mode is on")
     a = ap.parse_args(argv)
     client = farm_client.Client(a.farm, a.lane, a.ollama)
+    client.spare = a.spare
     said = ""
     while True:
         try:
-            ran = step(client, a.root, a.blender, a.gpu)
+            ran = step(client, a.root, a.blender, a.gpu, a.spare)
         except (OSError, ValueError, http.client.HTTPException) as e:
             ran = "idle" if isinstance(e, OSError) else "failed"
         if ran != said:

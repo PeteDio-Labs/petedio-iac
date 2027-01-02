@@ -13,7 +13,7 @@ Environment=PYTHONUNBUFFERED=1
 Nice=10
 ExecStart=/usr/bin/python3 {{ render_node_home }}/node.py --farm {{ render_node_farm_url }} --lane %i \
   --gpu ${GPU_UUID} --ollama http://127.0.0.1:${OLLAMA_PORT} \
-  --blender {{ render_node_blender_dir }}/blender --root {{ render_node_state }}/%i/work
+  --blender {{ render_node_blender_dir }}/blender --root {{ render_node_state }}/%i/work $SPARE
 Restart=on-failure
 RestartSec=30
 NoNewPrivileges=true

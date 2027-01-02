@@ -1,0 +1,19 @@
+# Managed by Ansible (roles/render-node). The frame relay the cards and Pete-AI meet at (PET-1383).
+[Unit]
+Description=Render frame relay
+After=network-online.target
+ConditionPathExists=!/etc/render-node/disabled
+
+[Service]
+User={{ render_node_user }}
+Group={{ render_node_user }}
+Environment=PYTHONUNBUFFERED=1
+ExecStart=/usr/bin/python3 {{ render_node_home }}/farm.py --root {{ render_node_state }}/relay \
+  --owner {{ render_node_relay_owner }} --allow {{ render_node_relay_allow }} \
+  --gateway {{ render_node_relay_gateway }} --port {{ render_node_relay_port }}
+Restart=on-failure
+RestartSec=10
+NoNewPrivileges=true
+
+[Install]
+WantedBy=multi-user.target

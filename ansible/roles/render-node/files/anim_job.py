@@ -50,6 +50,17 @@ def check_glb(data: bytes) -> None:
     walk(doc)
 
 
+def quality(job: dict) -> str:
+    """`high` for 1080p or more at 64 samples or more, else `light`."""
+    return "high" if min(job["width"], job["height"]) >= 1080 and job["samples"] >= 64 else "light"
+
+
+def settings(job: dict, frames: int, seconds: float | None) -> dict:
+    """What `render.json` records beside a video. `seconds` is the run that wrote it, or None if unknown."""
+    return {"quality": quality(job), **{k: job[k] for k in ("width", "height", "samples", "fps")},
+            "frames": frames, "seconds": None if seconds is None else round(seconds)}
+
+
 def check(files: dict[str, bytes]) -> dict:
     """Return the parsed job, or raise ValueError."""
     need(len(files) <= MAX_FILES, f"a job holds at most {MAX_FILES} files")
