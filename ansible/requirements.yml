@@ -22,7 +22,7 @@ collections:
   - name: vendor/community-postgresql-5.1.5.tar.gz
     type: file
   # community.proxmox: proxmox_pct_remote connection to LXC 119 (PET-793; also needs paramiko)
-  - name: vendor/community-proxmox-2.0.0.tar.gz
+  - name: vendor/community-proxmox-2.1.0.tar.gz
     type: file
   # community.docker: configure-poker-api.yml (docker_image pull, PET-44)
   - name: vendor/community-docker-5.4.2.tar.gz

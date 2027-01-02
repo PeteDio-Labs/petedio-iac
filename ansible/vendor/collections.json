@@ -1,8 +1,8 @@
 [
-  {"name": "community.general", "repo": "community.general", "version": "14.1.0", "commit": "cc761228a823927e5e9e85a6d8b0683aa0269ddd"},
-  {"name": "ansible.posix", "repo": "ansible.posix", "version": "2.2.2", "commit": "e98d9a0756458be1ac710988498000973889075c"},
-  {"name": "community.postgresql", "repo": "community.postgresql", "version": "5.1.5", "commit": "b71ac53bb95a8d04686c103b02be80b358e6fd9b"},
-  {"name": "community.proxmox", "repo": "community.proxmox", "version": "2.0.0", "commit": "988661033eaba978379f1b47f5324200e262f974"},
-  {"name": "community.docker", "repo": "community.docker", "version": "5.4.2", "commit": "ade613b433b4511d918141ad926b88b5c623a207"},
-  {"name": "community.library_inventory_filtering_v1", "repo": "community.library_inventory_filtering", "version": "1.1.5", "commit": "5f70dd8678885157cb186e8b64382a30cab3e12f"}
+  {"name":"community.general","repo":"community.general","version":"14.1.0","commit":"cc761228a823927e5e9e85a6d8b0683aa0269ddd"},
+  {"name":"ansible.posix","repo":"ansible.posix","version":"2.2.2","commit":"e98d9a0756458be1ac710988498000973889075c"},
+  {"name":"community.postgresql","repo":"community.postgresql","version":"5.1.5","commit":"b71ac53bb95a8d04686c103b02be80b358e6fd9b"},
+  {"name":"community.proxmox","repo":"community.proxmox","version":"2.1.0","commit":"db51fb20d0188635f8a411e28acbdf87d08d0def"},
+  {"name":"community.docker","repo":"community.docker","version":"5.4.2","commit":"ade613b433b4511d918141ad926b88b5c623a207"},
+  {"name":"community.library_inventory_filtering_v1","repo":"community.library_inventory_filtering","version":"1.1.5","commit":"5f70dd8678885157cb186e8b64382a30cab3e12f"}
 ]
